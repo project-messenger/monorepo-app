@@ -1,23 +1,24 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 
-import { logout, sessionQueryKey } from "@/shared/api";
+import { sessionQueryKey, useAuthControllerLogout } from "@/shared/api";
 
+/**
+ * Выход: POST /api/auth/logout, затем чистим кэш, чтобы следующий
+ * пользователь на этом устройстве не увидел чужие данные.
+ */
 export function useLogout() {
   const queryClient = useQueryClient();
 
-  return useMutation({
-    mutationFn: logout,
-    onSuccess: () => {
-      // Данные прошлого пользователя (чаты, задачи…) не должны пережить выход:
-      // иначе следующий вошедший на этом устройстве увидит их из кэша.
-      // Сессию не удаляем, а обнуляем — подписанные на неё компоненты сразу
-      // получат null и покажут гостевой интерфейс.
-      queryClient.removeQueries({
-        predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
-      });
-      queryClient.setQueryData(sessionQueryKey, null);
+  return useAuthControllerLogout({
+    mutation: {
+      onSuccess: () => {
+        queryClient.removeQueries({
+          predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
+        });
+        queryClient.setQueryData(sessionQueryKey, null);
+      },
     },
   });
 }

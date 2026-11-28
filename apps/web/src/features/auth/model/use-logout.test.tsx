@@ -1,15 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey } from "@/shared/api";
 
 import { useLogout } from "./use-logout";
 
-vi.mock("@/shared/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/shared/api")>()),
-  logout: vi.fn().mockResolvedValue(undefined),
-}));
+// Ответ бэкенда подменяем через fetch: сервер MSW лежит внутри shared/api,
+// и steiger не даёт импортировать его из features (fsd/no-public-api-sidestep).
+function mockBackend(response: Response) {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function setup() {
   const queryClient = new QueryClient();
@@ -30,11 +35,27 @@ function setup() {
 
 describe("useLogout", () => {
   it("обнуляет сессию и стирает данные прошлого пользователя", async () => {
+    mockBackend(new Response(null, { status: 204 }));
     const { queryClient, result } = setup();
 
     await act(() => result.current.mutateAsync());
 
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
+  });
+
+  it("при ошибке бэкенда кэш не трогает", async () => {
+    mockBackend(
+      Response.json(
+        { statusCode: 500, message: "Internal server error" },
+        { status: 500 },
+      ),
+    );
+    const { queryClient, result } = setup();
+
+    await act(() => result.current.mutateAsync().catch(() => undefined));
+
+    expect(queryClient.getQueryData(sessionQueryKey)).not.toBeNull();
+    expect(queryClient.getQueryData(["chats"])).toBeDefined();
   });
 });

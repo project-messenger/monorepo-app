@@ -15,6 +15,12 @@ export default defineConfig({
       httpClient: "fetch",
       clean: true,
       formatter: "prettier",
+      override: {
+        // Все хуки ходят через наш fetch: адрес API, cookie, ошибки → throw.
+        mutator: { path: "src/shared/api/http.ts", name: "apiFetch" },
+        // Хуки возвращают само тело ответа, а не { data, status, headers }.
+        fetch: { includeHttpResponseReturnType: false },
+      },
     },
   },
 });

@@ -65,7 +65,7 @@ pnpm --filter web generate-api
 ```
 
 - Сгенерированный код **не правим руками** — перезапишется. Он исключён из ESLint и Prettier.
-- Пока в API есть только `GET /api/health`. Для эндпоинтов, которых ещё нет, API-функции пишутся вручную, как `fetchSession` (см. [Состояние и данные](./state-and-data.md)).
+- Все сгенерированные запросы идут через мутатор `apiFetch` (`src/shared/api/http.ts`, подключён в `override.mutator`): он добавляет `API_URL` и cookie сессии, бросает `ApiError` на не-2xx и возвращает само тело ответа (`override.fetch.includeHttpResponseReturnType: false`). Как пользоваться хуками — [Состояние и данные](./state-and-data.md#запросы-к-бэкенду-хуки-orval).
 - После изменения эндпоинтов перегенерируйте и закоммитьте `openapi.json` и клиент — иначе CI упадёт.
 
 ## Sentry / GlitchTip

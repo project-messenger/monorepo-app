@@ -16,7 +16,7 @@
 
 - `src/features/auth/model/schemas.test.ts` — тест zod-схемы.
 - `src/features/auth/ui/register-form.test.tsx` — тест формы через RTL.
-- `src/shared/api/session.test.ts` — тест функции запроса.
+- `src/shared/api/use-session.test.tsx` — тест хука запроса с MSW.
 - `src/shared/ui/button.stories.tsx` — story компонента.
 - `e2e/smoke.spec.ts` — e2e-тест.
 
@@ -69,10 +69,11 @@ vi.mock("next/navigation", () => ({
 ```ts
 import { http, HttpResponse } from "msw";
 import { server } from "@/shared/api/mocks/node";
+import { API_URL } from "@/shared/config";
 
 it("показывает имя пользователя", async () => {
   server.use(
-    http.get("http://localhost:3001/auth/me", () =>
+    http.get(`${API_URL}/api/auth/me`, () =>
       HttpResponse.json({ id: "…", email: "you@company.ru", name: "Иван" }),
     ),
   );
@@ -82,6 +83,9 @@ it("показывает имя пользователя", async () => {
 
 - `server.use(...)` действует до конца теста — после каждого теста обработчики сбрасываются.
 - Обработчики, нужные многим тестам, кладите в `src/shared/api/mocks/handlers.ts`.
+- Импорт `@/shared/api/mocks/node` steiger пока разрешает только внутри `shared/api` (`fsd/no-public-api-sidestep`).
+  В тестах слоёв выше ответ подменяют через `vi.spyOn(globalThis, "fetch")` — пример в
+  `src/features/auth/model/use-logout.test.tsx`.
 - В проекте MSW версии 3: опция строгого режима называется `onUnhandledFrame` (в старых статьях — `onUnhandledRequest`).
 
 ## Playwright — e2e
