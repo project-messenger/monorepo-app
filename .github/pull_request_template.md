@@ -6,7 +6,7 @@ Follow docs/workflow.md. Complete all sections and remove this comment before su
 
 ## Task
 
-[KAN-](https://project-group-11.atlassian.net/browse/KAN-N)
+[KAN-](https://project-group-11.atlassian.net/browse/KAN-)
 
 ## Changes
 
