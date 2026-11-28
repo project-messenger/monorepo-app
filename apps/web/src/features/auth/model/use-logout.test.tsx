@@ -3,13 +3,14 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey } from "@/shared/api";
+import { API_URL } from "@/shared/config";
 
 import { useLogout } from "./use-logout";
 
 // Ответ бэкенда подменяем через fetch: сервер MSW лежит внутри shared/api,
 // и steiger не даёт импортировать его из features (fsd/no-public-api-sidestep).
 function mockBackend(response: Response) {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+  return vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
 }
 
 afterEach(() => {
@@ -35,11 +36,15 @@ function setup() {
 
 describe("useLogout", () => {
   it("обнуляет сессию и стирает данные прошлого пользователя", async () => {
-    mockBackend(new Response(null, { status: 204 }));
+    const fetchSpy = mockBackend(new Response(null, { status: 204 }));
     const { queryClient, result } = setup();
 
     await act(() => result.current.mutateAsync());
 
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `${API_URL}/api/auth/logout`,
+      expect.objectContaining({ method: "POST" }),
+    );
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
   });

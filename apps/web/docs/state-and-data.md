@@ -91,25 +91,22 @@ login.mutate(
 
 Все хуки ходят через `apiFetch` (`src/shared/api/http.ts`). Он подставляет адрес бэкенда и cookie сессии, а на
 ответ не 2xx бросает `ApiError`: `error.status` — HTTP-код, `error.body` — тело ответа по Swagger (у входа
-`ErrorResponse` с `errorCode`, у 400 — ещё и `errors` по полям формы). Нет сети — придёт обычная ошибка `fetch`,
-поэтому сначала проверьте `instanceof`:
+`ErrorResponse` с `errorCode`, у 400 — ещё и `errors` по полям формы). Но тело может быть и не по Swagger: текст
+(например, 502 от прокси, когда бэкенд лежит) или пусто — поэтому в типе `error.body` есть `string | undefined`.
+Нет сети — придёт обычная ошибка `fetch`, не `ApiError`. Порядок проверок: `instanceof`, затем
+`typeof error.body === "object"`, затем поля:
 
 ```ts
 import { ApiError } from "@/shared/api";
 
-if (
-  error instanceof ApiError &&
-  error.status === 400 &&
-  "errors" in error.body
-) {
-  // error.body.errors — [{ path: "email", message: "…" }]: подсветить поля формы
+if (error instanceof ApiError && typeof error.body === "object") {
+  if ("errors" in error.body) {
+    // error.body.errors — [{ path: "email", message: "…" }]: подсветить поля формы
+  } else if (error.body.errorCode === "invalid_credentials") {
+    // «Неверный email или пароль»
+  }
 }
-if (
-  error instanceof ApiError &&
-  error.body.errorCode === "invalid_credentials"
-) {
-  // «Неверный email или пароль»
-}
+// всё остальное — общий тост «Что-то пошло не так»
 ```
 
 ### Сессия

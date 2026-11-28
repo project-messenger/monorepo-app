@@ -20,8 +20,13 @@ export class ApiError<TBody = unknown> extends Error {
  * Orval подставляет этот тип в TError сгенерированных хуков:
  * `ErrorType<ErrorResponse>` вместо голого `ErrorResponse`.
  * Имя `ErrorType` обязательно — Orval ищет его в файле мутатора.
+ *
+ * Тело может оказаться не тем, что описано в Swagger: текст (502 от прокси)
+ * или пусто (`undefined`). Поэтому в типе есть `string | undefined` —
+ * TypeScript заставит проверить `typeof error.body === "object"`, прежде
+ * чем читать поля.
  */
-export type ErrorType<TBody> = ApiError<TBody>;
+export type ErrorType<TBody> = ApiError<TBody | string | undefined>;
 
 /**
  * Мутатор Orval: через него идут все запросы сгенерированных хуков.
