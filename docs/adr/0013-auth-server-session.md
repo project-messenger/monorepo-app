@@ -140,8 +140,8 @@
 - **Формат ошибок — общий для всего API** (`apps/api/src/common/error.schema.ts`):
   - `ErrorResponse` = `{ statusCode, message, error?, errorCode? }` — обычное тело ошибки Nest 12;
   - `errorCode` — машинная причина ошибки из списка `ErrorCode` в OpenAPI: `validation_failed`, `email_taken`,
-    `invalid_credentials`, `missing_credentials` (нет cookie сессии — код ставит сам пакет). Где кода нет (сессия
-    истекла, 403, 5xx), фронтенд решает по `statusCode`;
+    `invalid_credentials`, `missing_credentials` (нет живой сессии: cookie нет, она неизвестна, истекла или завершена выходом —
+    пакет их не различает и сам ставит этот код). Где кода нет (403, 5xx), фронтенд решает по `statusCode`;
   - для 400 от валидации — `ValidationErrorResponse` с `errors: [{ path, code, message }]`, чтобы форма показала ошибку
     у нужного поля без разбора текста; `code` — причина по Zod: `too_small`, `invalid_format` и т. п.
     (`apps/api/src/common/validation.ts`);

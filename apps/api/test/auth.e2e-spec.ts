@@ -5,8 +5,9 @@ import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
 
-// KAN-51, PR 1: the contract only. These tests check validation and the
-// OpenAPI document; the 501 answers are replaced by real ones in PR 2.
+// Validation, CSRF and the OpenAPI document; none of these tests needs the
+// database. Signing in with a real session: test/auth-session.e2e-spec.ts.
+// KAN-58 replaces the remaining 501 answers step by step.
 describe('Auth (e2e)', () => {
   let app: INestApplication<App>;
 
@@ -106,8 +107,15 @@ describe('Auth (e2e)', () => {
     await request(app.getHttpServer()).post('/api/auth/logout').expect(501);
   });
 
-  it('GET /api/auth/me exists (501 until implemented)', async () => {
-    await request(app.getHttpServer()).get('/api/auth/me').expect(501);
+  it('GET /api/auth/me answers 401 without a session cookie', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .expect(401);
+
+    expect(response.body).toMatchObject({
+      statusCode: 401,
+      errorCode: 'missing_credentials',
+    });
   });
 
   it('lets the frontend origin send cookies', async () => {
@@ -173,11 +181,12 @@ describe('Auth (e2e)', () => {
     });
 
     it('does not check GET requests', async () => {
+      // 401 from the guard (no cookie), not 403: the CSRF check let it through.
       await request(app.getHttpServer())
         .get('/api/auth/me')
         .set('Origin', foreign)
         .set('Sec-Fetch-Site', 'cross-site')
-        .expect(501);
+        .expect(401);
     });
   });
 

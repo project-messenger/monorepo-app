@@ -7,6 +7,7 @@ import {
   NotImplementedException,
   Post,
 } from '@nestjs/common';
+import { CurrentUser, Public } from '@nestjs/authentication';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
@@ -39,13 +40,14 @@ const CROSS_ORIGIN_REFUSED =
 const BAD_REQUEST =
   'Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`.';
 
-// KAN-51, PR 1: only the contract. Every endpoint validates its body and
-// answers 501 until the implementation lands (PR 2, after the database is
-// connected). The session is an httpOnly cookie set by the server, see ADR-0013:
-// the frontend sends requests with `credentials: 'include'` and never reads it.
+// The session is an httpOnly cookie set by the server, see ADR-0013: the
+// frontend sends requests with `credentials: 'include'` and never reads it.
+// KAN-58 implements the endpoints step by step; those still answering 501
+// validate their body already.
 @Controller('auth')
 export class AuthController {
   @Post('register')
+  @Public()
   @ApiCreatedResponse({
     standardSchema: UserSchema,
     description:
@@ -70,6 +72,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @Public()
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({
     standardSchema: UserSchema,
@@ -92,7 +95,10 @@ export class AuthController {
     throw new NotImplementedException();
   }
 
+  // Public: without a session it still answers 204 (see the contract below),
+  // not the guard's 401.
   @Post('logout')
+  @Public()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
@@ -114,9 +120,11 @@ export class AuthController {
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
     description:
-      'No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.',
+      'No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.',
   })
-  me(): User {
-    throw new NotImplementedException();
+  // Not public: the global AuthenticationGuard answers 401 before the handler
+  // runs, so `user` is always set here.
+  me(@CurrentUser() user: User): User {
+    return user;
   }
 }
