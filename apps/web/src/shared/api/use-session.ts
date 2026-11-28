@@ -3,18 +3,16 @@
 import { UserSchema } from "@app/shared";
 import { useQuery } from "@tanstack/react-query";
 
-import {
-  authControllerMe,
-  getAuthControllerMeQueryKey,
-} from "./generated/auth/auth";
+import { authControllerMe } from "./generated/auth/auth";
 import { ApiError } from "./http";
 
 /**
- * Ключ кэша сессии — тот же, что у сгенерированного `useAuthControllerMe`:
- * одна запись «кто я». После логина её можно обновить через
- * `queryClient.setQueryData(sessionQueryKey, user)`.
+ * Ключ кэша сессии. Свой, а не `getAuthControllerMeQueryKey()`: у `useSession`
+ * в кэше `User | null`, у `useAuthControllerMe` — `User`, а 401 там ошибка.
+ * На одном ключе хуки делили бы одну запись, и `useAuthControllerMe` получил бы
+ * `null` вместо ошибки. После логина: `queryClient.setQueryData(sessionQueryKey, user)`.
  */
-export const sessionQueryKey = getAuthControllerMeQueryKey();
+export const sessionQueryKey = ["session"] as const;
 
 /**
  * Текущий пользователь: `User`, если вошёл, `null`, если нет (бэкенд ответил 401).

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { API_URL } from "@/shared/config";
 
+import { useAuthControllerMe } from "./generated/auth/auth";
 import { ApiError } from "./http";
 import { server } from "./mocks/node";
 import { useSession } from "./use-session";
@@ -57,6 +58,35 @@ describe("useSession", () => {
     const { result } = renderSession();
 
     await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+
+  it("не делит кэш с useAuthControllerMe: его 401-ошибка не ломает сессию", async () => {
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { result } = renderHook(
+      () => ({ session: useSession(), me: useAuthControllerMe() }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      },
+    );
+
+    await waitFor(() => expect(result.current.me.isError).toBe(true));
+    expect(result.current.session.isSuccess).toBe(true);
+    expect(result.current.session.data).toBeNull();
   });
 
   it("остальные ошибки отдаёт в error", async () => {
