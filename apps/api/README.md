@@ -126,6 +126,8 @@ curl -b /tmp/jar localhost:3001/api/auth/me
 Firefox принимают), поэтому, пока `CORS_ORIGIN` начинается с `http://`, cookie называется `sid`. `Secure` и `httpOnly`
 остаются — их Safari на localhost принимает. На HTTPS cookie называется `__Host-sid`: префикс не даёт поддомену
 подложить свою cookie. Выбор имени — `src/auth/session-cookie.ts`. Проверено в Safari 27.2 и Chrome 158.
+По `http://` открывайте фронтенд только на `localhost`: с другого адреса (например, `http://192.168.1.10:3000` с
+телефона) браузер отбросит `Secure`-cookie, вход ответит 200, но `/me` — 401. Для такого случая нужен HTTPS.
 
 ## Команды
 

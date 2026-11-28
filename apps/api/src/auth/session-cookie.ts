@@ -7,6 +7,8 @@
  * cookies from `http://localhost`, though it keeps a plain `Secure` one;
  * Chrome and Firefox keep both. A frontend on plain HTTP means local
  * development, so there the cookie is `sid`, still `Secure` and `HttpOnly`.
+ * Browsers keep a `Secure` cookie over HTTP only on `localhost`, so a frontend
+ * at another HTTP address (a LAN IP) can't sign in; it needs HTTPS.
  * Production runs on HTTPS and keeps `__Host-sid` (ADR-0013).
  */
 export function sessionCookieName(frontendOrigin: string): string {
