@@ -14,7 +14,7 @@ App-wide settings (global prefix `/api`, CORS and CSRF protection from `CORS_ORI
 Swagger, shutdown hooks) live in `src/app.setup.ts`, which both `main.ts` and e2e tests call — put new global settings there, not in
 `main.ts`. Swagger UI is at `/api/docs`, the OpenAPI JSON at `/api/docs-json`; `pnpm --filter api openapi` writes the
 same document to the committed `apps/api/openapi.json` without starting the server (`src/generate-openapi.ts`).
-PostgreSQL is connected through Drizzle, tables `users` and `sessions` — see [Database](#database). Not set up yet (planned): Redis,
+PostgreSQL is connected through Drizzle — see [Database](#database). Not set up yet (planned): Redis,
 WebSockets.
 **Don't add any of them as a side effect of another task** — each one is a separate task and, where it is a fork, an
 ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
@@ -48,9 +48,8 @@ Workflow for people — [README.md](./README.md#база-данных).
   replaces the old session, refuses other origins) — don't set cookies or write `sessions` rows by hand.
 - Passwords: the package's `PasswordHasher` only. Never return the hash or put a password, token or cookie in a log;
   `test/auth-flow.e2e-spec.ts` checks the logs.
-- Cookie name — `sessionCookieName()` (`src/auth/session-cookie.ts`): `sid` while `CORS_ORIGIN` is `http://` (Safari
-  drops `__Host-` cookies on `http://localhost`), `__Host-sid` on HTTPS. e2e tests run with the dev origin, so they
-  expect `sid`.
+- The cookie name comes from `sessionCookieName()` (`src/auth/session-cookie.ts`); e2e tests run with the dev origin,
+  so they expect `sid`.
 - Tests that hash passwords override it with `new PasswordHasher({ logN: 10 })` (see `test/auth-flow.e2e-spec.ts`).
 
 ## Commands

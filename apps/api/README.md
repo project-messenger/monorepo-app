@@ -13,7 +13,7 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 настройки лежат в [`src/app.setup.ts`](./src/app.setup.ts), их вызывают и `main.ts`, и e2e-тесты. Описание API — Swagger UI на
 [`localhost:3001/api/docs`](http://localhost:3001/api/docs) и файл [`openapi.json`](./openapi.json), из которого
 фронтенд генерирует клиент ([ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md)). PostgreSQL подключён
-через Drizzle (см. [«База данных»](#база-данных)), таблицы — `users` и `sessions`. Ещё не подключены Redis и WebSocket — каждое из
+через Drizzle (см. [«База данных»](#база-данных)). Ещё не подключены Redis и WebSocket — каждое из
 этого отдельная задача. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
 
 ## Переменные окружения
@@ -104,15 +104,10 @@ export class UsersService {
 
 ## Авторизация
 
-Решение и контракт — [ADR-0013](../../docs/adr/0013-auth-server-session.md). Код — [`src/auth/`](./src/auth/) и
-[`src/users/`](./src/users/), всё остальное делает пакет `@nestjs/authentication`.
-
-- `POST /api/auth/register`, `POST /api/auth/login` — создают сессию и ставят cookie `__Host-sid` (`httpOnly`,
-  `Secure`; при разработке — `sid`, см. ниже). Сессия живёт 30 дней и заканчивается раньше, если ей не пользовались
-  7 дней. В базе хранится только хеш токена, пароль — хешем scrypt.
-- `POST /api/auth/logout` — удаляет сессию и стирает cookie. `GET /api/auth/me` — текущий пользователь.
-- **Все остальные пути по умолчанию требуют сессию** — без неё 401 `missing_credentials`. Путь без входа помечается
-  `@Public()` (как `/api/health`), пользователь в обработчике — `@CurrentUser()`.
+Решение, контракт `/api/auth/*`, срок сессии и коды ошибок — [ADR-0013](../../docs/adr/0013-auth-server-session.md),
+сами эндпоинты — в Swagger UI. Код — [`src/auth/`](./src/auth/) и [`src/users/`](./src/users/), остальное делает пакет
+`@nestjs/authentication`. Как писать код рядом с ним (пути по умолчанию требуют сессию, `@Public()`, `@CurrentUser()`) —
+[`AGENTS.md`](./AGENTS.md#authentication).
 
 Попробовать без фронтенда (cookie сохранится в файл):
 
@@ -122,12 +117,9 @@ curl -c /tmp/jar -H 'Content-Type: application/json' \
 curl -b /tmp/jar localhost:3001/api/auth/me
 ```
 
-**Имя cookie при разработке — `sid`.** Safari на `http://localhost` не принимает cookie с префиксом `__Host-` (Chrome и
-Firefox принимают), поэтому, пока `CORS_ORIGIN` начинается с `http://`, cookie называется `sid`. `Secure` и `httpOnly`
-остаются — их Safari на localhost принимает. На HTTPS cookie называется `__Host-sid`: префикс не даёт поддомену
-подложить свою cookie. Выбор имени — `src/auth/session-cookie.ts`. Проверено в Safari 27.2 и Chrome 158.
-По `http://` открывайте фронтенд только на `localhost`: с другого адреса (например, `http://192.168.1.10:3000` с
-телефона) браузер отбросит `Secure`-cookie, вход ответит 200, но `/me` — 401. Для такого случая нужен HTTPS.
+При разработке cookie называется `sid`, а не `__Host-sid` — почему, см. ADR-0013. По `http://` открывайте фронтенд
+только на `localhost`: с другого адреса (например, `http://192.168.1.10:3000` с телефона) браузер отбросит
+`Secure`-cookie, вход ответит 200, но `/me` — 401. Для такого случая нужен HTTPS.
 
 ## Команды
 
