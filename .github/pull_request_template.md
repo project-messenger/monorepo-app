@@ -17,7 +17,7 @@ Follow docs/workflow.md. Complete all sections and remove this comment before su
 <!-- List the checks performed and their results. Also list checks that were not performed and explain why. Include manual testing steps and any additional actions required (dependency updates, environment variables, migrations). -->
 
 - [ ] The working branch is based on the latest `main`. The PR covers one Jira issue, and the branch name and PR title follow the required formats.
-- [ ] All required local checks passed: `pnpm typecheck`, `pnpm lint`, `pnpm build`, and checks for affected packages (`pnpm --filter web verify`, `pnpm --filter api test`).
+- [ ] Local checks passed successfully: `pnpm typecheck && pnpm lint && pnpm build`. The relevant checks were also run for affected parts of the project: frontend — `pnpm --filter web verify`; backend — `pnpm --filter api test`.
 - [ ] New logic is covered by tests.
 - [ ] If the API contract or WebSocket events in `packages/shared` changed, both sides are updated, backward compatibility is stated, and the frontend developer using the contract is mentioned.
 - [ ] If a new UI component was added, a Storybook story was created.
@@ -25,4 +25,4 @@ Follow docs/workflow.md. Complete all sections and remove this comment before su
 - [ ] Any new dependencies are justified, and `pnpm-lock.yaml` is updated.
 - [ ] No secrets or `.env` files containing confidential data are included in commits.
 - [ ] Project documentation is updated where necessary.
-- [ ] If an architectural decision was made, the corresponding ADR is added to [`docs/adr/`](../docs/adr/README.md) in the same PR and mentioned in its description.
+- [ ] If an architectural decision was made, the corresponding ADR is added to [`docs/adr/`](https://github.com/project-messenger/monorepo-app/blob/main/docs/adr/README.md) in the same PR and mentioned in its description.
