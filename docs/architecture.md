@@ -69,7 +69,8 @@ Swagger UI — `/api/docs` на запущенном бэкенде, а файл
 
 Вход по email и паролю, сессия на сервере в `httpOnly`-cookie (пакет `@nestjs/authentication`), без JWT. Решение,
 контракт эндпоинтов `/api/auth/*` и формат ошибок — [ADR-0013](./adr/0013-auth-server-session.md). Фронтенд
-шлёт запросы к API с `credentials: 'include'` и не хранит токен сам. Вход через GitHub — позже, отдельной задачей.
+шлёт запросы к API с `credentials: 'include'` и не хранит токен сам. Все пути API, кроме помеченных `@Public()`
+(вход, регистрация, выход, `/api/health`), без живой сессии отвечают 401 `missing_credentials`. Вход через GitHub — позже, отдельной задачей.
 
 ## Переменные окружения
 
