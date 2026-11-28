@@ -56,10 +56,13 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
 
   const foreignOrigin = 'https://evil.example';
 
-  /** The session cookie a response set, as `name=value` for a Cookie header. */
+  /**
+   * The session cookie a response set, as `name=value` for a Cookie header.
+   * `sid` with the dev CORS_ORIGIN (src/auth/session-cookie.ts).
+   */
   function sessionCookie(response: request.Response): string {
     const setCookie = response.get('Set-Cookie') ?? [];
-    const cookie = setCookie.find((c) => c.startsWith('__Host-sid='));
+    const cookie = setCookie.find((c) => c.startsWith('sid='));
     if (!cookie) throw new Error('The response set no session cookie');
     return cookie.split(';')[0];
   }
@@ -152,7 +155,7 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
       .expect(204);
 
     expect(response.get('Set-Cookie')).toEqual([
-      expect.stringMatching(/^__Host-sid=;.*Max-Age=0/),
+      expect.stringMatching(/^sid=;.*Max-Age=0/),
     ]);
     // The old cookie is dead on the server too, not only in this browser.
     await me(cookie).expect(401);

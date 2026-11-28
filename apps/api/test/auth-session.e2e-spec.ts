@@ -74,10 +74,12 @@ describe('Session cookie (e2e, PostgreSQL)', () => {
     expect(response.body).toStrictEqual(user);
   });
 
-  it('sets an httpOnly __Host- cookie', async () => {
+  it('sets an httpOnly Secure cookie', async () => {
     const issued = await sessionService.create((await createUser()).id);
 
-    expect(issued.cookie).toMatch(/^__Host-sid=/);
+    // `sid`, not `__Host-sid`: e2e runs with the dev CORS_ORIGIN (http://),
+    // see src/auth/session-cookie.ts.
+    expect(issued.cookie).toMatch(/^sid=/);
     expect(issued.cookie).toMatch(/; HttpOnly/i);
     expect(issued.cookie).toMatch(/; Secure/i);
     expect(issued.cookie).toMatch(/; Path=\//i);
@@ -128,7 +130,7 @@ describe('Session cookie (e2e, PostgreSQL)', () => {
 
   it('answers an unknown cookie like a missing one', async () => {
     // The contract promises the frontend one code for "no live session".
-    const response = await me(`__Host-sid=${randomUUID()}`).expect(401);
+    const response = await me(`sid=${randomUUID()}`).expect(401);
 
     expect(response.body).toMatchObject({ errorCode: 'missing_credentials' });
   });

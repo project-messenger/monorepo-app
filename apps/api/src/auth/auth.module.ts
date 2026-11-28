@@ -6,6 +6,7 @@ import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { SessionAuth } from './session-auth.provider.js';
+import { sessionCookieName } from './session-cookie.js';
 import { DrizzleSessionStore } from './session.store.js';
 
 @Module({
@@ -20,6 +21,10 @@ import { DrizzleSessionStore } from './session.store.js';
           // package defaults are shorter ('7d' and '1d').
           absoluteTtl: '30d',
           idleTtl: '7d',
+          // `sid` in local development, `__Host-sid` on HTTPS (Safari).
+          cookieName: sessionCookieName(
+            config.get('CORS_ORIGIN', { infer: true }),
+          ),
           // The same list as app.enableCsrfProtection() in src/app.setup.ts:
           // the frontend is on another origin than the API.
           trustedOrigins: [config.get('CORS_ORIGIN', { infer: true })],

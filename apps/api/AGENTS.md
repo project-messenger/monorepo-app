@@ -48,6 +48,9 @@ Workflow for people — [README.md](./README.md#база-данных).
   replaces the old session, refuses other origins) — don't set cookies or write `sessions` rows by hand.
 - Passwords: the package's `PasswordHasher` only. Never return the hash or put a password, token or cookie in a log;
   `test/auth-flow.e2e-spec.ts` checks the logs.
+- Cookie name — `sessionCookieName()` (`src/auth/session-cookie.ts`): `sid` while `CORS_ORIGIN` is `http://` (Safari
+  drops `__Host-` cookies on `http://localhost`), `__Host-sid` on HTTPS. e2e tests run with the dev origin, so they
+  expect `sid`.
 - Tests that hash passwords override it with `new PasswordHasher({ logN: 10 })` (see `test/auth-flow.e2e-spec.ts`).
 
 ## Commands

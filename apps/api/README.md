@@ -108,8 +108,8 @@ export class UsersService {
 [`src/users/`](./src/users/), всё остальное делает пакет `@nestjs/authentication`.
 
 - `POST /api/auth/register`, `POST /api/auth/login` — создают сессию и ставят cookie `__Host-sid` (`httpOnly`,
-  `Secure`). Сессия живёт 30 дней и заканчивается раньше, если ей не пользовались 7 дней. В базе хранится только
-  хеш токена, пароль — хешем scrypt.
+  `Secure`; при разработке — `sid`, см. ниже). Сессия живёт 30 дней и заканчивается раньше, если ей не пользовались
+  7 дней. В базе хранится только хеш токена, пароль — хешем scrypt.
 - `POST /api/auth/logout` — удаляет сессию и стирает cookie. `GET /api/auth/me` — текущий пользователь.
 - **Все остальные пути по умолчанию требуют сессию** — без неё 401 `missing_credentials`. Путь без входа помечается
   `@Public()` (как `/api/health`), пользователь в обработчике — `@CurrentUser()`.
@@ -122,8 +122,10 @@ curl -c /tmp/jar -H 'Content-Type: application/json' \
 curl -b /tmp/jar localhost:3001/api/auth/me
 ```
 
-На `http://localhost` cookie с `Secure` принимают Chrome, Firefox и curl, ничего отключать не нужно. Safari пока не
-проверяли.
+**Имя cookie при разработке — `sid`.** Safari на `http://localhost` не принимает cookie с префиксом `__Host-` (Chrome и
+Firefox принимают), поэтому, пока `CORS_ORIGIN` начинается с `http://`, cookie называется `sid`. `Secure` и `httpOnly`
+остаются — их Safari на localhost принимает. На HTTPS cookie называется `__Host-sid`: префикс не даёт поддомену
+подложить свою cookie. Выбор имени — `src/auth/session-cookie.ts`. Проверено в Safari 27.2 и Chrome 158.
 
 ## Команды
 
