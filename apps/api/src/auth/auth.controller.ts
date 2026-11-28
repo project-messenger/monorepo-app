@@ -4,7 +4,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Post,
 } from '@nestjs/common';
 import { CurrentUser, Public } from '@nestjs/authentication';
@@ -29,6 +28,7 @@ import {
   type RegisterRequest,
   type User,
 } from './auth.schema.js';
+import { AuthService } from './auth.service.js';
 
 // Every state-changing request (POST, PUT, PATCH, DELETE) from an origin other
 // than CORS_ORIGIN gets 403 from `app.enableCsrfProtection()` (src/app.setup.ts)
@@ -42,10 +42,12 @@ const BAD_REQUEST =
 
 // The session is an httpOnly cookie set by the server, see ADR-0013: the
 // frontend sends requests with `credentials: 'include'` and never reads it.
-// KAN-58 implements the endpoints step by step; those still answering 501
-// validate their body already.
+// SignInService sets and clears the cookie on the response by itself, so the
+// handlers only return the body.
 @Controller('auth')
 export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
   @Post('register')
   @Public()
   @ApiCreatedResponse({
@@ -66,9 +68,9 @@ export class AuthController {
     description: CROSS_ORIGIN_REFUSED,
   })
   register(
-    @Body({ schema: RegisterRequestSchema }) _body: RegisterRequest,
-  ): User {
-    throw new NotImplementedException();
+    @Body({ schema: RegisterRequestSchema }) body: RegisterRequest,
+  ): Promise<User> {
+    return this.auth.register(body);
   }
 
   @Post('login')
@@ -91,8 +93,10 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
   })
-  login(@Body({ schema: LoginRequestSchema }) _body: LoginRequest): User {
-    throw new NotImplementedException();
+  login(
+    @Body({ schema: LoginRequestSchema }) body: LoginRequest,
+  ): Promise<User> {
+    return this.auth.login(body);
   }
 
   // Public: without a session it still answers 204 (see the contract below),
@@ -108,8 +112,8 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
   })
-  logout(): void {
-    throw new NotImplementedException();
+  logout(): Promise<void> {
+    return this.auth.logout();
   }
 
   @Get('me')

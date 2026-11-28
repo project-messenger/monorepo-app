@@ -15,7 +15,8 @@ import { users } from './../src/users/users.table.js';
 // Signing in by session cookie, end to end: cookie → SessionService →
 // DrizzleSessionStore → SessionAuth → @CurrentUser(). Needs PostgreSQL with
 // migrations applied (`pnpm infra:up`, `pnpm --filter api db:migrate`).
-// Sessions are made with SessionService directly until login exists.
+// Sessions are made with SessionService directly, so a test can age them;
+// signing in through the endpoints: test/auth-flow.e2e-spec.ts.
 describe('Session cookie (e2e, PostgreSQL)', () => {
   const DAY = 24 * 60 * 60 * 1000;
   let app: INestApplication<App>;

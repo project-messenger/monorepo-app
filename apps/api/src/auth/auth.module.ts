@@ -4,6 +4,7 @@ import { AuthenticationModule } from '@nestjs/authentication';
 import type { Env } from '../config/env.schema.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
+import { AuthService } from './auth.service.js';
 import { SessionAuth } from './session-auth.provider.js';
 import { DrizzleSessionStore } from './session.store.js';
 
@@ -28,7 +29,8 @@ import { DrizzleSessionStore } from './session.store.js';
     UsersModule,
   ],
   controllers: [AuthController],
-  // Both register themselves with the package in their constructors.
-  providers: [DrizzleSessionStore, SessionAuth],
+  // DrizzleSessionStore and SessionAuth register themselves with the package
+  // in their constructors.
+  providers: [AuthService, DrizzleSessionStore, SessionAuth],
 })
 export class AuthModule {}
