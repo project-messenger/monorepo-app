@@ -19,6 +19,11 @@ import type {
 
 import type { HealthStatus } from "../model";
 
+import { apiFetch } from "../../http";
+import type { ErrorType } from "../../http";
+
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
 const withQueryKey = <T extends object, K>(
   query: T,
   queryKey: K,
@@ -37,40 +42,17 @@ const withQueryKey = <T extends object, K>(
   return result;
 };
 
-export type healthControllerCheckResponse200 = {
-  data: HealthStatus;
-  status: 200;
-};
-
-export type healthControllerCheckResponseSuccess =
-  healthControllerCheckResponse200 & {
-    headers: Headers;
-  };
-export type healthControllerCheckResponse =
-  healthControllerCheckResponseSuccess;
-
 export const getHealthControllerCheckUrl = () => {
   return `/api/health`;
 };
 
 export const healthControllerCheck = async (
-  options?: RequestInit,
-): Promise<healthControllerCheckResponse> => {
-  const res = await fetch(getHealthControllerCheckUrl(), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<HealthStatus> => {
+  return apiFetch<HealthStatus>(getHealthControllerCheckUrl(), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: healthControllerCheckResponse["data"] = body
-    ? JSON.parse(body)
-    : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as healthControllerCheckResponse;
 };
 
 export const getHealthControllerCheckQueryKey = () => {
@@ -79,7 +61,7 @@ export const getHealthControllerCheckQueryKey = () => {
 
 export const getHealthControllerCheckQueryOptions = <
   TData = Awaited<ReturnType<typeof healthControllerCheck>>,
-  TError = unknown,
+  TError = ErrorType<unknown>,
 >(options?: {
   query?: Partial<
     UseQueryOptions<
@@ -88,15 +70,15 @@ export const getHealthControllerCheckQueryOptions = <
       TData
     >
   >;
-  fetch?: RequestInit;
+  request?: SecondParameter<typeof apiFetch>;
 }) => {
-  const { query: queryOptions, fetch: fetchOptions } = options ?? {};
+  const { query: queryOptions, request: requestOptions } = options ?? {};
 
   const queryKey = queryOptions?.queryKey ?? getHealthControllerCheckQueryKey();
 
   const queryFn: QueryFunction<
     Awaited<ReturnType<typeof healthControllerCheck>>
-  > = ({ signal }) => healthControllerCheck({ signal, ...fetchOptions });
+  > = ({ signal }) => healthControllerCheck({ signal, ...requestOptions });
 
   return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
     Awaited<ReturnType<typeof healthControllerCheck>>,
@@ -108,11 +90,11 @@ export const getHealthControllerCheckQueryOptions = <
 export type HealthControllerCheckQueryResult = NonNullable<
   Awaited<ReturnType<typeof healthControllerCheck>>
 >;
-export type HealthControllerCheckQueryError = unknown;
+export type HealthControllerCheckQueryError = ErrorType<unknown>;
 
 export function useHealthControllerCheck<
   TData = Awaited<ReturnType<typeof healthControllerCheck>>,
-  TError = unknown,
+  TError = ErrorType<unknown>,
 >(
   options: {
     query: Partial<
@@ -130,7 +112,7 @@ export function useHealthControllerCheck<
         >,
         "initialData"
       >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): DefinedUseQueryResult<TData, TError> & {
@@ -138,7 +120,7 @@ export function useHealthControllerCheck<
 };
 export function useHealthControllerCheck<
   TData = Awaited<ReturnType<typeof healthControllerCheck>>,
-  TError = unknown,
+  TError = ErrorType<unknown>,
 >(
   options?: {
     query?: Partial<
@@ -156,7 +138,7 @@ export function useHealthControllerCheck<
         >,
         "initialData"
       >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & {
@@ -164,7 +146,7 @@ export function useHealthControllerCheck<
 };
 export function useHealthControllerCheck<
   TData = Awaited<ReturnType<typeof healthControllerCheck>>,
-  TError = unknown,
+  TError = ErrorType<unknown>,
 >(
   options?: {
     query?: Partial<
@@ -174,7 +156,7 @@ export function useHealthControllerCheck<
         TData
       >
     >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & {
@@ -182,7 +164,7 @@ export function useHealthControllerCheck<
 };
 export function useHealthControllerCheck<
   TData = Awaited<ReturnType<typeof healthControllerCheck>>,
-  TError = unknown,
+  TError = ErrorType<unknown>,
 >(
   options?: {
     query?: Partial<
@@ -192,7 +174,7 @@ export function useHealthControllerCheck<
         TData
       >
     >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & {
