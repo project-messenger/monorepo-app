@@ -15,6 +15,7 @@ const COMMIT_TYPES = [
   "build",
   "ci",
   "chore",
+  "revert",
 ];
 
 const jiraKeyPlugin = {
