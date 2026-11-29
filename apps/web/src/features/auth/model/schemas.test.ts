@@ -1,4 +1,3 @@
-import { UserSchema } from "@app/shared";
 import { describe, expect, it } from "vitest";
 
 import { loginSchema, registerSchema } from "./schemas";
@@ -89,25 +88,6 @@ describe("registerSchema", () => {
     expect(
       fieldErrors(registerSchema.safeParse({ ...valid, name: " И " })),
     ).toEqual({ name: "Имя — минимум 2 символа" });
-  });
-
-  it("совместима с UserSchema: что примет форма, примет и бэкенд", () => {
-    const backend = UserSchema.pick({ name: true, email: true });
-    for (const input of [
-      valid,
-      { ...valid, name: " Ян ", email: " ya@company.ru " },
-    ]) {
-      const result = registerSchema.safeParse(input);
-      expect(result.success).toBe(true);
-      expect(backend.safeParse(result.data).success).toBe(true);
-    }
-    // И наоборот: имя, которое отклонит бэкенд, не пропускает и форма.
-    expect(backend.safeParse({ name: "Я", email: valid.email }).success).toBe(
-      false,
-    );
-    expect(registerSchema.safeParse({ ...valid, name: "Я" }).success).toBe(
-      false,
-    );
   });
 
   it("требует минимум 8 символов в пароле", () => {

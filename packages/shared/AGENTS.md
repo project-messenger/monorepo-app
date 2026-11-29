@@ -10,8 +10,7 @@ constants. Everything is exported from `src/index.ts`; both apps import `@app/sh
 
 **No HTTP request/response schemas here.** The HTTP contract is owned by the backend (Zod DTOs in `apps/api` →
 `openapi.json` → Orval client in `apps/web`) — see
-[`docs/architecture.md`](../../docs/architecture.md#контракт-фронтенд--бэкенд). `UserSchema` in `src/index.ts` is a
-template example, not a real contract.
+[`docs/architecture.md`](../../docs/architecture.md#контракт-фронтенд--бэкенд).
 
 ## Rules
 

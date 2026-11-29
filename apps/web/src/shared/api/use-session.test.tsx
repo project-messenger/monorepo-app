@@ -52,14 +52,6 @@ describe("useSession", () => {
     expect(result.current.data).toBeNull();
   });
 
-  it("отдаёт ошибку, если ответ не совпадает с UserSchema", async () => {
-    server.use(http.get(meUrl, () => HttpResponse.json({ id: "not-a-uuid" })));
-
-    const { result } = renderSession();
-
-    await waitFor(() => expect(result.current.isError).toBe(true));
-  });
-
   it("не делит кэш с useAuthControllerMe: его 401-ошибка не ломает сессию", async () => {
     server.use(
       http.get(meUrl, () =>

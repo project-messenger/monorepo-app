@@ -83,9 +83,9 @@ it("показывает имя пользователя", async () => {
 
 - `server.use(...)` действует до конца теста — после каждого теста обработчики сбрасываются.
 - Обработчики, нужные многим тестам, кладите в `src/shared/api/mocks/handlers.ts`.
-- Импорт `@/shared/api/mocks/node` steiger пока разрешает только внутри `shared/api` (`fsd/no-public-api-sidestep`).
-  В тестах слоёв выше ответ подменяют через `vi.spyOn(globalThis, "fetch")` — пример в
-  `src/features/auth/model/use-logout.test.tsx`.
+- `@/shared/api/mocks/node` импортируют тесты любого слоя — пример в `src/features/auth/model/use-logout.test.tsx`.
+  Это обход публичного API, поэтому в `steiger.config.mjs` правило `fsd/no-public-api-sidestep` выключено только
+  для файлов `*.test.*`: в коде приложения такой импорт steiger по-прежнему не пропустит.
 - В проекте MSW версии 3: опция строгого режима называется `onUnhandledFrame` (в старых статьях — `onUnhandledRequest`).
 
 ## Playwright — e2e
