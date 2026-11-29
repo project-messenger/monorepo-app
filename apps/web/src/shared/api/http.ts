@@ -45,9 +45,11 @@ export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const method = init?.method ?? "GET";
+    // JSON `null` в теле ошибки → undefined: в типе ErrorType нет null, и проверка
+    // `typeof error.body === "object"` из доки не пропустит null к оператору `in`.
     throw new ApiError(
       response.status,
-      body,
+      body ?? undefined,
       `${method} ${url} → ${response.status}`,
     );
   }

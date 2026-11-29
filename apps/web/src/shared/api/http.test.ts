@@ -69,6 +69,21 @@ describe("apiFetch", () => {
     });
   });
 
+  it("на ошибку с телом null кладёт в body undefined", async () => {
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json(null, { status: 401 }),
+      ),
+    );
+
+    const error = await apiFetch("/api/auth/me").catch(
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toHaveProperty("body", undefined);
+  });
+
   it("на 5xx без JSON кладёт в body текст ответа", async () => {
     server.use(
       http.get(

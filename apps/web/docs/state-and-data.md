@@ -108,8 +108,9 @@ useXControllerCreate({
 - Импорт хуков и ключей — из `@/shared/api`. Мутацию с обновлением кэша оформляют хуком в `features/*/model`,
   как `features/auth/model/use-logout.ts`.
 - Исключение — сессия: у `useSession` свой ключ `sessionQueryKey`, а не `getAuthControllerMeQueryKey()` (почему — в
-  комментарии в `src/shared/api/use-session.ts`). После входа и выхода обновляют его:
-  `queryClient.setQueryData(sessionQueryKey, user)`.
+  комментарии в `src/shared/api/use-session.ts`). После входа в него записывают пользователя:
+  `queryClient.setQueryData(sessionQueryKey, user)`. Выход — только через `useLogout()` из `@/features/auth`: он
+  стирает остальной кэш и записывает в сессию `null`.
 
 ### Ошибки
 
