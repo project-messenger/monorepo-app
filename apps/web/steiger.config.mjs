@@ -13,6 +13,14 @@ export default defineConfig([
     },
   },
   {
+    // Тесты любого слоя подключают MSW-сервер из @/shared/api/mocks/node.
+    // В публичный API shared/api его не кладём: msw/node попал бы в бандл.
+    files: ["./src/**/*.test.*"],
+    rules: {
+      "fsd/no-public-api-sidestep": "off",
+    },
+  },
+  {
     ignores: ["./src/shared/api/generated/**"],
   },
 ]);

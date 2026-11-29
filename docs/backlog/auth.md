@@ -15,12 +15,6 @@
       «Запомнить меня»: в контракте её нет, срок сессии один для всех.
 - [ ] До первой формы — [клиент API](./api-client.md): клиент Orval должен ходить на бэкенд и видеть ответы 4xx.
       При запросах напрямую на `API_URL` — с `credentials: 'include'`, иначе браузер не отправит cookie сессии.
-- [ ] `apps/web/src/shared/api/session.ts` проверяет ответ `GET /api/auth/me` через `UserSchema` из `@app/shared`, а
-      HTTP-схемы должны жить в `apps/api` ([ADR-0009](../adr/0009-api-contract-openapi-orval.md)). `UserSchema` из
-      `@app/shared` удалить, но сначала решить: тип `User` от Orval есть только при компиляции, клиент Orval тело ответа
-      не проверяет. Значит, либо оставляем проверку во время выполнения (своя схема Zod на фронте или схемы Zod,
-      которые умеет генерировать Orval), либо отказываемся от неё — тогда меняется тест «падает, если ответ не совпадает
-      с UserSchema» в `shared/api/session.test.ts`. Затронет и `features/auth/model/schemas.test.ts`.
 
 ## WebSocket
 
