@@ -20,8 +20,6 @@ CI вызывает задачи Turborepo из корня (`pnpm typecheck` →
 - [ ] `apps/api`: скрипт `format:check` (сейчас есть только `format`).
 - [ ] `.github/workflows/ci.yml`: шаги `pnpm test` и `pnpm format:check`.
 - [ ] e2e (Playwright, e2e бэкенда) — отдельным шагом позже, когда появятся БД в Docker и реальные сценарии.
-- [ ] По желанию: `commitlint` в git-хуке `commit-msg` — проверять формат коммита `<тип>: KAN-N …` (сейчас не
-      проверяется). Новый пакет — после согласия команды.
 - [ ] `lint-staged` сейчас настроен только для `apps/web` (`apps/web/.lintstagedrc.mjs`): добавить конфиг для
       `apps/api` (oxlint + Prettier) и `packages/shared`.
 - [ ] Обновить `README.md` (список команд) и `docs/workflow.md`, если меняется список обязательных проверок.
