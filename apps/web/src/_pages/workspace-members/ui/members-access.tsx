@@ -25,17 +25,16 @@ function MembersAccess() {
     useState<WorkspaceInvitation[]>(MOCK_INVITATIONS);
 
   const handleInvite = ({ email, role }: InviteMemberData) => {
-    setInvitations((current) => [
-      ...current,
-      {
-        id: `invitation-${current.length + 1}`,
-        email,
-        role,
-        status: "pending",
-        invitedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-      },
-    ]);
+    const invitation: WorkspaceInvitation = {
+      id: `invitation-${crypto.randomUUID()}`,
+      email,
+      role,
+      status: "pending",
+      invitedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    };
+
+    setInvitations((current) => [...current, invitation]);
   };
 
   const handleRoleChange = (memberId: string, role: AssignableRole) => {

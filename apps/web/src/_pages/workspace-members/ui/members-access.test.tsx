@@ -92,4 +92,39 @@ describe("MembersAccess", () => {
 
     expect(screen.queryByText("daria@orbital.team")).not.toBeInTheDocument();
   });
+
+  it("после отзыва исходного приглашения новые получают разные идентификаторы", async () => {
+    const user = userEvent.setup();
+    render(<MembersAccess />);
+
+    await user.type(
+      screen.getByLabelText("Почта участника"),
+      "petr@orbital.team",
+    );
+    await user.click(screen.getByRole("button", { name: "Отправить" }));
+    await user.click(screen.getByRole("tab", { name: /Приглашения/ }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "Отозвать приглашение для daria@orbital.team",
+      }),
+    );
+
+    await user.type(
+      screen.getByLabelText("Почта участника"),
+      "ivan@orbital.team",
+    );
+    await user.click(screen.getByRole("button", { name: "Отправить" }));
+
+    expect(await screen.findByText("petr@orbital.team")).toBeInTheDocument();
+    expect(await screen.findByText("ivan@orbital.team")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Отозвать приглашение для petr@orbital.team",
+      }),
+    );
+
+    expect(screen.queryByText("petr@orbital.team")).not.toBeInTheDocument();
+    expect(screen.getByText("ivan@orbital.team")).toBeInTheDocument();
+  });
 });
