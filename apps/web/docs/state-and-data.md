@@ -87,6 +87,30 @@ login.mutate(
 // login.isPending — запрос идёт (крутилка на кнопке)
 ```
 
+### После мутации: обновить кэш
+
+Сервер поменял данные — query-хуки, которые их показывают, надо перечитать. Для этого у каждого query-хука `useX`
+Orval генерирует функцию ключа `getXQueryKey()`: её передают в `invalidateQueries`, и TanStack Query заново запросит
+данные у всех компонентов с этим ключом. Если у эндпоинта есть параметры пути, ключ их тоже принимает:
+`GET /api/health` → `getHealthControllerCheckQueryKey()`, эндпоинт с `:id` → `get…QueryKey(id)`.
+
+```ts
+const queryClient = useQueryClient();
+
+useXControllerCreate({
+  mutation: {
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: getXControllerListQueryKey() }),
+  },
+});
+```
+
+- Импорт хуков и ключей — из `@/shared/api`. Мутацию с обновлением кэша оформляют хуком в `features/*/model`,
+  как `features/auth/model/use-logout.ts`.
+- Исключение — сессия: у `useSession` свой ключ `sessionQueryKey`, а не `getAuthControllerMeQueryKey()` (почему — в
+  комментарии в `src/shared/api/use-session.ts`). После входа и выхода обновляют его:
+  `queryClient.setQueryData(sessionQueryKey, user)`.
+
 ### Ошибки
 
 Все хуки ходят через `apiFetch` (`src/shared/api/http.ts`). Он подставляет адрес бэкенда и cookie сессии, а на

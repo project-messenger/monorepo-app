@@ -62,7 +62,11 @@ describe("apiFetch", () => {
     }).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ApiError);
-    expect(error).toMatchObject({ status: 409, body });
+    expect(error).toMatchObject({
+      status: 409,
+      body,
+      message: "POST /api/auth/register → 409",
+    });
   });
 
   it("на 5xx без JSON кладёт в body текст ответа", async () => {
@@ -74,6 +78,7 @@ describe("apiFetch", () => {
     );
 
     await expect(apiFetch("/api/health")).rejects.toMatchObject({
+      message: "GET /api/health → 502",
       status: 502,
       body: "Bad Gateway",
     });

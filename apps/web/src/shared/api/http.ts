@@ -8,8 +8,9 @@ export class ApiError<TBody = unknown> extends Error {
   readonly status: number;
   readonly body: TBody;
 
-  constructor(status: number, body: TBody) {
-    super(`API ${status}`);
+  /** `message` — например `GET /api/auth/me → 401`: в логах и Sentry видно, какой запрос упал. */
+  constructor(status: number, body: TBody, message = `API ${status}`) {
+    super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
@@ -43,7 +44,12 @@ export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const body = await readBody(response);
 
   if (!response.ok) {
-    throw new ApiError(response.status, body);
+    const method = init?.method ?? "GET";
+    throw new ApiError(
+      response.status,
+      body,
+      `${method} ${url} → ${response.status}`,
+    );
   }
   return body as T;
 }
