@@ -1,0 +1,104 @@
+import {
+  Body,
+  Controller,
+  Get,
+  NotImplementedException,
+  Param,
+  Post,
+} from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import { z } from 'zod';
+import {
+  BadRequestResponseSchema,
+  ErrorResponseSchema,
+} from '../common/error.schema.js';
+import {
+  CreateWorkspaceRequestSchema,
+  WorkspaceIdSchema,
+  WorkspaceSchema,
+  type CreateWorkspaceRequest,
+  type Workspace,
+} from './workspaces.schema.js';
+
+// The same texts as in src/auth/auth.controller.ts, see the comments there.
+const CROSS_ORIGIN_REFUSED =
+  'The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.';
+const BAD_REQUEST =
+  'Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`.';
+const UNAUTHORIZED =
+  'No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.';
+
+// KAN-73: only the contract, like src/auth/ in KAN-51. Every endpoint validates
+// its input and answers 501 until the implementation lands. All of them need a
+// session (ADR-0013). Members, roles and invitations are KAN-74.
+@Controller('workspaces')
+export class WorkspacesController {
+  @Post()
+  @ApiCreatedResponse({
+    standardSchema: WorkspaceSchema,
+    description:
+      'The workspace is created; the current user is its Owner (`role: owner`).',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_REQUEST,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  create(
+    @Body({ schema: CreateWorkspaceRequestSchema })
+    _body: CreateWorkspaceRequest,
+  ): Workspace {
+    throw new NotImplementedException();
+  }
+
+  @Get()
+  @ApiOkResponse({
+    standardSchema: z.array(WorkspaceSchema),
+    description:
+      'The workspaces the current user is a member of, each with their role. Empty when there are none.',
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  findMine(): Workspace[] {
+    throw new NotImplementedException();
+  }
+
+  @Get(':id')
+  @ApiOkResponse({
+    standardSchema: WorkspaceSchema,
+    description: 'The workspace with the current user’s role in it.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description:
+      'The id is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.',
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist.',
+  })
+  findOne(@Param('id', { schema: WorkspaceIdSchema }) _id: string): Workspace {
+    throw new NotImplementedException();
+  }
+}
