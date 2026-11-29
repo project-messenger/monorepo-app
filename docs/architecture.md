@@ -68,9 +68,10 @@ Swagger UI — `/api/docs` на запущенном бэкенде, а файл
 ## Авторизация
 
 Вход по email и паролю, сессия на сервере в `httpOnly`-cookie (пакет `@nestjs/authentication`), без JWT. Решение,
-контракт эндпоинтов `/api/auth/*` и формат ошибок — [ADR-0013](./adr/0013-auth-server-session.md). Фронтенд к API
-пока не подключён: клиент Orval ходит на Next.js ([backlog](./backlog/api-client.md)). Когда подключится, он шлёт
-запросы с `credentials: 'include'` и не хранит токен сам. Вход через GitHub — позже, отдельной задачей.
+контракт эндпоинтов `/api/auth/*` и формат ошибок — [ADR-0013](./adr/0013-auth-server-session.md). Фронтенд ходит
+к API через `apiFetch` с `credentials: 'include'` и не хранит токен сам —
+[«Запросы к бэкенду»](../apps/web/docs/state-and-data.md#запросы-к-бэкенду-хуки-orval). Вход через GitHub — позже,
+отдельной задачей.
 
 ## Переменные окружения
 
