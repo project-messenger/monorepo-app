@@ -19,14 +19,22 @@ export const WorkspaceSchema = z
   .meta({ id: 'Workspace' });
 export type Workspace = z.infer<typeof WorkspaceSchema>;
 
+// Not unique: two teams may both call their workspace "Dev".
+const WorkspaceNameSchema = z.string().trim().min(1).max(100);
+
 export const CreateWorkspaceRequestSchema = z
-  .object({
-    // Not unique: two teams may both call their workspace "Dev".
-    name: z.string().trim().min(1).max(100),
-  })
+  .object({ name: WorkspaceNameSchema })
   .meta({ id: 'CreateWorkspaceRequest' });
 export type CreateWorkspaceRequest = z.infer<
   typeof CreateWorkspaceRequestSchema
+>;
+
+// The name is the only thing a workspace has to edit, so it is required.
+export const UpdateWorkspaceRequestSchema = z
+  .object({ name: WorkspaceNameSchema })
+  .meta({ id: 'UpdateWorkspaceRequest' });
+export type UpdateWorkspaceRequest = z.infer<
+  typeof UpdateWorkspaceRequestSchema
 >;
 
 // Path parameter `/workspaces/{id}`. A malformed id gets 400, not a database error.

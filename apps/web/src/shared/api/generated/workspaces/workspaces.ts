@@ -24,6 +24,7 @@ import type {
   BadRequestResponse,
   CreateWorkspaceRequest,
   ErrorResponse,
+  UpdateWorkspaceRequest,
   Workspace,
 } from "../model";
 
@@ -481,3 +482,212 @@ export function useWorkspacesControllerFindOne<
 
   return withQueryKey(query, queryOptions.queryKey);
 }
+
+export const getWorkspacesControllerUpdateUrl = (id: string) => {
+  return `/api/workspaces/${id}`;
+};
+
+export const workspacesControllerUpdate = async (
+  id: string,
+  updateWorkspaceRequest: UpdateWorkspaceRequest,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Workspace> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<Workspace>(getWorkspacesControllerUpdateUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(updateWorkspaceRequest),
+  });
+};
+
+export const getWorkspacesControllerUpdateMutationKey = () =>
+  ["workspacesControllerUpdate"] as const;
+
+export const getWorkspacesControllerUpdateMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof workspacesControllerUpdate>>,
+    TError,
+    WorkspacesControllerUpdateMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof workspacesControllerUpdate>>,
+  TError,
+  WorkspacesControllerUpdateMutationVariables,
+  TContext
+> => {
+  const mutationKey = getWorkspacesControllerUpdateMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof workspacesControllerUpdate>>,
+    WorkspacesControllerUpdateMutationVariables
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return workspacesControllerUpdate(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type WorkspacesControllerUpdateMutationResult = NonNullable<
+  Awaited<ReturnType<typeof workspacesControllerUpdate>>
+>;
+export type WorkspacesControllerUpdateMutationBody = UpdateWorkspaceRequest;
+export type WorkspacesControllerUpdateMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type WorkspacesControllerUpdateMutationVariables = {
+  id: string;
+  data: UpdateWorkspaceRequest;
+};
+
+export const useWorkspacesControllerUpdate = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof workspacesControllerUpdate>>,
+      TError,
+      WorkspacesControllerUpdateMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof workspacesControllerUpdate>>,
+  TError,
+  WorkspacesControllerUpdateMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getWorkspacesControllerUpdateMutationOptions(options),
+    queryClient,
+  );
+};
+export const getWorkspacesControllerRemoveUrl = (id: string) => {
+  return `/api/workspaces/${id}`;
+};
+
+export const workspacesControllerRemove = async (
+  id: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getWorkspacesControllerRemoveUrl(id), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getWorkspacesControllerRemoveMutationKey = () =>
+  ["workspacesControllerRemove"] as const;
+
+export const getWorkspacesControllerRemoveMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof workspacesControllerRemove>>,
+    TError,
+    WorkspacesControllerRemoveMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof workspacesControllerRemove>>,
+  TError,
+  WorkspacesControllerRemoveMutationVariables,
+  TContext
+> => {
+  const mutationKey = getWorkspacesControllerRemoveMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof workspacesControllerRemove>>,
+    WorkspacesControllerRemoveMutationVariables
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return workspacesControllerRemove(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type WorkspacesControllerRemoveMutationResult = NonNullable<
+  Awaited<ReturnType<typeof workspacesControllerRemove>>
+>;
+
+export type WorkspacesControllerRemoveMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type WorkspacesControllerRemoveMutationVariables = { id: string };
+
+export const useWorkspacesControllerRemove = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof workspacesControllerRemove>>,
+      TError,
+      WorkspacesControllerRemoveMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof workspacesControllerRemove>>,
+  TError,
+  WorkspacesControllerRemoveMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getWorkspacesControllerRemoveMutationOptions(options),
+    queryClient,
+  );
+};

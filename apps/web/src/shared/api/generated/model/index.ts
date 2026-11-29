@@ -14,6 +14,7 @@ export * from "./healthStatus";
 export * from "./healthStatusStatus";
 export * from "./loginRequest";
 export * from "./registerRequest";
+export * from "./updateWorkspaceRequest";
 export * from "./user";
 export * from "./validationErrorResponse";
 export * from "./validationErrorResponseErrorCode";

@@ -22,7 +22,7 @@ ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
 cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md). `src/auth/`
 holds the contract only (501) until the database is connected; the package is added with the implementation.
-`src/workspaces/` (KAN-73) is a contract only as well (501): create, list mine, get one by id.
+`src/workspaces/` (KAN-73) is a contract only as well (501): create, list mine, get one by id, rename, delete.
 
 ### Database
 

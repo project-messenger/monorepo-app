@@ -1,15 +1,20 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   NotImplementedException,
   Param,
+  Patch,
   Post,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiUnauthorizedResponse,
@@ -23,7 +28,9 @@ import {
   CreateWorkspaceRequestSchema,
   WorkspaceIdSchema,
   WorkspaceSchema,
+  UpdateWorkspaceRequestSchema,
   type CreateWorkspaceRequest,
+  type UpdateWorkspaceRequest,
   type Workspace,
 } from './workspaces.schema.js';
 
@@ -32,12 +39,17 @@ const CROSS_ORIGIN_REFUSED =
   'The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.';
 const BAD_REQUEST =
   'Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`.';
+const BAD_ID =
+  'The id is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.';
+const NOT_FOUND =
+  'No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist.';
 const UNAUTHORIZED =
   'No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.';
 
 // KAN-73: only the contract, like src/auth/ in KAN-51. Every endpoint validates
 // its input and answers 501 until the implementation lands. All of them need a
-// session (ADR-0013). Members, roles and invitations are KAN-74.
+// session (ADR-0013). Who may do what — docs/permissions.md. Members, roles,
+// ownership transfer and invitations are KAN-74.
 @Controller('workspaces')
 export class WorkspacesController {
   @Post()
@@ -86,8 +98,7 @@ export class WorkspacesController {
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
-    description:
-      'The id is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.',
+    description: BAD_ID,
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
@@ -95,10 +106,64 @@ export class WorkspacesController {
   })
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
-    description:
-      'No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist.',
+    description: NOT_FOUND,
   })
   findOne(@Param('id', { schema: WorkspaceIdSchema }) _id: string): Workspace {
+    throw new NotImplementedException();
+  }
+
+  @Patch(':id')
+  @ApiOkResponse({
+    standardSchema: WorkspaceSchema,
+    description: 'The workspace is renamed.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_REQUEST} ${BAD_ID}`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `The current user is a Member: only Owner and Admin may rename. Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: NOT_FOUND,
+  })
+  update(
+    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @Body({ schema: UpdateWorkspaceRequestSchema })
+    _body: UpdateWorkspaceRequest,
+  ): Workspace {
+    throw new NotImplementedException();
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description:
+      'The workspace is deleted for good, with its members and invitations (later also its projects and chats). It cannot be undone.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `The current user is not the Owner: only the Owner may delete. Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: NOT_FOUND,
+  })
+  remove(@Param('id', { schema: WorkspaceIdSchema }) _id: string): void {
     throw new NotImplementedException();
   }
 }

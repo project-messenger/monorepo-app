@@ -1,4 +1,7 @@
-import { CreateWorkspaceRequestSchema } from './workspaces.schema.js';
+import {
+  CreateWorkspaceRequestSchema,
+  UpdateWorkspaceRequestSchema,
+} from './workspaces.schema.js';
 
 describe('CreateWorkspaceRequestSchema', () => {
   it('trims the name', () => {
@@ -21,5 +24,20 @@ describe('CreateWorkspaceRequestSchema', () => {
     expect(
       CreateWorkspaceRequestSchema.safeParse({ name: 'a'.repeat(101) }).success,
     ).toBe(false);
+  });
+});
+
+describe('UpdateWorkspaceRequestSchema', () => {
+  it('requires the name: it is the only field to edit', () => {
+    expect(UpdateWorkspaceRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('checks the name like on create', () => {
+    expect(UpdateWorkspaceRequestSchema.parse({ name: ' Ops ' })).toEqual({
+      name: 'Ops',
+    });
+    expect(UpdateWorkspaceRequestSchema.safeParse({ name: '  ' }).success).toBe(
+      false,
+    );
   });
 });

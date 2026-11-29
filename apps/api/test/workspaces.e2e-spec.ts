@@ -7,6 +7,8 @@ import { setupApp } from './../src/app.setup.js';
 
 // KAN-73: the contract only. These tests check validation and the OpenAPI
 // document; the 501 answers are replaced by real ones in the implementation.
+const WORKSPACE_ID = '0b8f3c52-6a1e-4c1d-9f2a-5e7b8c9d0a1b';
+
 describe('Workspaces (e2e)', () => {
   let app: INestApplication<App>;
 
@@ -83,8 +85,67 @@ describe('Workspaces (e2e)', () => {
 
     it('accepts a UUID (501 until implemented)', async () => {
       await request(app.getHttpServer())
-        .get('/api/workspaces/0b8f3c52-6a1e-4c1d-9f2a-5e7b8c9d0a1b')
+        .get(`/api/workspaces/${WORKSPACE_ID}`)
         .expect(501);
+    });
+  });
+
+  describe('PATCH /api/workspaces/:id', () => {
+    it('answers 400 for a blank name', async () => {
+      const response = await request(app.getHttpServer())
+        .patch(`/api/workspaces/${WORKSPACE_ID}`)
+        .send({ name: '' })
+        .expect(400);
+
+      expect(response.body).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'name', code: 'too_small' }],
+      });
+    });
+
+    it('answers 400 when the id is not a UUID', async () => {
+      await request(app.getHttpServer())
+        .patch('/api/workspaces/dev-team')
+        .send({ name: 'Ops' })
+        .expect(400);
+    });
+
+    it('accepts a valid request (501 until implemented)', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/workspaces/${WORKSPACE_ID}`)
+        .send({ name: 'Ops' })
+        .expect(501);
+    });
+
+    it('rejects a foreign origin', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/workspaces/${WORKSPACE_ID}`)
+        .set('Origin', 'https://evil.example')
+        .set('Sec-Fetch-Site', 'cross-site')
+        .send({ name: 'Ops' })
+        .expect(403);
+    });
+  });
+
+  describe('DELETE /api/workspaces/:id', () => {
+    it('answers 400 when the id is not a UUID', async () => {
+      await request(app.getHttpServer())
+        .delete('/api/workspaces/dev-team')
+        .expect(400);
+    });
+
+    it('accepts a UUID (501 until implemented)', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/workspaces/${WORKSPACE_ID}`)
+        .expect(501);
+    });
+
+    it('rejects a foreign origin', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/workspaces/${WORKSPACE_ID}`)
+        .set('Origin', 'https://evil.example')
+        .set('Sec-Fetch-Site', 'cross-site')
+        .expect(403);
     });
   });
 
@@ -121,10 +182,28 @@ describe('Workspaces (e2e)', () => {
       });
       expect(findOne.responses['404']).toBeDefined();
 
+      const update = doc.paths['/api/workspaces/{id}'].patch;
+      expect(json(update.requestBody)).toEqual({
+        schema: { $ref: '#/components/schemas/UpdateWorkspaceRequest' },
+      });
+      expect(json(update.responses['200'])).toEqual({
+        schema: { $ref: '#/components/schemas/Workspace' },
+      });
+
+      const remove = doc.paths['/api/workspaces/{id}'].delete;
+      expect(remove.responses['204']).toBeDefined();
+
+      for (const operation of [update, remove]) {
+        expect(operation.responses['403']).toBeDefined();
+        expect(operation.responses['404']).toBeDefined();
+      }
+
       for (const operation of [
         create,
         doc.paths['/api/workspaces'].get,
         findOne,
+        update,
+        remove,
       ]) {
         expect(json(operation.responses['401'])).toEqual({
           schema: { $ref: '#/components/schemas/ErrorResponse' },
