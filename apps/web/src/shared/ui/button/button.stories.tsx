@@ -20,6 +20,7 @@ const meta = {
         "accent",
         "sidebar-accent",
         "link",
+        "link-destructive",
       ],
     },
     size: {

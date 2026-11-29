@@ -25,6 +25,9 @@ const buttonVariants = cva(
         "sidebar-accent":
           "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/80 focus-visible:border-sidebar-ring focus-visible:ring-sidebar-ring/50 active:bg-accent/70 aria-expanded:bg-accent",
         link: "text-primary underline-offset-4 hover:underline",
+        // Текстовая кнопка-действие в списке: «Удалить», «Отозвать приглашение».
+        "link-destructive":
+          "text-destructive underline-offset-4 hover:text-destructive/80 hover:underline",
       },
       size: {
         default:
