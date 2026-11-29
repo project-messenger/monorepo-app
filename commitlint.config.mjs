@@ -36,9 +36,22 @@ const jiraKeyPlugin = {
   },
 };
 
+// Стандартные исключения commitlint пропускают сообщения, похожие на версию (`chore: 1.2.3`),
+// поэтому они отключены: иначе такой коммит проходит без ключа Jira. Оставляем только служебные
+// сообщения Git — merge-коммиты и временные fixup!/squash! для интерактивного rebase.
+const IGNORED_MESSAGES = [
+  /^Merge /,
+  /^Merged /,
+  /^Automatic merge/,
+  /^Auto-merged /,
+  /^(amend|fixup|squash)!/,
+];
+
 export default {
   // Даёт базовые правила Conventional Commits: тип, subject, длина заголовка и т. д.
   extends: ["@commitlint/config-conventional"],
+  defaultIgnores: false,
+  ignores: [(message) => IGNORED_MESSAGES.some((pattern) => pattern.test(message))],
   plugins: [jiraKeyPlugin],
   rules: {
     "type-enum": [2, "always", COMMIT_TYPES],
