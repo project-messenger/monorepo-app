@@ -7,13 +7,13 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 
 ## Состояние
 
-Пока это заготовка: есть только `GET /api/health` — проверка, что бэкенд запущен. Его модуль
-[`src/health/`](./src/health/) — образец для новых: модуль, контроллер, сервис, тесты. Подключены конфигурация (см.
+Есть `GET /api/health` — проверка, что бэкенд запущен, и вход по email и паролю (см. [«Авторизация»](#авторизация)).
+Модуль [`src/health/`](./src/health/) — образец для новых: модуль, контроллер, сервис, тесты. Подключены конфигурация (см.
 ниже), префикс `/api` у всех путей, CORS и защита от CSRF для адреса фронтенда и корректная остановка — общие
 настройки лежат в [`src/app.setup.ts`](./src/app.setup.ts), их вызывают и `main.ts`, и e2e-тесты. Описание API — Swagger UI на
 [`localhost:3001/api/docs`](http://localhost:3001/api/docs) и файл [`openapi.json`](./openapi.json), из которого
 фронтенд генерирует клиент ([ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md)). PostgreSQL подключён
-через Drizzle (см. [«База данных»](#база-данных)), таблиц пока нет. Ещё не подключены Redis и WebSocket — каждое из
+через Drizzle (см. [«База данных»](#база-данных)). Ещё не подключены Redis и WebSocket — каждое из
 этого отдельная задача. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
 
 ## Переменные окружения
@@ -102,6 +102,25 @@ export class UsersService {
 4. `pnpm --filter api db:generate` — заново создаст миграцию вашей ветки поверх них.
 5. `pnpm --filter api db:migrate` — применит её, иначе в базе не будет изменений вашей ветки.
 
+## Авторизация
+
+Решение, контракт `/api/auth/*`, срок сессии и коды ошибок — [ADR-0013](../../docs/adr/0013-auth-server-session.md),
+сами эндпоинты — в Swagger UI. Код — [`src/auth/`](./src/auth/) и [`src/users/`](./src/users/), остальное делает пакет
+`@nestjs/authentication`. Как писать код рядом с ним (пути по умолчанию требуют сессию, `@Public()`, `@CurrentUser()`) —
+[`AGENTS.md`](./AGENTS.md#authentication).
+
+Попробовать без фронтенда (cookie сохранится в файл):
+
+```bash
+curl -c /tmp/jar -H 'Content-Type: application/json' \
+  -d '{"name":"Ann","email":"ann@example.com","password":"secret-123"}' localhost:3001/api/auth/register
+curl -b /tmp/jar localhost:3001/api/auth/me
+```
+
+При разработке cookie называется `sid`, а не `__Host-sid` — почему, см. ADR-0013. По `http://` открывайте фронтенд
+только на `localhost`: с другого адреса (например, `http://192.168.1.10:3000` с телефона) браузер отбросит
+`Secure`-cookie, вход ответит 200, но `/me` — 401. Для такого случая нужен HTTPS.
+
 ## Команды
 
 Все команды — **из корня репозитория**:
@@ -111,7 +130,7 @@ export class UsersService {
 | `pnpm dev:api`                  | Dev-сервер с перезапуском на :3001                      |
 | `pnpm --filter api lint`        | oxlint                                                  |
 | `pnpm --filter api test`        | Unit-тесты (Vitest, `src/**/*.spec.ts`)                 |
-| `pnpm --filter api test:e2e`    | e2e-тесты (`test/`)                                     |
+| `pnpm --filter api test:e2e`    | e2e-тесты (`test/`), нужны PostgreSQL и миграции        |
 | `pnpm --filter api test:cov`    | Покрытие тестами                                        |
 | `pnpm --filter api build`       | Сборка в `dist/` (заодно проверка типов)                |
 | `pnpm --filter api format`      | Prettier                                                |

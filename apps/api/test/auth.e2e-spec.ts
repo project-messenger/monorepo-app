@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { PasswordHasher } from '@nestjs/authentication';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -5,15 +7,22 @@ import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
 
-// KAN-51, PR 1: the contract only. These tests check validation and the
-// OpenAPI document; the 501 answers are replaced by real ones in PR 2.
+// Validation, CSRF and the OpenAPI document. Nothing here writes to the
+// database; login with an unknown email reads it, so PostgreSQL must be up.
+// Register, login and logout with real users: test/auth-flow.e2e-spec.ts.
 describe('Auth (e2e)', () => {
   let app: INestApplication<App>;
+  // An email no test registers: login with it reaches the password check.
+  const unknownEmail = () => `nobody-${randomUUID()}@example.test`;
 
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      // The production cost (logN 17) is ~100 ms per check; tests don't need it.
+      .overrideProvider(PasswordHasher)
+      .useValue(new PasswordHasher({ logN: 10 }))
+      .compile();
 
     app = moduleFixture.createNestApplication();
     setupApp(app);
@@ -42,6 +51,22 @@ describe('Auth (e2e)', () => {
       ).toEqual(['email', 'name', 'password']);
     });
 
+    it('answers 400, not 500, for a password too long after NFKC', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/auth/register')
+        .send({
+          name: 'Ann',
+          email: unknownEmail(),
+          password: '\uFDFA'.repeat(128),
+        })
+        .expect(400);
+
+      expect(response.body).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'password', code: 'custom' }],
+      });
+    });
+
     it('answers 400 when the body is missing', async () => {
       const response = await request(app.getHttpServer())
         .post('/api/auth/register')
@@ -66,13 +91,6 @@ describe('Auth (e2e)', () => {
         error: 'Bad Request',
       });
     });
-
-    it('accepts a valid body (501 until implemented)', async () => {
-      await request(app.getHttpServer())
-        .post('/api/auth/register')
-        .send({ name: 'Ann', email: 'Ann@Example.com', password: 'secret-123' })
-        .expect(501);
-    });
   });
 
   describe('POST /api/auth/login', () => {
@@ -87,27 +105,30 @@ describe('Auth (e2e)', () => {
       ]);
     });
 
-    it('accepts an email with spaces around it (501 until implemented)', async () => {
-      await request(app.getHttpServer())
+    it('accepts an email with spaces around it', async () => {
+      // 401, not 400: validation passed and the password was checked.
+      const response = await request(app.getHttpServer())
         .post('/api/auth/login')
-        .send({ email: '  Ann@Example.com ', password: 'x' })
-        .expect(501);
-    });
+        .send({ email: `  ${unknownEmail()} `, password: 'x' })
+        .expect(401);
 
-    it('accepts a valid body (501 until implemented)', async () => {
-      await request(app.getHttpServer())
-        .post('/api/auth/login')
-        .send({ email: 'ann@example.com', password: 'x' })
-        .expect(501);
+      expect(response.body).toMatchObject({ errorCode: 'invalid_credentials' });
     });
   });
 
-  it('POST /api/auth/logout exists (501 until implemented)', async () => {
-    await request(app.getHttpServer()).post('/api/auth/logout').expect(501);
+  it('POST /api/auth/logout answers 204 without a session', async () => {
+    await request(app.getHttpServer()).post('/api/auth/logout').expect(204);
   });
 
-  it('GET /api/auth/me exists (501 until implemented)', async () => {
-    await request(app.getHttpServer()).get('/api/auth/me').expect(501);
+  it('GET /api/auth/me answers 401 without a session cookie', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .expect(401);
+
+    expect(response.body).toMatchObject({
+      statusCode: 401,
+      errorCode: 'missing_credentials',
+    });
   });
 
   it('lets the frontend origin send cookies', async () => {
@@ -151,7 +172,7 @@ describe('Auth (e2e)', () => {
       await request(app.getHttpServer())
         .post('/api/auth/login')
         .set('Origin', foreign)
-        .send({ email: 'ann@example.com', password: 'x' })
+        .send({ email: unknownEmail(), password: 'x' })
         .expect(403);
     });
 
@@ -163,21 +184,23 @@ describe('Auth (e2e)', () => {
         .expect(403);
     });
 
-    it('lets the frontend origin through (501 until implemented)', async () => {
+    it('lets the frontend origin through', async () => {
+      // 401 from the handler (unknown email), not 403: the request reached it.
       await request(app.getHttpServer())
         .post('/api/auth/login')
         .set('Origin', frontend)
         .set('Sec-Fetch-Site', 'same-site')
-        .send({ email: 'ann@example.com', password: 'x' })
-        .expect(501);
+        .send({ email: unknownEmail(), password: 'x' })
+        .expect(401);
     });
 
     it('does not check GET requests', async () => {
+      // 401 from the guard (no cookie), not 403: the CSRF check let it through.
       await request(app.getHttpServer())
         .get('/api/auth/me')
         .set('Origin', foreign)
         .set('Sec-Fetch-Site', 'cross-site')
-        .expect(501);
+        .expect(401);
     });
   });
 
