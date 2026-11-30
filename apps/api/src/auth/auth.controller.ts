@@ -4,9 +4,9 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Post,
 } from '@nestjs/common';
+import { CurrentUser, Public } from '@nestjs/authentication';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
@@ -28,6 +28,7 @@ import {
   type RegisterRequest,
   type User,
 } from './auth.schema.js';
+import { AuthService } from './auth.service.js';
 
 // Every state-changing request (POST, PUT, PATCH, DELETE) from an origin other
 // than CORS_ORIGIN gets 403 from `app.enableCsrfProtection()` (src/app.setup.ts)
@@ -39,13 +40,16 @@ const CROSS_ORIGIN_REFUSED =
 const BAD_REQUEST =
   'Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`.';
 
-// KAN-51, PR 1: only the contract. Every endpoint validates its body and
-// answers 501 until the implementation lands (PR 2, after the database is
-// connected). The session is an httpOnly cookie set by the server, see ADR-0013:
-// the frontend sends requests with `credentials: 'include'` and never reads it.
+// The session is an httpOnly cookie set by the server, see ADR-0013: the
+// frontend sends requests with `credentials: 'include'` and never reads it.
+// SignInService sets and clears the cookie on the response by itself, so the
+// handlers only return the body.
 @Controller('auth')
 export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
   @Post('register')
+  @Public()
   @ApiCreatedResponse({
     standardSchema: UserSchema,
     description:
@@ -64,12 +68,13 @@ export class AuthController {
     description: CROSS_ORIGIN_REFUSED,
   })
   register(
-    @Body({ schema: RegisterRequestSchema }) _body: RegisterRequest,
-  ): User {
-    throw new NotImplementedException();
+    @Body({ schema: RegisterRequestSchema }) body: RegisterRequest,
+  ): Promise<User> {
+    return this.auth.register(body);
   }
 
   @Post('login')
+  @Public()
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({
     standardSchema: UserSchema,
@@ -88,11 +93,16 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
   })
-  login(@Body({ schema: LoginRequestSchema }) _body: LoginRequest): User {
-    throw new NotImplementedException();
+  login(
+    @Body({ schema: LoginRequestSchema }) body: LoginRequest,
+  ): Promise<User> {
+    return this.auth.login(body);
   }
 
+  // Public: without a session it still answers 204 (see the contract below),
+  // not the guard's 401.
   @Post('logout')
+  @Public()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
@@ -102,8 +112,8 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
   })
-  logout(): void {
-    throw new NotImplementedException();
+  logout(): Promise<void> {
+    return this.auth.logout();
   }
 
   @Get('me')
@@ -114,9 +124,11 @@ export class AuthController {
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
     description:
-      'No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.',
+      'No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.',
   })
-  me(): User {
-    throw new NotImplementedException();
+  // Not public: the global AuthenticationGuard answers 401 before the handler
+  // runs, so `user` is always set here.
+  me(@CurrentUser() user: User): User {
+    return user;
   }
 }

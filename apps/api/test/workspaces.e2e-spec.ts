@@ -1,34 +1,69 @@
-import { Test, TestingModule } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import { SessionService } from '@nestjs/authentication';
+import { getDrizzleToken } from '@nestjs/drizzle';
+import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
+import type { Database } from './../src/database/database.js';
+import { users } from './../src/users/users.table.js';
 
 // KAN-73: the contract only. These tests check validation and the OpenAPI
 // document; the 501 answers are replaced by real ones in the implementation.
+// Every route needs a session (KAN-58), so the tests sign in as a fresh user:
+// needs PostgreSQL with migrations applied, like test/auth-session.e2e-spec.ts.
 const WORKSPACE_ID = '0b8f3c52-6a1e-4c1d-9f2a-5e7b8c9d0a1b';
 
 describe('Workspaces (e2e)', () => {
   let app: INestApplication<App>;
+  let db: Database;
+  let userId: string;
+  let cookie: string;
 
-  beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-
-    app = moduleFixture.createNestApplication();
+    app = moduleRef.createNestApplication();
     setupApp(app);
     await app.init();
+    db = app.get<Database>(getDrizzleToken());
+
+    const [user] = await db
+      .insert(users)
+      .values({
+        email: `workspaces-${randomUUID()}@example.test`,
+        name: 'Workspaces Test',
+        passwordHash: 'not-a-real-hash',
+      })
+      .returning({ id: users.id });
+    userId = user.id;
+    const issued = await app.get(SessionService).create(userId);
+    // `name=value` for the Cookie header, from the Set-Cookie value.
+    cookie = issued.cookie.split(';')[0];
   });
 
-  afterEach(async () => {
+  afterAll(async () => {
+    // Its sessions go with it (ON DELETE CASCADE).
+    await db.delete(users).where(eq(users.id, userId));
     await app.close();
+  });
+
+  /** Requests with the test user's session cookie. */
+  function signedIn() {
+    return request.agent(app.getHttpServer()).set('Cookie', cookie);
+  }
+
+  it('answers 401 without a session', async () => {
+    await request(app.getHttpServer()).get('/api/workspaces').expect(401);
   });
 
   describe('POST /api/workspaces', () => {
     it('answers 400 for a blank name', async () => {
-      const response = await request(app.getHttpServer())
+      const response = await signedIn()
         .post('/api/workspaces')
         .send({ name: '   ' })
         .expect(400);
@@ -42,15 +77,13 @@ describe('Workspaces (e2e)', () => {
     });
 
     it('answers 400 when the body is missing', async () => {
-      const response = await request(app.getHttpServer())
-        .post('/api/workspaces')
-        .expect(400);
+      const response = await signedIn().post('/api/workspaces').expect(400);
 
       expect(response.body.errors.length).toBeGreaterThan(0);
     });
 
     it('accepts a valid body (501 until implemented)', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .post('/api/workspaces')
         .send({ name: 'Dev team' })
         .expect(501);
@@ -58,7 +91,7 @@ describe('Workspaces (e2e)', () => {
 
     // app.enableCsrfProtection(), see test/auth.e2e-spec.ts.
     it('rejects a foreign origin before validation', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .post('/api/workspaces')
         .set('Origin', 'https://evil.example')
         .set('Sec-Fetch-Site', 'cross-site')
@@ -68,12 +101,12 @@ describe('Workspaces (e2e)', () => {
   });
 
   it('GET /api/workspaces exists (501 until implemented)', async () => {
-    await request(app.getHttpServer()).get('/api/workspaces').expect(501);
+    await signedIn().get('/api/workspaces').expect(501);
   });
 
   describe('GET /api/workspaces/:id', () => {
     it('answers 400 when the id is not a UUID', async () => {
-      const response = await request(app.getHttpServer())
+      const response = await signedIn()
         .get('/api/workspaces/dev-team')
         .expect(400);
 
@@ -84,15 +117,13 @@ describe('Workspaces (e2e)', () => {
     });
 
     it('accepts a UUID (501 until implemented)', async () => {
-      await request(app.getHttpServer())
-        .get(`/api/workspaces/${WORKSPACE_ID}`)
-        .expect(501);
+      await signedIn().get(`/api/workspaces/${WORKSPACE_ID}`).expect(501);
     });
   });
 
   describe('PATCH /api/workspaces/:id', () => {
     it('answers 400 for a blank name', async () => {
-      const response = await request(app.getHttpServer())
+      const response = await signedIn()
         .patch(`/api/workspaces/${WORKSPACE_ID}`)
         .send({ name: '' })
         .expect(400);
@@ -104,21 +135,21 @@ describe('Workspaces (e2e)', () => {
     });
 
     it('answers 400 when the id is not a UUID', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .patch('/api/workspaces/dev-team')
         .send({ name: 'Ops' })
         .expect(400);
     });
 
     it('accepts a valid request (501 until implemented)', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .patch(`/api/workspaces/${WORKSPACE_ID}`)
         .send({ name: 'Ops' })
         .expect(501);
     });
 
     it('rejects a foreign origin', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .patch(`/api/workspaces/${WORKSPACE_ID}`)
         .set('Origin', 'https://evil.example')
         .set('Sec-Fetch-Site', 'cross-site')
@@ -129,19 +160,15 @@ describe('Workspaces (e2e)', () => {
 
   describe('DELETE /api/workspaces/:id', () => {
     it('answers 400 when the id is not a UUID', async () => {
-      await request(app.getHttpServer())
-        .delete('/api/workspaces/dev-team')
-        .expect(400);
+      await signedIn().delete('/api/workspaces/dev-team').expect(400);
     });
 
     it('accepts a UUID (501 until implemented)', async () => {
-      await request(app.getHttpServer())
-        .delete(`/api/workspaces/${WORKSPACE_ID}`)
-        .expect(501);
+      await signedIn().delete(`/api/workspaces/${WORKSPACE_ID}`).expect(501);
     });
 
     it('rejects a foreign origin', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .delete(`/api/workspaces/${WORKSPACE_ID}`)
         .set('Origin', 'https://evil.example')
         .set('Sec-Fetch-Site', 'cross-site')

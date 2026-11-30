@@ -140,8 +140,8 @@
 - **Формат ошибок — общий для всего API** (`apps/api/src/common/error.schema.ts`):
   - `ErrorResponse` = `{ statusCode, message, error?, errorCode? }` — обычное тело ошибки Nest 12;
   - `errorCode` — машинная причина ошибки из списка `ErrorCode` в OpenAPI: `validation_failed`, `email_taken`,
-    `invalid_credentials`, `missing_credentials` (нет cookie сессии — код ставит сам пакет). Где кода нет (сессия
-    истекла, 403, 5xx), фронтенд решает по `statusCode`;
+    `invalid_credentials`, `missing_credentials` (нет живой сессии: cookie нет, она неизвестна, истекла или завершена выходом —
+    пакет их не различает и сам ставит этот код). Где кода нет (403, 5xx), фронтенд решает по `statusCode`;
   - для 400 от валидации — `ValidationErrorResponse` с `errors: [{ path, code, message }]`, чтобы форма показала ошибку
     у нужного поля без разбора текста; `code` — причина по Zod: `too_small`, `invalid_format` и т. п.
     (`apps/api/src/common/validation.ts`);
@@ -165,10 +165,13 @@
   закрыты, кроме помеченных `@Public()`. В `session.trustedOrigins` — тот же `CORS_ORIGIN`, что в
   `enableCsrfProtection()`. e2e: регистрация с чужого origin не создаёт пользователя.
 - Фронтенду (свои задачи): форма входа — без «Запомнить меня», вместо `UserSchema` из `@app/shared` —
-  сгенерированный тип `User`. **До первой формы** — задача [клиент API](../backlog/api-client.md): сейчас клиент
+  сгенерированный тип `User`. **До первой формы** — задача «клиент API»: сейчас клиент
   Orval шлёт запросы на сам Next.js, а не на бэкенд, и не считает ответы 4xx ошибкой. Если запросы пойдут напрямую на
   `API_URL`, нужен `credentials: 'include'`, иначе браузер не отправит cookie сессии. Если через `rewrites` в Next.js
   (тот же origin) — CORS и `credentials` не нужны.
+  _Уточнение (KAN-58):_ клиент API сделан в KAN-72: мутатор Orval `apiFetch` ходит напрямую на `API_URL` с
+  `credentials: 'include'` и бросает ошибку на ответы не 2xx
+  ([«Запросы к бэкенду»](../../apps/web/docs/state-and-data.md#запросы-к-бэкенду-хуки-orval)).
 - Задача подключения WebSocket — отключение сокетов при выходе, при входе, который заменяет сессию, и по сроку
   сессии, см. [WebSocket после выхода](#websocket-после-выхода). Это критерии готовности первой реализации.
   Отдельной задачей: «выйти со всех устройств».
@@ -180,3 +183,6 @@
   HTTP на другом адресе, например по адресу в локальной сети, чтобы открыть приложение с телефона. Тогда пакет
   называет cookie `sid`: префикс `__Host-` требует `Secure`, и без него браузер такую cookie не примет. Только для
   разработки, в проде — HTTPS и `secure` включён. Safari в документации пакета не упомянут — проверим в PR 2.
+  _Уточнение (KAN-58):_ Safari 27.2 на `http://localhost` принимает `Secure`-cookie, но не `__Host-`. Поэтому, когда
+  фронтенд работает по `http://` (`CORS_ORIGIN`), cookie называется `sid` (`Secure` и `httpOnly` остаются), на HTTPS —
+  `__Host-sid`.
