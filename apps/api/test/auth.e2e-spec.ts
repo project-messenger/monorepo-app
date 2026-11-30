@@ -51,6 +51,22 @@ describe('Auth (e2e)', () => {
       ).toEqual(['email', 'name', 'password']);
     });
 
+    it('answers 400, not 500, for a password too long after NFKC', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/auth/register')
+        .send({
+          name: 'Ann',
+          email: unknownEmail(),
+          password: '\uFDFA'.repeat(128),
+        })
+        .expect(400);
+
+      expect(response.body).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'password', code: 'custom' }],
+      });
+    });
+
     it('answers 400 when the body is missing', async () => {
       const response = await request(app.getHttpServer())
         .post('/api/auth/register')

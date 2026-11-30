@@ -24,12 +24,22 @@ export const UserSchema = z
   .meta({ id: 'User' });
 export type User = z.infer<typeof UserSchema>;
 
+// PasswordHasher (@nestjs/authentication) hashes the NFKC form of the password
+// and throws a RangeError past 4096 UTF-8 bytes. NFKC can make a string much
+// longer (U+FDFA becomes 18 characters), so 128 characters can still be over the
+// limit, and without this check registration would answer 500.
+const MAX_PASSWORD_BYTES = 4096;
+const fitsPasswordHasher = (password: string) =>
+  Buffer.byteLength(password.normalize('NFKC'), 'utf8') <= MAX_PASSWORD_BYTES;
+
 export const RegisterRequestSchema = z
   .object({
     name: z.string().trim().min(2).max(100),
     email,
     // Upper bound: hashing a huge string is slow, so a long password is a cheap DoS.
-    password: z.string().min(8).max(128),
+    password: z.string().min(8).max(128).refine(fitsPasswordHasher, {
+      message: 'Password is too long after Unicode normalization',
+    }),
   })
   .meta({ id: 'RegisterRequest' });
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
