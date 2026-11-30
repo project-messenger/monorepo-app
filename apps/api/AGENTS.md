@@ -21,7 +21,8 @@ ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
 cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
-[Authentication](#authentication).
+[Authentication](#authentication). `src/workspaces/` (KAN-73) is a contract only (501): create, list mine, get one by
+id, rename, delete.
 
 ### Database
 
@@ -35,7 +36,7 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
   `drizzle-kit push`. After merging main — `db:check`.
 - Unique violations — only `isUniqueViolation(err, constraint)` (`src/database/unique-violation.ts`).
 - The connection check stays in `main.ts`: `openapi` (CI) builds `AppModule` without a DB. e2e tests need one
-  (`pnpm infra:up`, `db:migrate`); CI doesn't run them.
+  (`pnpm infra:up`, `db:migrate`); CI applies the migrations before them.
 
 Workflow for people — [README.md](./README.md#база-данных).
 
