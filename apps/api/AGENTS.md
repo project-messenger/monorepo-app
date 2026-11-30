@@ -5,8 +5,8 @@
 
 ## Current state
 
-The app is a NestJS 12 skeleton: only `GET /api/health` exists (`src/health/` — follow it as the reference for new
-modules). Configuration is set up: `@nestjs/config` reads only the root `.env` and validates it with the Zod schema in
+The app is a NestJS 12 app with `GET /api/health` and sign-in (`src/auth/`, `src/users/`). `src/health/` stays the
+reference for a new module. Configuration is set up: `@nestjs/config` reads only the root `.env` and validates it with the Zod schema in
 `src/config/env.schema.ts` — read values via `ConfigService<Env, true>`, never `process.env`; a new variable goes into
 the schema and root `.env.example`. Loading, precedence and dev startup details are documented in
 [README.md](./README.md#переменные-окружения).
@@ -14,7 +14,7 @@ App-wide settings (global prefix `/api`, CORS and CSRF protection from `CORS_ORI
 Swagger, shutdown hooks) live in `src/app.setup.ts`, which both `main.ts` and e2e tests call — put new global settings there, not in
 `main.ts`. Swagger UI is at `/api/docs`, the OpenAPI JSON at `/api/docs-json`; `pnpm --filter api openapi` writes the
 same document to the committed `apps/api/openapi.json` without starting the server (`src/generate-openapi.ts`).
-PostgreSQL is connected through Drizzle, no tables yet — see [Database](#database). Outgoing email: `MailService`
+PostgreSQL is connected through Drizzle — see [Database](#database). Outgoing email: `MailService`
 (`src/mail/`, nodemailer over SMTP, Mailpit locally and in CI) — import `MailModule` into the module that sends mail,
 keep each email's text in its own builder next to it (`invitation-email.ts`) and escape user values in HTML; what a
 request does when sending fails — [ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md). Never log links with
@@ -24,9 +24,9 @@ WebSockets.
 ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
-cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md). `src/auth/`
-holds the contract only (501) until the database is connected; the package is added with the implementation.
-`src/workspaces/` (KAN-73) is a contract only as well (501): create, list mine, get one by id, rename, delete.
+cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
+[Authentication](#authentication). `src/workspaces/` (KAN-73) is a contract only (501): create, list mine, get one by
+id, rename, delete.
 
 ### Database
 
@@ -39,9 +39,23 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
   `drizzle-kit push`. After merging main — `db:check`.
 - Unique violations — only `isUniqueViolation(err, constraint)` (`src/database/unique-violation.ts`).
-- The connection check stays in `main.ts`: e2e tests and `openapi` (CI) build `AppModule` without a DB.
+- The connection check stays in `main.ts`: `openapi` (CI) builds `AppModule` without a DB. e2e tests need one
+  (`pnpm infra:up`, `db:migrate`); CI applies the migrations before them.
 
 Workflow for people — [README.md](./README.md#база-данных).
+
+### Authentication
+
+- **Every route needs a session by default**: `AuthenticationModule` registers a global guard (`src/auth/auth.module.ts`).
+  Mark a route `@Public()` only when the contract says it works without one; the signed-in user is
+  `@CurrentUser()` (type `PublicUser`, no password hash).
+- Sessions: `DrizzleSessionStore`; sign-in and sign-out go through the package's `SignInService` (it sets the cookie,
+  replaces the old session, refuses other origins) — don't set cookies or write `sessions` rows by hand.
+- Passwords: the package's `PasswordHasher` only. Never return the hash or put a password, token or cookie in a log;
+  `test/auth-flow.e2e-spec.ts` checks the logs.
+- The cookie name comes from `sessionCookieName()` (`src/auth/session-cookie.ts`); e2e tests run with the dev origin,
+  so they expect `sid`.
+- Tests that hash passwords override it with `new PasswordHasher({ logN: 10 })` (see `test/auth-flow.e2e-spec.ts`).
 
 ## Commands
 
@@ -53,7 +67,7 @@ Run from monorepo root, not from `apps/api`:
 | Lint (oxlint)            | `pnpm --filter api lint`                   |
 | Unit tests               | `pnpm --filter api test`                   |
 | Single test file         | `pnpm --filter api exec vitest run <path>` |
-| e2e tests                | `pnpm --filter api test:e2e`               |
+| e2e tests (need DB)      | `pnpm --filter api test:e2e`               |
 | Build (also type-checks) | `pnpm --filter api build`                  |
 | Format                   | `pnpm --filter api format`                 |
 | Write `openapi.json`     | `pnpm --filter api openapi`                |
