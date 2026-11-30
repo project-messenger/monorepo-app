@@ -165,23 +165,70 @@ export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
 - **Типы** берите из `@/shared/api`: `import type { RegisterRequest } from "@/shared/api"`. Barrel реэкспортирует
   модели только как типы (`export type *`), поэтому сама схема и константы видны лишь по прямому пути:
   `import { RegisterRequest, registerRequestNameMin } from "@/shared/api/generated/model"`.
-- **Ограничения полей не дублируйте числами.** В схеме формы (`features/*/model/schemas.ts`) берите лимиты из
-  констант, а проверку формата — из сгенерированной схемы. Тип тела запроса при этом остаётся
-  `RegisterRequest`, и `register.mutate({ data })` не меняется:
+- **Ограничения полей не дублируйте числами.** Схему формы (`features/*/model/schemas.ts`) собирайте на
+  константах из сгенерированных моделей, а тип тела запроса оставляйте `RegisterRequest` — тогда
+  `register.mutate({ data })` не меняется. Готовый `RegisterRequest.extend(...)` для формы не подходит: в
+  контракте email приходит без `.trim()` и с текстами zod по умолчанию, а пользователю нужны свои сообщения.
+  Поэтому поля описывают заново, но числа и регулярки берут из контракта:
 
 ```ts
-const passwordPair = z.object({ password: z.string(), confirm: z.string() });
+import type { RegisterRequest } from "@/shared/api";
+import {
+  registerRequestEmailMax,
+  registerRequestEmailRegExp,
+  registerRequestNameMax,
+  registerRequestNameMin,
+  registerRequestPasswordMax,
+  registerRequestPasswordMin,
+} from "@/shared/api/generated/model";
 
-export const registerSchema = RegisterRequest.extend({
+const emailField = (max: number, pattern: RegExp) =>
+  z
+    .string()
+    .trim()
+    .min(1, { error: "Введите email" })
+    .pipe(
+      z
+        .string()
+        .max(max, { error: "Слишком длинный email" })
+        .regex(pattern, { error: "Некорректный email" }),
+    );
+
+const registerFields = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, { error: "Введите имя" })
+    .min(registerRequestNameMin, {
+      error: `Имя — минимум ${registerRequestNameMin} символа`,
+    })
+    .max(registerRequestNameMax, {
+      error: `Имя — максимум ${registerRequestNameMax} символов`,
+    }),
+  email: emailField(registerRequestEmailMax, registerRequestEmailRegExp),
+  password: z
+    .string()
+    .min(1, { error: "Введите пароль" })
+    .min(registerRequestPasswordMin, {
+      error: `Минимум ${registerRequestPasswordMin} символов`,
+    })
+    .max(registerRequestPasswordMax, {
+      error: `Пароль — максимум ${registerRequestPasswordMax} символов`,
+    }),
   confirm: z.string().min(1, { error: "Повторите пароль" }),
   terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
-})
+});
+
+// при `when` сверяем пароли, как только оба поля сами по себе валидны
+const passwordPair = registerFields.pick({ password: true, confirm: true });
+
+export const registerSchema = registerFields
   .refine((data) => data.password === data.confirm, {
     error: "Пароли не совпадают",
     path: ["confirm"],
     when: (payload) => passwordPair.safeParse(payload.value).success,
   })
-  // confirm и terms нужны только форме — на бэкенд уходит тело запроса
+  // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest
   .transform(({ confirm, terms, ...payload }): RegisterRequest => {
     void confirm;
     void terms;
@@ -189,10 +236,13 @@ export const registerSchema = RegisterRequest.extend({
   });
 ```
 
+Полный код — `features/auth/model/schemas.ts`. Схема логина устроена так же и отбрасывает `remember`:
+в `LoginRequest` его нет.
+
 - **Чего в контракте нет** и что остаётся во фронтенде: тексты ошибок, правила, которых нет в API («пароли
-  совпадают»), лишние для бэкенда поля (`confirm`, `terms`) и преобразования вроде `trim`/`toLowerCase` — email
-  бэкенд нормализует сам. Лишние поля перед отправкой отбрасывайте `.transform` в схеме формы, как в примере
-  выше, — тогда `onSubmit` получает ровно `RegisterRequest`.
+  совпадают»), лишние для бэкенда поля (`confirm`, `terms`, `remember`) и преобразования вроде
+  `trim`/`toLowerCase` — email бэкенд нормализует сам. Лишние поля перед отправкой отбрасывайте `.transform`
+  в схеме формы, как в примере выше, — тогда `onSubmit` получает ровно `RegisterRequest`.
 - Как и раньше, ответы бэкенда во время работы не валидируем — см. «Проверка данных: zod».
 
 ### Тесты

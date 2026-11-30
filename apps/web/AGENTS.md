@@ -39,6 +39,9 @@ In addition to the root criteria:
 
 ## Don't (frontend)
 
+- Hardcode API field limits (`minLength`, `maxLength`, `pattern`). Take them from the generated zod models:
+  types (`RegisterRequest`) from `@/shared/api`, values (the schema, `registerRequestNameMin`, …) from
+  `@/shared/api/generated/model`. Rules only the UI has (password repeat, `terms`) stay in `features/*/model/schemas.ts`.
 - Edit `src/shared/api/generated/**` — Orval output, regenerate with `pnpm --filter web generate-api`.
 - Write `src/shared/ui` components from scratch or edit Base UI logic — see "Design system".
 - Use APIs of old versions (Zod 3, MSW 2, `forwardRef`, Pages Router): this is Next.js 16, React 19, Zod 4, MSW 3.
