@@ -15,7 +15,8 @@ export const ErrorCodeSchema = z
     'email_taken',
     // 401 on login: wrong email or password (one code for both).
     'invalid_credentials',
-    // 401 from @nestjs/authentication: the request has no session cookie.
+    // 401 from @nestjs/authentication: no live session. No cookie, or one that
+    // is unknown, expired or ended: the package doesn't tell them apart.
     'missing_credentials',
     // 409 on invite: the email belongs to a member of the workspace already.
     'already_member',
@@ -34,7 +35,7 @@ export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
  * The body of every error response. It is Nest's own shape, so a plain
  * `throw new ConflictException(...)` already answers with it, and so do the
  * errors of `@nestjs/authentication`. `errorCode` is optional: some errors carry
- * none (an expired session, 403 for an untrusted origin, 5xx); the client
+ * none (403 for an untrusted origin, 5xx); the client
  * handles those by `statusCode`.
  */
 export const ErrorResponseSchema = z

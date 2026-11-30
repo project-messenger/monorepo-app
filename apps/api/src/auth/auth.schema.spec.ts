@@ -41,3 +41,27 @@ describe('email normalization', () => {
     ).toBe(false);
   });
 });
+
+describe('password length', () => {
+  const register = (password: string) =>
+    RegisterRequestSchema.safeParse({
+      name: 'Ann',
+      email: 'ann@example.com',
+      password,
+    });
+
+  it('accepts 128 characters that stay short after NFKC', () => {
+    expect(register('ё'.repeat(128)).success).toBe(true);
+  });
+
+  it('rejects 128 characters that NFKC makes longer than the hasher takes', () => {
+    // U+FDFA is 18 characters (33 UTF-8 bytes) in NFKC: 128 of them are 4224
+    // bytes, over PasswordHasher's 4096. Without the check it is a 500.
+    const result = register('\uFDFA'.repeat(128));
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toEqual([
+      expect.objectContaining({ path: ['password'], code: 'custom' }),
+    ]);
+  });
+});

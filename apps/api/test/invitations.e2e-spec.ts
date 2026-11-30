@@ -1,12 +1,20 @@
-import { Test, TestingModule } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import { SessionService } from '@nestjs/authentication';
+import { getDrizzleToken } from '@nestjs/drizzle';
+import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
+import type { Database } from './../src/database/database.js';
+import { users } from './../src/users/users.table.js';
 
 // KAN-74: the contract only. Validation and the OpenAPI document; 501 becomes
-// real answers later.
+// real answers later. Most routes need a session (KAN-58), so the tests sign in
+// as a fresh user; the link preview and registration by link work without one.
+// Needs PostgreSQL with migrations applied, like test/workspaces.e2e-spec.ts.
 const WORKSPACE_ID = '0b8f3c52-6a1e-4c1d-9f2a-5e7b8c9d0a1b';
 const INVITATION_ID = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 const TOKEN = 'q8Zr3vT1xLmN5pW7yB2cD4fG6hJ9kS0a';
@@ -14,24 +22,55 @@ const WORKSPACE_INVITATIONS = `/api/workspaces/${WORKSPACE_ID}/invitations`;
 
 describe('Invitations (e2e)', () => {
   let app: INestApplication<App>;
+  let db: Database;
+  let userId: string;
+  let cookie: string;
 
-  beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-
-    app = moduleFixture.createNestApplication();
+    app = moduleRef.createNestApplication();
     setupApp(app);
     await app.init();
+    db = app.get<Database>(getDrizzleToken());
+
+    const [user] = await db
+      .insert(users)
+      .values({
+        email: `invitations-${randomUUID()}@example.test`,
+        name: 'Invitations Test',
+        passwordHash: 'not-a-real-hash',
+      })
+      .returning({ id: users.id });
+    userId = user.id;
+    const issued = await app.get(SessionService).create(userId);
+    // `name=value` for the Cookie header, from the Set-Cookie value.
+    cookie = issued.cookie.split(';')[0];
   });
 
-  afterEach(async () => {
+  afterAll(async () => {
+    // Its sessions go with it (ON DELETE CASCADE).
+    await db.delete(users).where(eq(users.id, userId));
     await app.close();
+  });
+
+  /** Requests with the test user's session cookie. */
+  function signedIn() {
+    return request.agent(app.getHttpServer()).set('Cookie', cookie);
+  }
+
+  it.each([
+    ['get', WORKSPACE_INVITATIONS],
+    ['get', '/api/invitations'],
+    ['post', `/api/invitations/by-token/${TOKEN}/accept`],
+  ] as const)('%s %s answers 401 without a session', async (method, path) => {
+    await request(app.getHttpServer())[method](path).expect(401);
   });
 
   describe('POST /api/workspaces/:id/invitations', () => {
     it('answers 400 for an invalid email and role owner', async () => {
-      const response = await request(app.getHttpServer())
+      const response = await signedIn()
         .post(WORKSPACE_INVITATIONS)
         .send({ email: 'ann', role: 'owner' })
         .expect(400);
@@ -43,7 +82,7 @@ describe('Invitations (e2e)', () => {
     });
 
     it('accepts a valid body (501 until implemented)', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .post(WORKSPACE_INVITATIONS)
         .send({ email: 'ann@example.com', role: 'member' })
         .expect(501);
@@ -51,18 +90,16 @@ describe('Invitations (e2e)', () => {
   });
 
   it('GET /api/workspaces/:id/invitations exists (501 until implemented)', async () => {
-    await request(app.getHttpServer()).get(WORKSPACE_INVITATIONS).expect(501);
+    await signedIn().get(WORKSPACE_INVITATIONS).expect(501);
   });
 
   describe('POST /api/workspaces/:id/invitations/:invitationId/resend', () => {
     it('answers 400 when the invitation id is not a UUID', async () => {
-      await request(app.getHttpServer())
-        .post(`${WORKSPACE_INVITATIONS}/abc/resend`)
-        .expect(400);
+      await signedIn().post(`${WORKSPACE_INVITATIONS}/abc/resend`).expect(400);
     });
 
     it('accepts UUIDs (501 until implemented)', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .post(`${WORKSPACE_INVITATIONS}/${INVITATION_ID}/resend`)
         .expect(501);
     });
@@ -70,39 +107,36 @@ describe('Invitations (e2e)', () => {
 
   describe('DELETE /api/workspaces/:id/invitations/:invitationId', () => {
     it('answers 400 when the invitation id is not a UUID', async () => {
-      await request(app.getHttpServer())
-        .delete(`${WORKSPACE_INVITATIONS}/abc`)
-        .expect(400);
+      await signedIn().delete(`${WORKSPACE_INVITATIONS}/abc`).expect(400);
     });
 
     it('accepts UUIDs (501 until implemented)', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .delete(`${WORKSPACE_INVITATIONS}/${INVITATION_ID}`)
         .expect(501);
     });
   });
 
   it('GET /api/invitations exists (501 until implemented)', async () => {
-    await request(app.getHttpServer()).get('/api/invitations').expect(501);
+    await signedIn().get('/api/invitations').expect(501);
   });
 
   describe.each(['accept', 'decline'])(
     'POST /api/invitations/:invitationId/%s',
     (action) => {
       it('answers 400 when the id is not a UUID', async () => {
-        await request(app.getHttpServer())
-          .post(`/api/invitations/abc/${action}`)
-          .expect(400);
+        await signedIn().post(`/api/invitations/abc/${action}`).expect(400);
       });
 
       it('accepts a UUID (501 until implemented)', async () => {
-        await request(app.getHttpServer())
+        await signedIn()
           .post(`/api/invitations/${INVITATION_ID}/${action}`)
           .expect(501);
       });
     },
   );
 
+  // Without a session, except accept: the person may have no account yet.
   describe('by token', () => {
     it('answers 400 for a too short token', async () => {
       await request(app.getHttpServer())
@@ -131,7 +165,7 @@ describe('Invitations (e2e)', () => {
     });
 
     it('POST accept accepts a token (501 until implemented)', async () => {
-      await request(app.getHttpServer())
+      await signedIn()
         .post(`/api/invitations/by-token/${TOKEN}/accept`)
         .expect(501);
     });
@@ -163,7 +197,7 @@ describe('Invitations (e2e)', () => {
     ['post', `/api/invitations/by-token/${TOKEN}/accept`],
     ['post', `/api/invitations/by-token/${TOKEN}/register`],
   ] as const)('%s %s rejects a foreign origin', async (method, path) => {
-    await request(app.getHttpServer())
+    await signedIn()
       [method](path)
       .set('Origin', 'https://evil.example')
       .set('Sec-Fetch-Site', 'cross-site')

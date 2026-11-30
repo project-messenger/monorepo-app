@@ -8,6 +8,7 @@ import {
   Param,
   Post,
 } from '@nestjs/common';
+import { Public } from '@nestjs/authentication';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
@@ -130,6 +131,7 @@ export class InvitationsController {
   }
 
   @Get('by-token/:token')
+  @Public()
   @ApiOkResponse({
     standardSchema: InvitationPreviewSchema,
     description:
@@ -179,6 +181,7 @@ export class InvitationsController {
   }
 
   @Post('by-token/:token/register')
+  @Public()
   @ApiCreatedResponse({
     standardSchema: UserSchema,
     description:
