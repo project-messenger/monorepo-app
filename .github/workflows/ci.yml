@@ -6,10 +6,47 @@ on:
   pull_request:
     branches: [main]
 
+# Новый коммит в PR отменяет ещё идущий прогон того же PR: важен только последний
+# коммит. У каждого прогона на main своя группа (run_id), поэтому его ничто не
+# отменяет и каждый коммит в main проверяется. Общая группа для main не подходит:
+# в группе ждёт только один прогон, и новый вытесняет ждущий даже без
+# cancel-in-progress.
+# https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   validate:
     name: Build, Lint & Verify Contract Safety
     runs-on: ubuntu-latest
+
+    # PostgreSQL для e2e-тестов API: тот же образ, что в docker-compose.yml.
+    # Порт проброшен на runner, поэтому API подключается к 127.0.0.1:5432.
+    services:
+      postgres:
+        image: postgres:18.7-bookworm
+        env:
+          POSTGRES_DB: messenger
+          POSTGRES_USER: messenger
+          POSTGRES_PASSWORD: messenger_ci
+        ports:
+          - 5432:5432
+        # Job ждёт, пока healthcheck не станет healthy, и только потом запускает шаги.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U messenger -d messenger"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    # Переменные для API и drizzle-kit (схема — apps/api/src/config/env.schema.ts).
+    # Должны совпадать с env сервиса postgres выше: в services контекст env недоступен.
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: messenger
+      POSTGRES_USER: messenger
+      POSTGRES_PASSWORD: messenger_ci
 
     steps:
       - name: 1. Checkout repository
@@ -51,3 +88,13 @@ jobs:
           else
             echo "✅ openapi.json and the Orval client are up to date."
           fi
+
+      - name: 9. Run unit tests
+        # turbo запускает скрипт test в каждом пакете, где он есть (api, web).
+        run: pnpm test
+
+      - name: 10. Apply database migrations
+        run: pnpm --filter api db:migrate
+
+      - name: 11. Run API e2e tests
+        run: pnpm --filter api test:e2e
