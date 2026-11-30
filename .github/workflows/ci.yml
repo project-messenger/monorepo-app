@@ -7,11 +7,14 @@ on:
     branches: [main]
 
 # Новый коммит в PR отменяет ещё идущий прогон того же PR: важен только последний
-# коммит. Прогоны на main не отменяются, чтобы каждый коммит в main был проверен.
+# коммит. У каждого прогона на main своя группа (run_id), поэтому его ничто не
+# отменяет и каждый коммит в main проверяется. Общая группа для main не подходит:
+# в группе ждёт только один прогон, и новый вытесняет ждущий даже без
+# cancel-in-progress.
 # https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   validate:
