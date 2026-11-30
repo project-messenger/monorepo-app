@@ -347,6 +347,109 @@ export function useWorkspaceInvitationsControllerFindAll<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getWorkspaceInvitationsControllerResendUrl = (
+  id: string,
+  invitationId: string,
+) => {
+  return `/api/workspaces/${id}/invitations/${invitationId}/resend`;
+};
+
+export const workspaceInvitationsControllerResend = async (
+  id: string,
+  invitationId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<WorkspaceInvitation> => {
+  return apiFetch<WorkspaceInvitation>(
+    getWorkspaceInvitationsControllerResendUrl(id, invitationId),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export const getWorkspaceInvitationsControllerResendMutationKey = () =>
+  ["workspaceInvitationsControllerResend"] as const;
+
+export const getWorkspaceInvitationsControllerResendMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof workspaceInvitationsControllerResend>>,
+    TError,
+    WorkspaceInvitationsControllerResendMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof workspaceInvitationsControllerResend>>,
+  TError,
+  WorkspaceInvitationsControllerResendMutationVariables,
+  TContext
+> => {
+  const mutationKey = getWorkspaceInvitationsControllerResendMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof workspaceInvitationsControllerResend>>,
+    WorkspaceInvitationsControllerResendMutationVariables
+  > = (props) => {
+    const { id, invitationId } = props ?? {};
+
+    return workspaceInvitationsControllerResend(
+      id,
+      invitationId,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type WorkspaceInvitationsControllerResendMutationResult = NonNullable<
+  Awaited<ReturnType<typeof workspaceInvitationsControllerResend>>
+>;
+
+export type WorkspaceInvitationsControllerResendMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type WorkspaceInvitationsControllerResendMutationVariables = {
+  id: string;
+  invitationId: string;
+};
+
+export const useWorkspaceInvitationsControllerResend = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof workspaceInvitationsControllerResend>>,
+      TError,
+      WorkspaceInvitationsControllerResendMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof workspaceInvitationsControllerResend>>,
+  TError,
+  WorkspaceInvitationsControllerResendMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getWorkspaceInvitationsControllerResendMutationOptions(options),
+    queryClient,
+  );
+};
 export const getWorkspaceInvitationsControllerCancelUrl = (
   id: string,
   invitationId: string,

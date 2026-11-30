@@ -17,6 +17,7 @@ import {
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { z } from 'zod';
@@ -51,7 +52,7 @@ export class WorkspaceInvitationsController {
   @ApiCreatedResponse({
     standardSchema: WorkspaceInvitationSchema,
     description:
-      'The invitation is created. A person with an account sees it in the app; the email with the link goes to the address in any case (KAN-76).',
+      'The invitation is created. A person with an account sees it in the app; the email with the link goes to the address in any case. The email is sent after the invitation is saved, so a mail failure does not undo it: the answer is still 201, with `emailStatus: failed` (ADR-0015).',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -107,6 +108,42 @@ export class WorkspaceInvitationsController {
   findAll(
     @Param('id', { schema: WorkspaceIdSchema }) _id: string,
   ): WorkspaceInvitation[] {
+    throw new NotImplementedException();
+  }
+
+  @Post(':invitationId/resend')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: WorkspaceInvitationSchema,
+    description:
+      'A new link is issued and the email is sent again, whatever `emailStatus` was: `sending` can stay forever if the server stopped mid-send. The old link stops working. The answer carries the new `emailStatus` (ADR-0015).',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${MEMBER_FORBIDDEN} Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${NOT_FOUND} Also: no pending invitation with this id in the workspace.`,
+  })
+  @ApiTooManyRequestsResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'Less than 60 seconds since the last attempt for this invitation, or a second click while the first one is still sending. No `errorCode`: 429 has one meaning here.',
+  })
+  resend(
+    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @Param('invitationId', { schema: InvitationIdSchema })
+    _invitationId: string,
+  ): WorkspaceInvitation {
     throw new NotImplementedException();
   }
 

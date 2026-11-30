@@ -16,6 +16,7 @@ export * from "./healthStatus";
 export * from "./healthStatusStatus";
 export * from "./incomingInvitation";
 export * from "./incomingInvitationWorkspace";
+export * from "./invitationEmailStatus";
 export * from "./invitationPreview";
 export * from "./loginRequest";
 export * from "./registerByInvitationRequest";

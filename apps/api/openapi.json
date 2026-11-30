@@ -911,7 +911,7 @@
         },
         "responses": {
           "201": {
-            "description": "The invitation is created. A person with an account sees it in the app; the email with the link goes to the address in any case (KAN-76).",
+            "description": "The invitation is created. A person with an account sees it in the app; the email with the link goes to the address in any case. The email is sent after the invitation is saved, so a mail failure does not undo it: the answer is still 201, with `emailStatus: failed` (ADR-0015).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1035,6 +1035,98 @@
           },
           "404": {
             "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "WorkspaceInvitations"
+        ]
+      }
+    },
+    "/api/workspaces/{id}/invitations/{invitationId}/resend": {
+      "post": {
+        "operationId": "WorkspaceInvitationsController_resend",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "invitationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A new link is issued and the email is sent again, whatever `emailStatus` was: `sending` can stay forever if the server stopped mid-send. The old link stops working. The answer carries the new `emailStatus` (ADR-0015).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceInvitation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is a Member: only the Owner and Admins manage invitations. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no pending invitation with this id in the workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Less than 60 seconds since the last attempt for this invitation, or a second click while the first one is still sending. No `errorCode`: 429 has one meaning here.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1858,6 +1950,9 @@
           "role": {
             "$ref": "#/components/schemas/AssignableWorkspaceRole"
           },
+          "emailStatus": {
+            "$ref": "#/components/schemas/InvitationEmailStatus"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -1868,9 +1963,18 @@
           "id",
           "email",
           "role",
+          "emailStatus",
           "createdAt"
         ],
         "additionalProperties": false
+      },
+      "InvitationEmailStatus": {
+        "type": "string",
+        "enum": [
+          "sending",
+          "sent",
+          "failed"
+        ]
       },
       "IncomingInvitation": {
         "type": "object",

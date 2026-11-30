@@ -1,5 +1,6 @@
 import {
   CreateInvitationRequestSchema,
+  InvitationEmailStatusSchema,
   InvitationTokenSchema,
   RegisterByInvitationRequestSchema,
 } from './invitations.schema.js';
@@ -59,5 +60,18 @@ describe('InvitationTokenSchema', () => {
   it('rejects a token that is too short', () => {
     expect(InvitationTokenSchema.safeParse('abc').success).toBe(false);
     expect(InvitationTokenSchema.safeParse('a'.repeat(32)).success).toBe(true);
+  });
+});
+
+describe('InvitationEmailStatusSchema', () => {
+  it('has no pending: that word belongs to the invitation, not to its email', () => {
+    expect(InvitationEmailStatusSchema.options).toEqual([
+      'sending',
+      'sent',
+      'failed',
+    ]);
+    expect(InvitationEmailStatusSchema.safeParse('pending').success).toBe(
+      false,
+    );
   });
 });

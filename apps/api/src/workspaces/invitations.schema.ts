@@ -18,6 +18,16 @@ export type CreateInvitationRequest = z.infer<
   typeof CreateInvitationRequestSchema
 >;
 
+// What happened to the email with the link (ADR-0015). It is separate from the
+// invitation's own state: the invitation stays pending whatever the email does.
+// `sending`: the attempt has not finished, or the process stopped during it.
+// `sent`: the SMTP server accepted the email, which does not prove delivery.
+// `failed`: the server was down or refused it; the Owner or an Admin re-sends.
+export const InvitationEmailStatusSchema = z
+  .enum(['sending', 'sent', 'failed'])
+  .meta({ id: 'InvitationEmailStatus' });
+export type InvitationEmailStatus = z.infer<typeof InvitationEmailStatusSchema>;
+
 // A pending invitation as the Owner and Admins of the workspace see it. Only
 // the email and the role, never the name: the invitation must not reveal whether
 // the address already has an account (team decision, KAN-74).
@@ -26,6 +36,7 @@ export const WorkspaceInvitationSchema = z
     id: z.uuid(),
     email: z.email(),
     role: AssignableWorkspaceRoleSchema,
+    emailStatus: InvitationEmailStatusSchema,
     createdAt: z.iso.datetime(),
   })
   .meta({ id: 'WorkspaceInvitation' });
@@ -72,6 +83,7 @@ export type RegisterByInvitationRequest = z.infer<
 // Path parameters.
 export const InvitationIdSchema = z.uuid();
 // The token from the email link. The server generates it and stores only its
-// hash, like session tokens. The contract fixes only sane bounds, not the format,
+// hash, like session tokens. Re-sending the email issues a new token, and the
+// old link stops working. The contract fixes only sane bounds, not the format,
 // so the implementation can choose the token length.
 export const InvitationTokenSchema = z.string().min(16).max(256);

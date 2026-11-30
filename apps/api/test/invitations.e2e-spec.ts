@@ -54,6 +54,20 @@ describe('Invitations (e2e)', () => {
     await request(app.getHttpServer()).get(WORKSPACE_INVITATIONS).expect(501);
   });
 
+  describe('POST /api/workspaces/:id/invitations/:invitationId/resend', () => {
+    it('answers 400 when the invitation id is not a UUID', async () => {
+      await request(app.getHttpServer())
+        .post(`${WORKSPACE_INVITATIONS}/abc/resend`)
+        .expect(400);
+    });
+
+    it('accepts UUIDs (501 until implemented)', async () => {
+      await request(app.getHttpServer())
+        .post(`${WORKSPACE_INVITATIONS}/${INVITATION_ID}/resend`)
+        .expect(501);
+    });
+  });
+
   describe('DELETE /api/workspaces/:id/invitations/:invitationId', () => {
     it('answers 400 when the invitation id is not a UUID', async () => {
       await request(app.getHttpServer())
@@ -128,6 +142,7 @@ describe('Invitations (e2e)', () => {
   // app.enableCsrfProtection(), see test/auth.e2e-spec.ts.
   it.each([
     ['post', WORKSPACE_INVITATIONS],
+    ['post', `${WORKSPACE_INVITATIONS}/${INVITATION_ID}/resend`],
     ['delete', `${WORKSPACE_INVITATIONS}/${INVITATION_ID}`],
     ['post', `/api/invitations/${INVITATION_ID}/accept`],
     ['post', `/api/invitations/${INVITATION_ID}/decline`],
@@ -169,6 +184,14 @@ describe('Invitations (e2e)', () => {
     expect(json(workspaceInvitations.get.responses['200'])).toEqual(
       arrayOf('WorkspaceInvitation'),
     );
+    expect(
+      doc.components.schemas.WorkspaceInvitation.properties.emailStatus,
+    ).toEqual({ $ref: '#/components/schemas/InvitationEmailStatus' });
+
+    const resend =
+      doc.paths['/api/workspaces/{id}/invitations/{invitationId}/resend'].post;
+    expect(json(resend.responses['200'])).toEqual(ref('WorkspaceInvitation'));
+    expect(json(resend.responses['429'])).toEqual(ref('ErrorResponse'));
 
     expect(json(doc.paths['/api/invitations'].get.responses['200'])).toEqual(
       arrayOf('IncomingInvitation'),
