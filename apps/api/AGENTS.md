@@ -25,8 +25,10 @@ ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
 cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
-[Authentication](#authentication). `src/workspaces/` is a contract only (501): workspaces — create, list mine, get
-one by id, rename, delete (KAN-73); members, roles, ownership transfer and invitations (KAN-74).
+[Authentication](#authentication). Workspaces (`src/workspaces/`): create, list mine, get one by id, rename, delete
+are implemented (KAN-75) — who may do what is in `workspace-permissions.ts` (the matrix of
+[docs/permissions.md](../../docs/permissions.md)), a stranger gets the same 404 as for a missing workspace. Members,
+roles, ownership transfer and invitations are a contract only (501, KAN-74) until KAN-79.
 
 ### Database
 

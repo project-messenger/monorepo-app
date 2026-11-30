@@ -3,26 +3,67 @@ import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
 import { sessions } from './../src/auth/sessions.table.js';
 import type { Database } from './../src/database/database.js';
+import { isUniqueViolation } from './../src/database/unique-violation.js';
 import { users } from './../src/users/users.table.js';
+import type {
+  Workspace,
+  WorkspaceRole,
+} from './../src/workspaces/workspaces.schema.js';
+import {
+  workspaceMembers,
+  workspaces,
+} from './../src/workspaces/workspaces.table.js';
 
-// KAN-73: the contract only. These tests check validation and the OpenAPI
-// document; the 501 answers are replaced by real ones in the implementation.
-// Every route needs a session (KAN-58), so the tests sign in as a fresh user:
-// needs PostgreSQL with migrations applied, like test/auth-session.e2e-spec.ts.
+// KAN-73 contract, KAN-75 implementation. Every route needs a session (KAN-58),
+// so the tests sign in as fresh users: needs PostgreSQL with migrations
+// applied, like test/auth-session.e2e-spec.ts.
+
+/** An id no workspace has: for validation tests and "no such workspace". */
 const WORKSPACE_ID = '0b8f3c52-6a1e-4c1d-9f2a-5e7b8c9d0a1b';
+
+interface TestUser {
+  id: string;
+  /** `name=value` for the Cookie header. */
+  cookie: string;
+}
 
 describe('Workspaces (e2e)', () => {
   let app: INestApplication<App>;
   let db: Database;
+  // Every user and workspace a test creates, deleted in afterAll.
+  const userIds: string[] = [];
+  const workspaceIds: string[] = [];
+  // The main test user: the Owner of the workspaces in the role tests.
+  let owner: TestUser;
   let userId: string;
-  let cookie: string;
+  // Added to every workspace of workspaceWithTeam() with their role.
+  let admin: TestUser;
+  let member: TestUser;
+  // Not in any workspace of the Owner.
+  let stranger: TestUser;
+
+  /** A new user with a live session. */
+  async function createUser(): Promise<TestUser> {
+    const [user] = await db
+      .insert(users)
+      .values({
+        email: `workspaces-${randomUUID()}@example.test`,
+        name: 'Workspaces Test',
+        passwordHash: 'not-a-real-hash',
+      })
+      .returning({ id: users.id });
+    userIds.push(user.id);
+    const issued = await app.get(SessionService).create(user.id);
+    // `name=value` for the Cookie header, from the Set-Cookie value.
+    return { id: user.id, cookie: issued.cookie.split(';')[0] };
+  }
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -33,29 +74,64 @@ describe('Workspaces (e2e)', () => {
     await app.init();
     db = app.get<Database>(getDrizzleToken());
 
-    const [user] = await db
-      .insert(users)
-      .values({
-        email: `workspaces-${randomUUID()}@example.test`,
-        name: 'Workspaces Test',
-        passwordHash: 'not-a-real-hash',
-      })
-      .returning({ id: users.id });
-    userId = user.id;
-    const issued = await app.get(SessionService).create(userId);
-    // `name=value` for the Cookie header, from the Set-Cookie value.
-    cookie = issued.cookie.split(';')[0];
+    owner = await createUser();
+    userId = owner.id;
+    admin = await createUser();
+    member = await createUser();
+    stranger = await createUser();
   });
 
   afterAll(async () => {
-    // Its sessions go with it (ON DELETE CASCADE).
-    await db.delete(users).where(eq(users.id, userId));
+    // Members go with their workspace, sessions with their user (CASCADE).
+    if (workspaceIds.length > 0) {
+      await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+    }
+    await db.delete(users).where(inArray(users.id, userIds));
     await app.close();
   });
 
-  /** Requests with the test user's session cookie. */
-  function signedIn() {
-    return request.agent(app.getHttpServer()).set('Cookie', cookie);
+  /** Requests with the session cookie of `user` (the Owner by default). */
+  function signedIn(user: TestUser = owner) {
+    return request.agent(app.getHttpServer()).set('Cookie', user.cookie);
+  }
+
+  /** Creates a workspace through the API, as `user`. */
+  async function createWorkspace(
+    user: TestUser = owner,
+    name = 'Dev team',
+  ): Promise<Workspace> {
+    const response = await signedIn(user)
+      .post('/api/workspaces')
+      .send({ name })
+      .expect(201);
+    workspaceIds.push(response.body.id);
+    return response.body;
+  }
+
+  /**
+   * Adds `user` to a workspace with `role` straight in the database: the
+   * invitation endpoints are KAN-79.
+   */
+  async function addMember(
+    workspaceId: string,
+    user: TestUser,
+    role: WorkspaceRole,
+  ) {
+    await db
+      .insert(workspaceMembers)
+      .values({ workspaceId, userId: user.id, role });
+  }
+
+  /** A new workspace of the Owner, with the Admin and the Member in it. */
+  async function workspaceWithTeam(): Promise<Workspace> {
+    const workspace = await createWorkspace();
+    await addMember(workspace.id, admin, 'admin');
+    await addMember(workspace.id, member, 'member');
+    return workspace;
+  }
+
+  function userWith(role: WorkspaceRole): TestUser {
+    return { owner, admin, member }[role];
   }
 
   // The contract promises one code for "no live session", whatever the reason
@@ -144,11 +220,22 @@ describe('Workspaces (e2e)', () => {
       expect(response.body.errors.length).toBeGreaterThan(0);
     });
 
-    it('accepts a valid body (501 until implemented)', async () => {
-      await signedIn()
-        .post('/api/workspaces')
-        .send({ name: 'Dev team' })
-        .expect(501);
+    it('creates a workspace with the caller as its only Owner', async () => {
+      const workspace = await createWorkspace(owner, '  Dev team  ');
+
+      expect(workspace).toEqual({
+        id: expect.any(String),
+        name: 'Dev team',
+        role: 'owner',
+      });
+      const members = await db
+        .select({
+          userId: workspaceMembers.userId,
+          role: workspaceMembers.role,
+        })
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.workspaceId, workspace.id));
+      expect(members).toEqual([{ userId: owner.id, role: 'owner' }]);
     });
 
     // app.enableCsrfProtection(), see test/auth.e2e-spec.ts.
@@ -162,8 +249,30 @@ describe('Workspaces (e2e)', () => {
     });
   });
 
-  it('GET /api/workspaces exists (501 until implemented)', async () => {
-    await signedIn().get('/api/workspaces').expect(501);
+  describe('GET /api/workspaces', () => {
+    it("lists the user's workspaces with their role, oldest first", async () => {
+      const alice = await createUser();
+      const bob = await createUser();
+      const first = await createWorkspace(alice, 'First');
+      const second = await createWorkspace(alice, 'Second');
+      const bobs = await createWorkspace(bob, "Bob's");
+      await addMember(bobs.id, alice, 'member');
+      await createWorkspace(bob, 'Not for Alice');
+
+      const { body } = await signedIn(alice).get('/api/workspaces').expect(200);
+
+      expect(body).toEqual([first, second, { ...bobs, role: 'member' }]);
+    });
+
+    it('answers an empty list to a user with no workspaces', async () => {
+      const newcomer = await createUser();
+
+      const { body } = await signedIn(newcomer)
+        .get('/api/workspaces')
+        .expect(200);
+
+      expect(body).toEqual([]);
+    });
   });
 
   describe('GET /api/workspaces/:id', () => {
@@ -178,8 +287,28 @@ describe('Workspaces (e2e)', () => {
       });
     });
 
-    it('accepts a UUID (501 until implemented)', async () => {
-      await signedIn().get(`/api/workspaces/${WORKSPACE_ID}`).expect(501);
+    it("answers the workspace with the caller's role", async () => {
+      const { id } = await workspaceWithTeam();
+
+      const { body } = await signedIn(member)
+        .get(`/api/workspaces/${id}`)
+        .expect(200);
+
+      expect(body).toEqual({ id, name: 'Dev team', role: 'member' });
+    });
+
+    // docs/permissions.md: a stranger can't tell "exists" from "doesn't".
+    it('answers a non-member the same 404 as for no such workspace', async () => {
+      const { id } = await workspaceWithTeam();
+
+      const notMember = await signedIn(stranger)
+        .get(`/api/workspaces/${id}`)
+        .expect(404);
+      const missing = await signedIn(stranger)
+        .get(`/api/workspaces/${WORKSPACE_ID}`)
+        .expect(404);
+
+      expect(notMember.body).toEqual(missing.body);
     });
   });
 
@@ -203,11 +332,43 @@ describe('Workspaces (e2e)', () => {
         .expect(400);
     });
 
-    it('accepts a valid request (501 until implemented)', async () => {
-      await signedIn()
-        .patch(`/api/workspaces/${WORKSPACE_ID}`)
+    it.each(['owner', 'admin'] as const)(
+      'lets the %s rename the workspace',
+      async (role) => {
+        const { id } = await workspaceWithTeam();
+
+        const { body } = await signedIn(userWith(role))
+          .patch(`/api/workspaces/${id}`)
+          .send({ name: '  Ops  ' })
+          .expect(200);
+
+        expect(body).toEqual({ id, name: 'Ops', role });
+        const seen = await signedIn(member)
+          .get(`/api/workspaces/${id}`)
+          .expect(200);
+        expect(seen.body.name).toBe('Ops');
+      },
+    );
+
+    it('answers 403 to a Member and keeps the name', async () => {
+      const { id } = await workspaceWithTeam();
+
+      await signedIn(member)
+        .patch(`/api/workspaces/${id}`)
         .send({ name: 'Ops' })
-        .expect(501);
+        .expect(403);
+
+      const { body } = await signedIn().get(`/api/workspaces/${id}`);
+      expect(body.name).toBe('Dev team');
+    });
+
+    it('answers 404 to a non-member', async () => {
+      const { id } = await workspaceWithTeam();
+
+      await signedIn(stranger)
+        .patch(`/api/workspaces/${id}`)
+        .send({ name: 'Ops' })
+        .expect(404);
     });
 
     it('rejects a foreign origin', async () => {
@@ -225,8 +386,39 @@ describe('Workspaces (e2e)', () => {
       await signedIn().delete('/api/workspaces/dev-team').expect(400);
     });
 
-    it('accepts a UUID (501 until implemented)', async () => {
-      await signedIn().delete(`/api/workspaces/${WORKSPACE_ID}`).expect(501);
+    it('lets the Owner delete the workspace with its members', async () => {
+      const { id } = await workspaceWithTeam();
+
+      await signedIn().delete(`/api/workspaces/${id}`).expect(204);
+
+      await signedIn(member).get(`/api/workspaces/${id}`).expect(404);
+      const left = await db
+        .select()
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.workspaceId, id));
+      expect(left).toEqual([]);
+      // A repeated request (a double click) finds nothing to delete.
+      await signedIn().delete(`/api/workspaces/${id}`).expect(404);
+    });
+
+    it.each(['admin', 'member'] as const)(
+      'answers 403 to the %s and keeps the workspace',
+      async (role) => {
+        const { id } = await workspaceWithTeam();
+
+        await signedIn(userWith(role))
+          .delete(`/api/workspaces/${id}`)
+          .expect(403);
+
+        await signedIn().get(`/api/workspaces/${id}`).expect(200);
+      },
+    );
+
+    it('answers 404 to a non-member', async () => {
+      const { id } = await workspaceWithTeam();
+
+      await signedIn(stranger).delete(`/api/workspaces/${id}`).expect(404);
+      await signedIn().get(`/api/workspaces/${id}`).expect(200);
     });
 
     it('rejects a foreign origin', async () => {
@@ -235,6 +427,21 @@ describe('Workspaces (e2e)', () => {
         .set('Origin', 'https://evil.example')
         .set('Sec-Fetch-Site', 'cross-site')
         .expect(403);
+    });
+  });
+
+  // Rules the database itself keeps (src/workspaces/workspaces.table.ts).
+  describe('database rules', () => {
+    it('refuses a second Owner in one workspace', async () => {
+      const { id } = await workspaceWithTeam();
+
+      const error = await addMember(id, stranger, 'owner').catch(
+        (err: unknown) => err,
+      );
+
+      expect(isUniqueViolation(error, 'workspace_members_one_owner')).toBe(
+        true,
+      );
     });
   });
 
