@@ -58,10 +58,9 @@ export const workspaceMembers = pgTable(
       columns: [t.workspaceId],
       foreignColumns: [workspaces.id],
     }).onDelete('cascade'),
-    // Only membership rows go with a deleted user, like their sessions: their
-    // messages and tasks will have foreign keys with their own rules. Users
-    // can't be deleted yet; how an account is deleted, and what happens to an
-    // Owner's workspaces, is still to be decided.
+    // Like sessions. A user row is never deleted: deleting an account is a soft
+    // delete that removes the memberships itself (ADR-0016, KAN-90), so this
+    // cascade does not fire in practice.
     foreignKey({
       name: 'workspace_members_user_id_fk',
       columns: [t.userId],
