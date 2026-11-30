@@ -40,7 +40,8 @@ TanStack Query — это **кэш**. Компонент не «загружае
 ## Запросы к бэкенду: хуки Orval
 
 Бэкенд описывает каждый эндпоинт в Swagger (`http://localhost:3001/api/docs`), Orval делает из этого описания
-типы и готовые хуки TanStack Query. Импорт — всегда из `@/shared/api`.
+zod-схемы моделей и готовые хуки TanStack Query. Хуки и типы импортируйте из `@/shared/api`
+(значения моделей — см. «[Модели: zod-схемы](#модели-zod-схемы)»).
 
 ### Как найти хук по Swagger
 
@@ -146,6 +147,54 @@ if (error instanceof ApiError && typeof error.body === "object") {
 generate-api`). Если у эндпоинта поменялся тип, `pnpm --filter web typecheck` покажет все места во фронтенде, которые
 надо поправить, — их правят в том же PR.
 
+### Модели: zod-схемы
+
+Тела запросов и ответов Orval генерирует как zod-схемы — `src/shared/api/generated/model/<имя>.zod.ts`. В файле
+три вещи: сама схема, константы ограничений из Swagger и типы.
+
+```ts
+export const registerRequestNameMin = 2; // ограничения из OpenAPI — константами
+export const registerRequestEmailRegExp = new RegExp("…");
+
+export const RegisterRequest = zod.object({ … }); // сама схема
+
+export type RegisterRequest = zod.input<typeof RegisterRequest>;
+export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
+```
+
+- **Типы** берите из `@/shared/api`: `import type { RegisterRequest } from "@/shared/api"`. Barrel реэкспортирует
+  модели только как типы (`export type *`), поэтому сама схема и константы видны лишь по прямому пути:
+  `import { RegisterRequest, registerRequestNameMin } from "@/shared/api/generated/model"`.
+- **Ограничения полей не дублируйте числами.** В схеме формы (`features/*/model/schemas.ts`) берите лимиты из
+  констант, а проверку формата — из сгенерированной схемы. Тип тела запроса при этом остаётся
+  `RegisterRequest`, и `register.mutate({ data })` не меняется:
+
+```ts
+const passwordPair = z.object({ password: z.string(), confirm: z.string() });
+
+export const registerSchema = RegisterRequest.extend({
+  confirm: z.string().min(1, { error: "Повторите пароль" }),
+  terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
+})
+  .refine((data) => data.password === data.confirm, {
+    error: "Пароли не совпадают",
+    path: ["confirm"],
+    when: (payload) => passwordPair.safeParse(payload.value).success,
+  })
+  // confirm и terms нужны только форме — на бэкенд уходит тело запроса
+  .transform(({ confirm, terms, ...payload }): RegisterRequest => {
+    void confirm;
+    void terms;
+    return payload;
+  });
+```
+
+- **Чего в контракте нет** и что остаётся во фронтенде: тексты ошибок, правила, которых нет в API («пароли
+  совпадают»), лишние для бэкенда поля (`confirm`, `terms`) и преобразования вроде `trim`/`toLowerCase` — email
+  бэкенд нормализует сам. Лишние поля перед отправкой отбрасывайте `.transform` в схеме формы, как в примере
+  выше, — тогда `onSubmit` получает ровно `RegisterRequest`.
+- Как и раньше, ответы бэкенда во время работы не валидируем — см. «Проверка данных: zod».
+
 ### Тесты
 
 Ответ бэкенда подменяет MSW (см. [Тестирование](./testing.md#msw--подмена-бэкенда)). Примеры —
@@ -216,9 +265,10 @@ const [assignee, setAssignee] = useQueryState("assignee", parseAsString);
 ## Проверка данных: zod
 
 - Данные **от пользователя** проверяем схемой формы (`features/*/model/schemas.ts`).
-- Данные **от бэкенда** типизирует Orval из `openapi.json`: что типы фронтенда совпадают со схемой бэкенда, проверяет
+- Данные **от бэкенда** типизирует Orval из `openapi.json` — модели теперь это zod-схемы
+  ([Orval](./tooling.md#orval--клиент-api-из-swagger)). Что типы фронтенда совпадают со схемой бэкенда, проверяет
   CI ([docs/architecture.md](../../../docs/architecture.md#контракт-фронтенд--бэкенд)). Ответы бэкенда во время
-  работы не проверяем — ни хуки Orval, ни свой код вроде `useSession`: в монорепе типы и CI уже ловят расхождение
-  (решено с фронтендом 2026-11-29).
+  работы не проверяем — ни хуки Orval, ни свой код вроде `useSession`: схемы есть, но рантайм-валидацию ответов
+  по-прежнему не делаем, а в монорепе типы и CI уже ловят расхождение (решено с фронтендом 2026-11-29).
 - В `@app/shared` остаются только события WebSocket. Правила, нужные только интерфейсу (повтор пароля, «запомнить
   меня»), — во фронтенде.

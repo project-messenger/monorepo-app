@@ -5,19 +5,20 @@
  * OpenAPI spec version: 1.0
  */
 
-export * from "./badRequestResponse";
-export * from "./createWorkspaceRequest";
-export * from "./errorCode";
-export * from "./errorResponse";
-export * from "./fieldError";
-export * from "./healthStatus";
-export * from "./healthStatusStatus";
-export * from "./loginRequest";
-export * from "./registerRequest";
-export * from "./updateWorkspaceRequest";
-export * from "./user";
-export * from "./validationErrorResponse";
-export * from "./validationErrorResponseErrorCode";
-export * from "./validationErrorResponseStatusCode";
-export * from "./workspace";
-export * from "./workspaceRole";
+export * from "./authControllerLoginBody.zod";
+export * from "./authControllerRegisterBody.zod";
+export * from "./badRequestResponse.zod";
+export * from "./createWorkspaceRequest.zod";
+export * from "./errorCode.zod";
+export * from "./errorResponse.zod";
+export * from "./fieldError.zod";
+export * from "./healthStatus.zod";
+export * from "./loginRequest.zod";
+export * from "./registerRequest.zod";
+export * from "./updateWorkspaceRequest.zod";
+export * from "./user.zod";
+export * from "./validationErrorResponse.zod";
+export * from "./workspace.zod";
+export * from "./workspaceRole.zod";
+export * from "./workspacesControllerCreateBody.zod";
+export * from "./workspacesControllerUpdateBody.zod";
