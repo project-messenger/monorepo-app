@@ -284,6 +284,9 @@ echo "feat: KAN-67 add commit message check" | pnpm exec commitlint
 - unit-тесты (`pnpm test`): Vitest в `apps/api` и `apps/web`;
 - e2e-тесты backend (`pnpm --filter api test:e2e`): перед ними CI поднимает PostgreSQL как service container и применяет миграции (`pnpm --filter api db:migrate`).
 
+Новый коммит в PR отменяет ещё идущий прогон CI этого PR: проверяется только последний коммит. Прогоны на `main` не
+отменяются.
+
 **Проверка форматирования Prettier и e2e-тесты frontend (Playwright) пока не включены в CI.** Перед PR с изменениями во frontend запускайте локально `pnpm --filter web verify`: он включает Prettier.
 
 Что ещё осталось добавить в CI — [бэклог: проверки в CI](./backlog/ci-checks.md).
