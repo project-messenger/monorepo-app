@@ -47,7 +47,7 @@ const INVITATION_NOT_FOUND =
 const TOKEN_NOT_FOUND =
   'The link is not valid: no such token, or the invitation was cancelled, accepted or declined.';
 const BAD_TOKEN =
-  'The token in the path is too short or too long: `ValidationErrorResponse` with `errorCode: validation_failed`.';
+  'The token in the path is too short, too long or not base64url: `ValidationErrorResponse` with `errorCode: validation_failed`.';
 
 // KAN-74: only the contract (501). The recipient's side of invitations:
 // - by id — a signed-in user sees the invitations to their email in the app;

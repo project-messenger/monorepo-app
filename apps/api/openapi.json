@@ -1398,7 +1398,8 @@
             "schema": {
               "type": "string",
               "minLength": 16,
-              "maxLength": 256
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9_-]+$"
             }
           }
         ],
@@ -1414,7 +1415,7 @@
             }
           },
           "400": {
-            "description": "The token in the path is too short or too long: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "description": "The token in the path is too short, too long or not base64url: `ValidationErrorResponse` with `errorCode: validation_failed`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1450,7 +1451,8 @@
             "schema": {
               "type": "string",
               "minLength": 16,
-              "maxLength": 256
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9_-]+$"
             }
           }
         ],
@@ -1466,7 +1468,7 @@
             }
           },
           "400": {
-            "description": "The token in the path is too short or too long: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "description": "The token in the path is too short, too long or not base64url: `ValidationErrorResponse` with `errorCode: validation_failed`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1522,7 +1524,8 @@
             "schema": {
               "type": "string",
               "minLength": 16,
-              "maxLength": 256
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9_-]+$"
             }
           }
         ],
@@ -1548,7 +1551,7 @@
             }
           },
           "400": {
-            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. The token in the path is too short or too long: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. The token in the path is too short, too long or not base64url: `ValidationErrorResponse` with `errorCode: validation_failed`.",
             "content": {
               "application/json": {
                 "schema": {

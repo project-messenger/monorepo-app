@@ -84,6 +84,12 @@ export type RegisterByInvitationRequest = z.infer<
 export const InvitationIdSchema = z.uuid();
 // The token from the email link. The server generates it and stores only its
 // hash, like session tokens. Re-sending the email issues a new token, and the
-// old link stops working. The contract fixes only sane bounds, not the format,
-// so the implementation can choose the token length.
-export const InvitationTokenSchema = z.string().min(16).max(256);
+// old link stops working. The format is base64url (RFC 4648, section 5:
+// A-Z, a-z, 0-9, `-`, `_`, no `=` padding): the client puts the token into the
+// path without encoding it, so `/`, `?` or `#` would change or cut the URL.
+// The length has sane bounds, so the implementation can choose it.
+export const InvitationTokenSchema = z
+  .string()
+  .min(16)
+  .max(256)
+  .regex(/^[A-Za-z0-9_-]+$/, 'The token must be base64url without padding');

@@ -110,6 +110,20 @@ describe('Invitations (e2e)', () => {
         .expect(400);
     });
 
+    // `%2B` is `+` and `%3D` is `=` after decoding: not base64url.
+    it.each(['%2B', '%3D', '~'])(
+      'answers 400 for a token with %s',
+      async (char) => {
+        const response = await request(app.getHttpServer())
+          .get(`/api/invitations/by-token/${'a'.repeat(20)}${char}b`)
+          .expect(400);
+
+        expect(response.body).toMatchObject({
+          errorCode: 'validation_failed',
+        });
+      },
+    );
+
     it('GET preview accepts a token (501 until implemented)', async () => {
       await request(app.getHttpServer())
         .get(`/api/invitations/by-token/${TOKEN}`)
@@ -208,6 +222,12 @@ describe('Invitations (e2e)', () => {
     expect(json(preview.responses['200'])).toEqual(ref('InvitationPreview'));
     // Public: the person may have no account yet.
     expect(preview.responses['401']).toBeUndefined();
+    // The client builds the URL from the token, so the format is in the contract.
+    expect(preview.parameters[0]).toMatchObject({
+      name: 'token',
+      in: 'path',
+      schema: { pattern: '^[A-Za-z0-9_-]+$' },
+    });
 
     const register =
       doc.paths['/api/invitations/by-token/{token}/register'].post;

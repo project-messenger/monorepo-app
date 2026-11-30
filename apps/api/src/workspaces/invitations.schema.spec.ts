@@ -61,6 +61,23 @@ describe('InvitationTokenSchema', () => {
     expect(InvitationTokenSchema.safeParse('abc').success).toBe(false);
     expect(InvitationTokenSchema.safeParse('a'.repeat(32)).success).toBe(true);
   });
+
+  it('accepts base64url', () => {
+    expect(
+      InvitationTokenSchema.safeParse('q8Zr3vT1xLmN5pW7yB2c-D4f_G6hJ9kS0a')
+        .success,
+    ).toBe(true);
+  });
+
+  // The client puts the token into the path as is: these would break the URL.
+  it.each(['/', '?', '#', '+', '=', '.', '%', ' '])(
+    'rejects a token with %j',
+    (char) => {
+      expect(
+        InvitationTokenSchema.safeParse(`${'a'.repeat(20)}${char}b`).success,
+      ).toBe(false);
+    },
+  );
 });
 
 describe('InvitationEmailStatusSchema', () => {
