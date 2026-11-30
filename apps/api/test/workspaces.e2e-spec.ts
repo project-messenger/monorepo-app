@@ -8,6 +8,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
+import { sessions } from './../src/auth/sessions.table.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
 
@@ -57,8 +58,69 @@ describe('Workspaces (e2e)', () => {
     return request.agent(app.getHttpServer()).set('Cookie', cookie);
   }
 
-  it('answers 401 without a session', async () => {
-    await request(app.getHttpServer()).get('/api/workspaces').expect(401);
+  // The contract promises one code for "no live session", whatever the reason
+  // (src/workspaces/api-descriptions.ts, like GET /api/auth/me).
+  describe('without a live session', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    /** A new session of the test user; `change` ages or ends it. */
+    async function endedSession(
+      change: (sessionId: string) => Promise<unknown>,
+    ) {
+      const issued = await app.get(SessionService).create(userId);
+      await change(issued.session.id);
+      return issued.cookie.split(';')[0];
+    }
+
+    async function expectMissingCredentials(sessionCookie?: string) {
+      const pending = request(app.getHttpServer()).get('/api/workspaces');
+      if (sessionCookie) {
+        pending.set('Cookie', sessionCookie);
+      }
+      const response = await pending.expect(401);
+
+      expect(response.body).toMatchObject({
+        errorCode: 'missing_credentials',
+      });
+    }
+
+    it('answers 401 missing_credentials without a cookie', async () => {
+      await expectMissingCredentials();
+    });
+
+    it('answers 401 missing_credentials for an unknown cookie', async () => {
+      await expectMissingCredentials(`sid=${randomUUID()}`);
+    });
+
+    it('answers 401 missing_credentials for an expired session', async () => {
+      const expired = await endedSession((id) =>
+        db
+          .update(sessions)
+          .set({ expiresAt: new Date(Date.now() - 1000) })
+          .where(eq(sessions.id, id)),
+      );
+
+      await expectMissingCredentials(expired);
+    });
+
+    it('answers 401 missing_credentials for a session idle for 7 days', async () => {
+      const idle = await endedSession((id) =>
+        db
+          .update(sessions)
+          .set({ lastActiveAt: new Date(Date.now() - 7.01 * DAY) })
+          .where(eq(sessions.id, id)),
+      );
+
+      await expectMissingCredentials(idle);
+    });
+
+    it('answers 401 missing_credentials for a revoked session', async () => {
+      const revoked = await endedSession((id) =>
+        app.get(SessionService).revoke(id, { userId }),
+      );
+
+      await expectMissingCredentials(revoked);
+    });
   });
 
   describe('POST /api/workspaces', () => {

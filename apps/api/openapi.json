@@ -235,7 +235,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -277,7 +277,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -329,7 +329,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -399,7 +399,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -462,7 +462,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -537,7 +537,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -619,7 +619,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -692,7 +692,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -757,7 +757,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -849,7 +849,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -931,7 +931,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1014,7 +1014,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1096,7 +1096,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1181,7 +1181,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1235,7 +1235,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1287,7 +1287,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1352,7 +1352,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1478,7 +1478,7 @@
             }
           },
           "401": {
-            "description": "No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.",
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
             "content": {
               "application/json": {
                 "schema": {
