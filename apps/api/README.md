@@ -13,7 +13,8 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 настройки лежат в [`src/app.setup.ts`](./src/app.setup.ts), их вызывают и `main.ts`, и e2e-тесты. Описание API — Swagger UI на
 [`localhost:3001/api/docs`](http://localhost:3001/api/docs) и файл [`openapi.json`](./openapi.json), из которого
 фронтенд генерирует клиент ([ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md)). PostgreSQL подключён
-через Drizzle (см. [«База данных»](#база-данных)), таблиц пока нет. Ещё не подключены Redis и WebSocket — каждое из
+через Drizzle (см. [«База данных»](#база-данных)), таблиц пока нет. Письма отправляет `MailService` из
+[`src/mail/`](./src/mail/) по SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)). Ещё не подключены Redis и WebSocket — каждое из
 этого отдельная задача. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
 
 ## Переменные окружения
@@ -39,12 +40,18 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 | `REDIS_HOST` | `127.0.0.1` | Адрес Redis для API на компьютере разработчика |
 | `REDIS_PORT` | `6379` | Опубликованный порт Redis, общий с Compose |
 | `REDIS_DB` | `0` | Номер базы Redis, целое неотрицательное число |
+| `SMTP_HOST` | `127.0.0.1` | Адрес SMTP-сервера; по умолчанию — локальный Mailpit |
+| `SMTP_PORT` | `1025` | Порт SMTP; локально совпадает с `MAILPIT_SMTP_PORT` |
+| `SMTP_SECURE` | `false` | `true` — TLS сразу (порт 465), `false` — STARTTLS, если сервер предлагает |
+| `SMTP_USER` | — | Логин SMTP; задаётся вместе с `SMTP_PASSWORD` или не задаётся |
+| `SMTP_PASSWORD` | — | Пароль SMTP; секрет, в `.env.example` не пишется |
+| `MAIL_FROM` | `Messenger <noreply@messenger.test>` | Отправитель всех писем |
 
 Локальный Redis работает без аутентификации. Запуск сервисов, смена портов и работа с существующими данными —
 в [инструкции Docker Compose](../../README.md#локальные-postgresql-и-redis).
 
 Загрузка работает через `pnpm dev:api` и `pnpm dev`. Для `pnpm dev` задача `api#dev` в `turbo.json` разрешает
-передачу `PORT`, `CORS_ORIGIN`, `POSTGRES_*` и `REDIS_*` из терминала только в API.
+передачу `PORT`, `CORS_ORIGIN`, `POSTGRES_*`, `REDIS_*`, `SMTP_*` и `MAIL_FROM` из терминала только в API.
 При каждом перезапуске API в watch-режиме корневой `.env` читается заново. Изменение самого `.env` автоматически не
 перезапускает Nest: после правки остановите dev-команду через Ctrl+C и запустите снова.
 
