@@ -50,6 +50,12 @@ function createSmtpTransport(config: ConfigService<Env, true>) {
       secure: config.get('SMTP_SECURE', { infer: true }),
       // envSchema allows both or neither.
       auth: user && pass ? { user, pass } : undefined,
+      // With a login, refuse to send unless the connection is encrypted.
+      // Otherwise nodemailer uses STARTTLS only when the server offers it, and
+      // anyone on the network path who strips that offer reads the password.
+      // No effect with SMTP_SECURE=true (TLS from the start) or without a login
+      // (local Mailpit offers no TLS).
+      requireTLS: Boolean(user && pass),
       // nodemailer waits up to 2 minutes for a connection by default; a request
       // that sends mail would hang that long when the server is down.
       connectionTimeout: 10_000,

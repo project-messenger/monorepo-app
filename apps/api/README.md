@@ -13,8 +13,8 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 настройки лежат в [`src/app.setup.ts`](./src/app.setup.ts), их вызывают и `main.ts`, и e2e-тесты. Описание API — Swagger UI на
 [`localhost:3001/api/docs`](http://localhost:3001/api/docs) и файл [`openapi.json`](./openapi.json), из которого
 фронтенд генерирует клиент ([ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md)). PostgreSQL подключён
-через Drizzle (см. [«База данных»](#база-данных)), таблиц пока нет. Письма отправляет `MailService` из
-[`src/mail/`](./src/mail/) по SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)). Ещё не подключены Redis и WebSocket — каждое из
+через Drizzle (см. [«База данных»](#база-данных)), таблиц пока нет. Для писем есть `MailService` из
+[`src/mail/`](./src/mail/), SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)); пока его никто не вызывает. Ещё не подключены Redis и WebSocket — каждое из
 этого отдельная задача. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
 
 ## Переменные окружения

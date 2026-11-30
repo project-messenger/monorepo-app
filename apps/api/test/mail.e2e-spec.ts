@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppModule } from './../src/app.module.js';
+import { envSchema, type Env } from './../src/config/env.schema.js';
 import { invitationEmail } from './../src/mail/invitation-email.js';
 import { MailModule } from './../src/mail/mail.module.js';
 import { MailService } from './../src/mail/mail.service.js';
@@ -76,5 +78,29 @@ describe('Mail (e2e)', () => {
     expect(message.HTML).toContain(
       'href="http://localhost:3000/invite/test-token"',
     );
+  });
+
+  it('refuses to send a password over a connection without TLS', async () => {
+    // Mailpit accepts any login but offers no STARTTLS, like a server whose
+    // offer was stripped on the way.
+    const config = moduleFixture.get<ConfigService<Env, true>>(ConfigService);
+    const mail = new MailService(
+      new ConfigService<Env, true>(
+        envSchema.parse({
+          SMTP_HOST: config.get('SMTP_HOST', { infer: true }),
+          SMTP_PORT: config.get('SMTP_PORT', { infer: true }),
+          SMTP_USER: 'user',
+          SMTP_PASSWORD: 'secret',
+        }),
+      ),
+    );
+    const to = `invitee-${randomUUID()}@example.test`;
+
+    await expect(
+      mail.send({ to, subject: 'Hello', text: 'Hello', html: '<p>Hello</p>' }),
+    ).rejects.toThrow(/STARTTLS/);
+    mail.onModuleDestroy();
+
+    await expect(findMessage(to)).rejects.toThrow(/No message/);
   });
 });
