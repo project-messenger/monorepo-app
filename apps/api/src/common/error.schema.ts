@@ -17,6 +17,15 @@ export const ErrorCodeSchema = z
     'invalid_credentials',
     // 401 from @nestjs/authentication: the request has no session cookie.
     'missing_credentials',
+    // 409 on invite: the email belongs to a member of the workspace already.
+    'already_member',
+    // 409 on invite: this email already has a pending invitation to the workspace.
+    'invitation_pending',
+    // 409 on leave: the Owner must transfer ownership or delete the workspace first.
+    'owner_cannot_leave',
+    // 403 on accepting by the email link: the invitation is for another email
+    // than the signed-in account's.
+    'invitation_email_mismatch',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

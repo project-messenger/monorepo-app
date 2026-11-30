@@ -1,0 +1,77 @@
+import { z } from 'zod';
+import { RegisterRequestSchema } from '../auth/auth.schema.js';
+import { AssignableWorkspaceRoleSchema } from './members.schema.js';
+
+// The same email rule as registration (trim → NFC → lower case): an invitation
+// must match the account email exactly, so ` Ann@Example.com ` and
+// `ann@example.com` have to be one address.
+const email = RegisterRequestSchema.shape.email;
+
+export const CreateInvitationRequestSchema = z
+  .object({
+    email,
+    // Only the Owner may invite with `admin`; an Admin invites with `member` only.
+    role: AssignableWorkspaceRoleSchema,
+  })
+  .meta({ id: 'CreateInvitationRequest' });
+export type CreateInvitationRequest = z.infer<
+  typeof CreateInvitationRequestSchema
+>;
+
+// A pending invitation as the Owner and Admins of the workspace see it. Only
+// the email and the role, never the name: the invitation must not reveal whether
+// the address already has an account (team decision, KAN-74).
+export const WorkspaceInvitationSchema = z
+  .object({
+    id: z.uuid(),
+    email: z.email(),
+    role: AssignableWorkspaceRoleSchema,
+    createdAt: z.iso.datetime(),
+  })
+  .meta({ id: 'WorkspaceInvitation' });
+export type WorkspaceInvitation = z.infer<typeof WorkspaceInvitationSchema>;
+
+// An invitation the current user received: what to show in the banner on the
+// create-workspace screen and in the invitations tab of the settings.
+export const IncomingInvitationSchema = z
+  .object({
+    id: z.uuid(),
+    workspace: z.object({ id: z.uuid(), name: z.string() }),
+    role: AssignableWorkspaceRoleSchema,
+    createdAt: z.iso.datetime(),
+  })
+  .meta({ id: 'IncomingInvitation' });
+export type IncomingInvitation = z.infer<typeof IncomingInvitationSchema>;
+
+// What the page behind the email link shows before the person signs in or
+// registers. `email` fills the registration form and cannot be changed there.
+// `hasAccount` tells the page whether to offer sign-in or registration; it
+// reveals nothing new to the token holder, because registering with that email
+// would answer `email_taken` anyway.
+export const InvitationPreviewSchema = z
+  .object({
+    email: z.email(),
+    role: AssignableWorkspaceRoleSchema,
+    workspaceName: z.string(),
+    hasAccount: z.boolean(),
+  })
+  .meta({ id: 'InvitationPreview' });
+export type InvitationPreview = z.infer<typeof InvitationPreviewSchema>;
+
+// Registration from the email link: no email field, it comes from the
+// invitation and counts as verified, because only the mailbox owner has the link.
+// Name and password follow the same rules as in RegisterRequest.
+export const RegisterByInvitationRequestSchema = RegisterRequestSchema.pick({
+  name: true,
+  password: true,
+}).meta({ id: 'RegisterByInvitationRequest' });
+export type RegisterByInvitationRequest = z.infer<
+  typeof RegisterByInvitationRequestSchema
+>;
+
+// Path parameters.
+export const InvitationIdSchema = z.uuid();
+// The token from the email link. The server generates it and stores only its
+// hash, like session tokens. The contract fixes only sane bounds, not the format,
+// so the implementation can choose the token length.
+export const InvitationTokenSchema = z.string().min(16).max(256);

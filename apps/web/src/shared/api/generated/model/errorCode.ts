@@ -12,4 +12,8 @@ export const ErrorCode = {
   email_taken: "email_taken",
   invalid_credentials: "invalid_credentials",
   missing_credentials: "missing_credentials",
+  already_member: "already_member",
+  invitation_pending: "invitation_pending",
+  owner_cannot_leave: "owner_cannot_leave",
+  invitation_email_mismatch: "invitation_email_mismatch",
 } as const;

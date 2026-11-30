@@ -1,0 +1,63 @@
+import {
+  CreateInvitationRequestSchema,
+  InvitationTokenSchema,
+  RegisterByInvitationRequestSchema,
+} from './invitations.schema.js';
+
+describe('CreateInvitationRequestSchema', () => {
+  it('normalizes the email like registration does', () => {
+    expect(
+      CreateInvitationRequestSchema.parse({
+        email: '  Ann@Example.COM ',
+        role: 'member',
+      }),
+    ).toEqual({ email: 'ann@example.com', role: 'member' });
+  });
+
+  it('rejects an invalid email', () => {
+    const result = CreateInvitationRequestSchema.safeParse({
+      email: 'ann',
+      role: 'member',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(['email']);
+  });
+
+  it('rejects role owner: nobody is invited as the Owner', () => {
+    expect(
+      CreateInvitationRequestSchema.safeParse({
+        email: 'ann@example.com',
+        role: 'owner',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('RegisterByInvitationRequestSchema', () => {
+  it('has no email: it comes from the invitation', () => {
+    expect(
+      RegisterByInvitationRequestSchema.parse({
+        name: 'Ann',
+        password: 'correct horse battery',
+        email: 'other@example.com',
+      }),
+    ).toEqual({ name: 'Ann', password: 'correct horse battery' });
+  });
+
+  it('checks the password like registration does', () => {
+    expect(
+      RegisterByInvitationRequestSchema.safeParse({
+        name: 'Ann',
+        password: 'short',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('InvitationTokenSchema', () => {
+  it('rejects a token that is too short', () => {
+    expect(InvitationTokenSchema.safeParse('abc').success).toBe(false);
+    expect(InvitationTokenSchema.safeParse('a'.repeat(32)).success).toBe(true);
+  });
+});
