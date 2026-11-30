@@ -5,19 +5,30 @@
  * OpenAPI spec version: 1.0
  */
 
+export * from "./assignableWorkspaceRole";
 export * from "./badRequestResponse";
+export * from "./createInvitationRequest";
 export * from "./createWorkspaceRequest";
 export * from "./errorCode";
 export * from "./errorResponse";
 export * from "./fieldError";
 export * from "./healthStatus";
 export * from "./healthStatusStatus";
+export * from "./incomingInvitation";
+export * from "./incomingInvitationWorkspace";
+export * from "./invitationEmailStatus";
+export * from "./invitationPreview";
 export * from "./loginRequest";
+export * from "./registerByInvitationRequest";
 export * from "./registerRequest";
+export * from "./transferOwnershipRequest";
+export * from "./updateMemberRoleRequest";
 export * from "./updateWorkspaceRequest";
 export * from "./user";
 export * from "./validationErrorResponse";
 export * from "./validationErrorResponseErrorCode";
 export * from "./validationErrorResponseStatusCode";
 export * from "./workspace";
+export * from "./workspaceInvitation";
+export * from "./workspaceMember";
 export * from "./workspaceRole";

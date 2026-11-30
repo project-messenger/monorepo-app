@@ -243,12 +243,15 @@ describe('Auth (e2e)', () => {
           'application/json'
         ].schema,
       ).toEqual({ $ref: '#/components/schemas/User' });
-      expect(doc.components.schemas.ErrorCode.enum).toEqual([
-        'validation_failed',
-        'email_taken',
-        'invalid_credentials',
-        'missing_credentials',
-      ]);
+      // Other domains add their own codes; this test checks only the auth ones.
+      expect(doc.components.schemas.ErrorCode.enum).toEqual(
+        expect.arrayContaining([
+          'validation_failed',
+          'email_taken',
+          'invalid_credentials',
+          'missing_credentials',
+        ]),
+      );
       expect(doc.paths['/api/auth/logout'].post.responses['204']).toBeDefined();
       expect(
         doc.paths['/api/auth/me'].get.responses['401'].content[

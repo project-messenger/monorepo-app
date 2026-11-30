@@ -33,23 +33,19 @@ import {
   type UpdateWorkspaceRequest,
   type Workspace,
 } from './workspaces.schema.js';
-
-// The same texts as in src/auth/auth.controller.ts, see the comments there.
-const CROSS_ORIGIN_REFUSED =
-  'The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.';
-const BAD_REQUEST =
-  'Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`.';
-const BAD_ID =
-  'The id is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.';
-const NOT_FOUND =
-  'No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist.';
-const UNAUTHORIZED =
-  'No session cookie: `errorCode: missing_credentials`. The session has expired or was ended: no `errorCode`.';
+import {
+  BAD_ID,
+  BAD_REQUEST,
+  CROSS_ORIGIN_REFUSED,
+  NOT_FOUND,
+  UNAUTHORIZED,
+} from './api-descriptions.js';
 
 // KAN-73: only the contract, like src/auth/ in KAN-51. Every endpoint validates
 // its input and answers 501 until the implementation lands. All of them need a
 // session (ADR-0013). Who may do what — docs/permissions.md. Members, roles,
-// ownership transfer and invitations are KAN-74.
+// ownership transfer (KAN-74) are in members.controller.ts,
+// invitations in workspace-invitations.controller.ts and invitations.controller.ts.
 @Controller('workspaces')
 export class WorkspacesController {
   @Post()
