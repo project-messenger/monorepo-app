@@ -167,7 +167,7 @@ docs: KAN-7 add frontend startup instructions
 
 В репозитории настроены Git-хуки через Husky.
 
-- `pre-commit` запускает `lint-staged`, который выполняет проверки изменённых файлов. Сейчас они настроены для frontend (`apps/web`): ESLint и Prettier. Для backend и `packages/shared` соответствующие проверки пока не настроены.
+- `pre-commit` запускает `lint-staged`, который выполняет проверки изменённых файлов: для frontend (`apps/web/.lintstagedrc.mjs`) — ESLint и Prettier, для backend (`apps/api/.lintstagedrc.mjs`) — oxlint и Prettier для `*.ts`. Ошибка линтера останавливает коммит. Для `packages/shared` и markdown вне `apps/web` проверки пока не настроены.
 - `commit-msg` запускает `commitlint` и не даёт создать коммит с сообщением не по формату. Конфигурация — [`commitlint.config.mjs`](../commitlint.config.mjs).
 
 `commitlint` проверяет тип из таблицы выше, отсутствие скоупа, ключ задачи Jira в начале описания и длину заголовка (не больше 100 символов). Пропускаются только служебные сообщения Git: merge-коммиты (`Merge branch …`) и временные `fixup!`/`squash!` для интерактивного rebase. `git revert` создаёт сообщение `Revert "…"` без ключа Jira — отредактируйте его на `revert: KAN-67 <описание>`.
@@ -280,14 +280,13 @@ echo "feat: KAN-67 add commit message check" | pnpm exec commitlint
 - проверка типов TypeScript (`pnpm typecheck`);
 - линтинг (`pnpm lint`): ESLint и Steiger для frontend, oxlint для backend;
 - сборка проекта (`pnpm build`);
-- проверка актуальности API-контракта: CI пересоздаёт `apps/api/openapi.json` и клиент Orval (`apps/web/src/shared/api/generated`) и завершается с ошибкой, если сгенерированные файлы отличаются от закоммиченных.
+- проверка актуальности API-контракта: CI пересоздаёт `apps/api/openapi.json` и клиент Orval (`apps/web/src/shared/api/generated`) и завершается с ошибкой, если сгенерированные файлы отличаются от закоммиченных;
+- unit-тесты (`pnpm test`): Vitest в `apps/api` и `apps/web`;
+- e2e-тесты backend (`pnpm --filter api test:e2e`): перед ними CI поднимает PostgreSQL как service container и применяет миграции (`pnpm --filter api db:migrate`).
 
-**Тесты и проверка форматирования Prettier пока не включены в CI.** До их подключения разработчик запускает локально проверки затронутых частей проекта:
+**Проверка форматирования Prettier и e2e-тесты frontend (Playwright) пока не включены в CI.** Перед PR с изменениями во frontend запускайте локально `pnpm --filter web verify`: он включает Prettier.
 
-- `pnpm --filter web verify` — frontend: проверка типов, линтинг, Prettier и тесты;
-- `pnpm --filter api test` — тесты backend (при изменениях в `apps/api`).
-
-Что необходимо добавить в CI — [бэклог: проверки в CI](./backlog/ci-checks.md).
+Что ещё осталось добавить в CI — [бэклог: проверки в CI](./backlog/ci-checks.md).
 
 ## Секреты и переменные окружения
 
