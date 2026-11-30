@@ -414,6 +414,25 @@ describe('Workspaces (e2e)', () => {
       },
     );
 
+    // Both requests lock the workspace row before the membership, so they
+    // wait for each other instead of deadlocking (lockMembership in
+    // src/workspaces/workspaces.service.ts). A deadlock would be a 500.
+    it('survives an Admin renaming while the Owner deletes', async () => {
+      for (let i = 0; i < 10; i++) {
+        const { id } = await workspaceWithTeam();
+
+        const [deleted, renamed] = await Promise.all([
+          signedIn().delete(`/api/workspaces/${id}`),
+          signedIn(admin)
+            .patch(`/api/workspaces/${id}`)
+            .send({ name: 'Renamed' }),
+        ]);
+
+        expect(deleted.status).toBe(204);
+        expect([200, 404]).toContain(renamed.status);
+      }
+    });
+
     it('answers 404 to a non-member', async () => {
       const { id } = await workspaceWithTeam();
 

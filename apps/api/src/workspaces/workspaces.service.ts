@@ -108,8 +108,20 @@ export class WorkspacesService {
    * Owner deletes the workspace. `FOR UPDATE` makes such a change wait for this
    * transaction. Two requests at once (a double click on "delete") also wait
    * for each other: the second one finds no row and answers 404.
+   *
+   * The workspace row is locked first, then the membership: every transaction
+   * that changes a workspace must take the locks in this order. Otherwise two
+   * requests can deadlock: an Admin's rename holds their membership and waits
+   * for the workspace row, while the Owner's delete holds the workspace row
+   * and its cascade waits for the Admin's membership.
    */
   private async lockMembership(tx: Transaction, userId: string, id: string) {
+    const [workspace] = await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, id))
+      .for('update');
+    if (!workspace) throw workspaceNotFound();
     const [membership] = await tx
       .select({ role: workspaceMembers.role })
       .from(workspaceMembers)
