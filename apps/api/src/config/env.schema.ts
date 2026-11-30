@@ -5,7 +5,7 @@ import { z } from 'zod';
  * the root `.env` against this schema at startup: an invalid value stops the app
  * with the variable name in the error. Variables with a default are optional.
  */
-export const envSchema = z.object({
+const envObject = z.object({
   // Values in the environment are strings, so numbers are coerced.
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   // The frontend address allowed by CORS. The browser sends it in the `Origin`
@@ -25,6 +25,33 @@ export const envSchema = z.object({
   REDIS_HOST: z.string().trim().min(1).default('127.0.0.1'),
   REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
   REDIS_DB: z.coerce.number().int().min(0).default(0),
+  // Outgoing mail over SMTP (ADR-0015). The defaults point at the local Mailpit
+  // from `pnpm infra:up`: it takes mail on port 1025 without TLS or a login.
+  SMTP_HOST: z.string().trim().min(1).default('127.0.0.1'),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+  // true: TLS from the first byte (usually port 465). false: a plain connection
+  // that switches to TLS if the server offers STARTTLS (587, 25, Mailpit).
+  // `z.coerce.boolean()` would read the string "false" as true; stringbool
+  // knows "true"/"false", "1"/"0", "yes"/"no", "on"/"off".
+  SMTP_SECURE: z.stringbool().default(false),
+  // Mailpit needs no login, so both are optional; set both or neither.
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASSWORD: z.string().min(1).optional(),
+  // The sender of every email, "Name <address>".
+  MAIL_FROM: z
+    .string()
+    .trim()
+    .min(1)
+    .default('Messenger <noreply@messenger.test>'),
 });
+
+// SMTP_USER and SMTP_PASSWORD are checked together, so the rule is on the whole object.
+export const envSchema = envObject.refine(
+  (env) => (env.SMTP_USER === undefined) === (env.SMTP_PASSWORD === undefined),
+  {
+    message: 'set both SMTP_USER and SMTP_PASSWORD, or neither',
+    path: ['SMTP_PASSWORD'],
+  },
+);
 
 export type Env = z.infer<typeof envSchema>;
