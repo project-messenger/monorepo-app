@@ -38,6 +38,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 12
+      # Ловушка писем для e2e-теста почты (apps/api/test/mail.e2e-spec.ts): тот же образ,
+      # что в docker-compose.yml. Тест отправляет письмо на SMTP 127.0.0.1:1025 и читает
+      # его через HTTP API на 127.0.0.1:8025. Значения SMTP_* по умолчанию указывают сюда.
+      mailpit:
+        image: axllent/mailpit:v1.34.0
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
 
     # Переменные для API и drizzle-kit (схема — apps/api/src/config/env.schema.ts).
     # Должны совпадать с env сервиса postgres выше: в services контекст env недоступен.
