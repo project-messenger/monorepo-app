@@ -1,3 +1,4 @@
+import { createInvitation } from "./invitations-stub";
 import type { WorkspaceInvitation, WorkspaceMember } from "./types";
 
 // Данные из макета KAN-64: бэкенд ещё не подключён.
@@ -45,14 +46,10 @@ export const MOCK_MEMBERS: WorkspaceMember[] = [
 ];
 
 export const MOCK_INVITATIONS: WorkspaceInvitation[] = [
-  {
-    id: "invitation-1",
-    email: "daria@orbital.team",
-    role: "member",
-    status: "pending",
-    invitedAt: "2026-11-28T09:00:00.000Z",
-    expiresAt: "2026-12-05T09:00:00.000Z",
-  },
+  createInvitation(
+    { email: "daria@orbital.team", role: "member" },
+    new Date("2026-11-28T09:00:00.000Z"),
+  ),
 ];
 
 /** Текущий пользователь по макету — владелец пространства. */

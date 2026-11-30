@@ -75,7 +75,7 @@ apps/web/
 │   ├── layout.tsx            #   export { RootLayout as default, metadata } from "@/_app"
 │   ├── (marketing)/          #   группа роутов с шапкой и подвалом сайта
 │   ├── (auth)/login, register
-│   └── workspace/[slug]/members  # «Команда и доступ» (KAN-64), slug — рабочее пространство
+│   └── [workspaceId]/members  # «Команда и доступ» (KAN-64), workspaceId — рабочее пространство
 ├── src/                      # весь код приложения, по слоям FSD
 │   ├── _app/                 # лейауты, глобальные стили, провайдеры
 │   ├── _pages/

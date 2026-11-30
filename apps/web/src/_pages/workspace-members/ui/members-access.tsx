@@ -11,6 +11,7 @@ import {
   MOCK_MEMBERS,
 } from "../model/mock-data";
 import type { InviteMemberData } from "../model/invite-schema";
+import { createInvitation } from "../model/invitations-stub";
 import type { WorkspaceInvitation, WorkspaceMember } from "../model/types";
 import { InvitationsTable } from "./invitations-table";
 import { InviteMemberForm } from "./invite-member-form";
@@ -24,17 +25,8 @@ function MembersAccess() {
   const [invitations, setInvitations] =
     useState<WorkspaceInvitation[]>(MOCK_INVITATIONS);
 
-  const handleInvite = ({ email, role }: InviteMemberData) => {
-    const invitation: WorkspaceInvitation = {
-      id: `invitation-${crypto.randomUUID()}`,
-      email,
-      role,
-      status: "pending",
-      invitedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-    };
-
-    setInvitations((current) => [...current, invitation]);
+  const handleInvite = (data: InviteMemberData) => {
+    setInvitations((current) => [...current, createInvitation(data)]);
   };
 
   const handleRoleChange = (memberId: string, role: AssignableRole) => {
