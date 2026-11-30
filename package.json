@@ -7,6 +7,7 @@
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
     "dev:api": "pnpm --filter api dev",
     "dev:web": "pnpm --filter web dev",
     "infra:up": "docker compose up -d --wait --wait-timeout 120",
