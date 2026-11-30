@@ -1,3 +1,6 @@
-// Клиент бэкенда (apps/api). Сюда же Orval сгенерирует хуки в ./generated.
-export { fetchSession, logout } from "./session";
+// Клиент бэкенда (apps/api). Хуки и типы генерирует Orval в ./generated
+// (`pnpm --filter web generate-api`), все запросы идут через apiFetch из ./http.
+export * from "./generated";
+export type * from "./generated/model";
+export { ApiError, type ErrorType } from "./http";
 export { sessionQueryKey, useSession } from "./use-session";

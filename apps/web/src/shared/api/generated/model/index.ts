@@ -6,6 +6,7 @@
  */
 
 export * from "./badRequestResponse";
+export * from "./createWorkspaceRequest";
 export * from "./errorCode";
 export * from "./errorResponse";
 export * from "./fieldError";
@@ -13,7 +14,10 @@ export * from "./healthStatus";
 export * from "./healthStatusStatus";
 export * from "./loginRequest";
 export * from "./registerRequest";
+export * from "./updateWorkspaceRequest";
 export * from "./user";
 export * from "./validationErrorResponse";
 export * from "./validationErrorResponseErrorCode";
 export * from "./validationErrorResponseStatusCode";
+export * from "./workspace";
+export * from "./workspaceRole";

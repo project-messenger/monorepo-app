@@ -83,6 +83,8 @@ pnpm dev
 - `pnpm build` — собрать весь проект для проверки.
 - `pnpm typecheck` — проверить TypeScript во всем репозитории.
 - `pnpm lint` — запустить линтер.
+- `pnpm test` — unit-тесты всех пакетов (Vitest), как в CI.
+- `pnpm exec commitlint` — проверить сообщение коммита из stdin (пример — в [workflow](./docs/workflow.md#сообщения-коммитов)).
 - `pnpm verify` — все проверки фронтенда: typecheck + lint + Prettier + тесты.
 - `pnpm test:web` — unit- и компонентные тесты фронтенда (Vitest).
 - `pnpm test:web:e2e` — e2e-тесты фронтенда (Playwright).

@@ -55,6 +55,8 @@ PostgreSQL подключён к бэкенду через Drizzle ([ADR-0012](.
 - **Все HTTP-пути бэкенда начинаются с `/api`**, версии в пути нет. Бэкенд разрешает CORS только для адреса из
   `CORS_ORIGIN`, а `POST` и другие изменяющие запросы с других origin отклоняет с 403 (защита от CSRF,
   [ADR-0013](./adr/0013-auth-server-session.md)).
+- **Пространство в пути — по `id`:** `/api/workspaces/{id}`, а то, что лежит внутри пространства, — под этим же
+  путём (`/api/workspaces/{id}/...`). Slug у пространства нет.
 
 Swagger UI — `/api/docs` на запущенном бэкенде, а файл `apps/api/openapi.json` пишет команда `pnpm --filter api openapi`
 без запуска сервера; Orval генерирует клиент из этого файла. CI пересоздаёт файл и клиент и падает, если они отличаются
@@ -92,5 +94,6 @@ Swagger UI — `/api/docs` на запущенном бэкенде, а файл
 | Фронтенд              | `pnpm --filter web verify`                         |
 | Бэкенд                | `pnpm --filter api lint && pnpm --filter api test` |
 
-CI (`.github/workflows/ci.yml`) пока запускает только typecheck, lint, build и проверку контракта API — тестов и
-Prettier в нём нет. Подробнее — [`apps/web/docs/tooling.md`](../apps/web/docs/tooling.md#ci).
+CI (`.github/workflows/ci.yml`) запускает typecheck, lint, build, проверку контракта API, unit-тесты (`pnpm test`) и
+e2e-тесты бэкенда с PostgreSQL. Prettier и Playwright в нём пока нет. Подробнее —
+[`apps/web/docs/tooling.md`](../apps/web/docs/tooling.md#ci) и [Процесс работы](./workflow.md#текущее-состояние-автоматических-проверок).
