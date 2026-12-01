@@ -192,7 +192,7 @@ export class InvitationsController {
   @ApiCreatedResponse({
     standardSchema: UserSchema,
     description:
-      'The account is created with the email from the invitation and signed in (the session cookie is set), and it is a member of the workspace. No email code is asked: the link already proves the mailbox. No session needed.',
+      'The account is created with the email from the invitation and signed in (the session cookie is set), and it is a member of the workspace. No email code is asked: the link already proves the mailbox. No session needed. Rare case: if starting the session fails after the account is created, the answer is a 5xx error, yet the account and the membership exist and the link answers 404 from then on — on a 5xx, offer the user to sign in.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

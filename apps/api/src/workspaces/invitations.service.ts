@@ -229,6 +229,8 @@ export class InvitationsService {
         return { invitation: updated, workspaceName: workspace.name };
       },
     );
+    // On purpose the email names who re-sends it, not who invited first: the
+    // table doesn't keep the inviter, and the recipient sees who asks now.
     return this.sendEmail(invitation, token, actor.name, workspaceName);
   }
 
@@ -338,7 +340,8 @@ export class InvitationsService {
     { name, password }: RegisterByInvitationRequest,
   ): Promise<PublicUser> {
     // Before the transaction: hashing takes ~100 ms, and no lock should wait
-    // for it.
+    // for it. A known limit until `@nestjs/throttler` (docs/backlog/auth.md):
+    // the route is public, so a made-up token costs us a hash before its 404.
     const passwordHash = await this.passwords.hash(password);
     const user = await this.db.transaction(async (tx) => {
       const invitation = await takeInvitation(
@@ -359,7 +362,10 @@ export class InvitationsService {
       return registered;
     });
     // After the commit, like AuthService: a session for an account that a
-    // rollback removed would be worse than no session.
+    // rollback removed would be worse than no session. A known limit, kept
+    // simple: if signIn fails, the answer is an error although the account
+    // and the membership exist and the link is used up (404). The frontend
+    // then sends the user to sign in (the endpoint's description says so).
     await this.signInService.signIn(user.id, { method: 'password' });
     return user;
   }
@@ -411,17 +417,28 @@ export class InvitationsService {
         `Could not send invitation ${invitation.id}: ${describeMailError(error)}`,
       );
     }
-    // Only while the token is still ours: a re-send that issued a new one
-    // meanwhile owns the status now, and ours would overwrite its result.
-    await this.db
-      .update(invitations)
-      .set({ emailStatus })
-      .where(
-        and(
-          eq(invitations.id, invitation.id),
-          eq(invitations.tokenHash, hashInvitationToken(token)),
-        ),
+    try {
+      // Only while the token is still ours: a re-send that issued a new one
+      // meanwhile owns the status now, and ours would overwrite its result.
+      await this.db
+        .update(invitations)
+        .set({ emailStatus })
+        .where(
+          and(
+            eq(invitations.id, invitation.id),
+            eq(invitations.tokenHash, hashInvitationToken(token)),
+          ),
+        );
+    } catch {
+      // Still the answer with the status (ADR-0015): the invitation exists and
+      // the email may be sent already, so a 500 would only make the Admin
+      // retry into 409 `invitation_pending`. The row keeps `sending`, and a
+      // re-send after the pause fixes it. The id only: a database error may
+      // quote the row's values.
+      this.logger.error(
+        `Could not store the email status of invitation ${invitation.id}`,
       );
+    }
     return toWorkspaceInvitation({ ...invitation, emailStatus });
   }
 }

@@ -174,6 +174,20 @@ describe('InvitationsService', () => {
       expect(logged).not.toContain(sentToken());
       expect(logged).not.toContain(invitation.email);
     });
+
+    it('still answers with the status when storing it fails', async () => {
+      // No answer left for the status UPDATE: fakeDatabase rejects it.
+      const invitations = service([...signedInAs('owner'), [], [invitation]]);
+
+      const created = await invitations.create(inviter, workspace.id, body);
+
+      expect(created.emailStatus).toBe('sent');
+      expect(writes('update')).toHaveLength(1);
+      expect(logError).toHaveBeenCalledOnce();
+      const logged = String(logError.mock.calls[0][0]);
+      expect(logged).toContain(invitation.id);
+      expect(logged).not.toContain(invitation.email);
+    });
   });
 
   describe('findAll', () => {
