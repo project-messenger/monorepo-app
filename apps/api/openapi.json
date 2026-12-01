@@ -544,7 +544,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The workspace is deleted for good, with its members and invitations (later also its projects and chats). It cannot be undone."
+            "description": "The workspace is deleted for good, with its members, invitations and projects (later also its chats). It cannot be undone."
           },
           "400": {
             "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
