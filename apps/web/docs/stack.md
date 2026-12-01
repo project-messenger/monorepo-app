@@ -149,8 +149,10 @@
 
 Как устроена форма (образец — `features/auth`):
 
-1. Схема в `model/schemas.ts`: правила полей и тексты ошибок на русском.
-2. В компоненте `useForm({ resolver: zodResolver(schema), defaultValues })`.
+1. Схема в `model/schemas.ts`: правила полей и тексты ошибок на русском. Проверки лимитов и форматов берите из
+   сгенерированной модели (`.pipe(Model.shape.<поле>)`), а тексты для них — в `model/error-messages.ts`, который
+   подключается вторым аргументом резолвера (см. [state-and-data](./state-and-data.md#модели-zod-схемы)).
+2. В компоненте `useForm({ resolver: zodResolver(schema, { error: authErrorMessage }), defaultValues })`.
 3. Обычные инпуты — `{...register("email")}`; компоненты Base UI (чекбокс, селект) — через `<Controller>`.
 4. Ошибки — `<FieldError errors={[errors.email]} />` из `shared/ui/field`.
 
