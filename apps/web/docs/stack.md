@@ -145,12 +145,15 @@
 | Библиотека              | Что это и зачем                                                   | Где                                     | Статус   |
 | ----------------------- | ----------------------------------------------------------------- | --------------------------------------- | -------- |
 | **react-hook-form**     | Состояние формы без лишних ререндеров: значения, ошибки, отправка | `features/auth/ui/*-form.tsx` — образец | Работает |
-| **@hookform/resolvers** | Мост: отдаёт валидацию формы zod-схеме (`zodResolver(schema)`)    | там же                                  | Работает |
+| **@hookform/resolvers** | Мост: отдаёт валидацию формы zod-схеме (`zodResolver(schema)`)    | `model/schemas.ts` фичи                 | Работает |
 
 Как устроена форма (образец — `features/auth`):
 
-1. Схема в `model/schemas.ts`: правила полей и тексты ошибок на русском.
-2. В компоненте `useForm({ resolver: zodResolver(schema), defaultValues })`.
+1. Схема в `model/schemas.ts`: правила полей и тексты ошибок на русском. Проверки лимитов и форматов берите из
+   сгенерированной модели (`.pipe(Model.shape.<поле>)`), а тексты для них — в `model/error-messages.ts`. Схема и
+   резолвер экспортируются вместе (`loginResolver`, `registerResolver`) — так форму нельзя подключить без
+   переводов (см. [state-and-data](./state-and-data.md#модели-zod-схемы)).
+2. В компоненте `useForm({ resolver: loginResolver, defaultValues })`.
 3. Обычные инпуты — `{...register("email")}`; компоненты Base UI (чекбокс, селект) — через `<Controller>`.
 4. Ошибки — `<FieldError errors={[errors.email]} />` из `shared/ui/field`.
 
