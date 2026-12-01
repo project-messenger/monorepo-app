@@ -1791,7 +1791,7 @@
             }
           },
           "400": {
-            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: a user is listed in `members` twice, or the current user is in `members` (the creator is always Project Admin).",
+            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: a user is listed in `members` twice, or the current user is in `members` (the creator is always Project Admin; this one is checked by the service and comes as `ErrorResponse` without `errorCode`: a frontend error, the form never offers the creator).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2303,7 +2303,7 @@
         },
         "responses": {
           "200": {
-            "description": "The member’s project role is changed. A Project Admin changes anyone’s role, their own included; a workspace Owner or Admin who is in the project changes their own role to any.",
+            "description": "The member’s project role is changed. A Project Admin changes anyone’s role, their own included; a workspace Owner or Admin who is in the project changes their own role to any. The project may be left without a Project Admin: a workspace Owner or Admin restores one.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2393,7 +2393,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The member is removed from the project; they stay in the workspace. Only a Project Admin removes members, any of them."
+            "description": "The member is removed from the project; they stay in the workspace. Only a Project Admin removes members, any of them, themselves included. The project may be left without a Project Admin: a workspace Owner or Admin restores one."
           },
           "400": {
             "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",

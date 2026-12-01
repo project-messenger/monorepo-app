@@ -124,7 +124,7 @@ export class ProjectMembersController {
   @ApiOkResponse({
     standardSchema: ProjectMemberSchema,
     description:
-      'The member’s project role is changed. A Project Admin changes anyone’s role, their own included; a workspace Owner or Admin who is in the project changes their own role to any.',
+      'The member’s project role is changed. A Project Admin changes anyone’s role, their own included; a workspace Owner or Admin who is in the project changes their own role to any. The project may be left without a Project Admin: a workspace Owner or Admin restores one.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -156,7 +156,7 @@ export class ProjectMembersController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
-      'The member is removed from the project; they stay in the workspace. Only a Project Admin removes members, any of them.',
+      'The member is removed from the project; they stay in the workspace. Only a Project Admin removes members, any of them, themselves included. The project may be left without a Project Admin: a workspace Owner or Admin restores one.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

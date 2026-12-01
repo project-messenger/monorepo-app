@@ -61,6 +61,9 @@ describe('Projects (e2e)', () => {
     return request.agent(app.getHttpServer()).set('Cookie', cookie);
   }
 
+  // Only GET routes: a mutating request without a session and without an
+  // Origin header is refused by the CSRF check first (403), see the test at
+  // the bottom. The OpenAPI test checks that every route documents 401.
   it.each([
     ['get', PROJECTS],
     ['get', PROJECT],
@@ -213,6 +216,29 @@ describe('Projects (e2e)', () => {
         .expect(501);
     });
 
+    it.each([
+      ['get', `${PROJECTS}/backend/members`],
+      ['post', `${PROJECTS}/backend/members`],
+      ['patch', `${PROJECTS}/backend/members/${USER_ID}`],
+      ['delete', `${PROJECTS}/backend/members/${USER_ID}`],
+    ] as const)(
+      '%s %s answers 400: the project id is not a UUID',
+      async (method, path) => {
+        await signedIn()
+          [method](path)
+          .send(
+            method === 'get'
+              ? undefined
+              : { userId: USER_ID, role: 'developer' },
+          )
+          .expect(400);
+      },
+    );
+
+    it('DELETE answers 400 when the user id is not a UUID', async () => {
+      await signedIn().delete(`${PROJECT}/members/ann`).expect(400);
+    });
+
     it('DELETE accepts UUIDs (501 until implemented)', async () => {
       await signedIn().delete(`${PROJECT}/members/${USER_ID}`).expect(501);
     });
@@ -296,8 +322,22 @@ describe('Projects (e2e)', () => {
       member.patch,
       member.delete,
     ]) {
+      expect(json(operation.responses['400'])).toEqual(
+        ref('BadRequestResponse'),
+      );
       expect(json(operation.responses['401'])).toEqual(ref('ErrorResponse'));
       expect(operation.responses['404']).toBeDefined();
+    }
+    // Every mutating route may answer 403, at least for a foreign origin.
+    for (const operation of [
+      projects.post,
+      project.patch,
+      project.delete,
+      members.post,
+      member.patch,
+      member.delete,
+    ]) {
+      expect(json(operation.responses['403'])).toEqual(ref('ErrorResponse'));
     }
     expect(doc.components.schemas.ProjectRole.enum).toEqual([
       'project_admin',

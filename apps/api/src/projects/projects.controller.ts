@@ -79,7 +79,7 @@ export class ProjectsController {
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
-    description: `${BAD_REQUEST} ${BAD_ID} Also: a user is listed in \`members\` twice, or the current user is in \`members\` (the creator is always Project Admin).`,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: a user is listed in \`members\` twice, or the current user is in \`members\` (the creator is always Project Admin; this one is checked by the service and comes as \`ErrorResponse\` without \`errorCode\`: a frontend error, the form never offers the creator).`,
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
