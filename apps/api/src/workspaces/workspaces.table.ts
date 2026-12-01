@@ -33,8 +33,8 @@ export const workspaces = pgTable('workspaces', {
 });
 
 /**
- * Who is in a workspace and with which role, one row per member. KAN-79 adds
- * the rest of the member logic (invites, role changes, ownership transfer).
+ * Who is in a workspace and with which role, one row per member. Changed by
+ * WorkspacesService (the Owner on create) and MembersService (KAN-79).
  */
 export const workspaceMembers = pgTable(
   'workspace_members',
