@@ -61,8 +61,9 @@ export async function latestCode(to: string, count = 1): Promise<string> {
 }
 
 /**
- * How many messages went to `to`. Waits a little first: a message that was
- * not sent can't be waited for, and the search may not see a fresh one yet.
+ * How many messages went to `to`. For "no more emails than expected": a
+ * message that was not sent can't be waited for, so it waits a little first.
+ * To wait for an email that must arrive, use `findMessages(to, count)`.
  */
 export async function countMessages(to: string): Promise<number> {
   await new Promise((resolve) => setTimeout(resolve, 300));

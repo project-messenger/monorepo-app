@@ -11,7 +11,7 @@ import { setupApp } from './../src/app.setup.js';
 import { emailVerificationCodes as codes } from './../src/auth/email-verification-codes.table.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
-import { countMessages, latestCode } from './mailpit.js';
+import { countMessages, findMessages, latestCode } from './mailpit.js';
 
 // The email code rules of ADR-0017 against real PostgreSQL and Mailpit: the
 // 60 s cooldown, 3 attempts, 15 min expiry, and who may set the password of
@@ -114,6 +114,9 @@ describe('Email verification codes (e2e, PostgreSQL, Mailpit)', () => {
         Array.from({ length: 5 }, () => resend(account.email).expect(204)),
       );
 
+      // findMessages waits for the second email; countMessages then checks
+      // that no third one follows.
+      await findMessages(account.email, 2);
       expect(await countMessages(account.email)).toBe(2);
     });
 
