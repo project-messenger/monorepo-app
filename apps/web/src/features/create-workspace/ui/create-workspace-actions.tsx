@@ -1,6 +1,7 @@
 import { ArrowRight } from "lucide-react";
 
 import { Button } from "@/shared/ui/button";
+import { Link } from "@/shared/ui/link";
 
 export function CreateWorkspaceActions() {
   return (
@@ -10,10 +11,11 @@ export function CreateWorkspaceActions() {
         <ArrowRight aria-hidden="true" data-icon="inline-end" />
       </Button>
       <Button
+        nativeButton={false}
+        render={<Link href={"/"} />}
+        variant="secondary"
         className="w-full justify-start py-7"
         size="app"
-        type="button"
-        variant="secondary"
       >
         Пропустить создание
       </Button>
