@@ -25,8 +25,10 @@ ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
 cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
-[Authentication](#authentication). `src/workspaces/` is a contract only (501): workspaces — create, list mine, get
-one by id, rename, delete (KAN-73); members, roles, ownership transfer and invitations (KAN-74).
+[Authentication](#authentication). Workspaces (`src/workspaces/`): create, list mine, get one by id, rename, delete
+are implemented (KAN-75) — who may do what is in `workspace-permissions.ts` (the matrix of
+[docs/permissions.md](../../docs/permissions.md)), a stranger gets the same 404 as for a missing workspace. Members,
+roles, ownership transfer and invitations are a contract only (501, KAN-74) until KAN-79.
 
 ### Database
 
@@ -100,6 +102,10 @@ In addition to the root criteria:
   `errors: [{ path, code, message }]`. A body that is not valid JSON fails before the pipe and gets Nest's plain
   `ErrorResponse`, so describe a 400 with `BadRequestResponseSchema` (both shapes) and other errors with
   `ErrorResponseSchema`, all from `src/common/error.schema.ts`.
+- **Text a user types that is stored in the database** (names, titles, texts) — `userTextSchema({ min, max })` from
+  `src/common/user-text.schema.ts`, not a bare `z.string()`: it trims and rejects U+0000, which PostgreSQL can't store.
+  In general, when the next layer limits a string in its own way (the database, `PasswordHasher` bytes after NFKC in
+  `src/auth/auth.schema.ts`), check that limit in the Zod schema and add an e2e test that expects 400, not 500.
 - **Error codes.** When the client must tell one error from another, give it an `errorCode`: add the code to
   `ErrorCodeSchema` (`src/common/error.schema.ts`) and throw `new ConflictException('English text', { errorCode: 'x' })`.
   `message` stays English and is for developers; user-facing texts live on the frontend (ADR-0013). HTTP request/response schemas (DTOs)
