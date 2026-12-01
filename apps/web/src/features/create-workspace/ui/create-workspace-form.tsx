@@ -3,6 +3,11 @@
 import { useForm } from "react-hook-form";
 
 import type { CreateWorkspaceRequest } from "@/shared/api";
+import {
+  createWorkspaceResolver,
+  type CreateWorkspaceData,
+  type CreateWorkspaceFormValues,
+} from "../model/schemas";
 import { CreateWorkspaceActions } from "./create-workspace-actions";
 import { WorkspaceFormHeading } from "./workspace-form-heading";
 import { WorkspaceNameField } from "./workspace-name-field";
@@ -10,8 +15,14 @@ import { WorkspaceOwnerRole } from "./workspace-owner-role";
 import { WorkspaceSetupSteps } from "./workspace-setup-steps";
 
 export function CreateWorkspaceForm() {
-  const { handleSubmit, register } = useForm<CreateWorkspaceRequest>({
+  const {
+    formState: { errors },
+    handleSubmit,
+    register,
+  } = useForm<CreateWorkspaceFormValues, unknown, CreateWorkspaceData>({
     defaultValues: { name: "" },
+    mode: "onChange",
+    resolver: createWorkspaceResolver,
   });
 
   function onSubmit(values: CreateWorkspaceRequest) {
@@ -26,7 +37,7 @@ export function CreateWorkspaceForm() {
     >
       <WorkspaceSetupSteps />
       <WorkspaceFormHeading />
-      <WorkspaceNameField register={register("name")} />
+      <WorkspaceNameField error={errors.name} register={register("name")} />
       <WorkspaceOwnerRole />
       <CreateWorkspaceActions />
     </form>
