@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Param,
   Patch,
   Post,
@@ -19,11 +18,13 @@ import {
   ApiOkResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { CurrentUser } from '@nestjs/authentication';
 import { z } from 'zod';
 import {
   BadRequestResponseSchema,
   ErrorResponseSchema,
 } from '../common/error.schema.js';
+import type { PublicUser } from '../users/users.service.js';
 import {
   CreateWorkspaceRequestSchema,
   WorkspaceIdSchema,
@@ -40,14 +41,17 @@ import {
   NOT_FOUND,
   UNAUTHORIZED,
 } from './api-descriptions.js';
+import { WorkspacesService } from './workspaces.service.js';
 
-// KAN-73: only the contract, like src/auth/ in KAN-51. Every endpoint validates
-// its input and answers 501 until the implementation lands. All of them need a
-// session (ADR-0013). Who may do what — docs/permissions.md. Members, roles,
-// ownership transfer (KAN-74) are in members.controller.ts,
-// invitations in workspace-invitations.controller.ts and invitations.controller.ts.
+// Contract — KAN-73, implementation — KAN-75: the logic is in
+// WorkspacesService. All endpoints need a session (ADR-0013). Who may do what —
+// docs/permissions.md. Members, roles, ownership transfer (KAN-74) are in
+// members.controller.ts, invitations in workspace-invitations.controller.ts and
+// invitations.controller.ts; they answer 501 until KAN-79.
 @Controller('workspaces')
 export class WorkspacesController {
+  constructor(private readonly workspaces: WorkspacesService) {}
+
   @Post()
   @ApiCreatedResponse({
     standardSchema: WorkspaceSchema,
@@ -67,10 +71,11 @@ export class WorkspacesController {
     description: CROSS_ORIGIN_REFUSED,
   })
   create(
+    @CurrentUser() user: PublicUser,
     @Body({ schema: CreateWorkspaceRequestSchema })
-    _body: CreateWorkspaceRequest,
-  ): Workspace {
-    throw new NotImplementedException();
+    body: CreateWorkspaceRequest,
+  ): Promise<Workspace> {
+    return this.workspaces.create(user.id, body.name);
   }
 
   @Get()
@@ -83,8 +88,8 @@ export class WorkspacesController {
     standardSchema: ErrorResponseSchema,
     description: UNAUTHORIZED,
   })
-  findMine(): Workspace[] {
-    throw new NotImplementedException();
+  findMine(@CurrentUser() user: PublicUser): Promise<Workspace[]> {
+    return this.workspaces.findMine(user.id);
   }
 
   @Get(':id')
@@ -104,8 +109,11 @@ export class WorkspacesController {
     standardSchema: ErrorResponseSchema,
     description: NOT_FOUND,
   })
-  findOne(@Param('id', { schema: WorkspaceIdSchema }) _id: string): Workspace {
-    throw new NotImplementedException();
+  findOne(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+  ): Promise<Workspace> {
+    return this.workspaces.findOne(user.id, id);
   }
 
   @Patch(':id')
@@ -130,11 +138,12 @@ export class WorkspacesController {
     description: NOT_FOUND,
   })
   update(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
     @Body({ schema: UpdateWorkspaceRequestSchema })
-    _body: UpdateWorkspaceRequest,
-  ): Workspace {
-    throw new NotImplementedException();
+    body: UpdateWorkspaceRequest,
+  ): Promise<Workspace> {
+    return this.workspaces.rename(user.id, id, body.name);
   }
 
   @Delete(':id')
@@ -159,7 +168,10 @@ export class WorkspacesController {
     standardSchema: ErrorResponseSchema,
     description: NOT_FOUND,
   })
-  remove(@Param('id', { schema: WorkspaceIdSchema }) _id: string): void {
-    throw new NotImplementedException();
+  remove(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+  ): Promise<void> {
+    return this.workspaces.remove(user.id, id);
   }
 }

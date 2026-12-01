@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { userTextSchema } from '../common/user-text.schema.js';
 
 // One rule for register, login and the stored value (PR 2: the unique index is
 // on the normalized email): trim → Unicode NFC → lower case, the same rule
@@ -34,7 +35,7 @@ const fitsPasswordHasher = (password: string) =>
 
 export const RegisterRequestSchema = z
   .object({
-    name: z.string().trim().min(2).max(100),
+    name: userTextSchema({ min: 2, max: 100 }),
     email,
     // Upper bound: hashing a huge string is slow, so a long password is a cheap DoS.
     password: z.string().min(8).max(128).refine(fitsPasswordHasher, {
