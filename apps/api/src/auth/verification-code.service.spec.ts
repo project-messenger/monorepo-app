@@ -16,18 +16,25 @@ describe('VerificationCodeService', () => {
   // What the UPDATE of `users` inside the transaction returns: no row when
   // the password hash no longer matches.
   let verifiedUsers: unknown[];
+  // What `send`'s SELECT … FOR SHARE finds: no row when the email is
+  // verified already.
+  let unverifiedUsers: unknown[];
+  const insert = () => ({
+    values: () => ({
+      onConflictDoUpdate: () => ({ returning: async () => returned }),
+    }),
+  });
   const tx = {
+    select: () => ({
+      from: () => ({ where: () => ({ for: async () => unverifiedUsers }) }),
+    }),
+    insert: vi.fn(insert),
     update: vi.fn(() => ({
       set: () => ({ where: () => ({ returning: async () => verifiedUsers }) }),
     })),
     delete: vi.fn(() => ({ where: vi.fn() })),
   };
   const db = {
-    insert: () => ({
-      values: () => ({
-        onConflictDoUpdate: () => ({ returning: async () => returned }),
-      }),
-    }),
     update: () => ({
       set: () => ({ where: () => ({ returning: async () => returned }) }),
     }),
@@ -39,6 +46,7 @@ describe('VerificationCodeService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     verifiedUsers = [{ id: user.id }];
+    unverifiedUsers = [{ id: user.id }];
     logError = vi
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
@@ -65,6 +73,16 @@ describe('VerificationCodeService', () => {
 
       await service.send(user);
 
+      expect(mail.send).not.toHaveBeenCalled();
+    });
+
+    it('issues and sends nothing once the email is verified', async () => {
+      unverifiedUsers = [];
+      returned = [{ userId: user.id }];
+
+      await service.send(user);
+
+      expect(tx.insert).not.toHaveBeenCalled();
       expect(mail.send).not.toHaveBeenCalled();
     });
 

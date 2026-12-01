@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, eq, gt, lt, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
 import { MailService } from '../mail/mail.service.js';
 import { verificationCodeEmail } from '../mail/verification-code-email.js';
@@ -35,9 +35,9 @@ export class VerificationCodeService {
 
   /**
    * Replaces the user's code with a new one and emails it, unless the last
-   * one went out less than 60 s ago — then does nothing. Never throws on a
-   * failed email (ADR-0015): the caller answers as usual, and the person asks
-   * for a code again.
+   * one went out less than 60 s ago or the email is verified already — then
+   * does nothing. Never throws on a failed email (ADR-0015): the caller
+   * answers as usual, and the person asks for a code again.
    */
   async send(user: { id: string; email: string }): Promise<void> {
     const code = generateCode();
@@ -48,17 +48,31 @@ export class VerificationCodeService {
       sentAt: sql`now()`,
     };
 
-    // No code yet → INSERT. A code exists → the UPDATE runs only when
-    // `setWhere` holds; otherwise Postgres skips it and RETURNING is empty.
-    const [issued] = await this.db
-      .insert(codes)
-      .values({ userId: user.id, ...fresh })
-      .onConflictDoUpdate({
-        target: codes.userId,
-        set: fresh,
-        setWhere: sql`${codes.sentAt} <= now() - make_interval(secs => ${CODE_RESEND_COOLDOWN_SECONDS})`,
-      })
-      .returning({ userId: codes.userId });
+    const issued = await this.db.transaction(async (tx) => {
+      // The caller saw the account unverified, but `verify` may have finished
+      // since. FOR SHARE waits for a running `verify` and then reads its
+      // result; once locked, the row can't become verified until we commit.
+      const [unverified] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, user.id), isNull(users.emailVerifiedAt)))
+        .for('share');
+      if (!unverified) return false;
+
+      // No code yet → INSERT. A code exists → the UPDATE runs only when
+      // `setWhere` holds; otherwise Postgres skips it and RETURNING is empty.
+      const [row] = await tx
+        .insert(codes)
+        .values({ userId: user.id, ...fresh })
+        .onConflictDoUpdate({
+          target: codes.userId,
+          set: fresh,
+          setWhere: sql`${codes.sentAt} <= now() - make_interval(secs => ${CODE_RESEND_COOLDOWN_SECONDS})`,
+        })
+        .returning({ userId: codes.userId });
+      return row !== undefined;
+    });
+    // The email goes after the commit: not while the user row is locked.
     if (!issued) return;
 
     try {
