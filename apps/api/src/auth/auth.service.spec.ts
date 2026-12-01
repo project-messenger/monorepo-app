@@ -25,10 +25,13 @@ describe('AuthService', () => {
   const codes = { send: vi.fn(), verify: vi.fn() };
   const mail = { send: vi.fn() };
   let auth: AuthService;
+  let logError: ReturnType<typeof vi.spyOn>;
 
   beforeEach(async () => {
     vi.resetAllMocks();
-    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    logError = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
     const moduleRef = await Test.createTestingModule({
       providers: [
         AuthService,
@@ -91,11 +94,17 @@ describe('AuthService', () => {
 
     it('answers the same when the account-exists email fails', async () => {
       users.registerUnverified.mockResolvedValue(undefined);
-      mail.send.mockRejectedValue(new Error('ECONNREFUSED'));
+      // nodemailer puts the server's answer, address included, in `message`.
+      mail.send.mockRejectedValue(
+        new Error(`Recipient command failed: 550 <${user.email}> rejected`),
+      );
 
       await expect(auth.register(body)).resolves.toEqual({
         email: user.email,
       });
+      const logged = JSON.stringify(logError.mock.calls);
+      expect(logged).toContain('account-exists');
+      expect(logged).not.toContain(user.email);
     });
   });
 

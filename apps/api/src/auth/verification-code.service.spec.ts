@@ -88,13 +88,21 @@ describe('VerificationCodeService', () => {
 
     it('does not throw when the email fails, and logs no code or address', async () => {
       returned = [{ userId: user.id }];
-      mail.send.mockRejectedValue(new Error('ECONNREFUSED'));
+      // Like nodemailer's refused recipient: the server's answer, with the
+      // address, is in the message.
+      mail.send.mockRejectedValue(
+        Object.assign(
+          new Error(`Recipient command failed: 550 <${user.email}> rejected`),
+          { code: 'EENVELOPE', responseCode: 550, command: 'RCPT TO' },
+        ),
+      );
 
       await expect(service.send(user)).resolves.toBeUndefined();
 
       const code = /\d{6}/.exec(mail.send.mock.calls[0][0].text)?.[0];
       const logged = JSON.stringify(logError.mock.calls);
       expect(logged).toContain(user.id);
+      expect(logged).toContain('EENVELOPE');
       expect(logged).not.toContain(user.email);
       expect(code && logged.includes(code)).toBe(false);
     });

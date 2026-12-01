@@ -18,7 +18,8 @@ PostgreSQL is connected through Drizzle — see [Database](#database). Outgoing 
 (`src/mail/`, nodemailer over SMTP, Mailpit locally and in CI) — import `MailModule` into the module that sends mail,
 keep each email's text in its own builder next to it (`invitation-email.ts`) and escape user values in HTML; what a
 request does when sending fails — [ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md). Never log links with
-tokens. Not set up yet (planned): Redis,
+tokens; log a failed send with `describeMailError()` (`src/mail/mail-error.ts`), never the error's message or stack:
+nodemailer puts the server's answer there, often with the recipient's address. Not set up yet (planned): Redis,
 WebSockets.
 **Don't add any of them as a side effect of another task** — each one is a separate task and, where it is a fork, an
 ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in

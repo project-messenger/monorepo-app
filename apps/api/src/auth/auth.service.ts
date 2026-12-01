@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { PasswordHasher, SignInService } from '@nestjs/authentication';
 import { accountExistsEmail } from '../mail/account-exists-email.js';
+import { describeMailError } from '../mail/mail-error.js';
 import { MailService } from '../mail/mail.service.js';
 import { UsersService, type PublicUser } from '../users/users.service.js';
 import type {
@@ -150,8 +151,7 @@ export class AuthService {
       await this.mail.send(accountExistsEmail({ to: email }));
     } catch (error) {
       this.logger.error(
-        'Could not send the account-exists email',
-        error instanceof Error ? error.stack : undefined,
+        `Could not send the account-exists email: ${describeMailError(error)}`,
       );
     }
   }

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
+import { describeMailError } from '../mail/mail-error.js';
 import { MailService } from '../mail/mail.service.js';
 import { verificationCodeEmail } from '../mail/verification-code-email.js';
 import { users } from '../users/users.table.js';
@@ -86,8 +87,7 @@ export class VerificationCodeService {
     } catch (error) {
       // The user id, not the code or the address: logs must not hold either.
       this.logger.error(
-        `Could not send the verification code to user ${user.id}`,
-        error instanceof Error ? error.stack : undefined,
+        `Could not send the verification code to user ${user.id}: ${describeMailError(error)}`,
       );
     }
   }
