@@ -17,6 +17,7 @@ import {
 import { Input } from "@/shared/ui/input";
 import { PasswordInput } from "@/shared/ui/password-input";
 import { Link } from "@/shared/ui/link";
+import { authErrorMessage } from "../model/error-messages";
 import {
   type LoginData,
   type LoginFormValues,
@@ -38,7 +39,7 @@ function LoginForm() {
     handleSubmit,
     formState: { errors, isSubmitSuccessful },
   } = useForm<LoginFormValues, unknown, LoginData>({
-    resolver: zodResolver(loginSchema),
+    resolver: zodResolver(loginSchema, { error: authErrorMessage }),
     defaultValues,
   });
 

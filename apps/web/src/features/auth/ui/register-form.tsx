@@ -16,6 +16,7 @@ import {
 } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { PasswordInput } from "@/shared/ui/password-input";
+import { authErrorMessage } from "../model/error-messages";
 import {
   type RegisterData,
   type RegisterFormValues,
@@ -39,7 +40,7 @@ function RegisterForm() {
     handleSubmit,
     formState: { errors, isSubmitSuccessful },
   } = useForm<RegisterFormValues, unknown, RegisterData>({
-    resolver: zodResolver(registerSchema),
+    resolver: zodResolver(registerSchema, { error: authErrorMessage }),
     defaultValues,
   });
 

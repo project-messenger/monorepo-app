@@ -1,70 +1,40 @@
 import { z } from "zod";
 import type { LoginRequest, RegisterRequest } from "@/shared/api";
 import {
-  loginRequestEmailMax,
-  loginRequestEmailRegExp,
-  loginRequestPasswordMax,
-  registerRequestEmailMax,
-  registerRequestEmailRegExp,
-  registerRequestNameMax,
-  registerRequestNameMin,
-  registerRequestPasswordMax,
-  registerRequestPasswordMin,
+  LoginRequest as LoginRequestSchema,
+  RegisterRequest as RegisterRequestSchema,
 } from "@/shared/api/generated/model";
 
-// Ограничения полей — из контракта бэкенда (сгенерированные zod-модели,
-// `generated/model/*.zod.ts`); сообщения свои, на русском.
-// Поменялся бэкенд — перегенерируйте клиент (`pnpm --filter web generate-api`),
-// числа здесь не правятся.
+// Проверки полей берём из контракта бэкенда (`generated/model/*.zod.ts`):
+// `.pipe(...)` прогоняет уже подготовленное значение через ту же схему, что
+// проверяет запрос на сервере, — лимиты и форматы здесь не дублируются.
+// Тексты ошибок контракта задаёт форма: `zodResolver(schema, { error })`.
 
-// Пустое поле и неверный формат — разные сообщения: pipe запускает проверку
-// формата только если строка непустая (после trim).
-const emailField = (max: number, pattern: RegExp) =>
-  z
-    .string()
-    .trim()
-    .min(1, { error: "Введите email" })
-    .pipe(
-      z
-        .string()
-        .max(max, { error: "Слишком длинный email" })
-        .regex(pattern, { error: "Некорректный email" }),
-    );
+// Обязательное текстовое поле: обрезаем пробелы и требуем непустое значение.
+const requiredText = (message: string) =>
+  z.string().trim().min(1, { error: message });
 
-const requiredPassword = z.string().min(1, { error: "Введите пароль" });
+// Пароль не обрезаем — пробелы в нём значащие.
+const requiredPassword = (message: string) =>
+  z.string().min(1, { error: message });
 
-export const loginSchema = z
-  .object({
-    email: emailField(loginRequestEmailMax, loginRequestEmailRegExp),
-    password: requiredPassword.max(loginRequestPasswordMax, {
-      error: `Пароль — максимум ${loginRequestPasswordMax} символов`,
-    }),
-    remember: z.boolean(),
-  })
-  .transform(({ email, password }): LoginRequest => ({ email, password }));
+export const loginSchema = LoginRequestSchema.extend({
+  email: requiredText("Введите email").pipe(LoginRequestSchema.shape.email),
+  password: requiredPassword("Введите пароль").pipe(
+    LoginRequestSchema.shape.password,
+  ),
+  remember: z.boolean(),
+}).transform(({ email, password }): LoginRequest => ({ email, password }));
 
 export type LoginFormValues = z.input<typeof loginSchema>;
 export type LoginData = z.output<typeof loginSchema>;
 
-const registerFields = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, { error: "Введите имя" })
-    .min(registerRequestNameMin, {
-      error: `Имя — минимум ${registerRequestNameMin} символа`,
-    })
-    .max(registerRequestNameMax, {
-      error: `Имя — максимум ${registerRequestNameMax} символов`,
-    }),
-  email: emailField(registerRequestEmailMax, registerRequestEmailRegExp),
-  password: requiredPassword
-    .min(registerRequestPasswordMin, {
-      error: `Минимум ${registerRequestPasswordMin} символов`,
-    })
-    .max(registerRequestPasswordMax, {
-      error: `Пароль — максимум ${registerRequestPasswordMax} символов`,
-    }),
+const registerFields = RegisterRequestSchema.extend({
+  name: requiredText("Введите имя").pipe(RegisterRequestSchema.shape.name),
+  email: requiredText("Введите email").pipe(RegisterRequestSchema.shape.email),
+  password: requiredPassword("Введите пароль").pipe(
+    RegisterRequestSchema.shape.password,
+  ),
   confirm: z.string().min(1, { error: "Повторите пароль" }),
   terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
 });

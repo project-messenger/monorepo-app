@@ -164,57 +164,27 @@ export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
 
 - **Типы** берите из `@/shared/api`: `import type { RegisterRequest } from "@/shared/api"`. Barrel реэкспортирует
   модели только как типы (`export type *`), поэтому сама схема и константы видны лишь по прямому пути:
-  `import { RegisterRequest, registerRequestNameMin } from "@/shared/api/generated/model"`.
-- **Ограничения полей не дублируйте числами.** Схему формы (`features/*/model/schemas.ts`) собирайте на
-  константах из сгенерированных моделей, а тип тела запроса оставляйте `RegisterRequest` — тогда
-  `register.mutate({ data })` не меняется. Готовый `RegisterRequest.extend(...)` для формы не подходит: в
-  контракте email приходит без `.trim()` и с текстами zod по умолчанию, а пользователю нужны свои сообщения.
-  Поэтому поля описывают заново, но числа и регулярки берут из контракта:
+  `import { RegisterRequest } from "@/shared/api/generated/model"`.
+- **Проверки полей не переписывайте — берите их из контракта.** Схему формы (`features/*/model/schemas.ts`)
+  собирайте через `extend` от сгенерированной модели, а лимиты и форматы подключайте `.pipe(Model.shape.<поле>)`:
+  проверка остаётся одна — из `generated/model/*.zod.ts`. В схеме формы только то, чего в контракте нет: `trim`,
+  проверка на пустоту, `confirm`, `terms`:
 
 ```ts
 import type { RegisterRequest } from "@/shared/api";
-import {
-  registerRequestEmailMax,
-  registerRequestEmailRegExp,
-  registerRequestNameMax,
-  registerRequestNameMin,
-  registerRequestPasswordMax,
-  registerRequestPasswordMin,
-} from "@/shared/api/generated/model";
+import { RegisterRequest as RegisterRequestSchema } from "@/shared/api/generated/model";
 
-const emailField = (max: number, pattern: RegExp) =>
-  z
-    .string()
-    .trim()
-    .min(1, { error: "Введите email" })
-    .pipe(
-      z
-        .string()
-        .max(max, { error: "Слишком длинный email" })
-        .regex(pattern, { error: "Некорректный email" }),
-    );
+// Обрезаем пробелы и требуем непустое значение, дальше — проверки контракта.
+const requiredText = (message: string) =>
+  z.string().trim().min(1, { error: message });
 
-const registerFields = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, { error: "Введите имя" })
-    .min(registerRequestNameMin, {
-      error: `Имя — минимум ${registerRequestNameMin} символа`,
-    })
-    .max(registerRequestNameMax, {
-      error: `Имя — максимум ${registerRequestNameMax} символов`,
-    }),
-  email: emailField(registerRequestEmailMax, registerRequestEmailRegExp),
+const registerFields = RegisterRequestSchema.extend({
+  name: requiredText("Введите имя").pipe(RegisterRequestSchema.shape.name),
+  email: requiredText("Введите email").pipe(RegisterRequestSchema.shape.email),
   password: z
     .string()
     .min(1, { error: "Введите пароль" })
-    .min(registerRequestPasswordMin, {
-      error: `Минимум ${registerRequestPasswordMin} символов`,
-    })
-    .max(registerRequestPasswordMax, {
-      error: `Пароль — максимум ${registerRequestPasswordMax} символов`,
-    }),
+    .pipe(RegisterRequestSchema.shape.password),
   confirm: z.string().min(1, { error: "Повторите пароль" }),
   terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
 });
@@ -239,10 +209,18 @@ export const registerSchema = registerFields
 Полный код — `features/auth/model/schemas.ts`. Схема логина устроена так же и отбрасывает `remember`:
 в `LoginRequest` его нет.
 
-- **Чего в контракте нет** и что остаётся во фронтенде: тексты ошибок, правила, которых нет в API («пароли
+- **Тексты ошибок контракта задаёт форма, а не схема.** У проверки из контракта нет русского текста, а если
+  писать его в схеме, придётся снова объявить `.min(...)` — то есть вернуть копию правила. Поэтому перевод живёт
+  в `features/auth/model/error-messages.ts` и подключается вторым аргументом резолвера:
+  `zodResolver(registerSchema, { error: authErrorMessage })`. Функция получает ошибку zod и возвращает текст,
+  а числа берёт из неё же (`issue.minimum`, `issue.maximum`) — при смене контракта устаревать нечему.
+  Незнакомые поля и проверки она не трогает: там работают сообщения из схемы.
+
+- **Чего в контракте нет** и что остаётся во фронтенде: правила, которых нет в API («пароли
   совпадают»), лишние для бэкенда поля (`confirm`, `terms`, `remember`) и преобразования вроде
-  `trim`/`toLowerCase` — email бэкенд нормализует сам. Лишние поля перед отправкой отбрасывайте `.transform`
-  в схеме формы, как в примере выше, — тогда `onSubmit` получает ровно `RegisterRequest`.
+  `trim`/`toLowerCase` — email бэкенд нормализует сам. Тексты ошибок контракта — в `error-messages.ts`,
+  сообщения полей формы — в схеме. Лишние поля перед отправкой отбрасывайте `.transform` в схеме формы, как
+  в примере выше, — тогда `onSubmit` получает ровно `RegisterRequest`.
 - Как и раньше, ответы бэкенда во время работы не валидируем — см. «Проверка данных: zod».
 
 ### Тесты
