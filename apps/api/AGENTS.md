@@ -102,6 +102,10 @@ In addition to the root criteria:
   `errors: [{ path, code, message }]`. A body that is not valid JSON fails before the pipe and gets Nest's plain
   `ErrorResponse`, so describe a 400 with `BadRequestResponseSchema` (both shapes) and other errors with
   `ErrorResponseSchema`, all from `src/common/error.schema.ts`.
+- **Text a user types that is stored in the database** (names, titles, texts) — `userTextSchema({ min, max })` from
+  `src/common/user-text.schema.ts`, not a bare `z.string()`: it trims and rejects U+0000, which PostgreSQL can't store.
+  In general, when the next layer limits a string in its own way (the database, `PasswordHasher` bytes after NFKC in
+  `src/auth/auth.schema.ts`), check that limit in the Zod schema and add an e2e test that expects 400, not 500.
 - **Error codes.** When the client must tell one error from another, give it an `errorCode`: add the code to
   `ErrorCodeSchema` (`src/common/error.schema.ts`) and throw `new ConflictException('English text', { errorCode: 'x' })`.
   `message` stays English and is for developers; user-facing texts live on the frontend (ADR-0013). HTTP request/response schemas (DTOs)

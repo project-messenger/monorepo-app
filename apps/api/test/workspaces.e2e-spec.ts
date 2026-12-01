@@ -214,6 +214,19 @@ describe('Workspaces (e2e)', () => {
       });
     });
 
+    // PostgreSQL refuses U+0000 in `text`: without the check it is a 500.
+    it('answers 400, not 500, for a name with a NUL character', async () => {
+      const response = await signedIn()
+        .post('/api/workspaces')
+        .send({ name: 'Dev\u0000team' })
+        .expect(400);
+
+      expect(response.body).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'name', code: 'custom' }],
+      });
+    });
+
     it('answers 400 when the body is missing', async () => {
       const response = await signedIn().post('/api/workspaces').expect(400);
 
@@ -322,6 +335,22 @@ describe('Workspaces (e2e)', () => {
       expect(response.body).toMatchObject({
         errorCode: 'validation_failed',
         errors: [{ path: 'name', code: 'too_small' }],
+      });
+    });
+
+    it('answers 400, not 500, for a name with a NUL character', async () => {
+      // A real workspace: for a missing one the request would stop at 404
+      // before it writes the name.
+      const { id } = await createWorkspace();
+
+      const response = await signedIn()
+        .patch(`/api/workspaces/${id}`)
+        .send({ name: 'Ops\u0000' })
+        .expect(400);
+
+      expect(response.body).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'name', code: 'custom' }],
       });
     });
 
