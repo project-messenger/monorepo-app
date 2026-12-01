@@ -56,8 +56,9 @@
 - У аккаунта один действующий код: таблица `email_verification_codes`, ключ — `user_id`.
 - В БД только SHA-256 кода. Честно: для 6 цифр хеш перебирается мгновенно, поэтому он защищает от случайного
   взгляда в дамп или лог, а не от утечки базы. Настоящая защита — 15 минут и 3 попытки. Код не пишем в логи.
-- Попытка засчитывается одним `UPDATE … SET attempts = attempts + 1 WHERE attempts < 3 AND expires_at > now()
-  RETURNING`: параллельные запросы не получат больше трёх попыток.
+- Попытка засчитывается одним запросом
+  `UPDATE … SET attempts = attempts + 1 WHERE attempts < 3 AND expires_at > now() RETURNING`: параллельные запросы
+  не получат больше трёх попыток.
 
 ### Повторная регистрация и захват аккаунта
 
@@ -78,12 +79,12 @@
 Все пути с префиксом `/api`, все четыре — `@Public()`. Остальное из ADR-0013 (`logout`, `me`, формат ошибок, CSRF)
 не меняется.
 
-| Запрос                            | Тело                        | Успех               | Ошибки                                                                         |
-| --------------------------------- | --------------------------- | ------------------- | ------------------------------------------------------------------------------ |
-| `POST /auth/register`             | `{ name, email, password }` | 202 `{ email }`     | 400 — поля; 403                                                                |
-| `POST /auth/login`                | `{ email, password }`       | 200 `User` + cookie | 400; 401 `invalid_credentials`; 403 `email_not_verified`; 403 (CSRF)           |
-| `POST /auth/verify-email`         | `{ email, password, code }` | 200 `User` + cookie | 400 — поля; 400 `invalid_code`, `code_expired`; 401 `invalid_credentials`; 403 |
-| `POST /auth/verify-email/resend`  | `{ email }`                 | 204 (всегда)        | 400 — поля; 403                                                                |
+| Запрос                           | Тело                        | Успех               | Ошибки                                                                         |
+| -------------------------------- | --------------------------- | ------------------- | ------------------------------------------------------------------------------ |
+| `POST /auth/register`            | `{ name, email, password }` | 202 `{ email }`     | 400 — поля; 403                                                                |
+| `POST /auth/login`               | `{ email, password }`       | 200 `User` + cookie | 400; 401 `invalid_credentials`; 403 `email_not_verified`; 403 (CSRF)           |
+| `POST /auth/verify-email`        | `{ email, password, code }` | 200 `User` + cookie | 400 — поля; 400 `invalid_code`, `code_expired`; 401 `invalid_credentials`; 403 |
+| `POST /auth/verify-email/resend` | `{ email }`                 | 204 (всегда)        | 400 — поля; 403                                                                |
 
 - **Регистрация всегда отвечает 202**, есть такой адрес или нет. Адрес свободен — новый аккаунт и код. Занят
   неподтверждённым — перезапись имени и пароля и код. Занят подтверждённым — владельцу уходит письмо «у вас уже есть
