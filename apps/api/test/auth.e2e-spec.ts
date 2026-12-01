@@ -231,9 +231,11 @@ describe('Auth (e2e)', () => {
       expect(register.requestBody.content['application/json'].schema).toEqual({
         $ref: '#/components/schemas/RegisterRequest',
       });
+      // 202 with the email only: no session until the code (ADR-0017).
+      expect(register.responses['201']).toBeUndefined();
       expect(
-        register.responses['201'].content['application/json'].schema,
-      ).toEqual({ $ref: '#/components/schemas/User' });
+        register.responses['202'].content['application/json'].schema,
+      ).toEqual({ $ref: '#/components/schemas/RegisterResponse' });
       expect(
         register.responses['400'].content['application/json'].schema,
       ).toEqual({ $ref: '#/components/schemas/BadRequestResponse' });
@@ -241,14 +243,15 @@ describe('Auth (e2e)', () => {
         { $ref: '#/components/schemas/ValidationErrorResponse' },
         { $ref: '#/components/schemas/ErrorResponse' },
       ]);
-      expect(
-        register.responses['409'].content['application/json'].schema,
-      ).toEqual({ $ref: '#/components/schemas/ErrorResponse' });
+      // The same answer for a taken email, so no 409 (ADR-0017).
+      expect(register.responses['409']).toBeUndefined();
 
       for (const path of [
         '/api/auth/register',
         '/api/auth/login',
         '/api/auth/logout',
+        '/api/auth/verify-email',
+        '/api/auth/verify-email/resend',
       ]) {
         expect(
           doc.paths[path].post.responses['403'].content['application/json']
@@ -260,6 +263,23 @@ describe('Auth (e2e)', () => {
           'application/json'
         ].schema,
       ).toEqual({ $ref: '#/components/schemas/User' });
+
+      const verify = doc.paths['/api/auth/verify-email'].post;
+      expect(verify.requestBody.content['application/json'].schema).toEqual({
+        $ref: '#/components/schemas/VerifyEmailRequest',
+      });
+      expect(
+        verify.responses['200'].content['application/json'].schema,
+      ).toEqual({ $ref: '#/components/schemas/User' });
+      for (const status of ['400', '401']) {
+        expect(verify.responses[status]).toBeDefined();
+      }
+      const resend = doc.paths['/api/auth/verify-email/resend'].post;
+      expect(resend.requestBody.content['application/json'].schema).toEqual({
+        $ref: '#/components/schemas/ResendVerificationCodeRequest',
+      });
+      expect(resend.responses['204']).toBeDefined();
+
       // Other domains add their own codes; this test checks only the auth ones.
       expect(doc.components.schemas.ErrorCode.enum).toEqual(
         expect.arrayContaining([
@@ -267,6 +287,9 @@ describe('Auth (e2e)', () => {
           'email_taken',
           'invalid_credentials',
           'missing_credentials',
+          'email_not_verified',
+          'invalid_code',
+          'code_expired',
         ]),
       );
       expect(doc.paths['/api/auth/logout'].post.responses['204']).toBeDefined();

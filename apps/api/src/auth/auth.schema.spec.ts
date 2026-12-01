@@ -1,4 +1,8 @@
-import { LoginRequestSchema, RegisterRequestSchema } from './auth.schema.js';
+import {
+  LoginRequestSchema,
+  RegisterRequestSchema,
+  VerifyEmailRequestSchema,
+} from './auth.schema.js';
 
 describe('email normalization', () => {
   it('trims and lowercases the email in register and login alike', () => {
@@ -64,4 +68,29 @@ describe('password length', () => {
       expect.objectContaining({ path: ['password'], code: 'custom' }),
     ]);
   });
+});
+
+describe('VerifyEmailRequestSchema', () => {
+  const body = { email: 'Ann@Example.com', password: 'x' };
+
+  it('keeps leading zeros and trims a pasted code', () => {
+    const parsed = VerifyEmailRequestSchema.parse({
+      ...body,
+      code: ' 004217 ',
+    });
+
+    expect(parsed.code).toBe('004217');
+    expect(parsed.email).toBe('ann@example.com');
+  });
+
+  it.each(['12345', '1234567', '12a456', '', '12 456'])(
+    'rejects %j',
+    (code) => {
+      const result = VerifyEmailRequestSchema.safeParse({ ...body, code });
+
+      expect(result.error?.issues).toEqual([
+        expect.objectContaining({ path: ['code'] }),
+      ]);
+    },
+  );
 });

@@ -9,14 +9,17 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
+import { emailVerificationCodes } from './../src/auth/email-verification-codes.table.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
+import { findMessages, latestCode } from './mailpit.js';
 
-// Register, login and logout through the endpoints, with real users and
-// cookies. Needs PostgreSQL with migrations applied (`pnpm infra:up`,
-// `pnpm --filter api db:migrate`). Every test registers its own email, so
-// files running in parallel don't clash.
-describe('Register, login, logout (e2e, PostgreSQL)', () => {
+// Register, verify the email, login and logout through the endpoints, with
+// real users, cookies and emails. Needs PostgreSQL with migrations applied
+// and Mailpit (`pnpm infra:up`, `pnpm --filter api db:migrate`). Every test
+// registers its own email, so files running in parallel don't clash. The code
+// rules themselves (cooldown, attempts, expiry) — email-verification.e2e-spec.ts.
+describe('Register, verify, login, logout (e2e, PostgreSQL)', () => {
   let app: INestApplication<App>;
   let db: Database;
   const emails: string[] = [];
@@ -40,7 +43,7 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
   });
 
   afterAll(async () => {
-    // Sessions go with their users (ON DELETE CASCADE).
+    // Sessions and codes go with their users (ON DELETE CASCADE).
     if (emails.length > 0) {
       await db.delete(users).where(inArray(users.email, emails));
     }
@@ -73,14 +76,73 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
   const register = (body: object) =>
     http().post('/api/auth/register').send(body);
   const login = (body: object) => http().post('/api/auth/login').send(body);
+  const verifyEmail = (body: object) =>
+    http().post('/api/auth/verify-email').send(body);
 
-  it('register creates the user and signs them in', async () => {
+  /** What the frontend does: register, then the code from the email. */
+  async function signUp() {
+    const account = newAccount();
+    await register(account).expect(202);
+    const code = await latestCode(account.email);
+    const verified = await verifyEmail({
+      email: account.email,
+      password: account.password,
+      code,
+    }).expect(200);
+    return { account, user: verified.body, cookie: sessionCookie(verified) };
+  }
+
+  it('register answers 202, emails a code and does not sign in', async () => {
     const account = newAccount();
 
-    const response = await http()
-      .post('/api/auth/register')
-      .send(account)
-      .expect(201);
+    const response = await register(account).expect(202);
+
+    expect(response.body).toStrictEqual({ email: account.email });
+    expect(response.get('Set-Cookie')).toBeUndefined();
+    await expect(latestCode(account.email)).resolves.toMatch(/^\d{6}$/);
+  });
+
+  it('register stores the email normalized', async () => {
+    const account = newAccount();
+
+    const response = await register({
+      ...account,
+      email: `  ${account.email.toUpperCase()} `,
+    }).expect(202);
+
+    expect(response.body.email).toBe(account.email);
+    const rows = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.email, account.email));
+    expect(rows).toEqual([{ email: account.email }]);
+  });
+
+  it('login answers 403 email_not_verified until the code is entered', async () => {
+    const account = newAccount();
+    await register(account).expect(202);
+
+    const response = await login({
+      email: account.email,
+      password: account.password,
+    }).expect(403);
+
+    expect(response.body).toMatchObject({
+      statusCode: 403,
+      errorCode: 'email_not_verified',
+    });
+    expect(response.get('Set-Cookie')).toBeUndefined();
+  });
+
+  it('verify-email with the emailed code signs the user in', async () => {
+    const account = newAccount();
+    await register(account).expect(202);
+
+    const response = await verifyEmail({
+      email: account.email,
+      password: account.password,
+      code: await latestCode(account.email),
+    }).expect(200);
 
     expect(response.body).toStrictEqual({
       id: expect.any(String),
@@ -89,53 +151,34 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
     });
     const { body } = await me(sessionCookie(response)).expect(200);
     expect(body).toStrictEqual(response.body);
-  });
-
-  it('register stores the email normalized', async () => {
-    const account = newAccount();
-
-    const response = await http()
-      .post('/api/auth/register')
-      .send({ ...account, email: `  ${account.email.toUpperCase()} ` })
-      .expect(201);
-
-    expect(response.body.email).toBe(account.email);
     const [row] = await db
-      .select({ email: users.email })
+      .select({ emailVerifiedAt: users.emailVerifiedAt })
       .from(users)
       .where(eq(users.id, response.body.id));
-    expect(row.email).toBe(account.email);
+    expect(row.emailVerifiedAt).toBeInstanceOf(Date);
   });
 
-  it('login signs in with the registered password', async () => {
-    const account = newAccount();
-    const registered = await http()
-      .post('/api/auth/register')
-      .send(account)
-      .expect(201);
+  it('login signs in a verified user', async () => {
+    const { account, user } = await signUp();
 
-    const response = await http()
-      .post('/api/auth/login')
-      .send({ email: account.email, password: account.password })
-      .expect(200);
+    const response = await login({
+      email: account.email,
+      password: account.password,
+    }).expect(200);
 
-    expect(response.body).toStrictEqual(registered.body);
+    expect(response.body).toStrictEqual(user);
     await me(sessionCookie(response)).expect(200);
   });
 
   it('login replaces the session the browser already had', async () => {
     // Session fixation defence in SignInService: the old cookie stops working.
-    const account = newAccount();
-    const registered = await http()
-      .post('/api/auth/register')
-      .send(account)
-      .expect(201);
-    const oldCookie = sessionCookie(registered);
+    const { account, cookie: oldCookie } = await signUp();
 
-    const response = await http()
-      .post('/api/auth/login')
+    const response = await login({
+      email: account.email,
+      password: account.password,
+    })
       .set('Cookie', oldCookie)
-      .send({ email: account.email, password: account.password })
       .expect(200);
 
     await me(oldCookie).expect(401);
@@ -143,11 +186,7 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
   });
 
   it('logout ends the session and clears the cookie', async () => {
-    const registered = await http()
-      .post('/api/auth/register')
-      .send(newAccount())
-      .expect(201);
-    const cookie = sessionCookie(registered);
+    const { cookie } = await signUp();
 
     const response = await http()
       .post('/api/auth/logout')
@@ -161,22 +200,20 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
     await me(cookie).expect(401);
   });
 
-  it('register answers 409 for a taken email and keeps the account as it was', async () => {
-    const account = newAccount();
-    await register(account).expect(201);
+  it('register of a verified email answers the same and tells the owner', async () => {
+    const { account } = await signUp();
 
     // Another case of the same email: one account (the email is normalized).
     const response = await register({
       ...account,
       email: account.email.toUpperCase(),
       password: 'another-password',
-    }).expect(409);
+    }).expect(202);
 
-    expect(response.body).toMatchObject({
-      statusCode: 409,
-      errorCode: 'email_taken',
-    });
+    expect(response.body).toStrictEqual({ email: account.email });
     expect(response.get('Set-Cookie')).toBeUndefined();
+    const [newest] = await findMessages(account.email, 2);
+    expect(newest.Subject).toBe('У вас уже есть аккаунт');
     // The password is still the first one.
     await login({ email: account.email, password: account.password }).expect(
       200,
@@ -187,8 +224,7 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
   });
 
   it('login answers one 401 for an unknown email and a wrong password', async () => {
-    const account = newAccount();
-    await register(account).expect(201);
+    const { account } = await signUp();
 
     const wrongPassword = await login({
       email: account.email,
@@ -212,12 +248,12 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
 
   it('stores the password as a scrypt hash', async () => {
     const account = newAccount();
-    const { body } = await register(account).expect(201);
+    await register(account).expect(202);
 
     const [row] = await db
       .select({ passwordHash: users.passwordHash })
       .from(users)
-      .where(eq(users.id, body.id));
+      .where(eq(users.email, account.email));
     expect(row.passwordHash).toMatch(/^\$scrypt\$/);
     expect(row.passwordHash).not.toContain(account.password);
   });
@@ -241,8 +277,7 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
     });
 
     it('login answers 403 and sets no cookie, even with the right password', async () => {
-      const account = newAccount();
-      await register(account).expect(201);
+      const { account } = await signUp();
 
       const response = await login({
         email: account.email,
@@ -254,9 +289,33 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
 
       expect(response.get('Set-Cookie')).toBeUndefined();
     });
+
+    it('verify-email answers 403 and spends no attempt', async () => {
+      const account = newAccount();
+      await register(account).expect(202);
+      const code = await latestCode(account.email);
+
+      const response = await verifyEmail({
+        email: account.email,
+        password: account.password,
+        code,
+      })
+        .set('Origin', foreignOrigin)
+        .set('Sec-Fetch-Site', 'cross-site')
+        .expect(403);
+
+      expect(response.get('Set-Cookie')).toBeUndefined();
+      const [row] = await db
+        .select({ attempts: emailVerificationCodes.attempts })
+        .from(emailVerificationCodes)
+        .innerJoin(users, eq(users.id, emailVerificationCodes.userId))
+        .where(eq(users.email, account.email));
+      expect(row.attempts).toBe(0);
+    });
   });
 
-  // Passwords and session tokens must not reach logs (apps/api AGENTS.md).
+  // Passwords, email codes and session tokens must not reach logs (apps/api
+  // AGENTS.md, ADR-0017).
   // Catches everything the app writes through the Nest logger (the package's
   // loggers too) and console (where Drizzle would log queries), over a whole
   // flow with its failures, then looks for the secrets in it.
@@ -282,37 +341,52 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
       await logApp.close();
     });
 
-    it('never contain the password or the session token', async () => {
+    it('never contain the password, the code or the session token', async () => {
       for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
         vi.spyOn(console, method).mockImplementation(capture);
       }
       const server = logApp.getHttpServer();
       const account = newAccount();
+      const credentials = { email: account.email, password: account.password };
       const responses: request.Response[] = [];
+      const post = (path: string, body: object, status: number) =>
+        request(server).post(path).send(body).expect(status);
       try {
-        const registered = await request(server)
-          .post('/api/auth/register')
-          .send(account)
-          .expect(201);
-        responses.push(registered);
         responses.push(
-          await request(server)
-            .post('/api/auth/register')
-            .send(account)
-            .expect(409),
-          await request(server)
-            .post('/api/auth/register')
-            .send({ ...account, email: 'not-an-email' })
-            .expect(400),
-          await request(server)
-            .post('/api/auth/login')
-            .send({ email: account.email, password: `${account.password}x` })
-            .expect(401),
+          await post('/api/auth/register', account, 202),
+          await post(
+            '/api/auth/register',
+            { ...account, email: 'not-an-email' },
+            400,
+          ),
+          await post('/api/auth/login', credentials, 403),
         );
-        const loggedIn = await request(server)
-          .post('/api/auth/login')
-          .send({ email: account.email, password: account.password })
-          .expect(200);
+        const code = await latestCode(account.email);
+        // A wrong code that differs from the right one in one digit.
+        const wrongCode = `${(Number(code[0]) + 1) % 10}${code.slice(1)}`;
+        responses.push(
+          await post(
+            '/api/auth/verify-email',
+            { ...credentials, code: wrongCode },
+            400,
+          ),
+        );
+        const verified = await post(
+          '/api/auth/verify-email',
+          { ...credentials, code },
+          200,
+        );
+        responses.push(
+          verified,
+          // A verified email now: the account-exists email, the same 202.
+          await post('/api/auth/register', account, 202),
+          await post(
+            '/api/auth/login',
+            { ...credentials, password: `${account.password}x` },
+            401,
+          ),
+        );
+        const loggedIn = await post('/api/auth/login', credentials, 200);
         responses.push(loggedIn);
         const cookie = sessionCookie(loggedIn);
         responses.push(
@@ -328,10 +402,10 @@ describe('Register, login, logout (e2e, PostgreSQL)', () => {
 
         // Proves the capture works: Nest logged the routes at startup.
         expect(logged.join('\n')).toContain('/api/auth/login');
-        const tokens = [sessionCookie(registered), cookie].map(
+        const tokens = [sessionCookie(verified), cookie].map(
           (c) => c.split('=')[1],
         );
-        for (const secret of [account.password, ...tokens]) {
+        for (const secret of [account.password, code, ...tokens]) {
           expect(logged.join('\n')).not.toContain(secret);
           // Not echoed in a response body either (e.g. a validation error).
           for (const response of responses) {

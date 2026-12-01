@@ -11,10 +11,18 @@ export const ErrorCodeSchema = z
   .enum([
     // 400: the body failed validation; details in `errors`.
     'validation_failed',
-    // 409 on register.
+    // 409 on registering by an invitation link (KAN-79): the email has an
+    // account already. Form registration never answers it (ADR-0017).
     'email_taken',
-    // 401 on login: wrong email or password (one code for both).
+    // 401 on login and verify-email: wrong email or password (one code for both).
     'invalid_credentials',
+    // 403 on login: the password is right, but the email code was never
+    // entered. A new code is on its way (ADR-0017).
+    'email_not_verified',
+    // 400 on verify-email: wrong code, attempts remain.
+    'invalid_code',
+    // 400 on verify-email: no live code (expired or out of attempts); ask for a new one.
+    'code_expired',
     // 401 from @nestjs/authentication: no live session. No cookie, or one that
     // is unknown, expired or ended: the package doesn't tell them apart.
     'missing_credentials',
