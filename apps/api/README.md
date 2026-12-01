@@ -28,24 +28,24 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 2. `.env` в корне репозитория.
 3. Значения по умолчанию из схемы.
 
-| Переменная | По умолчанию | Назначение |
-| --- | --- | --- |
-| `PORT` | `3001` | HTTP-порт API |
-| `CORS_ORIGIN` | `http://localhost:3000` | Адрес фронтенда без пути и завершающего `/` |
-| `POSTGRES_HOST` | `127.0.0.1` | Адрес PostgreSQL для API на компьютере разработчика |
-| `POSTGRES_PORT` | `5432` | Опубликованный порт PostgreSQL, общий с Compose |
-| `POSTGRES_DB` | `messenger` | База PostgreSQL |
-| `POSTGRES_USER` | `messenger` | Пользователь PostgreSQL |
-| `POSTGRES_PASSWORD` | `messenger_local` | Открытый пример пароля для локальной базы |
-| `REDIS_HOST` | `127.0.0.1` | Адрес Redis для API на компьютере разработчика |
-| `REDIS_PORT` | `6379` | Опубликованный порт Redis, общий с Compose |
-| `REDIS_DB` | `0` | Номер базы Redis, целое неотрицательное число |
-| `SMTP_HOST` | `127.0.0.1` | Адрес SMTP-сервера; по умолчанию — локальный Mailpit |
-| `SMTP_PORT` | `1025` | Порт SMTP; локально совпадает с `MAILPIT_SMTP_PORT` |
-| `SMTP_SECURE` | `false` | `true` — TLS сразу (порт 465), `false` — STARTTLS, если сервер предлагает |
-| `SMTP_USER` | — | Логин SMTP; задаётся вместе с `SMTP_PASSWORD` или не задаётся |
-| `SMTP_PASSWORD` | — | Пароль SMTP; секрет, в `.env.example` не пишется |
-| `MAIL_FROM` | `Messenger <noreply@messenger.test>` | Отправитель всех писем |
+| Переменная          | По умолчанию                         | Назначение                                                                |
+| ------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
+| `PORT`              | `3001`                               | HTTP-порт API                                                             |
+| `CORS_ORIGIN`       | `http://localhost:3000`              | Адрес фронтенда без пути и завершающего `/`                               |
+| `POSTGRES_HOST`     | `127.0.0.1`                          | Адрес PostgreSQL для API на компьютере разработчика                       |
+| `POSTGRES_PORT`     | `5432`                               | Опубликованный порт PostgreSQL, общий с Compose                           |
+| `POSTGRES_DB`       | `messenger`                          | База PostgreSQL                                                           |
+| `POSTGRES_USER`     | `messenger`                          | Пользователь PostgreSQL                                                   |
+| `POSTGRES_PASSWORD` | `messenger_local`                    | Открытый пример пароля для локальной базы                                 |
+| `REDIS_HOST`        | `127.0.0.1`                          | Адрес Redis для API на компьютере разработчика                            |
+| `REDIS_PORT`        | `6379`                               | Опубликованный порт Redis, общий с Compose                                |
+| `REDIS_DB`          | `0`                                  | Номер базы Redis, целое неотрицательное число                             |
+| `SMTP_HOST`         | `127.0.0.1`                          | Адрес SMTP-сервера; по умолчанию — локальный Mailpit                      |
+| `SMTP_PORT`         | `1025`                               | Порт SMTP; локально совпадает с `MAILPIT_SMTP_PORT`                       |
+| `SMTP_SECURE`       | `false`                              | `true` — TLS сразу (порт 465), `false` — STARTTLS, если сервер предлагает |
+| `SMTP_USER`         | —                                    | Логин SMTP; задаётся вместе с `SMTP_PASSWORD` или не задаётся             |
+| `SMTP_PASSWORD`     | —                                    | Пароль SMTP; секрет, в `.env.example` не пишется                          |
+| `MAIL_FROM`         | `Messenger <noreply@messenger.test>` | Отправитель всех писем                                                    |
 
 Локальный Redis работает без аутентификации. Запуск сервисов, смена портов и работа с существующими данными —
 в [инструкции Docker Compose](../../README.md#локальные-postgresql-и-redis).
@@ -116,11 +116,17 @@ export class UsersService {
 `@nestjs/authentication`. Как писать код рядом с ним (пути по умолчанию требуют сессию, `@Public()`, `@CurrentUser()`) —
 [`AGENTS.md`](./AGENTS.md#authentication).
 
+Регистрация не входит: сессия появляется только после кода из письма
+([ADR-0017](../../docs/adr/0017-email-verification-code.md)). Локально письма ловит Mailpit — http://localhost:8025.
+
 Попробовать без фронтенда (cookie сохранится в файл):
 
 ```bash
-curl -c /tmp/jar -H 'Content-Type: application/json' \
+curl -H 'Content-Type: application/json' \
   -d '{"name":"Ann","email":"ann@example.com","password":"secret-123"}' localhost:3001/api/auth/register
+# код — в теме письма в Mailpit
+curl -c /tmp/jar -H 'Content-Type: application/json' \
+  -d '{"email":"ann@example.com","password":"secret-123","code":"123456"}' localhost:3001/api/auth/verify-email
 curl -b /tmp/jar localhost:3001/api/auth/me
 ```
 

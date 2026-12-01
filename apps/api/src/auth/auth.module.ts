@@ -2,12 +2,14 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthenticationModule } from '@nestjs/authentication';
 import type { Env } from '../config/env.schema.js';
+import { MailModule } from '../mail/mail.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { SessionAuth } from './session-auth.provider.js';
 import { sessionCookieName } from './session-cookie.js';
 import { DrizzleSessionStore } from './session.store.js';
+import { VerificationCodeService } from './verification-code.service.js';
 
 @Module({
   imports: [
@@ -32,10 +34,16 @@ import { DrizzleSessionStore } from './session.store.js';
       }),
     }),
     UsersModule,
+    MailModule,
   ],
   controllers: [AuthController],
   // DrizzleSessionStore and SessionAuth register themselves with the package
   // in their constructors.
-  providers: [AuthService, DrizzleSessionStore, SessionAuth],
+  providers: [
+    AuthService,
+    VerificationCodeService,
+    DrizzleSessionStore,
+    SessionAuth,
+  ],
 })
 export class AuthModule {}

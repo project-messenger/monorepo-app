@@ -5,39 +5,9 @@ import { AppModule } from './../src/app.module.js';
 import { envSchema, type Env } from './../src/config/env.schema.js';
 import { invitationEmail } from './../src/mail/invitation-email.js';
 import { MailService } from './../src/mail/mail.service.js';
+import { findMessage } from './mailpit.js';
 
-// Sends through the real SMTP of Mailpit (`pnpm infra:up`, a service in CI) and
-// reads the message back with Mailpit's HTTP API:
-// https://mailpit.axllent.org/docs/api-v1/
-const mailpitApi = `http://127.0.0.1:${process.env.MAILPIT_UI_PORT ?? 8025}/api/v1`;
-
-interface MailpitMessage {
-  Subject: string;
-  From: { Name: string; Address: string };
-  To: { Address: string }[];
-  Text: string;
-  HTML: string;
-}
-
-// Each test sends to a new address, so old messages in Mailpit never match.
-async function findMessage(to: string): Promise<MailpitMessage> {
-  const query = encodeURIComponent(`to:"${to}"`);
-  // Mailpit answers the SMTP client before its search sees the message, so
-  // retry for a moment instead of failing on the first empty result.
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const search = await fetch(`${mailpitApi}/search?query=${query}`);
-    const { messages } = (await search.json()) as {
-      messages: { ID: string }[];
-    };
-    if (messages.length > 0) {
-      const message = await fetch(`${mailpitApi}/message/${messages[0].ID}`);
-      return (await message.json()) as MailpitMessage;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`No message to ${to} in Mailpit`);
-}
-
+// Sends through the real SMTP of Mailpit and reads the message back.
 describe('Mail (e2e)', () => {
   let moduleFixture: TestingModule;
   let mail: MailService | undefined;
