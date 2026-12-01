@@ -1,7 +1,9 @@
 import {
   canChangeMemberRole,
   canDeleteWorkspace,
+  canInviteWithRole,
   canLeaveWorkspace,
+  canManageInvitations,
   canRemoveMember,
   canRenameWorkspace,
   canTransferOwnership,
@@ -68,5 +70,24 @@ describe('workspace permissions', () => {
     ['member', false],
   ] as const)('transfer ownership: %s → %s', (role, allowed) => {
     expect(canTransferOwnership(role)).toBe(allowed);
+  });
+
+  it.each([
+    ['owner', true],
+    ['admin', true],
+    ['member', false],
+  ] as const)('manage invitations: %s → %s', (role, allowed) => {
+    expect(canManageInvitations(role)).toBe(allowed);
+  });
+
+  it.each([
+    ['owner', 'admin', true],
+    ['owner', 'member', true],
+    ['admin', 'admin', false],
+    ['admin', 'member', true],
+    ['member', 'admin', false],
+    ['member', 'member', false],
+  ] as const)('invite: %s invites with %s → %s', (actor, role, allowed) => {
+    expect(canInviteWithRole(actor, role)).toBe(allowed);
   });
 });

@@ -6,8 +6,9 @@ import { workspaceMembers, workspaces } from './workspaces.table.js';
 /**
  * The workspace row, then the user's membership row, both locked until the
  * transaction ends. 404 when there is no such workspace or `userId` is not a
- * member. Every transaction that changes a workspace or its members starts
- * here (WorkspacesService, MembersService).
+ * member. Every transaction that changes a workspace, its members or its
+ * invitations starts here (WorkspacesService, MembersService,
+ * InvitationsService), or with lockWorkspace() when the user is not a member.
  *
  * Without the lock, "check the role, then act" is two steps, and the role
  * may change in between: e.g. the Owner transfers ownership while their delete
@@ -29,15 +30,26 @@ export async function lockMembership(
   userId: string,
   workspaceId: string,
 ) {
+  const workspace = await lockWorkspace(tx, workspaceId);
+  if (!workspace) throw workspaceNotFound();
+  const membership = await lockMember(tx, workspaceId, userId);
+  if (!membership) throw workspaceNotFound();
+  return { workspace, role: membership.role };
+}
+
+/**
+ * The workspace row only, locked; `undefined` when there is no such workspace.
+ * For a user who is not a member yet: accepting an invitation adds one, so
+ * nobody may change the workspace's members or invitations at the same time.
+ * The same order: nothing of the workspace is locked before it.
+ */
+export async function lockWorkspace(tx: Transaction, workspaceId: string) {
   const [workspace] = await tx
     .select({ id: workspaces.id, name: workspaces.name })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .for('update');
-  if (!workspace) throw workspaceNotFound();
-  const membership = await lockMember(tx, workspaceId, userId);
-  if (!membership) throw workspaceNotFound();
-  return { workspace, role: membership.role };
+  return workspace;
 }
 
 /**

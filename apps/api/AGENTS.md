@@ -30,7 +30,9 @@ cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-a
 role change, removal, leave, ownership transfer (KAN-79) — are implemented. Who may do what is in
 `workspace-permissions.ts` (the matrix of [docs/permissions.md](../../docs/permissions.md)); a stranger gets the same
 404 as for a missing workspace; a transaction that changes a workspace or its members starts with `lockMembership()`
-(`workspace-locks.ts`, the lock order is explained there). Invitations are a contract only (501, KAN-74) until KAN-79.
+(`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
+(accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
+decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
 
 ### Database
 

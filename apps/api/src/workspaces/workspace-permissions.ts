@@ -1,3 +1,4 @@
+import type { AssignableWorkspaceRole } from './members.schema.js';
 import type { WorkspaceRole } from './workspaces.schema.js';
 
 // Who may do what with a workspace: the "Управление пространством" rows of
@@ -51,4 +52,23 @@ export function canLeaveWorkspace(role: WorkspaceRole): boolean {
 /** "Передача владения Workspace": only the Owner. */
 export function canTransferOwnership(role: WorkspaceRole): boolean {
   return role === 'owner';
+}
+
+// "Приглашение участников" and "Отзыв приглашений".
+
+/** See, cancel and re-send invitations: Owner and Admin. */
+export function canManageInvitations(role: WorkspaceRole): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
+/**
+ * The role an invitation gives: the Owner invites Admins and Members, an Admin
+ * only Members (an Admin can't make another Admin, docs/permissions.md).
+ */
+export function canInviteWithRole(
+  actor: WorkspaceRole,
+  role: AssignableWorkspaceRole,
+): boolean {
+  if (actor === 'owner') return true;
+  return actor === 'admin' && role === 'member';
 }

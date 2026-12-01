@@ -1,8 +1,8 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { eq, isNull, sql } from 'drizzle-orm';
-import type { Database } from '../database/database.js';
-import { isUniqueViolation } from '../database/unique-violation.js';
+import { emailVerificationCodes } from '../auth/email-verification-codes.table.js';
+import type { Database, Transaction } from '../database/database.js';
 import { users } from './users.table.js';
 
 /**
@@ -86,25 +86,38 @@ export class UsersService {
   }
 
   /**
-   * Throws 409 `email_taken` when the email is already registered. For
-   * accounts that need no email code (the invitation link, KAN-79).
+   * Registration from an invitation link (KAN-79), inside the caller's
+   * transaction, so the account and the membership appear together. The link
+   * proves the mailbox, so the account is verified at once (ADR-0017):
+   * - the email is free → a new verified account;
+   * - it has an unverified account → it becomes this person's: the name and
+   *   password are overwritten, as in `registerUnverified`, and the code that
+   *   no one needs any more is deleted;
+   * - it has a verified account → nothing changes, and `undefined` comes back
+   *   (the caller answers 409 `email_taken`).
    */
-  async create(data: NewUser): Promise<PublicUser> {
-    try {
-      const [user] = await this.db
-        .insert(users)
-        .values(data)
-        .returning(publicColumns);
-      return user;
-    } catch (err) {
-      // No "is the email free?" SELECT first: two requests could both see it
-      // free. The unique constraint decides, and we translate its error.
-      if (isUniqueViolation(err, 'users_email_unique')) {
-        throw new ConflictException('Email is already taken', {
-          errorCode: 'email_taken',
-        });
-      }
-      throw err;
+  async registerVerified(
+    tx: Transaction,
+    data: NewUser,
+  ): Promise<PublicUser | undefined> {
+    const [user] = await tx
+      .insert(users)
+      .values({ ...data, emailVerifiedAt: sql`now()` })
+      .onConflictDoUpdate({
+        target: users.email,
+        set: {
+          name: sql`excluded.name`,
+          passwordHash: sql`excluded.password_hash`,
+          emailVerifiedAt: sql`now()`,
+        },
+        setWhere: isNull(users.emailVerifiedAt),
+      })
+      .returning(publicColumns);
+    if (user) {
+      await tx
+        .delete(emailVerificationCodes)
+        .where(eq(emailVerificationCodes.userId, user.id));
     }
+    return user;
   }
 }

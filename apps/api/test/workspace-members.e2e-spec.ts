@@ -74,8 +74,8 @@ describe('Workspace members (e2e)', () => {
   });
 
   // A workspace of a new Owner with an Admin and a Member, added straight in
-  // the database (invitations are KAN-92). The Owner creates it through the
-  // API, so it is also the oldest membership.
+  // the database (joining by invitation: test/invitations.e2e-spec.ts). The
+  // Owner creates it through the API, so it is also the oldest membership.
   beforeEach(async () => {
     [owner, admin, member, stranger] = await Promise.all(
       ['Olga Owner', 'Anton Admin', 'Maria Member', 'Sergey Stranger'].map(
