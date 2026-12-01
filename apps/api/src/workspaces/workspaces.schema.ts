@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { idSchema } from '../common/id.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
 
 // The current user's role in a workspace, see docs/permissions.md. One Owner per
@@ -39,4 +40,4 @@ export type UpdateWorkspaceRequest = z.infer<
 >;
 
 // Path parameter `/workspaces/{id}`. A malformed id gets 400, not a database error.
-export const WorkspaceIdSchema = z.uuid();
+export const WorkspaceIdSchema = idSchema;

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  check,
   foreignKey,
   index,
   pgEnum,
@@ -11,6 +12,8 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { users } from '../users/users.table.js';
+import { InvitationEmailStatusSchema } from './invitations.schema.js';
+import type { AssignableWorkspaceRole } from './members.schema.js';
 import { WorkspaceRoleSchema } from './workspaces.schema.js';
 
 /**
@@ -33,8 +36,8 @@ export const workspaces = pgTable('workspaces', {
 });
 
 /**
- * Who is in a workspace and with which role, one row per member. KAN-79 adds
- * the rest of the member logic (invites, role changes, ownership transfer).
+ * Who is in a workspace and with which role, one row per member. Changed by
+ * WorkspacesService (the Owner on create) and MembersService (KAN-79).
  */
 export const workspaceMembers = pgTable(
   'workspace_members',
@@ -75,5 +78,61 @@ export const workspaceMembers = pgTable(
     uniqueIndex('workspace_members_one_owner')
       .on(t.workspaceId)
       .where(sql`${t.role} = 'owner'`),
+  ],
+);
+
+/** What happened to the email with the link, ADR-0015. Values from the contract. */
+export const invitationEmailStatus = pgEnum(
+  'invitation_email_status',
+  InvitationEmailStatusSchema.enum,
+);
+
+/**
+ * Pending invitations only (KAN-79, InvitationsService). Accepting, declining
+ * or cancelling deletes the row: the contract shows no history, and the email
+ * can be invited again at once (docs/permissions.md).
+ */
+export const workspaceInvitations = pgTable(
+  'workspace_invitations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id').notNull(),
+    // Normalized like users.email (the request schema does it), so it is
+    // compared with an account's email as is.
+    email: text('email').notNull(),
+    // `$type` only narrows the TypeScript type; the CHECK below is the rule.
+    role: workspaceRole('role').$type<AssignableWorkspaceRole>().notNull(),
+    // SHA-256 of the token from the link, never the token: someone who reads
+    // the database can't use the links. Re-sending replaces it.
+    tokenHash: text('token_hash').notNull(),
+    emailStatus: invitationEmailStatus('email_status')
+      .notNull()
+      .default('sending'),
+    // The last attempt to send the email: re-sending waits 60 s after it.
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // Deleting a workspace deletes its invitations (docs/permissions.md).
+    foreignKey({
+      name: 'workspace_invitations_workspace_id_fk',
+      columns: [t.workspaceId],
+      foreignColumns: [workspaces.id],
+    }).onDelete('cascade'),
+    // One pending invitation per email in a workspace: a second one is 409
+    // `invitation_pending`, decided by the database even for two requests at
+    // once. It also serves "invitations of a workspace".
+    uniqueIndex('workspace_invitations_workspace_email_unique').on(
+      t.workspaceId,
+      t.email,
+    ),
+    // "My invitations" (GET /invitations) looks them up by email.
+    index('workspace_invitations_email_idx').on(t.email),
+    // The link finds its invitation by the hash.
+    uniqueIndex('workspace_invitations_token_hash_unique').on(t.tokenHash),
+    // The Owner changes only by transfer, never by an invitation.
+    check('workspace_invitations_role_not_owner', sql`${t.role} <> 'owner'`),
   ],
 );

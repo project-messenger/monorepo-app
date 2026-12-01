@@ -4,11 +4,10 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Param,
   Post,
 } from '@nestjs/common';
-import { Public } from '@nestjs/authentication';
+import { CurrentUser, Public } from '@nestjs/authentication';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
@@ -41,6 +40,8 @@ import {
   type InvitationPreview,
   type RegisterByInvitationRequest,
 } from './invitations.schema.js';
+import { InvitationsService } from './invitations.service.js';
+import type { PublicUser } from '../users/users.service.js';
 import { WorkspaceSchema, type Workspace } from './workspaces.schema.js';
 
 const INVITATION_NOT_FOUND =
@@ -50,13 +51,16 @@ const TOKEN_NOT_FOUND =
 const BAD_TOKEN =
   'The token in the path is too short, too long or not base64url: `ValidationErrorResponse` with `errorCode: validation_failed`.';
 
-// KAN-74: only the contract (501). The recipient's side of invitations:
+// Contract KAN-74, implementation KAN-79 (InvitationsService). The recipient's
+// side of invitations:
 // - by id — a signed-in user sees the invitations to their email in the app;
 // - by token — the link from the email (KAN-76) works before signing in.
 // `GET by-token/{token}` and `POST by-token/{token}/register` need no session;
 // everything else does (ADR-0013).
 @Controller('invitations')
 export class InvitationsController {
+  constructor(private readonly invitations: InvitationsService) {}
+
   @Get()
   @ApiOkResponse({
     standardSchema: z.array(IncomingInvitationSchema),
@@ -67,8 +71,8 @@ export class InvitationsController {
     standardSchema: ErrorResponseSchema,
     description: UNAUTHORIZED,
   })
-  findMine(): IncomingInvitation[] {
-    throw new NotImplementedException();
+  findMine(@CurrentUser() user: PublicUser): Promise<IncomingInvitation[]> {
+    return this.invitations.findMine(user);
   }
 
   @Post(':invitationId/accept')
@@ -95,10 +99,11 @@ export class InvitationsController {
     description: INVITATION_NOT_FOUND,
   })
   accept(
+    @CurrentUser() user: PublicUser,
     @Param('invitationId', { schema: InvitationIdSchema })
-    _invitationId: string,
-  ): Workspace {
-    throw new NotImplementedException();
+    invitationId: string,
+  ): Promise<Workspace> {
+    return this.invitations.accept(user, invitationId);
   }
 
   @Post(':invitationId/decline')
@@ -124,10 +129,11 @@ export class InvitationsController {
     description: INVITATION_NOT_FOUND,
   })
   decline(
+    @CurrentUser() user: PublicUser,
     @Param('invitationId', { schema: InvitationIdSchema })
-    _invitationId: string,
-  ): void {
-    throw new NotImplementedException();
+    invitationId: string,
+  ): Promise<void> {
+    return this.invitations.decline(user, invitationId);
   }
 
   @Get('by-token/:token')
@@ -146,9 +152,9 @@ export class InvitationsController {
     description: TOKEN_NOT_FOUND,
   })
   preview(
-    @Param('token', { schema: InvitationTokenSchema }) _token: string,
-  ): InvitationPreview {
-    throw new NotImplementedException();
+    @Param('token', { schema: InvitationTokenSchema }) token: string,
+  ): Promise<InvitationPreview> {
+    return this.invitations.preview(token);
   }
 
   @Post('by-token/:token/accept')
@@ -175,9 +181,10 @@ export class InvitationsController {
     description: TOKEN_NOT_FOUND,
   })
   acceptByToken(
-    @Param('token', { schema: InvitationTokenSchema }) _token: string,
-  ): Workspace {
-    throw new NotImplementedException();
+    @CurrentUser() user: PublicUser,
+    @Param('token', { schema: InvitationTokenSchema }) token: string,
+  ): Promise<Workspace> {
+    return this.invitations.acceptByToken(user, token);
   }
 
   @Post('by-token/:token/register')
@@ -185,7 +192,7 @@ export class InvitationsController {
   @ApiCreatedResponse({
     standardSchema: UserSchema,
     description:
-      'The account is created with the email from the invitation and signed in (the session cookie is set), and it is a member of the workspace. No email code is asked: the link already proves the mailbox. No session needed.',
+      'The account is created with the email from the invitation and signed in (the session cookie is set), and it is a member of the workspace. No email code is asked: the link already proves the mailbox. No session needed. Rare case: if starting the session fails after the account is created, the answer is a 5xx error, yet the account and the membership exist and the link answers 404 from then on — on a 5xx, offer the user to sign in.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -205,10 +212,10 @@ export class InvitationsController {
       'The invitation email has an account already: `errorCode: email_taken`. Sign in and accept the invitation instead.',
   })
   registerByToken(
-    @Param('token', { schema: InvitationTokenSchema }) _token: string,
+    @Param('token', { schema: InvitationTokenSchema }) token: string,
     @Body({ schema: RegisterByInvitationRequestSchema })
-    _body: RegisterByInvitationRequest,
-  ): User {
-    throw new NotImplementedException();
+    body: RegisterByInvitationRequest,
+  ): Promise<User> {
+    return this.invitations.registerByToken(token, body);
   }
 }

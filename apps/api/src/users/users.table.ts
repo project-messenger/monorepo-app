@@ -19,6 +19,6 @@ export const users = pgTable(
       .notNull()
       .defaultNow(),
   },
-  // The name is what isUniqueViolation() checks to answer 409 `email_taken`.
+  // `ON CONFLICT (email)` of registerUnverified/registerVerified needs it.
   (t) => [unique('users_email_unique').on(t.email)],
 );

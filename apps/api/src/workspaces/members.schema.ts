@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { idSchema } from '../common/id.schema.js';
 import { WorkspaceRoleSchema } from './workspaces.schema.js';
 
 // A member of a workspace as other members see them: "Просмотр профилей
@@ -35,7 +36,7 @@ export type UpdateMemberRoleRequest = z.infer<
 export const TransferOwnershipRequestSchema = z
   .object({
     // The member who becomes the Owner. The current Owner becomes a Member.
-    userId: z.uuid(),
+    userId: idSchema,
   })
   .meta({ id: 'TransferOwnershipRequest' });
 export type TransferOwnershipRequest = z.infer<
@@ -43,4 +44,4 @@ export type TransferOwnershipRequest = z.infer<
 >;
 
 // Path parameter `/members/{userId}`.
-export const UserIdSchema = z.uuid();
+export const UserIdSchema = idSchema;
