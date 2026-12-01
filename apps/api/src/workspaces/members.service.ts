@@ -134,6 +134,8 @@ export class MembersService {
     workspaceId: string,
     newOwnerId: string,
   ): Promise<Workspace> {
+    // `===` is safe: idSchema lower-cases `newOwnerId`, as PostgreSQL returns
+    // `userId` (src/common/id.schema.ts).
     if (newOwnerId === userId) throw transferToSelf();
     return this.db.transaction(async (tx) => {
       const { workspace, role } = await lockMembership(tx, userId, workspaceId);

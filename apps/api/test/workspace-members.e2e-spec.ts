@@ -391,6 +391,13 @@ describe('Workspace members (e2e)', () => {
       });
     });
 
+    // PostgreSQL finds the Owner's own row by an upper-case id; without
+    // idSchema the self check missed it and the answer was 200 (PR #46 review).
+    it('answers 400 for the current user’s id in upper case', async () => {
+      await transfer(owner, { id: owner.id.toUpperCase() }).expect(400);
+      expect((await roles())[owner.id]).toBe('owner');
+    });
+
     it.each(['admin', 'member'] as const)(
       'answers 403 to the %s',
       async (role) => {

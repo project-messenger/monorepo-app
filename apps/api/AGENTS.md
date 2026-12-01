@@ -102,6 +102,8 @@ In addition to the root criteria:
 - **ESM only.** Nest packages and this project are ESM: relative imports end in `.js`, `__dirname` doesn't exist
   (use `import.meta.dirname`).
 - **Tests run on Vitest:** mocks are `vi.fn()`, not `jest.fn()`. Unit tests — `src/**/*.spec.ts`, e2e — `test/`.
+  A unit spec of a service that queries the database answers its queries with `fakeDatabase()` (`test/fake-database.ts`)
+  and checks what the service does with the rows; what the SQL finds and locks is for e2e.
 - **One domain — one Nest module** in `src/<domain>/` (module, controller, service, their specs next to them). Keep
   controllers thin: HTTP in the controller, logic in the service.
 - **Validation** works with Zod (Standard Schema) without classes: `StandardSchemaValidationPipe` with
@@ -114,6 +116,8 @@ In addition to the root criteria:
   `src/common/user-text.schema.ts`, not a bare `z.string()`: it trims and rejects U+0000, which PostgreSQL can't store.
   In general, when the next layer limits a string in its own way (the database, `PasswordHasher` bytes after NFKC in
   `src/auth/auth.schema.ts`), check that limit in the Zod schema and add an e2e test that expects 400, not 500.
+- **Ids the client sends** (path parameters, body fields) — `idSchema` from `src/common/id.schema.ts`, not a bare
+  `z.uuid()`: it lower-cases the UUID, as PostgreSQL returns it, so `===` with an id from the database works.
 - **Error codes.** When the client must tell one error from another, give it an `errorCode`: add the code to
   `ErrorCodeSchema` (`src/common/error.schema.ts`) and throw `new ConflictException('English text', { errorCode: 'x' })`.
   `message` stays English and is for developers; user-facing texts live on the frontend (ADR-0013). HTTP request/response schemas (DTOs)
