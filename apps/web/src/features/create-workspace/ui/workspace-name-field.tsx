@@ -10,12 +10,14 @@ export function WorkspaceNameField({
 }) {
   return (
     <Field className="mt-8">
-      <FieldLabel htmlFor="workspace-name">Название пространства</FieldLabel>
+      <FieldLabel htmlFor="workspace-name" className="text-muted-foreground">
+        Название пространства
+      </FieldLabel>
       <Input
         autoComplete="organization"
         id="workspace-name"
         variant="default"
-        className="h-10 rounded-md bg-background px-3 text-body"
+        className="h-12 rounded-md bg-surface px-3 text-body"
         {...register}
       />
     </Field>

@@ -3,7 +3,7 @@ const steps = ["Пространство", "Команда", "Проект"];
 export function WorkspaceSetupSteps() {
   return (
     <nav aria-label="Этапы настройки пространства">
-      <ol className="flex items-center gap-2 text-caption-small text-muted-foreground">
+      <ol className="flex items-center gap-2 text-caption text-muted-foreground">
         {steps.map((step, index) => (
           <li className="flex items-center gap-2" key={step}>
             <span

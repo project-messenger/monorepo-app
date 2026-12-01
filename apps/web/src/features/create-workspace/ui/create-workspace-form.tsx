@@ -21,7 +21,7 @@ export function CreateWorkspaceForm() {
 
   return (
     <form
-      className="mx-auto flex min-h-[calc(100svh-3rem)] w-full max-w-[30rem] flex-col py-6"
+      className="mx-auto flex min-h-[calc(100svh-3rem)] w-full max-w-[35rem] flex-col gap-10 py-12"
       onSubmit={handleSubmit(onSubmit)}
     >
       <WorkspaceSetupSteps />
