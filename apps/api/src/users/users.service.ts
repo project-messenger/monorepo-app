@@ -1,6 +1,6 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { eq } from 'drizzle-orm';
+import { eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
 import { isUniqueViolation } from '../database/unique-violation.js';
 import { users } from './users.table.js';
@@ -42,16 +42,53 @@ export class UsersService {
    */
   async findCredentialsByEmail(
     email: string,
-  ): Promise<{ user: PublicUser; passwordHash: string | null } | undefined> {
+  ): Promise<
+    | { user: PublicUser; passwordHash: string | null; emailVerified: boolean }
+    | undefined
+  > {
     const [found] = await this.db
-      .select({ user: publicColumns, passwordHash: users.passwordHash })
+      .select({
+        user: publicColumns,
+        passwordHash: users.passwordHash,
+        emailVerified: sql<boolean>`${users.emailVerifiedAt} IS NOT NULL`,
+      })
       .from(users)
       .where(eq(users.email, email))
       .limit(1);
     return found;
   }
 
-  /** Throws 409 `email_taken` when the email is already registered. */
+  /**
+   * Registration by the form (ADR-0017), one statement for every case:
+   * - the email is free → a new unverified account;
+   * - it has an unverified account → its name and password are overwritten
+   *   (whoever took the address first must not keep it);
+   * - it has a verified account → nothing changes, and `undefined` comes back.
+   *
+   * No "does it exist?" SELECT first: two requests at once could both see the
+   * email free. The unique constraint on `email` decides who inserts.
+   */
+  async registerUnverified(data: NewUser): Promise<PublicUser | undefined> {
+    const [user] = await this.db
+      .insert(users)
+      .values(data)
+      .onConflictDoUpdate({
+        target: users.email,
+        // `excluded` is the row this INSERT tried to add.
+        set: {
+          name: sql`excluded.name`,
+          passwordHash: sql`excluded.password_hash`,
+        },
+        setWhere: isNull(users.emailVerifiedAt),
+      })
+      .returning(publicColumns);
+    return user;
+  }
+
+  /**
+   * Throws 409 `email_taken` when the email is already registered. For
+   * accounts that need no email code (the invitation link, KAN-79).
+   */
   async create(data: NewUser): Promise<PublicUser> {
     try {
       const [user] = await this.db

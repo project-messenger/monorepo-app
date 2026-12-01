@@ -27,6 +27,7 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0013](./0013-auth-server-session.md)           | Вход: серверная сессия в cookie                     | api, web         | принято |
 | [0014](./0014-access-model.md)                  | Двухуровневая модель ролей и доступа (RBAC)         | весь проект      | принято |
 | [0015](./0015-email-smtp-nodemailer.md)         | Исходящая почта: SMTP через nodemailer              | api              | принято |
+| [0017](./0017-email-verification-code.md)       | Подтверждение почты кодом: сессия только после кода | api, web         | принято |
 
 ## Когда писать ADR
 

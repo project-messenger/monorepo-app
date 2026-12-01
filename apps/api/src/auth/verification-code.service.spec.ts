@@ -1,0 +1,109 @@
+import { Logger } from '@nestjs/common';
+import type { Database } from '../database/database.js';
+import type { MailService } from '../mail/mail.service.js';
+import { hashCode } from './verification-code.js';
+import { VerificationCodeService } from './verification-code.service.js';
+
+// The database is mocked: what its WHERE clauses let through (60 s cooldown,
+// 3 attempts, expiry) is checked against real Postgres in
+// test/email-verification.e2e-spec.ts. Here — what the service does with the
+// rows it gets back.
+describe('VerificationCodeService', () => {
+  const user = { id: 'user-1', email: 'ann@example.test' };
+  const mail = { send: vi.fn() };
+  // The last call of each query chain resolves to what the test puts here.
+  let returned: unknown[];
+  const tx = {
+    update: vi.fn(() => ({ set: () => ({ where: vi.fn() }) })),
+    delete: vi.fn(() => ({ where: vi.fn() })),
+  };
+  const db = {
+    insert: () => ({
+      values: () => ({
+        onConflictDoUpdate: () => ({ returning: async () => returned }),
+      }),
+    }),
+    update: () => ({
+      set: () => ({ where: () => ({ returning: async () => returned }) }),
+    }),
+    transaction: vi.fn(async (run: (t: typeof tx) => Promise<void>) => run(tx)),
+  };
+  let service: VerificationCodeService;
+  let logError: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    logError = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    service = new VerificationCodeService(
+      db as unknown as Database,
+      mail as unknown as MailService,
+    );
+  });
+
+  describe('send', () => {
+    it('emails a six-digit code when the database issued one', async () => {
+      returned = [{ userId: user.id }];
+
+      await service.send(user);
+
+      expect(mail.send).toHaveBeenCalledOnce();
+      const email = mail.send.mock.calls[0][0];
+      expect(email.to).toBe(user.email);
+      expect(email.text).toMatch(/\d{6}/);
+    });
+
+    it('sends nothing during the cooldown', async () => {
+      returned = [];
+
+      await service.send(user);
+
+      expect(mail.send).not.toHaveBeenCalled();
+    });
+
+    it('does not throw when the email fails, and logs no code or address', async () => {
+      returned = [{ userId: user.id }];
+      mail.send.mockRejectedValue(new Error('ECONNREFUSED'));
+
+      await expect(service.send(user)).resolves.toBeUndefined();
+
+      const code = /\d{6}/.exec(mail.send.mock.calls[0][0].text)?.[0];
+      const logged = JSON.stringify(logError.mock.calls);
+      expect(logged).toContain(user.id);
+      expect(logged).not.toContain(user.email);
+      expect(code && logged.includes(code)).toBe(false);
+    });
+  });
+
+  describe('verify', () => {
+    const codeHash = hashCode('123456');
+
+    it('marks the email verified and deletes the code on the right code', async () => {
+      returned = [{ codeHash, attempts: 1 }];
+
+      await expect(service.verify(user.id, '123456')).resolves.toBe('verified');
+      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(tx.update).toHaveBeenCalledOnce();
+      expect(tx.delete).toHaveBeenCalledOnce();
+    });
+
+    it('changes nothing on a wrong code', async () => {
+      returned = [{ codeHash, attempts: 1 }];
+
+      await expect(service.verify(user.id, '000000')).resolves.toBe(
+        'invalid_code',
+      );
+      expect(db.transaction).not.toHaveBeenCalled();
+    });
+
+    it('answers code_expired when no live code was found', async () => {
+      returned = [];
+
+      await expect(service.verify(user.id, '123456')).resolves.toBe(
+        'code_expired',
+      );
+      expect(db.transaction).not.toHaveBeenCalled();
+    });
+  });
+});

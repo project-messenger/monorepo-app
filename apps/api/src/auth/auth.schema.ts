@@ -53,3 +53,33 @@ export const LoginRequestSchema = z
   })
   .meta({ id: 'LoginRequest' });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+// ADR-0017: registration answers the same whether the email was free or not,
+// so the body only repeats the address the code went to.
+export const RegisterResponseSchema = z
+  .object({ email: z.email() })
+  .meta({ id: 'RegisterResponse' });
+export type RegisterResponse = z.infer<typeof RegisterResponseSchema>;
+
+// The code is entered with the password (ADR-0017): a code alone would let
+// whoever re-registered the address last confirm it with their password.
+export const VerifyEmailRequestSchema = z
+  .object({
+    email,
+    password: LoginRequestSchema.shape.password,
+    // Six digits as a string: "004217" must keep its zeros. Trimmed, because
+    // a code pasted from an email often brings a space along.
+    code: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'The code is six digits'),
+  })
+  .meta({ id: 'VerifyEmailRequest' });
+export type VerifyEmailRequest = z.infer<typeof VerifyEmailRequestSchema>;
+
+export const ResendVerificationCodeRequestSchema = z
+  .object({ email })
+  .meta({ id: 'ResendVerificationCodeRequest' });
+export type ResendVerificationCodeRequest = z.infer<
+  typeof ResendVerificationCodeRequestSchema
+>;

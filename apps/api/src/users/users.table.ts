@@ -12,6 +12,9 @@ export const users = pgTable(
     // NULL for accounts that sign in only with GitHub (KAN-56). The value is a
     // self-describing scrypt hash from PasswordHasher, never the password.
     passwordHash: text('password_hash'),
+    // NULL until the email code is entered (ADR-0017): such an account gets no
+    // session. A time, not a boolean: it also tells when.
+    emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
