@@ -1,15 +1,42 @@
 import { describe, expect, it } from "vitest";
 
+import {
+  loginRequestEmailMax,
+  loginRequestPasswordMax,
+  registerRequestNameMax,
+  registerRequestNameMin,
+  registerRequestPasswordMax,
+  registerRequestPasswordMin,
+} from "@/shared/api/generated/model";
 import { loginSchema, registerSchema } from "./schemas";
+
+type Issue = {
+  code: string;
+  path: PropertyKey[];
+  message: string;
+  minimum?: number | bigint;
+  maximum?: number | bigint;
+};
+
+function issuesOf(result: {
+  success: boolean;
+  error?: { issues: readonly Issue[] };
+}) {
+  const byField: Record<string, Issue> = {};
+  for (const issue of result.error?.issues ?? []) {
+    const key = String(issue.path[0]);
+    byField[key] ??= issue;
+  }
+  return byField;
+}
 
 function fieldErrors(result: {
   success: boolean;
-  error?: { issues: { path: PropertyKey[]; message: string }[] };
+  error?: { issues: readonly Issue[] };
 }) {
   const errors: Record<string, string> = {};
-  for (const issue of result.error?.issues ?? []) {
-    const key = String(issue.path[0]);
-    errors[key] ??= issue.message;
+  for (const [field, issue] of Object.entries(issuesOf(result))) {
+    errors[field] = issue.message;
   }
   return errors;
 }
@@ -26,24 +53,54 @@ describe("loginSchema", () => {
     expect(result.data?.email).toBe("you@company.ru");
   });
 
-  it("различает пустой и некорректный email", () => {
+  it("требует непустой email", () => {
     expect(
       fieldErrors(loginSchema.safeParse({ ...valid, email: "  " })),
-    ).toEqual({
-      email: "Введите email",
-    });
+    ).toEqual({ email: "Введите email" });
+  });
+
+  it("проверяет формат email правилом из контракта", () => {
     expect(
-      fieldErrors(loginSchema.safeParse({ ...valid, email: "you@" })),
-    ).toEqual({
-      email: "Некорректный email",
-    });
+      issuesOf(loginSchema.safeParse({ ...valid, email: "you@" })).email.code,
+    ).toBe("invalid_format");
   });
 
   it("требует пароль", () => {
     expect(
       fieldErrors(loginSchema.safeParse({ ...valid, password: "" })),
-    ).toEqual({
-      password: "Введите пароль",
+    ).toEqual({ password: "Введите пароль" });
+  });
+
+  it("не отправляет remember в теле запроса", () => {
+    expect(loginSchema.parse(valid)).toEqual({
+      email: "you@company.ru",
+      password: "secret",
+    });
+  });
+
+  it("берёт максимум длины email из контракта", () => {
+    const issue = issuesOf(
+      loginSchema.safeParse({
+        ...valid,
+        email: "a".repeat(loginRequestEmailMax + 3) + "@company.ru",
+      }),
+    ).email;
+    expect(issue).toMatchObject({
+      code: "too_big",
+      maximum: loginRequestEmailMax,
+    });
+  });
+
+  it("берёт максимум длины пароля из контракта", () => {
+    const issue = issuesOf(
+      loginSchema.safeParse({
+        ...valid,
+        password: "a".repeat(loginRequestPasswordMax + 1),
+      }),
+    ).password;
+    expect(issue).toMatchObject({
+      code: "too_big",
+      maximum: loginRequestPasswordMax,
     });
   });
 });
@@ -84,22 +141,28 @@ describe("registerSchema", () => {
     ).toEqual({ confirm: "Повторите пароль" });
   });
 
-  it("требует имя не короче 2 символов", () => {
-    expect(
-      fieldErrors(registerSchema.safeParse({ ...valid, name: " И " })),
-    ).toEqual({ name: "Имя — минимум 2 символа" });
+  it("берёт минимум длины имени из контракта", () => {
+    const issue = issuesOf(
+      registerSchema.safeParse({ ...valid, name: " И " }),
+    ).name;
+    expect(issue).toMatchObject({
+      code: "too_small",
+      minimum: registerRequestNameMin,
+    });
   });
 
-  it("требует минимум 8 символов в пароле", () => {
-    expect(
-      fieldErrors(
-        registerSchema.safeParse({
-          ...valid,
-          password: "short",
-          confirm: "short",
-        }),
-      ),
-    ).toEqual({ password: "Минимум 8 символов" });
+  it("берёт минимум длины пароля из контракта", () => {
+    const issue = issuesOf(
+      registerSchema.safeParse({
+        ...valid,
+        password: "short",
+        confirm: "short",
+      }),
+    ).password;
+    expect(issue).toMatchObject({
+      code: "too_small",
+      minimum: registerRequestPasswordMin,
+    });
   });
 
   it("сверяет пароли, даже если другие поля невалидны", () => {
@@ -111,6 +174,44 @@ describe("registerSchema", () => {
     expect(fieldErrors(result)).toEqual({
       name: "Введите имя",
       confirm: "Пароли не совпадают",
+    });
+  });
+
+  it("отправляет на бэкенд только поля контракта", () => {
+    expect(registerSchema.parse(valid)).toEqual({
+      name: "Иван",
+      email: "you@company.ru",
+      password: "password1",
+    });
+  });
+
+  it("берёт максимум длины имени из контракта", () => {
+    expect(
+      registerSchema.safeParse({
+        ...valid,
+        name: "И".repeat(registerRequestNameMax),
+      }).success,
+    ).toBe(true);
+    const issue = issuesOf(
+      registerSchema.safeParse({
+        ...valid,
+        name: "И".repeat(registerRequestNameMax + 1),
+      }),
+    ).name;
+    expect(issue).toMatchObject({
+      code: "too_big",
+      maximum: registerRequestNameMax,
+    });
+  });
+
+  it("берёт максимум длины пароля из контракта", () => {
+    const long = "a".repeat(registerRequestPasswordMax + 1);
+    const issue = issuesOf(
+      registerSchema.safeParse({ ...valid, password: long, confirm: long }),
+    ).password;
+    expect(issue).toMatchObject({
+      code: "too_big",
+      maximum: registerRequestPasswordMax,
     });
   });
 });

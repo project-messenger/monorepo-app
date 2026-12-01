@@ -59,7 +59,7 @@ _Prettier_, _ESLint_ и _Steiger_ (FSD).
 ## Orval — клиент API из Swagger
 
 Бэкенд описывает эндпоинты через Swagger и записывает схему в файл `apps/api/openapi.json`; Orval читает этот файл и
-генерирует типы и хуки TanStack Query в `src/shared/api/generated`. Запускать бэкенд не нужно.
+генерирует zod-схемы моделей, типы и хуки TanStack Query в `src/shared/api/generated`. Запускать бэкенд не нужно.
 
 ```bash
 pnpm --filter api openapi          # если менялся бэкенд: обновить openapi.json
@@ -67,6 +67,11 @@ pnpm --filter web generate-api
 ```
 
 - Сгенерированный код **не правим руками** — перезапишется. Он исключён из ESLint и Prettier.
+- Модели — zod-схемы: `generated/model/*.zod.ts` вместо интерфейсов `*.ts`. Из ограничений OpenAPI (`minLength`,
+  `maxLength`, `pattern`) Orval выводит константы — `registerRequestNameMin`, `registerRequestEmailMax` и т.п. — и
+  сам объект схемы. Тип модели прежний (`export type RegisterRequest = zod.input<...>`), поэтому `import type` из
+  `@/shared/api` не меняется. Константы и схемы — значения, а barrel отдаёт модели только как типы
+  (`export type *`), поэтому их берут из `@/shared/api/generated/model`.
 - Все сгенерированные запросы идут через мутатор `apiFetch` (`src/shared/api/http.ts`, подключён в `override.mutator`): он добавляет `API_URL` и cookie сессии, бросает `ApiError` на не-2xx и возвращает само тело ответа (`override.fetch.includeHttpResponseReturnType: false`). Как пользоваться хуками — [Состояние и данные](./state-and-data.md#запросы-к-бэкенду-хуки-orval).
 - После изменения эндпоинтов перегенерируйте и закоммитьте `openapi.json` и клиент — иначе CI упадёт.
 
