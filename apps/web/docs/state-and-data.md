@@ -30,21 +30,215 @@
 TanStack Query — это **кэш**. Компонент не «загружает данные», а говорит «мне нужны данные с таким ключом»;
 библиотека сама решает, взять их из кэша или сходить на сервер, и обновляет все компоненты с этим ключом.
 
-```ts
-// Образец: src/shared/api/use-session.ts
-export const sessionQueryKey = ["session"] as const;
-
-export function useSession() {
-  return useQuery({ queryKey: sessionQueryKey, queryFn: fetchSession });
-}
-```
-
-- `queryKey` — адрес данных в кэше. Держите ключи рядом с запросом и экспортируйте: по ним кэш обновляют
-  из других мест (`queryClient.setQueryData(sessionQueryKey, null)` при выходе — см. `features/auth/model/use-logout.ts`).
+- `queryKey` — адрес данных в кэше. Сгенерированные хуки задают его сами (`getAuthControllerMeQueryKey()`), по нему
+  кэш обновляют из других мест (`queryClient.setQueryData(sessionQueryKey, null)` при выходе — см.
+  `features/auth/model/use-logout.ts`).
 - Изменения на сервере — через `useMutation`. Для чата и доски используйте **оптимистичные обновления**:
   сразу показываем результат, при ошибке откатываем и показываем тост с «Повторить» (требование ТЗ).
-- Запросы и хуки к бэкенду **генерирует Orval** в `src/shared/api/generated` (`pnpm --filter web generate-api`).
-  Ручные функции, как `fetchSession`, — пока нужного эндпоинта нет в API.
+- Хуки для запросов к бэкенду **генерирует Orval** — `fetch` руками не пишем. Как ими пользоваться — ниже.
+
+## Запросы к бэкенду: хуки Orval
+
+Бэкенд описывает каждый эндпоинт в Swagger (`http://localhost:3001/api/docs`), Orval делает из этого описания
+zod-схемы моделей и готовые хуки TanStack Query. Хуки и типы импортируйте из `@/shared/api`
+(значения моделей — см. «[Модели: zod-схемы](#модели-zod-схемы)»).
+
+### Как найти хук по Swagger
+
+Имя хука — `use` + `operationId` эндпоинта без подчёркивания. `operationId` видно в Swagger у каждого эндпоинта,
+он собирается из имени контроллера и метода на бэкенде:
+
+| Swagger                                               | Хук                         | Что это                 |
+| ----------------------------------------------------- | --------------------------- | ----------------------- |
+| `GET /api/health` · `HealthController_check`          | `useHealthControllerCheck`  | query: читает данные    |
+| `GET /api/auth/me` · `AuthController_me`              | `useAuthControllerMe`       | query                   |
+| `POST /api/auth/register` · `AuthController_register` | `useAuthControllerRegister` | mutation: меняет что-то |
+| `POST /api/auth/login` · `AuthController_login`       | `useAuthControllerLogin`    | mutation                |
+| `POST /api/auth/logout` · `AuthController_logout`     | `useAuthControllerLogout`   | mutation                |
+
+`GET` даёт query-хук, `POST`/`PATCH`/`PUT`/`DELETE` — mutation-хук. Типы тел из раздела Schemas в Swagger
+лежат там же: `User`, `LoginRequest`, `ErrorResponse`… Код — в `src/shared/api/generated/<тег>/` (тег — группа
+эндпоинтов в Swagger), руками его не правим.
+
+### Чтение: query
+
+```tsx
+const { data, error, isPending } = useHealthControllerCheck();
+// data — само тело ответа (тип HealthStatus), без обёртки
+```
+
+Запрос уходит сам при первом рендере, результат кэшируется: десять компонентов с этим хуком — один запрос.
+
+### Изменение: mutation
+
+```tsx
+const login = useAuthControllerLogin();
+
+login.mutate(
+  { data: { email, password } }, // тело запроса всегда в поле data
+  {
+    onSuccess: (user) => {
+      /* user — тип User */
+    },
+    onError: (error) => {
+      /* см. «Ошибки» */
+    },
+  },
+);
+// login.isPending — запрос идёт (крутилка на кнопке)
+```
+
+### После мутации: обновить кэш
+
+Сервер поменял данные — query-хуки, которые их показывают, надо перечитать. Для этого у каждого query-хука `useX`
+Orval генерирует функцию ключа `getXQueryKey()`: её передают в `invalidateQueries`, и TanStack Query заново запросит
+данные у всех компонентов с этим ключом. Если у эндпоинта есть параметры пути, ключ их тоже принимает:
+`GET /api/health` → `getHealthControllerCheckQueryKey()`, эндпоинт с `:id` → `get…QueryKey(id)`.
+
+```ts
+const queryClient = useQueryClient();
+
+useXControllerCreate({
+  mutation: {
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: getXControllerListQueryKey() }),
+  },
+});
+```
+
+- Импорт хуков и ключей — из `@/shared/api`. Мутацию с обновлением кэша оформляют хуком в `features/*/model`,
+  как `features/auth/model/use-logout.ts`.
+- Исключение — сессия: у `useSession` свой ключ `sessionQueryKey`, а не `getAuthControllerMeQueryKey()` (почему — в
+  комментарии в `src/shared/api/use-session.ts`). После входа в него записывают пользователя:
+  `queryClient.setQueryData(sessionQueryKey, user)`. Выход — только через `useLogout()` из `@/features/auth`: он
+  стирает остальной кэш и записывает в сессию `null`.
+
+### Ошибки
+
+Все хуки ходят через `apiFetch` (`src/shared/api/http.ts`). Он подставляет адрес бэкенда и cookie сессии, а на
+ответ не 2xx бросает `ApiError`: `error.status` — HTTP-код, `error.body` — тело ответа по Swagger (у входа
+`ErrorResponse` с `errorCode`, у 400 — ещё и `errors` по полям формы). Но тело может быть и не по Swagger: текст
+(например, 502 от прокси, когда бэкенд лежит) или пусто — поэтому в типе `error.body` есть `string | undefined`.
+Нет сети — придёт обычная ошибка `fetch`, не `ApiError`. Порядок проверок: `instanceof`, затем
+`typeof error.body === "object"`, затем поля:
+
+```ts
+import { ApiError } from "@/shared/api";
+
+if (error instanceof ApiError && typeof error.body === "object") {
+  if ("errors" in error.body) {
+    // error.body.errors — [{ path: "email", message: "…" }]: подсветить поля формы
+  } else if (error.body.errorCode === "invalid_credentials") {
+    // «Неверный email или пароль»
+  }
+}
+// всё остальное — общий тост «Что-то пошло не так»
+```
+
+### Сессия
+
+Кто вошёл — `useSession()` из `@/shared/api`: `User` или `null`, если не вошёл (бэкенд ответил 401). Не используйте
+для этого `useAuthControllerMe` напрямую: у него 401 — ошибка. Выход — `useLogout()` из `@/features/auth`: он ещё
+и чистит кэш прошлого пользователя.
+
+### Бэкенд поменял API
+
+Бэкендер перегенерирует `openapi.json` и клиент в том же PR (`pnpm --filter api openapi && pnpm --filter web
+generate-api`). Если у эндпоинта поменялся тип, `pnpm --filter web typecheck` покажет все места во фронтенде, которые
+надо поправить, — их правят в том же PR.
+
+### Модели: zod-схемы
+
+Тела запросов и ответов Orval генерирует как zod-схемы — `src/shared/api/generated/model/<имя>.zod.ts`. В файле
+три вещи: сама схема, константы ограничений из Swagger и типы.
+
+```ts
+export const registerRequestNameMin = 2; // ограничения из OpenAPI — константами
+export const registerRequestEmailRegExp = new RegExp("…");
+
+export const RegisterRequest = zod.object({ … }); // сама схема
+
+export type RegisterRequest = zod.input<typeof RegisterRequest>;
+export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
+```
+
+- **Типы** берите из `@/shared/api`: `import type { RegisterRequest } from "@/shared/api"`. Barrel реэкспортирует
+  модели только как типы (`export type *`), поэтому сама схема и константы видны лишь по прямому пути:
+  `import { RegisterRequest } from "@/shared/api/generated/model"`.
+- **Проверки полей не переписывайте — берите их из контракта.** Схему формы (`features/*/model/schemas.ts`)
+  собирайте через `extend` от сгенерированной модели, а лимиты и форматы подключайте `.pipe(Model.shape.<поле>)`:
+  проверка остаётся одна — из `generated/model/*.zod.ts`. В схеме формы только то, чего в контракте нет: `trim`,
+  проверка на пустоту, `confirm`, `terms`:
+
+```ts
+import { z } from "zod";
+import type { RegisterRequest } from "@/shared/api";
+import { RegisterRequest as RegisterRequestSchema } from "@/shared/api/generated/model";
+
+// Обрезаем пробелы и требуем непустое значение, дальше — проверки контракта.
+const requiredText = (message: string) =>
+  z.string().trim().min(1, { error: message });
+
+const registerFields = RegisterRequestSchema.extend({
+  name: requiredText("Введите имя").pipe(RegisterRequestSchema.shape.name),
+  email: requiredText("Введите email").pipe(RegisterRequestSchema.shape.email),
+  password: z
+    .string()
+    .min(1, { error: "Введите пароль" })
+    .pipe(RegisterRequestSchema.shape.password),
+  confirm: z.string().min(1, { error: "Повторите пароль" }),
+  terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
+});
+
+// при `when` сверяем пароли, как только оба поля сами по себе валидны
+const passwordPair = registerFields.pick({ password: true, confirm: true });
+
+export const registerSchema = registerFields
+  .refine((data) => data.password === data.confirm, {
+    error: "Пароли не совпадают",
+    path: ["confirm"],
+    when: (payload) => passwordPair.safeParse(payload.value).success,
+  })
+  // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest.
+  // Поля перечислены явно: новое поле формы не уйдёт в запрос по ошибке.
+  .transform(({ name, email, password }): RegisterRequest => ({
+    name,
+    email,
+    password,
+  }));
+```
+
+Полный код — `features/auth/model/schemas.ts`. Схема логина устроена так же и отбрасывает `remember`:
+в `LoginRequest` его нет.
+
+- **Тексты ошибок контракта задаёт резолвер, а не схема.** У проверки из контракта нет русского текста, а если
+  писать его в схеме, придётся снова объявить `.min(...)` — то есть вернуть копию правила. Поэтому перевод живёт
+  в `features/*/model/error-messages.ts`, а резолвер собирается там же, где схема: `features/*/model/schemas.ts`
+  экспортирует `loginResolver` / `registerResolver` (`zodResolver(schema, { error: authErrorMessage })`).
+  Форма подключает готовый резолвер и не может забыть про тексты. Функция получает ошибку zod и возвращает текст,
+  а числа берёт из неё же (`issue.minimum`, `issue.maximum`) — при смене контракта устаревать нечему.
+  Незнакомые поля и проверки она не трогает: там работают сообщения из схемы.
+- **Граница простая** — куда писать текст ошибки:
+
+  | Что не так с полем                                                             | Где текст                 |
+  | ------------------------------------------------------------------------------ | ------------------------- |
+  | лимит или формат из контракта (`too_small`, `too_big`, `invalid_format`)       | `model/error-messages.ts` |
+  | правило, которого в контракте нет: пустое поле, «пароли не совпадают», `terms` | `model/schemas.ts`        |
+
+  Проверку не переобъявляйте ради текста: сообщение в `error-messages.ts` — единственное место, где живёт
+  формулировка для контрактной ошибки, и она общая для всех форм фичи.
+
+- **Чего в контракте нет** и что остаётся во фронтенде: правила, которых нет в API («пароли
+  совпадают»), лишние для бэкенда поля (`confirm`, `terms`, `remember`) и преобразования вроде
+  `trim`/`toLowerCase` — email бэкенд нормализует сам. Тексты ошибок контракта — в `error-messages.ts`,
+  сообщения полей формы — в схеме. Лишние поля перед отправкой отбрасывайте `.transform` в схеме формы, как
+  в примере выше, — тогда `onSubmit` получает ровно `RegisterRequest`.
+- Как и раньше, ответы бэкенда во время работы не валидируем — см. «Проверка данных: zod».
+
+### Тесты
+
+Ответ бэкенда подменяет MSW (см. [Тестирование](./testing.md#msw--подмена-бэкенда)). Примеры —
+`src/shared/api/use-session.test.tsx` и `src/shared/api/http.test.ts`.
 
 ## WebSocket (socket.io) — realtime
 
@@ -111,9 +305,10 @@ const [assignee, setAssignee] = useQueryState("assignee", parseAsString);
 ## Проверка данных: zod
 
 - Данные **от пользователя** проверяем схемой формы (`features/*/model/schemas.ts`).
-- Данные **от бэкенда** проверяем схемой ответа (`UserSchema.parse(...)` в `shared/api/session.ts`): если бэкенд
-  поменял формат, ошибка будет понятной и сразу, а не `undefined` где-то в интерфейсе.
-- Схемы запросов и ответов HTTP будут генерироваться Orval из `openapi.json` бэкенда, в `@app/shared` остаются только
-  события WebSocket ([docs/architecture.md](../../../docs/architecture.md#контракт-фронтенд--бэкенд)). `UserSchema` из
-  `@app/shared` — пример из шаблона, его заменит сгенерированная схема. Правила, нужные только интерфейсу (повтор
-  пароля, «запомнить меня»), — во фронтенде.
+- Данные **от бэкенда** типизирует Orval из `openapi.json` — модели теперь это zod-схемы
+  ([Orval](./tooling.md#orval--клиент-api-из-swagger)). Что типы фронтенда совпадают со схемой бэкенда, проверяет
+  CI ([docs/architecture.md](../../../docs/architecture.md#контракт-фронтенд--бэкенд)). Ответы бэкенда во время
+  работы не проверяем — ни хуки Orval, ни свой код вроде `useSession`: схемы есть, но рантайм-валидацию ответов
+  по-прежнему не делаем, а в монорепе типы и CI уже ловят расхождение (решено с фронтендом 2026-11-29).
+- В `@app/shared` остаются только события WebSocket. Правила, нужные только интерфейсу (повтор пароля, «запомнить
+  меня»), — во фронтенде.

@@ -1,6 +1,5 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import NextLink from "next/link";
 import { Controller, useForm } from "react-hook-form";
 
@@ -20,7 +19,7 @@ import { Link } from "@/shared/ui/link";
 import {
   type LoginData,
   type LoginFormValues,
-  loginSchema,
+  loginResolver,
 } from "../model/schemas";
 import { AuthHeader } from "./auth-header";
 import { OAuthButtons } from "./oauth-buttons";
@@ -38,7 +37,7 @@ function LoginForm() {
     handleSubmit,
     formState: { errors, isSubmitSuccessful },
   } = useForm<LoginFormValues, unknown, LoginData>({
-    resolver: zodResolver(loginSchema),
+    resolver: loginResolver,
     defaultValues,
   });
 
@@ -56,7 +55,7 @@ function LoginForm() {
       <form noValidate onSubmit={handleSubmit(onSubmit)}>
         <FieldGroup>
           <Field data-invalid={!!errors.email || undefined}>
-            <FieldLabel htmlFor="email">Email</FieldLabel>
+            <FieldLabel htmlFor="email">Рабочий email</FieldLabel>
             <Input
               id="email"
               type="email"

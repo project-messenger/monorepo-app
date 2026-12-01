@@ -16,7 +16,7 @@
 
 - `src/features/auth/model/schemas.test.ts` — тест zod-схемы.
 - `src/features/auth/ui/register-form.test.tsx` — тест формы через RTL.
-- `src/shared/api/session.test.ts` — тест функции запроса.
+- `src/shared/api/use-session.test.tsx` — тест хука запроса с MSW.
 - `src/shared/ui/button.stories.tsx` — story компонента.
 - `e2e/smoke.spec.ts` — e2e-тест.
 
@@ -69,10 +69,11 @@ vi.mock("next/navigation", () => ({
 ```ts
 import { http, HttpResponse } from "msw";
 import { server } from "@/shared/api/mocks/node";
+import { API_URL } from "@/shared/config";
 
 it("показывает имя пользователя", async () => {
   server.use(
-    http.get("http://localhost:3001/auth/me", () =>
+    http.get(`${API_URL}/api/auth/me`, () =>
       HttpResponse.json({ id: "…", email: "you@company.ru", name: "Иван" }),
     ),
   );
@@ -82,6 +83,9 @@ it("показывает имя пользователя", async () => {
 
 - `server.use(...)` действует до конца теста — после каждого теста обработчики сбрасываются.
 - Обработчики, нужные многим тестам, кладите в `src/shared/api/mocks/handlers.ts`.
+- `@/shared/api/mocks/node` импортируют тесты любого слоя — пример в `src/features/auth/model/use-logout.test.tsx`.
+  Это обход публичного API, поэтому в `steiger.config.mjs` правило `fsd/no-public-api-sidestep` выключено только
+  для файлов `*.test.*`: в коде приложения такой импорт steiger по-прежнему не пропустит.
 - В проекте MSW версии 3: опция строгого режима называется `onUnhandledFrame` (в старых статьях — `onUnhandledRequest`).
 
 ## Playwright — e2e
@@ -118,6 +122,12 @@ narrowMobile 320. Это точки проверки исходного desktop-
 `e2e/link.spec.ts` использует те же ширины для страницы входа: проверяет
 полную роль типографики ссылки восстановления пароля, клавиатурный фокус, hover
 и отсутствие горизонтального переполнения в светлой и тёмной темах.
+
+`AUTH_VIEWPORTS` в `e2e/viewports.ts` дополняет основные ширины точками 768, 1023, 1024 px,
+ноутбуком 1280×800 и desktop 1440×900. `e2e/auth-story.spec.ts` открывает вход и регистрацию
+в обеих темах: проверяет отсутствие лишней прокрутки при достаточной высоте окна,
+видимость панели на границе `lg`, читаемую ширину формы, клавиатурную навигацию на главную
+и мобильный логотип. Скриншоты всех сочетаний сохраняются в `test-results/`.
 
 Для уже запущенного preview задайте `PLAYWRIGHT_BASE_URL` (тогда Playwright не запускает
 и не переиспользует dev-сервер). `PLAYWRIGHT_EXECUTABLE_PATH` позволяет использовать

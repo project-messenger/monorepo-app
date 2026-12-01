@@ -5,8 +5,8 @@
 
 ## Current state
 
-The app is a NestJS 12 skeleton: only `GET /api/health` exists (`src/health/` — follow it as the reference for new
-modules). Configuration is set up: `@nestjs/config` reads only the root `.env` and validates it with the Zod schema in
+The app is a NestJS 12 app with `GET /api/health` and sign-in (`src/auth/`, `src/users/`). `src/health/` stays the
+reference for a new module. Configuration is set up: `@nestjs/config` reads only the root `.env` and validates it with the Zod schema in
 `src/config/env.schema.ts` — read values via `ConfigService<Env, true>`, never `process.env`; a new variable goes into
 the schema and root `.env.example`. Loading, precedence and dev startup details are documented in
 [README.md](./README.md#переменные-окружения).
@@ -14,14 +14,22 @@ App-wide settings (global prefix `/api`, CORS and CSRF protection from `CORS_ORI
 Swagger, shutdown hooks) live in `src/app.setup.ts`, which both `main.ts` and e2e tests call — put new global settings there, not in
 `main.ts`. Swagger UI is at `/api/docs`, the OpenAPI JSON at `/api/docs-json`; `pnpm --filter api openapi` writes the
 same document to the committed `apps/api/openapi.json` without starting the server (`src/generate-openapi.ts`).
-PostgreSQL is connected through Drizzle, no tables yet — see [Database](#database). Not set up yet (planned): Redis,
+PostgreSQL is connected through Drizzle — see [Database](#database). Outgoing email: `MailService`
+(`src/mail/`, nodemailer over SMTP, Mailpit locally and in CI) — import `MailModule` into the module that sends mail,
+keep each email's text in its own builder next to it (`invitation-email.ts`) and escape user values in HTML; what a
+request does when sending fails — [ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md). Never log links with
+tokens; log a failed send with `describeMailError()` (`src/mail/mail-error.ts`), never the error's message or stack:
+nodemailer puts the server's answer there, often with the recipient's address. Not set up yet (planned): Redis,
 WebSockets.
 **Don't add any of them as a side effect of another task** — each one is a separate task and, where it is a fork, an
 ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
-cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md). `src/auth/`
-holds the contract only (501) until the database is connected; the package is added with the implementation.
+cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
+[Authentication](#authentication). Workspaces (`src/workspaces/`): create, list mine, get one by id, rename, delete
+are implemented (KAN-75) — who may do what is in `workspace-permissions.ts` (the matrix of
+[docs/permissions.md](../../docs/permissions.md)), a stranger gets the same 404 as for a missing workspace. Members,
+roles, ownership transfer and invitations are a contract only (501, KAN-74) until KAN-79.
 
 ### Database
 
@@ -34,9 +42,27 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
   `drizzle-kit push`. After merging main — `db:check`.
 - Unique violations — only `isUniqueViolation(err, constraint)` (`src/database/unique-violation.ts`).
-- The connection check stays in `main.ts`: e2e tests and `openapi` (CI) build `AppModule` without a DB.
+- The connection check stays in `main.ts`: `openapi` (CI) builds `AppModule` without a DB. e2e tests need one
+  (`pnpm infra:up`, `db:migrate`); CI applies the migrations before them.
 
 Workflow for people — [README.md](./README.md#база-данных).
+
+### Authentication
+
+- **Every route needs a session by default**: `AuthenticationModule` registers a global guard (`src/auth/auth.module.ts`).
+  Mark a route `@Public()` only when the contract says it works without one; the signed-in user is
+  `@CurrentUser()` (type `PublicUser`, no password hash).
+- Sessions: `DrizzleSessionStore`; sign-in and sign-out go through the package's `SignInService` (it sets the cookie,
+  replaces the old session, refuses other origins) — don't set cookies or write `sessions` rows by hand.
+- No session until the email is verified ([ADR-0017](../../docs/adr/0017-email-verification-code.md)): `AuthService`
+  signs in only a user whose `users.email_verified_at` is set. Codes go through `VerificationCodeService` (its limits
+  are checked in SQL, with the database's `now()`); store only their hash and never log a code.
+  `test/email-verification.e2e-spec.ts` reads codes from Mailpit (`test/mailpit.ts`).
+- Passwords: the package's `PasswordHasher` only. Never return the hash or put a password, code, token or cookie in a
+  log; `test/auth-flow.e2e-spec.ts` checks the logs.
+- The cookie name comes from `sessionCookieName()` (`src/auth/session-cookie.ts`); e2e tests run with the dev origin,
+  so they expect `sid`.
+- Tests that hash passwords override it with `new PasswordHasher({ logN: 10 })` (see `test/auth-flow.e2e-spec.ts`).
 
 ## Commands
 
@@ -48,7 +74,7 @@ Run from monorepo root, not from `apps/api`:
 | Lint (oxlint)            | `pnpm --filter api lint`                   |
 | Unit tests               | `pnpm --filter api test`                   |
 | Single test file         | `pnpm --filter api exec vitest run <path>` |
-| e2e tests                | `pnpm --filter api test:e2e`               |
+| e2e tests (need DB)      | `pnpm --filter api test:e2e`               |
 | Build (also type-checks) | `pnpm --filter api build`                  |
 | Format                   | `pnpm --filter api format`                 |
 | Write `openapi.json`     | `pnpm --filter api openapi`                |
@@ -81,6 +107,10 @@ In addition to the root criteria:
   `errors: [{ path, code, message }]`. A body that is not valid JSON fails before the pipe and gets Nest's plain
   `ErrorResponse`, so describe a 400 with `BadRequestResponseSchema` (both shapes) and other errors with
   `ErrorResponseSchema`, all from `src/common/error.schema.ts`.
+- **Text a user types that is stored in the database** (names, titles, texts) — `userTextSchema({ min, max })` from
+  `src/common/user-text.schema.ts`, not a bare `z.string()`: it trims and rejects U+0000, which PostgreSQL can't store.
+  In general, when the next layer limits a string in its own way (the database, `PasswordHasher` bytes after NFKC in
+  `src/auth/auth.schema.ts`), check that limit in the Zod schema and add an e2e test that expects 400, not 500.
 - **Error codes.** When the client must tell one error from another, give it an `errorCode`: add the code to
   `ErrorCodeSchema` (`src/common/error.schema.ts`) and throw `new ConflictException('English text', { errorCode: 'x' })`.
   `message` stays English and is for developers; user-facing texts live on the frontend (ADR-0013). HTTP request/response schemas (DTOs)

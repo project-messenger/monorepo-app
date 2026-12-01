@@ -11,12 +11,30 @@ export const ErrorCodeSchema = z
   .enum([
     // 400: the body failed validation; details in `errors`.
     'validation_failed',
-    // 409 on register.
+    // 409 on registering by an invitation link (KAN-79): the email has an
+    // account already. Form registration never answers it (ADR-0017).
     'email_taken',
-    // 401 on login: wrong email or password (one code for both).
+    // 401 on login and verify-email: wrong email or password (one code for both).
     'invalid_credentials',
-    // 401 from @nestjs/authentication: the request has no session cookie.
+    // 403 on login: the password is right, but the email code was never
+    // entered. A new code is on its way (ADR-0017).
+    'email_not_verified',
+    // 400 on verify-email: wrong code, attempts remain.
+    'invalid_code',
+    // 400 on verify-email: no live code (expired or out of attempts); ask for a new one.
+    'code_expired',
+    // 401 from @nestjs/authentication: no live session. No cookie, or one that
+    // is unknown, expired or ended: the package doesn't tell them apart.
     'missing_credentials',
+    // 409 on invite: the email belongs to a member of the workspace already.
+    'already_member',
+    // 409 on invite: this email already has a pending invitation to the workspace.
+    'invitation_pending',
+    // 409 on leave: the Owner must transfer ownership or delete the workspace first.
+    'owner_cannot_leave',
+    // 403 on accepting by the email link: the invitation is for another email
+    // than the signed-in account's.
+    'invitation_email_mismatch',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
@@ -25,7 +43,7 @@ export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
  * The body of every error response. It is Nest's own shape, so a plain
  * `throw new ConflictException(...)` already answers with it, and so do the
  * errors of `@nestjs/authentication`. `errorCode` is optional: some errors carry
- * none (an expired session, 403 for an untrusted origin, 5xx); the client
+ * none (403 for an untrusted origin, 5xx); the client
  * handles those by `statusCode`.
  */
 export const ErrorResponseSchema = z

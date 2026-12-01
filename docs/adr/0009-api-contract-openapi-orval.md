@@ -59,6 +59,10 @@ flowchart LR
   которые запуск TypeScript «на лету» через esbuild не создаёт. Отдельную задачу в Turborepo не добавляли (решил
   foxprogs): команда одна, кэш для неё не нужен.
 - **Orval** читает `../api/openapi.json`. Сгенерированный клиент (`apps/web/src/shared/api/generated/`) коммитится.
+  Уточнение (2026-12-01, [PR #43](https://github.com/project-messenger/monorepo-app/pull/43)): Orval генерирует для
+  моделей ещё и Zod-схемы (`generated/model/*.zod.ts`) с константами ограничений, а не только TypeScript-типы и
+  хуки TanStack Query. Решение не меняется — меняется форма вывода, подробности в
+  [`apps/web/docs/state-and-data.md`](../../apps/web/docs/state-and-data.md#модели-zod-схемы).
 - **CI, шаг 8** пересоздаёт `openapi.json` и клиент и падает, если они отличаются от закоммиченных.
 - **`@app/shared`** — только для того, чего Swagger не описывает: события WebSocket.
 

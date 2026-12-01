@@ -1,52 +1,74 @@
 import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
+import type { LoginRequest, RegisterRequest } from "@/shared/api";
+import {
+  LoginRequest as LoginRequestSchema,
+  RegisterRequest as RegisterRequestSchema,
+} from "@/shared/api/generated/model";
+import { authErrorMessage } from "./error-messages";
 
-// Ограничения полей совпадают с UserSchema из @app/shared (контракт с бэкендом),
-// а сообщения свои, на русском. Поменялся UserSchema — поменяйте и здесь:
-// тест «совместима с UserSchema» в schemas.test.ts это поймает.
+// Проверки полей берём из контракта бэкенда (`generated/model/*.zod.ts`):
+// `.pipe(...)` прогоняет уже подготовленное значение через ту же схему, что
+// проверяет запрос на сервере, — лимиты и форматы здесь не дублируются.
+// Тексты ошибок контракта лежат в `./error-messages` и отдаются готовыми
+// резолверами ниже.
 
-// Пустое поле и неверный формат — разные сообщения: pipe запускает z.email()
-// только если строка непустая.
-const email = z
-  .string()
-  .trim()
-  .min(1, { error: "Введите email" })
-  .pipe(z.email({ error: "Некорректный email" }));
+// Обязательное текстовое поле: обрезаем пробелы и требуем непустое значение.
+const requiredText = (message: string) =>
+  z.string().trim().min(1, { error: message });
 
-const requiredPassword = z.string().min(1, { error: "Введите пароль" });
+// Пароль не обрезаем — пробелы в нём значащие.
+const requiredPassword = (message: string) =>
+  z.string().min(1, { error: message });
 
-export const loginSchema = z.object({
-  email,
-  password: requiredPassword,
+export const loginSchema = LoginRequestSchema.extend({
+  email: requiredText("Введите email").pipe(LoginRequestSchema.shape.email),
+  password: requiredPassword("Введите пароль").pipe(
+    LoginRequestSchema.shape.password,
+  ),
   remember: z.boolean(),
-});
+}).transform(({ email, password }): LoginRequest => ({ email, password }));
 
 export type LoginFormValues = z.input<typeof loginSchema>;
 export type LoginData = z.output<typeof loginSchema>;
 
-const registerFields = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, { error: "Введите имя" })
-    .min(2, { error: "Имя — минимум 2 символа" }),
-  email,
-  password: requiredPassword.min(8, { error: "Минимум 8 символов" }),
+// Резолвер отдаём вместе со схемой: тексты для ошибок контракта задаются здесь же,
+// иначе форма получит английские сообщения Zod. Подключается в `useForm`.
+export const loginResolver = zodResolver(loginSchema, {
+  error: authErrorMessage,
+});
+
+const registerFields = RegisterRequestSchema.extend({
+  name: requiredText("Введите имя").pipe(RegisterRequestSchema.shape.name),
+  email: requiredText("Введите email").pipe(RegisterRequestSchema.shape.email),
+  password: requiredPassword("Введите пароль").pipe(
+    RegisterRequestSchema.shape.password,
+  ),
   confirm: z.string().min(1, { error: "Повторите пароль" }),
   terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
 });
 
 const passwordPair = registerFields.pick({ password: true, confirm: true });
 
-export const registerSchema = registerFields.refine(
-  (data) => data.password === data.confirm,
-  {
+export const registerSchema = registerFields
+  .refine((data) => data.password === data.confirm, {
     error: "Пароли не совпадают",
     path: ["confirm"],
     // По умолчанию Zod не запускает refine объекта, если ошибка есть в любом поле.
     // Сверяем пароли, как только оба поля сами по себе валидны.
     when: (payload) => passwordPair.safeParse(payload.value).success,
-  },
-);
+  })
+  // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest.
+  // Поля перечислены явно: новое поле формы не уйдёт в запрос по ошибке.
+  .transform(({ name, email, password }): RegisterRequest => ({
+    name,
+    email,
+    password,
+  }));
 
 export type RegisterFormValues = z.input<typeof registerSchema>;
 export type RegisterData = z.output<typeof registerSchema>;
+
+export const registerResolver = zodResolver(registerSchema, {
+  error: authErrorMessage,
+});

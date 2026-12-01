@@ -25,8 +25,16 @@ import type {
   ErrorResponse,
   LoginRequest,
   RegisterRequest,
+  RegisterResponse,
+  ResendVerificationCodeRequest,
   User,
+  VerifyEmailRequest,
 } from "../model";
+
+import { apiFetch } from "../../http";
+import type { ErrorType } from "../../http";
+
+type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 const withQueryKey = <T extends object, K>(
   query: T,
@@ -46,49 +54,14 @@ const withQueryKey = <T extends object, K>(
   return result;
 };
 
-export type authControllerRegisterResponse201 = {
-  data: User;
-  status: 201;
-};
-
-export type authControllerRegisterResponse400 = {
-  data: BadRequestResponse;
-  status: 400;
-};
-
-export type authControllerRegisterResponse403 = {
-  data: ErrorResponse;
-  status: 403;
-};
-
-export type authControllerRegisterResponse409 = {
-  data: ErrorResponse;
-  status: 409;
-};
-
-export type authControllerRegisterResponseSuccess =
-  authControllerRegisterResponse201 & {
-    headers: Headers;
-  };
-export type authControllerRegisterResponseError = (
-  | authControllerRegisterResponse400
-  | authControllerRegisterResponse403
-  | authControllerRegisterResponse409
-) & {
-  headers: Headers;
-};
-
-export type authControllerRegisterResponse =
-  authControllerRegisterResponseSuccess | authControllerRegisterResponseError;
-
 export const getAuthControllerRegisterUrl = () => {
   return `/api/auth/register`;
 };
 
 export const authControllerRegister = async (
   registerRequest: RegisterRequest,
-  options?: RequestInit,
-): Promise<authControllerRegisterResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<RegisterResponse> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -110,7 +83,7 @@ export const authControllerRegister = async (
     }
     return headers;
   };
-  const res = await fetch(getAuthControllerRegisterUrl(), {
+  return apiFetch<RegisterResponse>(getAuthControllerRegisterUrl(), {
     ...options,
     method: "POST",
     headers: {
@@ -119,24 +92,13 @@ export const authControllerRegister = async (
     },
     body: JSON.stringify(registerRequest),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: authControllerRegisterResponse["data"] = body
-    ? JSON.parse(body)
-    : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as authControllerRegisterResponse;
 };
 
 export const getAuthControllerRegisterMutationKey = () =>
   ["authControllerRegister"] as const;
 
 export const getAuthControllerRegisterMutationOptions = <
-  TError = BadRequestResponse | ErrorResponse,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -145,7 +107,7 @@ export const getAuthControllerRegisterMutationOptions = <
     AuthControllerRegisterMutationVariables,
     TContext
   >;
-  fetch?: RequestInit;
+  request?: SecondParameter<typeof apiFetch>;
 }): UseMutationOptions<
   Awaited<ReturnType<typeof authControllerRegister>>,
   TError,
@@ -153,13 +115,13 @@ export const getAuthControllerRegisterMutationOptions = <
   TContext
 > => {
   const mutationKey = getAuthControllerRegisterMutationKey();
-  const { mutation: mutationOptions, fetch: fetchOptions } = options
+  const { mutation: mutationOptions, request: requestOptions } = options
     ? options.mutation &&
       "mutationKey" in options.mutation &&
       options.mutation.mutationKey
       ? options
       : { ...options, mutation: { ...options.mutation, mutationKey } }
-    : { mutation: { mutationKey }, fetch: undefined };
+    : { mutation: { mutationKey }, request: undefined };
 
   const mutationFn: MutationFunction<
     Awaited<ReturnType<typeof authControllerRegister>>,
@@ -167,7 +129,7 @@ export const getAuthControllerRegisterMutationOptions = <
   > = (props) => {
     const { data } = props ?? {};
 
-    return authControllerRegister(data, fetchOptions);
+    return authControllerRegister(data, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -177,12 +139,13 @@ export type AuthControllerRegisterMutationResult = NonNullable<
   Awaited<ReturnType<typeof authControllerRegister>>
 >;
 export type AuthControllerRegisterMutationBody = RegisterRequest;
-export type AuthControllerRegisterMutationError =
-  BadRequestResponse | ErrorResponse;
+export type AuthControllerRegisterMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
 export type AuthControllerRegisterMutationVariables = { data: RegisterRequest };
 
 export const useAuthControllerRegister = <
-  TError = BadRequestResponse | ErrorResponse,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
   TContext = unknown,
 >(
   options?: {
@@ -192,7 +155,7 @@ export const useAuthControllerRegister = <
       AuthControllerRegisterMutationVariables,
       TContext
     >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseMutationResult<
@@ -206,49 +169,14 @@ export const useAuthControllerRegister = <
     queryClient,
   );
 };
-export type authControllerLoginResponse200 = {
-  data: User;
-  status: 200;
-};
-
-export type authControllerLoginResponse400 = {
-  data: BadRequestResponse;
-  status: 400;
-};
-
-export type authControllerLoginResponse401 = {
-  data: ErrorResponse;
-  status: 401;
-};
-
-export type authControllerLoginResponse403 = {
-  data: ErrorResponse;
-  status: 403;
-};
-
-export type authControllerLoginResponseSuccess =
-  authControllerLoginResponse200 & {
-    headers: Headers;
-  };
-export type authControllerLoginResponseError = (
-  | authControllerLoginResponse400
-  | authControllerLoginResponse401
-  | authControllerLoginResponse403
-) & {
-  headers: Headers;
-};
-
-export type authControllerLoginResponse =
-  authControllerLoginResponseSuccess | authControllerLoginResponseError;
-
 export const getAuthControllerLoginUrl = () => {
   return `/api/auth/login`;
 };
 
 export const authControllerLogin = async (
   loginRequest: LoginRequest,
-  options?: RequestInit,
-): Promise<authControllerLoginResponse> => {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<User> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -270,7 +198,7 @@ export const authControllerLogin = async (
     }
     return headers;
   };
-  const res = await fetch(getAuthControllerLoginUrl(), {
+  return apiFetch<User>(getAuthControllerLoginUrl(), {
     ...options,
     method: "POST",
     headers: {
@@ -279,24 +207,13 @@ export const authControllerLogin = async (
     },
     body: JSON.stringify(loginRequest),
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: authControllerLoginResponse["data"] = body
-    ? JSON.parse(body)
-    : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as authControllerLoginResponse;
 };
 
 export const getAuthControllerLoginMutationKey = () =>
   ["authControllerLogin"] as const;
 
 export const getAuthControllerLoginMutationOptions = <
-  TError = BadRequestResponse | ErrorResponse,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -305,7 +222,7 @@ export const getAuthControllerLoginMutationOptions = <
     AuthControllerLoginMutationVariables,
     TContext
   >;
-  fetch?: RequestInit;
+  request?: SecondParameter<typeof apiFetch>;
 }): UseMutationOptions<
   Awaited<ReturnType<typeof authControllerLogin>>,
   TError,
@@ -313,13 +230,13 @@ export const getAuthControllerLoginMutationOptions = <
   TContext
 > => {
   const mutationKey = getAuthControllerLoginMutationKey();
-  const { mutation: mutationOptions, fetch: fetchOptions } = options
+  const { mutation: mutationOptions, request: requestOptions } = options
     ? options.mutation &&
       "mutationKey" in options.mutation &&
       options.mutation.mutationKey
       ? options
       : { ...options, mutation: { ...options.mutation, mutationKey } }
-    : { mutation: { mutationKey }, fetch: undefined };
+    : { mutation: { mutationKey }, request: undefined };
 
   const mutationFn: MutationFunction<
     Awaited<ReturnType<typeof authControllerLogin>>,
@@ -327,7 +244,7 @@ export const getAuthControllerLoginMutationOptions = <
   > = (props) => {
     const { data } = props ?? {};
 
-    return authControllerLogin(data, fetchOptions);
+    return authControllerLogin(data, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -337,12 +254,13 @@ export type AuthControllerLoginMutationResult = NonNullable<
   Awaited<ReturnType<typeof authControllerLogin>>
 >;
 export type AuthControllerLoginMutationBody = LoginRequest;
-export type AuthControllerLoginMutationError =
-  BadRequestResponse | ErrorResponse;
+export type AuthControllerLoginMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
 export type AuthControllerLoginMutationVariables = { data: LoginRequest };
 
 export const useAuthControllerLogin = <
-  TError = BadRequestResponse | ErrorResponse,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
   TContext = unknown,
 >(
   options?: {
@@ -352,7 +270,7 @@ export const useAuthControllerLogin = <
       AuthControllerLoginMutationVariables,
       TContext
     >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseMutationResult<
@@ -366,57 +284,259 @@ export const useAuthControllerLogin = <
     queryClient,
   );
 };
-export type authControllerLogoutResponse204 = {
-  data: void;
-  status: 204;
+export const getAuthControllerVerifyEmailUrl = () => {
+  return `/api/auth/verify-email`;
 };
 
-export type authControllerLogoutResponse403 = {
-  data: ErrorResponse;
-  status: 403;
+export const authControllerVerifyEmail = async (
+  verifyEmailRequest: VerifyEmailRequest,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<User> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<User>(getAuthControllerVerifyEmailUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(verifyEmailRequest),
+  });
 };
 
-export type authControllerLogoutResponseSuccess =
-  authControllerLogoutResponse204 & {
-    headers: Headers;
-  };
-export type authControllerLogoutResponseError =
-  authControllerLogoutResponse403 & {
-    headers: Headers;
+export const getAuthControllerVerifyEmailMutationKey = () =>
+  ["authControllerVerifyEmail"] as const;
+
+export const getAuthControllerVerifyEmailMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof authControllerVerifyEmail>>,
+    TError,
+    AuthControllerVerifyEmailMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof authControllerVerifyEmail>>,
+  TError,
+  AuthControllerVerifyEmailMutationVariables,
+  TContext
+> => {
+  const mutationKey = getAuthControllerVerifyEmailMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof authControllerVerifyEmail>>,
+    AuthControllerVerifyEmailMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return authControllerVerifyEmail(data, requestOptions);
   };
 
-export type authControllerLogoutResponse =
-  authControllerLogoutResponseSuccess | authControllerLogoutResponseError;
+  return { mutationFn, ...mutationOptions };
+};
 
+export type AuthControllerVerifyEmailMutationResult = NonNullable<
+  Awaited<ReturnType<typeof authControllerVerifyEmail>>
+>;
+export type AuthControllerVerifyEmailMutationBody = VerifyEmailRequest;
+export type AuthControllerVerifyEmailMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type AuthControllerVerifyEmailMutationVariables = {
+  data: VerifyEmailRequest;
+};
+
+export const useAuthControllerVerifyEmail = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof authControllerVerifyEmail>>,
+      TError,
+      AuthControllerVerifyEmailMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof authControllerVerifyEmail>>,
+  TError,
+  AuthControllerVerifyEmailMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getAuthControllerVerifyEmailMutationOptions(options),
+    queryClient,
+  );
+};
+export const getAuthControllerResendCodeUrl = () => {
+  return `/api/auth/verify-email/resend`;
+};
+
+export const authControllerResendCode = async (
+  resendVerificationCodeRequest: ResendVerificationCodeRequest,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<void>(getAuthControllerResendCodeUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(resendVerificationCodeRequest),
+  });
+};
+
+export const getAuthControllerResendCodeMutationKey = () =>
+  ["authControllerResendCode"] as const;
+
+export const getAuthControllerResendCodeMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof authControllerResendCode>>,
+    TError,
+    AuthControllerResendCodeMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof authControllerResendCode>>,
+  TError,
+  AuthControllerResendCodeMutationVariables,
+  TContext
+> => {
+  const mutationKey = getAuthControllerResendCodeMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof authControllerResendCode>>,
+    AuthControllerResendCodeMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return authControllerResendCode(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type AuthControllerResendCodeMutationResult = NonNullable<
+  Awaited<ReturnType<typeof authControllerResendCode>>
+>;
+export type AuthControllerResendCodeMutationBody =
+  ResendVerificationCodeRequest;
+export type AuthControllerResendCodeMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type AuthControllerResendCodeMutationVariables = {
+  data: ResendVerificationCodeRequest;
+};
+
+export const useAuthControllerResendCode = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof authControllerResendCode>>,
+      TError,
+      AuthControllerResendCodeMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof authControllerResendCode>>,
+  TError,
+  AuthControllerResendCodeMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getAuthControllerResendCodeMutationOptions(options),
+    queryClient,
+  );
+};
 export const getAuthControllerLogoutUrl = () => {
   return `/api/auth/logout`;
 };
 
 export const authControllerLogout = async (
-  options?: RequestInit,
-): Promise<authControllerLogoutResponse> => {
-  const res = await fetch(getAuthControllerLogoutUrl(), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getAuthControllerLogoutUrl(), {
     ...options,
     method: "POST",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: authControllerLogoutResponse["data"] = body
-    ? JSON.parse(body)
-    : undefined;
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as authControllerLogoutResponse;
 };
 
 export const getAuthControllerLogoutMutationKey = () =>
   ["authControllerLogout"] as const;
 
 export const getAuthControllerLogoutMutationOptions = <
-  TError = ErrorResponse,
+  TError = ErrorType<ErrorResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -425,7 +545,7 @@ export const getAuthControllerLogoutMutationOptions = <
     void,
     TContext
   >;
-  fetch?: RequestInit;
+  request?: SecondParameter<typeof apiFetch>;
 }): UseMutationOptions<
   Awaited<ReturnType<typeof authControllerLogout>>,
   TError,
@@ -433,19 +553,19 @@ export const getAuthControllerLogoutMutationOptions = <
   TContext
 > => {
   const mutationKey = getAuthControllerLogoutMutationKey();
-  const { mutation: mutationOptions, fetch: fetchOptions } = options
+  const { mutation: mutationOptions, request: requestOptions } = options
     ? options.mutation &&
       "mutationKey" in options.mutation &&
       options.mutation.mutationKey
       ? options
       : { ...options, mutation: { ...options.mutation, mutationKey } }
-    : { mutation: { mutationKey }, fetch: undefined };
+    : { mutation: { mutationKey }, request: undefined };
 
   const mutationFn: MutationFunction<
     Awaited<ReturnType<typeof authControllerLogout>>,
     void
   > = () => {
-    return authControllerLogout(fetchOptions);
+    return authControllerLogout(requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -455,10 +575,10 @@ export type AuthControllerLogoutMutationResult = NonNullable<
   Awaited<ReturnType<typeof authControllerLogout>>
 >;
 
-export type AuthControllerLogoutMutationError = ErrorResponse;
+export type AuthControllerLogoutMutationError = ErrorType<ErrorResponse>;
 
 export const useAuthControllerLogout = <
-  TError = ErrorResponse,
+  TError = ErrorType<ErrorResponse>,
   TContext = unknown,
 >(
   options?: {
@@ -468,7 +588,7 @@ export const useAuthControllerLogout = <
       void,
       TContext
     >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseMutationResult<
@@ -482,46 +602,17 @@ export const useAuthControllerLogout = <
     queryClient,
   );
 };
-export type authControllerMeResponse200 = {
-  data: User;
-  status: 200;
-};
-
-export type authControllerMeResponse401 = {
-  data: ErrorResponse;
-  status: 401;
-};
-
-export type authControllerMeResponseSuccess = authControllerMeResponse200 & {
-  headers: Headers;
-};
-export type authControllerMeResponseError = authControllerMeResponse401 & {
-  headers: Headers;
-};
-
-export type authControllerMeResponse =
-  authControllerMeResponseSuccess | authControllerMeResponseError;
-
 export const getAuthControllerMeUrl = () => {
   return `/api/auth/me`;
 };
 
 export const authControllerMe = async (
-  options?: RequestInit,
-): Promise<authControllerMeResponse> => {
-  const res = await fetch(getAuthControllerMeUrl(), {
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<User> => {
+  return apiFetch<User>(getAuthControllerMeUrl(), {
     ...options,
     method: "GET",
   });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: authControllerMeResponse["data"] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as authControllerMeResponse;
 };
 
 export const getAuthControllerMeQueryKey = () => {
@@ -530,20 +621,20 @@ export const getAuthControllerMeQueryKey = () => {
 
 export const getAuthControllerMeQueryOptions = <
   TData = Awaited<ReturnType<typeof authControllerMe>>,
-  TError = ErrorResponse,
+  TError = ErrorType<ErrorResponse>,
 >(options?: {
   query?: Partial<
     UseQueryOptions<Awaited<ReturnType<typeof authControllerMe>>, TError, TData>
   >;
-  fetch?: RequestInit;
+  request?: SecondParameter<typeof apiFetch>;
 }) => {
-  const { query: queryOptions, fetch: fetchOptions } = options ?? {};
+  const { query: queryOptions, request: requestOptions } = options ?? {};
 
   const queryKey = queryOptions?.queryKey ?? getAuthControllerMeQueryKey();
 
   const queryFn: QueryFunction<
     Awaited<ReturnType<typeof authControllerMe>>
-  > = ({ signal }) => authControllerMe({ signal, ...fetchOptions });
+  > = ({ signal }) => authControllerMe({ signal, ...requestOptions });
 
   return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
     Awaited<ReturnType<typeof authControllerMe>>,
@@ -555,11 +646,11 @@ export const getAuthControllerMeQueryOptions = <
 export type AuthControllerMeQueryResult = NonNullable<
   Awaited<ReturnType<typeof authControllerMe>>
 >;
-export type AuthControllerMeQueryError = ErrorResponse;
+export type AuthControllerMeQueryError = ErrorType<ErrorResponse>;
 
 export function useAuthControllerMe<
   TData = Awaited<ReturnType<typeof authControllerMe>>,
-  TError = ErrorResponse,
+  TError = ErrorType<ErrorResponse>,
 >(
   options: {
     query: Partial<
@@ -577,7 +668,7 @@ export function useAuthControllerMe<
         >,
         "initialData"
       >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): DefinedUseQueryResult<TData, TError> & {
@@ -585,7 +676,7 @@ export function useAuthControllerMe<
 };
 export function useAuthControllerMe<
   TData = Awaited<ReturnType<typeof authControllerMe>>,
-  TError = ErrorResponse,
+  TError = ErrorType<ErrorResponse>,
 >(
   options?: {
     query?: Partial<
@@ -603,7 +694,7 @@ export function useAuthControllerMe<
         >,
         "initialData"
       >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & {
@@ -611,7 +702,7 @@ export function useAuthControllerMe<
 };
 export function useAuthControllerMe<
   TData = Awaited<ReturnType<typeof authControllerMe>>,
-  TError = ErrorResponse,
+  TError = ErrorType<ErrorResponse>,
 >(
   options?: {
     query?: Partial<
@@ -621,7 +712,7 @@ export function useAuthControllerMe<
         TData
       >
     >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & {
@@ -629,7 +720,7 @@ export function useAuthControllerMe<
 };
 export function useAuthControllerMe<
   TData = Awaited<ReturnType<typeof authControllerMe>>,
-  TError = ErrorResponse,
+  TError = ErrorType<ErrorResponse>,
 >(
   options?: {
     query?: Partial<
@@ -639,7 +730,7 @@ export function useAuthControllerMe<
         TData
       >
     >;
-    fetch?: RequestInit;
+    request?: SecondParameter<typeof apiFetch>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & {

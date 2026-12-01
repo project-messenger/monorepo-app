@@ -39,6 +39,10 @@ In addition to the root criteria:
 
 ## Don't (frontend)
 
+- Hardcode API field limits (`minLength`, `maxLength`, `pattern`) or re-declare contract checks. Build form schemas by
+  `extend`-ing the generated model and piping its field checks: `.pipe(Model.shape.<field>)`, model value from
+  `@/shared/api/generated/model`, types from `@/shared/api`. Rules only the UI has (required, password repeat, `terms`)
+  stay in `features/*/model/schemas.ts`; texts for contract errors — in `features/*/model/error-messages.ts`.
 - Edit `src/shared/api/generated/**` — Orval output, regenerate with `pnpm --filter web generate-api`.
 - Write `src/shared/ui` components from scratch or edit Base UI logic — see "Design system".
 - Use APIs of old versions (Zod 3, MSW 2, `forwardRef`, Pages Router): this is Next.js 16, React 19, Zod 4, MSW 3.
