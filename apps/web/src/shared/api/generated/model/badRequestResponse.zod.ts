@@ -30,6 +30,10 @@ export const BadRequestResponse = zod.union([
         "email_taken",
         "invalid_credentials",
         "missing_credentials",
+        "already_member",
+        "invitation_pending",
+        "owner_cannot_leave",
+        "invitation_email_mismatch",
       ])
       .optional(),
   }),

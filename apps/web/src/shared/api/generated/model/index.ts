@@ -5,20 +5,34 @@
  * OpenAPI spec version: 1.0
  */
 
+export * from "./assignableWorkspaceRole.zod";
 export * from "./authControllerLoginBody.zod";
 export * from "./authControllerRegisterBody.zod";
 export * from "./badRequestResponse.zod";
+export * from "./createInvitationRequest.zod";
 export * from "./createWorkspaceRequest.zod";
 export * from "./errorCode.zod";
 export * from "./errorResponse.zod";
 export * from "./fieldError.zod";
 export * from "./healthStatus.zod";
+export * from "./incomingInvitation.zod";
+export * from "./invitationEmailStatus.zod";
+export * from "./invitationPreview.zod";
+export * from "./invitationsControllerRegisterByTokenBody.zod";
 export * from "./loginRequest.zod";
+export * from "./membersControllerTransferOwnershipBody.zod";
+export * from "./membersControllerUpdateRoleBody.zod";
+export * from "./registerByInvitationRequest.zod";
 export * from "./registerRequest.zod";
+export * from "./transferOwnershipRequest.zod";
+export * from "./updateMemberRoleRequest.zod";
 export * from "./updateWorkspaceRequest.zod";
 export * from "./user.zod";
 export * from "./validationErrorResponse.zod";
 export * from "./workspace.zod";
+export * from "./workspaceInvitation.zod";
+export * from "./workspaceInvitationsControllerCreateBody.zod";
+export * from "./workspaceMember.zod";
 export * from "./workspaceRole.zod";
 export * from "./workspacesControllerCreateBody.zod";
 export * from "./workspacesControllerUpdateBody.zod";

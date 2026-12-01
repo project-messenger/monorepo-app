@@ -14,15 +14,19 @@ App-wide settings (global prefix `/api`, CORS and CSRF protection from `CORS_ORI
 Swagger, shutdown hooks) live in `src/app.setup.ts`, which both `main.ts` and e2e tests call — put new global settings there, not in
 `main.ts`. Swagger UI is at `/api/docs`, the OpenAPI JSON at `/api/docs-json`; `pnpm --filter api openapi` writes the
 same document to the committed `apps/api/openapi.json` without starting the server (`src/generate-openapi.ts`).
-PostgreSQL is connected through Drizzle — see [Database](#database). Not set up yet (planned): Redis,
+PostgreSQL is connected through Drizzle — see [Database](#database). Outgoing email: `MailService`
+(`src/mail/`, nodemailer over SMTP, Mailpit locally and in CI) — import `MailModule` into the module that sends mail,
+keep each email's text in its own builder next to it (`invitation-email.ts`) and escape user values in HTML; what a
+request does when sending fails — [ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md). Never log links with
+tokens. Not set up yet (planned): Redis,
 WebSockets.
 **Don't add any of them as a side effect of another task** — each one is a separate task and, where it is a fork, an
 ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
 cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
-[Authentication](#authentication). `src/workspaces/` (KAN-73) is a contract only (501): create, list mine, get one by
-id, rename, delete.
+[Authentication](#authentication). `src/workspaces/` is a contract only (501): workspaces — create, list mine, get
+one by id, rename, delete (KAN-73); members, roles, ownership transfer and invitations (KAN-74).
 
 ### Database
 
