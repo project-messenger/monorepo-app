@@ -39,7 +39,7 @@ export function CreateWorkspaceForm() {
       <WorkspaceFormHeading />
       <WorkspaceNameField error={errors.name} register={register("name")} />
       <WorkspaceOwnerRole />
-      <CreateWorkspaceActions />
+      <CreateWorkspaceActions isCreateDisabled={!!errors.name} />
     </form>
   );
 }
