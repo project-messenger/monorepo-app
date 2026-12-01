@@ -171,6 +171,7 @@ export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
   проверка на пустоту, `confirm`, `terms`:
 
 ```ts
+import { z } from "zod";
 import type { RegisterRequest } from "@/shared/api";
 import { RegisterRequest as RegisterRequestSchema } from "@/shared/api/generated/model";
 
