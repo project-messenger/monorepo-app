@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm';
+import { and, eq, gt, lt, sql } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
 import { MailService } from '../mail/mail.service.js';
 import { verificationCodeEmail } from '../mail/verification-code-email.js';
@@ -81,8 +81,17 @@ export class VerificationCodeService {
   /**
    * Spends one attempt on `code`. When it is right, marks the email verified
    * and deletes the code; the caller then signs the user in.
+   *
+   * `passwordHash` is the hash the caller checked the password against. A
+   * registration that comes in meanwhile replaces it (the account is still
+   * unverified), and then the account must not be verified with someone
+   * else's password: the answer is `password_changed`.
    */
-  async verify(userId: string, code: string): Promise<CodeCheck> {
+  async verify(
+    userId: string,
+    code: string,
+    passwordHash: string,
+  ): Promise<CodeCheck | 'password_changed'> {
     // Counting the attempt and reading the hash is one statement: the WHERE
     // lets at most three requests through, however many run at once.
     const [attempt] = await this.db
@@ -101,13 +110,21 @@ export class VerificationCodeService {
     if (result !== 'verified') return result;
 
     // Both or neither: a verified account must not keep a live code.
-    await this.db.transaction(async (tx) => {
-      await tx
+    return this.db.transaction(async (tx) => {
+      // The password is compared in the same statement that verifies: a
+      // registration that changed it first makes the WHERE miss. One that
+      // comes later finds the account verified and changes nothing.
+      // `coalesce` keeps the first time when the button was pressed twice.
+      const [verified] = await tx
         .update(users)
-        .set({ emailVerifiedAt: sql`now()` })
-        .where(and(eq(users.id, userId), isNull(users.emailVerifiedAt)));
+        .set({
+          emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, now())`,
+        })
+        .where(and(eq(users.id, userId), eq(users.passwordHash, passwordHash)))
+        .returning({ id: users.id });
+      if (!verified) return 'password_changed';
       await tx.delete(codes).where(eq(codes.userId, userId));
+      return 'verified';
     });
-    return 'verified';
   }
 }

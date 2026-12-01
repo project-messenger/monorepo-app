@@ -18,6 +18,12 @@ import type {
 } from './auth.schema.js';
 import { VerificationCodeService } from './verification-code.service.js';
 
+/** One error for every "this email and password don't sign in" case. */
+const invalidCredentials = () =>
+  new UnauthorizedException('Invalid email or password', {
+    errorCode: 'invalid_credentials',
+  });
+
 /**
  * Registration, email codes and password sign-in (ADR-0013, ADR-0017). The
  * session itself (cookie, token hash, previous session deleted, 403 for
@@ -84,7 +90,16 @@ export class AuthService {
   }: VerifyEmailRequest): Promise<PublicUser> {
     const found = await this.checkPassword(email, password);
     if (!found.emailVerified) {
-      const result = await this.codes.verify(found.user.id, code);
+      const result = await this.codes.verify(
+        found.user.id,
+        code,
+        found.passwordHash,
+      );
+      if (result === 'password_changed') {
+        // Someone registered this email again meanwhile: this password is no
+        // longer the account's, so the same answer as for a wrong one.
+        throw invalidCredentials();
+      }
       if (result === 'invalid_code') {
         throw new BadRequestException('Invalid code', {
           errorCode: 'invalid_code',
@@ -123,12 +138,10 @@ export class AuthService {
   private async checkPassword(email: string, password: string) {
     const found = await this.users.findCredentialsByEmail(email);
     const valid = await this.passwords.verify(password, found?.passwordHash);
-    if (!found || !valid) {
-      throw new UnauthorizedException('Invalid email or password', {
-        errorCode: 'invalid_credentials',
-      });
-    }
-    return found;
+    // `!found.passwordHash` never adds a case (`verify` is false without a
+    // hash); it tells TypeScript the hash is a string from here on.
+    if (!found?.passwordHash || !valid) throw invalidCredentials();
+    return { ...found, passwordHash: found.passwordHash };
   }
 
   // Like a failed code email (ADR-0015): the request answers as usual.

@@ -197,7 +197,11 @@ describe('AuthService', () => {
         codes.verify.mockResolvedValue('verified');
 
         await expect(auth.verifyEmail(body())).resolves.toBe(user);
-        expect(codes.verify).toHaveBeenCalledWith(user.id, '123456');
+        expect(codes.verify).toHaveBeenCalledWith(
+          user.id,
+          '123456',
+          passwordHash,
+        );
         expect(signInService.signIn).toHaveBeenCalledWith(user.id, {
           method: 'password',
         });
@@ -217,6 +221,18 @@ describe('AuthService', () => {
           });
         },
       );
+
+      it('answers 401 when a registration replaced the password meanwhile', async () => {
+        stored(false);
+        codes.verify.mockResolvedValue('password_changed');
+
+        const error = await errorOf(auth.verifyEmail(body()));
+
+        expect(error).toBeInstanceOf(UnauthorizedException);
+        expect((error as UnauthorizedException).getResponse()).toMatchObject({
+          errorCode: 'invalid_credentials',
+        });
+      });
 
       it('spends no attempt on a wrong password', async () => {
         stored(false);
