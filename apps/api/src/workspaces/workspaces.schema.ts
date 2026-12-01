@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { userTextSchema } from '../common/user-text.schema.js';
 
 // The current user's role in a workspace, see docs/permissions.md. One Owner per
 // workspace: the creator, until ownership is transferred (KAN-74).
@@ -20,7 +21,7 @@ export const WorkspaceSchema = z
 export type Workspace = z.infer<typeof WorkspaceSchema>;
 
 // Not unique: two teams may both call their workspace "Dev".
-const WorkspaceNameSchema = z.string().trim().min(1).max(100);
+const WorkspaceNameSchema = userTextSchema({ min: 1, max: 100 });
 
 export const CreateWorkspaceRequestSchema = z
   .object({ name: WorkspaceNameSchema })

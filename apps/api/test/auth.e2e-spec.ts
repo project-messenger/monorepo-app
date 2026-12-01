@@ -67,6 +67,23 @@ describe('Auth (e2e)', () => {
       });
     });
 
+    // PostgreSQL refuses U+0000 in `text`: without the check it is a 500.
+    it('answers 400, not 500, for a name with a NUL character', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/auth/register')
+        .send({
+          name: 'Ann\u0000',
+          email: unknownEmail(),
+          password: 'secret-123',
+        })
+        .expect(400);
+
+      expect(response.body).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'name', code: 'custom' }],
+      });
+    });
+
     it('answers 400 when the body is missing', async () => {
       const response = await request(app.getHttpServer())
         .post('/api/auth/register')
