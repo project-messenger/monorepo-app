@@ -2,7 +2,8 @@ import type { z } from "zod";
 
 // Сообщения для ошибок, которые пришли из проверок контракта бэкенда
 // (`generated/model/*.zod.ts`): у них нет своих текстов, а числа берём из issue.
-// Подключается как `zodResolver(schema, { error: authErrorMessage })`.
+// Подключается внутри резолверов форм — `loginResolver` / `registerResolver`
+// в `./schemas`, поэтому форма не может получить английский текст Zod.
 
 type ValidationIssue = Parameters<
   NonNullable<z.core.ParseContext<z.core.$ZodIssue>["error"]>

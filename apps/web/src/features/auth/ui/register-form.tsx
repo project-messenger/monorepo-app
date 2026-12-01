@@ -1,9 +1,9 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { Controller, useForm } from "react-hook-form";
 
+import { registerRequestPasswordMin } from "@/shared/api/generated/model";
 import { Button } from "@/shared/ui/button";
 import { Checkbox } from "@/shared/ui/checkbox";
 import {
@@ -16,11 +16,10 @@ import {
 } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { PasswordInput } from "@/shared/ui/password-input";
-import { authErrorMessage } from "../model/error-messages";
 import {
   type RegisterData,
   type RegisterFormValues,
-  registerSchema,
+  registerResolver,
 } from "../model/schemas";
 import { AuthHeader } from "./auth-header";
 import { OAuthButtons } from "./oauth-buttons";
@@ -40,7 +39,7 @@ function RegisterForm() {
     handleSubmit,
     formState: { errors, isSubmitSuccessful },
   } = useForm<RegisterFormValues, unknown, RegisterData>({
-    resolver: zodResolver(registerSchema, { error: authErrorMessage }),
+    resolver: registerResolver,
     defaultValues,
   });
 
@@ -96,7 +95,9 @@ function RegisterForm() {
             {errors.password ? (
               <FieldError errors={[errors.password]} />
             ) : (
-              <FieldDescription>Минимум 8 символов.</FieldDescription>
+              <FieldDescription>
+                Минимум {registerRequestPasswordMin} симв.
+              </FieldDescription>
             )}
           </Field>
 

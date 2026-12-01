@@ -1,14 +1,17 @@
 import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
 import type { LoginRequest, RegisterRequest } from "@/shared/api";
 import {
   LoginRequest as LoginRequestSchema,
   RegisterRequest as RegisterRequestSchema,
 } from "@/shared/api/generated/model";
+import { authErrorMessage } from "./error-messages";
 
 // Проверки полей берём из контракта бэкенда (`generated/model/*.zod.ts`):
 // `.pipe(...)` прогоняет уже подготовленное значение через ту же схему, что
 // проверяет запрос на сервере, — лимиты и форматы здесь не дублируются.
-// Тексты ошибок контракта задаёт форма: `zodResolver(schema, { error })`.
+// Тексты ошибок контракта лежат в `./error-messages` и отдаются готовыми
+// резолверами ниже.
 
 // Обязательное текстовое поле: обрезаем пробелы и требуем непустое значение.
 const requiredText = (message: string) =>
@@ -28,6 +31,12 @@ export const loginSchema = LoginRequestSchema.extend({
 
 export type LoginFormValues = z.input<typeof loginSchema>;
 export type LoginData = z.output<typeof loginSchema>;
+
+// Резолвер отдаём вместе со схемой: тексты для ошибок контракта задаются здесь же,
+// иначе форма получит английские сообщения Zod. Подключается в `useForm`.
+export const loginResolver = zodResolver(loginSchema, {
+  error: authErrorMessage,
+});
 
 const registerFields = RegisterRequestSchema.extend({
   name: requiredText("Введите имя").pipe(RegisterRequestSchema.shape.name),
@@ -50,11 +59,16 @@ export const registerSchema = registerFields
     when: (payload) => passwordPair.safeParse(payload.value).success,
   })
   // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest.
-  .transform(({ confirm, terms, ...payload }): RegisterRequest => {
-    void confirm;
-    void terms;
-    return payload;
-  });
+  // Поля перечислены явно: новое поле формы не уйдёт в запрос по ошибке.
+  .transform(({ name, email, password }): RegisterRequest => ({
+    name,
+    email,
+    password,
+  }));
 
 export type RegisterFormValues = z.input<typeof registerSchema>;
 export type RegisterData = z.output<typeof registerSchema>;
+
+export const registerResolver = zodResolver(registerSchema, {
+  error: authErrorMessage,
+});

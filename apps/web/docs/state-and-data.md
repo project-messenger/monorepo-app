@@ -199,21 +199,23 @@ export const registerSchema = registerFields
     path: ["confirm"],
     when: (payload) => passwordPair.safeParse(payload.value).success,
   })
-  // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest
-  .transform(({ confirm, terms, ...payload }): RegisterRequest => {
-    void confirm;
-    void terms;
-    return payload;
-  });
+  // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest.
+  // Поля перечислены явно: новое поле формы не уйдёт в запрос по ошибке.
+  .transform(({ name, email, password }): RegisterRequest => ({
+    name,
+    email,
+    password,
+  }));
 ```
 
 Полный код — `features/auth/model/schemas.ts`. Схема логина устроена так же и отбрасывает `remember`:
 в `LoginRequest` его нет.
 
-- **Тексты ошибок контракта задаёт форма, а не схема.** У проверки из контракта нет русского текста, а если
+- **Тексты ошибок контракта задаёт резолвер, а не схема.** У проверки из контракта нет русского текста, а если
   писать его в схеме, придётся снова объявить `.min(...)` — то есть вернуть копию правила. Поэтому перевод живёт
-  в `features/*/model/error-messages.ts` и подключается вторым аргументом резолвера:
-  `zodResolver(registerSchema, { error: authErrorMessage })`. Функция получает ошибку zod и возвращает текст,
+  в `features/*/model/error-messages.ts`, а резолвер собирается там же, где схема: `features/*/model/schemas.ts`
+  экспортирует `loginResolver` / `registerResolver` (`zodResolver(schema, { error: authErrorMessage })`).
+  Форма подключает готовый резолвер и не может забыть про тексты. Функция получает ошибку zod и возвращает текст,
   а числа берёт из неё же (`issue.minimum`, `issue.maximum`) — при смене контракта устаревать нечему.
   Незнакомые поля и проверки она не трогает: там работают сообщения из схемы.
 - **Граница простая** — куда писать текст ошибки:

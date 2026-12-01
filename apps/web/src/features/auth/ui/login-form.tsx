@@ -1,6 +1,5 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import NextLink from "next/link";
 import { Controller, useForm } from "react-hook-form";
 
@@ -17,11 +16,10 @@ import {
 import { Input } from "@/shared/ui/input";
 import { PasswordInput } from "@/shared/ui/password-input";
 import { Link } from "@/shared/ui/link";
-import { authErrorMessage } from "../model/error-messages";
 import {
   type LoginData,
   type LoginFormValues,
-  loginSchema,
+  loginResolver,
 } from "../model/schemas";
 import { AuthHeader } from "./auth-header";
 import { OAuthButtons } from "./oauth-buttons";
@@ -39,7 +37,7 @@ function LoginForm() {
     handleSubmit,
     formState: { errors, isSubmitSuccessful },
   } = useForm<LoginFormValues, unknown, LoginData>({
-    resolver: zodResolver(loginSchema, { error: authErrorMessage }),
+    resolver: loginResolver,
     defaultValues,
   });
 
