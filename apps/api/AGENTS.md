@@ -33,6 +33,7 @@ role change, removal, leave, ownership transfer (KAN-79) — are implemented. Wh
 (`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
 (accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
 decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
+Projects (`src/projects/`): only the contract so far (KAN-71) — every endpoint validates its input and answers 501.
 
 ### Database
 
