@@ -18,9 +18,7 @@ import { WorkspaceOwnerRole } from "./workspace-owner-role";
 import { WorkspaceSetupSteps } from "./workspace-setup-steps";
 
 export function CreateWorkspaceForm() {
-  const { data: invitations } = useInvitationsControllerFindMine({
-    query: { retry: false },
-  });
+  const { data: invitations } = useInvitationsControllerFindMine();
   const {
     formState: { errors },
     handleSubmit,
@@ -45,7 +43,7 @@ export function CreateWorkspaceForm() {
       <section className="flex flex-col gap-4">
         <WorkspaceFormHeading />
         {invitations && invitations.length > 0 && (
-          <WorkspaceInvitationsNotice count={invitations.length} />
+          <WorkspaceInvitationsNotice invitations={invitations} />
         )}
         <WorkspaceFormDescription />
       </section>
