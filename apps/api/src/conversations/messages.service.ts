@@ -193,16 +193,20 @@ export class MessagesService {
       if (!other) return { ok: false, error: 'read_only' };
     }
 
-    // `now()` is the transaction's start, the same as the message's
-    // `created_at` default.
-    const [{ lastSeq }] = await tx
+    // `clock_timestamp()`, not `now()`: `now()` is when the transaction
+    // started, before it waited for the lock, so a later `seq` could get
+    // an earlier time. The message gets the same time as the conversation.
+    const [{ lastSeq, lastMessageAt }] = await tx
       .update(conversations)
       .set({
         lastSeq: sql`${conversations.lastSeq} + 1`,
-        lastMessageAt: sql`now()`,
+        lastMessageAt: sql`clock_timestamp()`,
       })
       .where(eq(conversations.id, conversationId))
-      .returning({ lastSeq: conversations.lastSeq });
+      .returning({
+        lastSeq: conversations.lastSeq,
+        lastMessageAt: conversations.lastMessageAt,
+      });
     const [row] = await tx
       .insert(messages)
       .values({
@@ -212,6 +216,8 @@ export class MessagesService {
         seq: lastSeq,
         changeSeq: lastSeq,
         text,
+        // Set just above, so never null here.
+        createdAt: lastMessageAt ?? undefined,
       })
       .returning(messageColumns);
     return { ok: true, message: toMessage(row) };
