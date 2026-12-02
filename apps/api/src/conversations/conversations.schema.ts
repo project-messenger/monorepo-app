@@ -57,13 +57,13 @@ export type DirectMessage = z.infer<typeof DirectMessageSchema>;
 /** The largest page of history. */
 export const MESSAGE_PAGE_MAX = 100;
 
-export const MessageHistoryQuerySchema = z
-  .object({
-    // Messages with a smaller `seq`; without it, the latest ones.
-    beforeSeq: SeqSchema.optional(),
-    limit: z.coerce.number().int().min(1).max(MESSAGE_PAGE_MAX).default(50),
-  })
-  .meta({ id: 'MessageHistoryQuery' });
+// No `.meta({ id })` here: Nest's Swagger lists the query parameters only
+// from an inline object schema, not from a named one (a `$ref`).
+export const MessageHistoryQuerySchema = z.object({
+  // Messages with a smaller `seq`; without it, the latest ones.
+  beforeSeq: SeqSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(MESSAGE_PAGE_MAX).default(50),
+});
 export type MessageHistoryQuery = z.infer<typeof MessageHistoryQuerySchema>;
 
 /**

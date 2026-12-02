@@ -22,6 +22,7 @@ import type {
 
 import type {
   BadRequestResponse,
+  ConversationsControllerFindMessagesParams,
   DirectMessage,
   ErrorResponse,
   MessagePage,
@@ -352,22 +353,47 @@ export function useConversationsControllerFindDirectMessages<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
-export const getConversationsControllerFindMessagesUrl = (id: string) => {
-  return `/api/conversations/${id}/messages`;
+export const getConversationsControllerFindMessagesUrl = (
+  id: string,
+  params?: ConversationsControllerFindMessagesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/conversations/${id}/messages?${stringifiedParams}`
+    : `/api/conversations/${id}/messages`;
 };
 
 export const conversationsControllerFindMessages = async (
   id: string,
+  params?: ConversationsControllerFindMessagesParams,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<MessagePage> => {
-  return apiFetch<MessagePage>(getConversationsControllerFindMessagesUrl(id), {
-    ...options,
-    method: "GET",
-  });
+  return apiFetch<MessagePage>(
+    getConversationsControllerFindMessagesUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
-export const getConversationsControllerFindMessagesQueryKey = (id: string) => {
-  return [`/api/conversations/${id}/messages`] as const;
+export const getConversationsControllerFindMessagesQueryKey = (
+  id: string,
+  params?: ConversationsControllerFindMessagesParams,
+) => {
+  return [
+    `/api/conversations/${id}/messages`,
+    ...(params ? [params] : []),
+  ] as const;
 };
 
 export const getConversationsControllerFindMessagesQueryOptions = <
@@ -375,6 +401,7 @@ export const getConversationsControllerFindMessagesQueryOptions = <
   TError = ErrorType<BadRequestResponse | ErrorResponse>,
 >(
   id: string,
+  params?: ConversationsControllerFindMessagesParams,
   options?: {
     query?: Partial<
       UseQueryOptions<
@@ -390,12 +417,15 @@ export const getConversationsControllerFindMessagesQueryOptions = <
 
   const queryKey =
     queryOptions?.queryKey ??
-    getConversationsControllerFindMessagesQueryKey(id);
+    getConversationsControllerFindMessagesQueryKey(id, params);
 
   const queryFn: QueryFunction<
     Awaited<ReturnType<typeof conversationsControllerFindMessages>>
   > = ({ signal }) =>
-    conversationsControllerFindMessages(id, { signal, ...requestOptions });
+    conversationsControllerFindMessages(id, params, {
+      signal,
+      ...requestOptions,
+    });
 
   return {
     queryKey,
@@ -421,6 +451,7 @@ export function useConversationsControllerFindMessages<
   TError = ErrorType<BadRequestResponse | ErrorResponse>,
 >(
   id: string,
+  params: undefined | ConversationsControllerFindMessagesParams,
   options: {
     query: Partial<
       UseQueryOptions<
@@ -448,6 +479,7 @@ export function useConversationsControllerFindMessages<
   TError = ErrorType<BadRequestResponse | ErrorResponse>,
 >(
   id: string,
+  params?: ConversationsControllerFindMessagesParams,
   options?: {
     query?: Partial<
       UseQueryOptions<
@@ -475,6 +507,7 @@ export function useConversationsControllerFindMessages<
   TError = ErrorType<BadRequestResponse | ErrorResponse>,
 >(
   id: string,
+  params?: ConversationsControllerFindMessagesParams,
   options?: {
     query?: Partial<
       UseQueryOptions<
@@ -494,6 +527,7 @@ export function useConversationsControllerFindMessages<
   TError = ErrorType<BadRequestResponse | ErrorResponse>,
 >(
   id: string,
+  params?: ConversationsControllerFindMessagesParams,
   options?: {
     query?: Partial<
       UseQueryOptions<
@@ -510,6 +544,7 @@ export function useConversationsControllerFindMessages<
 } {
   const queryOptions = getConversationsControllerFindMessagesQueryOptions(
     id,
+    params,
     options,
   );
 

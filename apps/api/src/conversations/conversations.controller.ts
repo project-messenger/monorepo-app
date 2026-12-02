@@ -60,7 +60,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: DirectMessageSchema,
     description:
-      'The direct conversation with the member: the existing one, or a new one without messages. The same answer when called again.',
+      'The direct conversation with the member: the existing one, or a new one without messages. Calling again returns the same conversation, with its current data (e.g. `lastMessageAt`).',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
