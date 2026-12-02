@@ -1,88 +1,235 @@
 "use client";
 
-import { useState } from "react";
-
-import { Card, CardContent } from "@/shared/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 import {
-  MOCK_CURRENT_USER_ID,
-  MOCK_INVITATIONS,
-  MOCK_MEMBERS,
-} from "../model/mock-data";
+  type UpdateMemberRoleRequest,
+  type WorkspaceInvitation,
+  type WorkspaceMember,
+  type WorkspaceRole,
+  getMembersControllerFindAllQueryKey,
+  getWorkspaceInvitationsControllerFindAllQueryKey,
+  useMembersControllerFindAll,
+  useMembersControllerRemoveMember,
+  useMembersControllerUpdateRole,
+  useSession,
+  useWorkspaceInvitationsControllerCancel,
+  useWorkspaceInvitationsControllerCreate,
+  useWorkspaceInvitationsControllerFindAll,
+} from "@/shared/api";
+import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
+import { Card, CardContent } from "@/shared/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { Typography } from "@/shared/ui/typography";
+
+import {
+  mutationErrorMessage,
+  queryErrorMessage,
+} from "../model/error-messages";
 import type { InviteMemberData } from "../model/invite-schema";
-import { createInvitation } from "../model/invitations-stub";
-import type { WorkspaceInvitation, WorkspaceMember } from "../model/types";
+import { canManageInvitations } from "../model/permissions";
+import { assignableRoleItemsFor } from "../model/role-items";
 import { InvitationsTable } from "./invitations-table";
 import { InviteMemberForm } from "./invite-member-form";
 import type { AssignableRole } from "./member-role-select";
 import { MembersTable } from "./members-table";
 import { RolesInfoBox } from "./roles-info-box";
 
-// Данных бэкенда пока нет: состояние живёт в виджете и сбрасывается при перезагрузке.
-function MembersAccess() {
-  const [members, setMembers] = useState<WorkspaceMember[]>(MOCK_MEMBERS);
-  const [invitations, setInvitations] =
-    useState<WorkspaceInvitation[]>(MOCK_INVITATIONS);
+interface MembersAccessProps {
+  workspaceId: string;
+}
 
-  const handleInvite = (data: InviteMemberData) => {
-    setInvitations((current) => [...current, createInvitation(data)]);
-  };
+function LoadingCard({ children }: { children: string }) {
+  return (
+    <Card>
+      <CardContent>
+        <Typography as="p" className="text-muted-foreground">
+          {children}
+        </Typography>
+      </CardContent>
+    </Card>
+  );
+}
 
-  const handleRoleChange = (memberId: string, role: AssignableRole) => {
-    setMembers((current) =>
-      current.map((member) =>
-        member.id === memberId ? { ...member, role } : member,
-      ),
+function MembersAccess({ workspaceId }: MembersAccessProps) {
+  const queryClient = useQueryClient();
+  const session = useSession();
+  const membersQuery = useMembersControllerFindAll(workspaceId);
+  const invitationsQuery =
+    useWorkspaceInvitationsControllerFindAll(workspaceId);
+
+  const members = membersQuery.data ?? [];
+  const invitations = invitationsQuery.data ?? [];
+
+  const currentUserId = session.data?.id ?? "";
+  const currentUserRole: WorkspaceRole | undefined = members.find(
+    (member) => member.userId === currentUserId,
+  )?.role;
+
+  const refetchMembers = () =>
+    queryClient.invalidateQueries({
+      queryKey: getMembersControllerFindAllQueryKey(workspaceId),
+    });
+
+  const refetchInvitations = () =>
+    queryClient.invalidateQueries({
+      queryKey: getWorkspaceInvitationsControllerFindAllQueryKey(workspaceId),
+    });
+
+  const inviteMember = useWorkspaceInvitationsControllerCreate({
+    mutation: {
+      onSuccess: () => {
+        toast.success("Приглашение отправлено");
+        void refetchInvitations();
+      },
+      onError: (error) => toast.error(mutationErrorMessage(error)),
+    },
+  });
+
+  const changeRole = useMembersControllerUpdateRole({
+    mutation: {
+      onSuccess: () => {
+        toast.success("Роль изменена");
+        void refetchMembers();
+      },
+      onError: (error) => toast.error(mutationErrorMessage(error)),
+    },
+  });
+
+  const removeMember = useMembersControllerRemoveMember({
+    mutation: {
+      onSuccess: () => {
+        toast.success("Участник удалён из пространства");
+        void refetchMembers();
+      },
+      onError: (error) => toast.error(mutationErrorMessage(error)),
+    },
+  });
+
+  const cancelInvitation = useWorkspaceInvitationsControllerCancel({
+    mutation: {
+      onSuccess: () => {
+        toast.success("Приглашение отозвано");
+        void refetchInvitations();
+      },
+      onError: (error) => toast.error(mutationErrorMessage(error)),
+    },
+  });
+
+  if (membersQuery.isPending) {
+    return <LoadingCard>Загружаем участников пространства…</LoadingCard>;
+  }
+
+  if (membersQuery.isError) {
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Не удалось загрузить участников</AlertTitle>
+        <AlertDescription>
+          {queryErrorMessage(membersQuery.error)}
+        </AlertDescription>
+      </Alert>
     );
+  }
+
+  const handleInvite = async (data: InviteMemberData) => {
+    try {
+      await inviteMember.mutateAsync({ id: workspaceId, data });
+      return true;
+    } catch {
+      // Текст ошибки уже показан в toast из onError.
+      return false;
+    }
   };
 
-  const handleRemove = (memberId: string) => {
-    setMembers((current) => current.filter((member) => member.id !== memberId));
+  const handleRoleChange = (member: WorkspaceMember, role: AssignableRole) => {
+    const data: UpdateMemberRoleRequest = { role };
+    changeRole.mutate({ id: workspaceId, userId: member.userId, data });
   };
 
-  const handleRevoke = (invitationId: string) => {
-    setInvitations((current) =>
-      current.filter((invitation) => invitation.id !== invitationId),
-    );
+  const handleRemove = (member: WorkspaceMember) => {
+    removeMember.mutate({ id: workspaceId, userId: member.userId });
   };
+
+  const handleRevoke = (invitation: WorkspaceInvitation) => {
+    cancelInvitation.mutate({ id: workspaceId, invitationId: invitation.id });
+  };
+
+  const canManage = currentUserRole
+    ? canManageInvitations(currentUserRole)
+    : false;
+  const roleItems = currentUserRole
+    ? assignableRoleItemsFor(currentUserRole)
+    : [];
 
   return (
     <div className="flex flex-col gap-6">
-      <Card>
-        <CardContent>
-          <InviteMemberForm onInvite={handleInvite} />
-        </CardContent>
-      </Card>
+      {canManage ? (
+        <Card>
+          <CardContent>
+            <InviteMemberForm
+              onInvite={handleInvite}
+              isPending={inviteMember.isPending}
+              roleItems={roleItems}
+            />
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Tabs defaultValue="members" className="gap-4">
-        <TabsList variant="line">
+        <TabsList variant="filled">
           <TabsTrigger value="members">
             Участники
-            <span className="text-muted-foreground tabular-nums">
-              {members.length}
-            </span>
+            <span className="tabular-nums">{members.length}</span>
           </TabsTrigger>
           <TabsTrigger value="invitations">
             Приглашения
-            <span className="text-muted-foreground tabular-nums">
-              {invitations.length}
-            </span>
+            <span className="tabular-nums">{invitations.length}</span>
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="members" className="flex flex-col gap-4">
           <MembersTable
             members={members}
-            currentUserId={MOCK_CURRENT_USER_ID}
-            onRoleChange={handleRoleChange}
+            currentUserId={currentUserId}
+            currentUserRole={currentUserRole}
+            onChangeRole={handleRoleChange}
             onRemove={handleRemove}
+            pendingUserId={
+              changeRole.isPending
+                ? (changeRole.variables?.userId ?? null)
+                : removeMember.isPending
+                  ? (removeMember.variables?.userId ?? null)
+                  : null
+            }
           />
           <RolesInfoBox />
         </TabsContent>
 
         <TabsContent value="invitations">
-          <InvitationsTable invitations={invitations} onRevoke={handleRevoke} />
+          {invitationsQuery.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Не удалось загрузить приглашения</AlertTitle>
+              <AlertDescription>
+                {queryErrorMessage(invitationsQuery.error)}
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <InvitationsTable
+              invitations={invitations}
+              canRevoke={
+                currentUserRole ? canManageInvitations(currentUserRole) : false
+              }
+              canInvite={canManage}
+              isLoading={invitationsQuery.isPending}
+              onRevoke={handleRevoke}
+              pendingInvitationId={
+                cancelInvitation.isPending
+                  ? (cancelInvitation.variables?.invitationId ?? null)
+                  : null
+              }
+            />
+          )}
         </TabsContent>
       </Tabs>
     </div>
@@ -90,3 +237,4 @@ function MembersAccess() {
 }
 
 export { MembersAccess };
+export type { MembersAccessProps };

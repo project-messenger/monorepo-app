@@ -24,6 +24,7 @@ const typographyVariants = cva("", {
       "heading-subsection": "text-heading-subsection",
       "label-button": "text-label-button",
       "label-field": "text-label-field",
+      "label-sidebar-section": "text-label-sidebar-section",
       body: "text-body",
       "body-small": "text-body-small",
       caption: "text-caption",

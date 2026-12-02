@@ -4,7 +4,7 @@ import { cn } from "@/shared/lib/utils";
 import { ChevronDownIcon } from "lucide-react";
 
 const workspaceSwitcherVariants = cva(
-  "flex w-full items-center justify-between gap-2 border-0 text-left text-label-button text-sidebar-primary-foreground transition-colors outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 disabled:pointer-events-none disabled:opacity-50",
+  "flex w-full items-center justify-between gap-2 border-0 text-left text-label-button text-sidebar-foreground transition-colors outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {

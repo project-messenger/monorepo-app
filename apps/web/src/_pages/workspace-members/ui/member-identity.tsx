@@ -25,7 +25,8 @@ function MemberIdentity({
       </Typography>
       <Typography
         as="span"
-        className="truncate text-body-small text-muted-foreground"
+        variant="body-small"
+        className="truncate text-muted-foreground"
       >
         {email}
       </Typography>

@@ -14,20 +14,38 @@ import {
   SelectValue,
 } from "@/shared/ui/select";
 
-import { ASSIGNABLE_ROLE_ITEMS } from "../model/role-items";
+import {
+  ASSIGNABLE_ROLE_ITEMS,
+  type AssignableRole,
+} from "../model/role-items";
 import {
   type InviteMemberData,
   type InviteMemberFormValues,
   inviteMemberSchema,
 } from "../model/invite-schema";
 
-const defaultValues: InviteMemberFormValues = { email: "", role: "member" };
-
-interface InviteMemberFormProps {
-  onInvite: (data: InviteMemberData) => void;
+interface RoleItem {
+  value: AssignableRole;
+  label: string;
 }
 
-function InviteMemberForm({ onInvite }: InviteMemberFormProps) {
+interface InviteMemberFormProps {
+  /** Отправляет приглашение; `false` — ошибка, поля не сбрасываем. */
+  onInvite: (data: InviteMemberData) => Promise<boolean>;
+  isPending?: boolean;
+  roleItems?: RoleItem[];
+}
+
+function InviteMemberForm({
+  onInvite,
+  isPending = false,
+  roleItems = ASSIGNABLE_ROLE_ITEMS,
+}: InviteMemberFormProps) {
+  const defaultValues: InviteMemberFormValues = {
+    email: "",
+    role: roleItems[0]?.value ?? "member",
+  };
+
   const {
     register,
     control,
@@ -39,10 +57,10 @@ function InviteMemberForm({ onInvite }: InviteMemberFormProps) {
     defaultValues,
   });
 
-  // TODO: подключить бэкенд приглашений
-  function onSubmit(data: InviteMemberData) {
-    onInvite(data);
-    reset(defaultValues);
+  async function onSubmit(data: InviteMemberData) {
+    const sent = await onInvite(data);
+
+    if (sent) reset(defaultValues);
   }
 
   const invalid = (name: keyof InviteMemberFormValues) =>
@@ -79,7 +97,7 @@ function InviteMemberForm({ onInvite }: InviteMemberFormProps) {
               Роль
             </FieldLabel>
             <Select
-              items={ASSIGNABLE_ROLE_ITEMS}
+              items={roleItems}
               value={field.value}
               onValueChange={(value) => field.onChange(value)}
             >
@@ -93,7 +111,7 @@ function InviteMemberForm({ onInvite }: InviteMemberFormProps) {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {ASSIGNABLE_ROLE_ITEMS.map((item) => (
+                {roleItems.map((item) => (
                   <SelectItem key={item.value} value={item.value}>
                     {item.label}
                   </SelectItem>
@@ -105,8 +123,13 @@ function InviteMemberForm({ onInvite }: InviteMemberFormProps) {
         )}
       />
 
-      <Button type="submit" size="app" className="h-12 md:self-end">
-        Отправить
+      <Button
+        type="submit"
+        size="app"
+        className="h-12 md:self-end"
+        disabled={isPending}
+      >
+        {isPending ? "Отправляем…" : "Отправить"}
       </Button>
     </form>
   );

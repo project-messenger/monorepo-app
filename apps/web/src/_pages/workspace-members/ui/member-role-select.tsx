@@ -8,9 +8,10 @@ import {
   SelectValue,
 } from "@/shared/ui/select";
 
-import { ASSIGNABLE_ROLE_ITEMS } from "../model/role-items";
-
-type AssignableRole = (typeof ASSIGNABLE_ROLE_ITEMS)[number]["value"];
+import {
+  ASSIGNABLE_ROLE_ITEMS,
+  type AssignableRole,
+} from "../model/role-items";
 
 interface MemberRoleSelectProps {
   value: AssignableRole;
@@ -49,4 +50,5 @@ function MemberRoleSelect({
   );
 }
 
-export { MemberRoleSelect, type AssignableRole, type MemberRoleSelectProps };
+export { MemberRoleSelect, type MemberRoleSelectProps };
+export type { AssignableRole } from "../model/role-items";

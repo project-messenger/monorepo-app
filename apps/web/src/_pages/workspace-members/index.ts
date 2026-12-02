@@ -1,1 +1,5 @@
-export { WorkspaceMembersPage, metadata } from "./ui/workspace-members-page";
+export {
+  WorkspaceMembersPage,
+  metadata,
+  type WorkspaceMembersPageProps,
+} from "./ui/workspace-members-page";
