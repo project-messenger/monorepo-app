@@ -9,7 +9,7 @@ import {
   type SidebarNavSection,
 } from "../config/nav-sections";
 
-// Разделы без бэкенда: пункты на месте, но не кликаются (docs/backlog/workspace-ui.md).
+// Разделы без бэкенда: пункты на месте, но отключены (docs/backlog/workspace-ui.md).
 function NavItemRow({
   item,
   nested,
@@ -19,10 +19,12 @@ function NavItemRow({
 }) {
   return (
     <>
-      <div
+      <button
+        type="button"
+        disabled
         aria-disabled="true"
         className={cn(
-          "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sidebar-item-foreground",
+          "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sidebar-item-foreground",
           nested && "pl-7",
         )}
       >
@@ -57,7 +59,7 @@ function NavItemRow({
             {item.count}
           </Typography>
         ) : null}
-      </div>
+      </button>
 
       {item.expanded && item.children ? (
         <div className="flex flex-col">

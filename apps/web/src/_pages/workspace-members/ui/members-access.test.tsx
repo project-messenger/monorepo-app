@@ -11,6 +11,7 @@ import { MembersAccess } from "./members-access";
 
 const workspaceId = "6f1c1c3e-0000-4000-8000-000000000001";
 const membersUrl = `${API_URL}/api/workspaces/${workspaceId}/members`;
+const workspaceUrl = `${API_URL}/api/workspaces/${workspaceId}`;
 const invitationsUrl = `${API_URL}/api/workspaces/${workspaceId}/invitations`;
 
 const owner = {
@@ -43,6 +44,9 @@ function mockSession(role = "owner") {
         name: owner.name,
         email: owner.email,
       }),
+    ),
+    http.get(workspaceUrl, () =>
+      HttpResponse.json({ id: workspaceId, name: "Orbital", role }),
     ),
     http.get(membersUrl, () => HttpResponse.json([{ ...owner, role }, member])),
     http.get(invitationsUrl, () => HttpResponse.json([invitation])),
@@ -235,5 +239,49 @@ describe("MembersAccess", () => {
       await screen.findByText("Не удалось загрузить участников"),
     ).toBeInTheDocument();
     expect(screen.getByText("Недостаточно прав")).toBeInTheDocument();
+  });
+
+  it("берёт роль из данных пространства, даже если себя нет в списке", async () => {
+    mockSession();
+    server.use(http.get(membersUrl, () => HttpResponse.json([member])));
+    renderPage();
+
+    expect(await screen.findByLabelText("Почта участника")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Управление доступно владельцу и администратору"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("показывает ошибку, если пространство не загрузилось", async () => {
+    mockSession();
+    server.use(
+      http.get(workspaceUrl, () =>
+        HttpResponse.json(
+          { statusCode: 404, message: "Not Found" },
+          { status: 404 },
+        ),
+      ),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText("Не удалось загрузить пространство"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Пространство не найдено")).toBeInTheDocument();
+  });
+
+  it("объясняет отсутствие прав, если роль не определена", async () => {
+    mockSession();
+    server.use(
+      http.get(workspaceUrl, () =>
+        HttpResponse.json({ id: workspaceId, name: "Orbital" }),
+      ),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText("Управление доступно владельцу и администратору"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Почта участника")).not.toBeInTheDocument();
   });
 });

@@ -1,6 +1,5 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import { Controller, useForm } from "react-hook-form";
 
 import { Button } from "@/shared/ui/button";
@@ -13,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/ui/select";
+import { Typography } from "@/shared/ui/typography";
 
 import {
   ASSIGNABLE_ROLE_ITEMS,
@@ -21,7 +21,7 @@ import {
 import {
   type InviteMemberData,
   type InviteMemberFormValues,
-  inviteMemberSchema,
+  inviteMemberResolver,
 } from "../model/invite-schema";
 
 interface RoleItem {
@@ -53,7 +53,7 @@ function InviteMemberForm({
     reset,
     formState: { errors },
   } = useForm<InviteMemberFormValues, unknown, InviteMemberData>({
-    resolver: zodResolver(inviteMemberSchema),
+    resolver: inviteMemberResolver,
     defaultValues,
   });
 
@@ -123,14 +123,21 @@ function InviteMemberForm({
         )}
       />
 
-      <Button
-        type="submit"
-        size="app"
-        className="h-12 md:self-end"
-        disabled={isPending}
-      >
-        {isPending ? "Отправляем…" : "Отправить"}
-      </Button>
+      {/* Пустая подпись той же роли, что у полей: кнопка встаёт на линию
+          полей и не уезжает вниз, когда под полем появляется ошибка. */}
+      <div className="flex flex-col gap-2">
+        <Typography
+          as="span"
+          variant="label-field"
+          aria-hidden
+          className="invisible"
+        >
+          Действие
+        </Typography>
+        <Button type="submit" size="app" className="h-12" disabled={isPending}>
+          {isPending ? "Отправляем…" : "Отправить"}
+        </Button>
+      </div>
     </form>
   );
 }

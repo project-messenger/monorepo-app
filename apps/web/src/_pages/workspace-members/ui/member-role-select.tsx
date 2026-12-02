@@ -13,6 +13,10 @@ import {
   type AssignableRole,
 } from "../model/role-items";
 
+// Сравниваем со списком ролей, а не приводим тип: Base UI может отдать null или строку вне списка.
+const isAssignableRole = (value: string | null): value is AssignableRole =>
+  ASSIGNABLE_ROLE_ITEMS.some((item) => item.value === value);
+
 interface MemberRoleSelectProps {
   value: AssignableRole;
   memberName: string;
@@ -31,7 +35,9 @@ function MemberRoleSelect({
       items={ASSIGNABLE_ROLE_ITEMS}
       value={value}
       disabled={disabled}
-      onValueChange={(next) => onValueChange(next as AssignableRole)}
+      onValueChange={(next) => {
+        if (isAssignableRole(next)) onValueChange(next);
+      }}
     >
       <SelectTrigger
         variant="inline"

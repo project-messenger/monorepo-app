@@ -22,6 +22,9 @@ describe("WorkspaceMembersPage", () => {
           { status: 401 },
         ),
       ),
+      http.get(`${API_URL}/api/workspaces/${workspaceId}`, () =>
+        HttpResponse.json({ id: workspaceId, name: "Orbital", role: "member" }),
+      ),
       http.get(`${API_URL}/api/workspaces/${workspaceId}/members`, () =>
         HttpResponse.json([]),
       ),

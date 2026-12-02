@@ -31,8 +31,8 @@ const tabsListVariants = cva(
     variants: {
       variant: {
         default:
-          "rounded-lg bg-muted p-[3px] group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit",
-        line: "gap-1 bg-transparent p-[3px] group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit",
+          "rounded-lg bg-muted p-[0.1875rem] group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit",
+        line: "gap-1 bg-transparent p-[0.1875rem] group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit",
         // Залитые вкладки: активная — пилюля primary, остальные — прозрачные.
         filled: "gap-2 bg-transparent p-0",
       },

@@ -2,6 +2,8 @@
 
 import { LogOutIcon } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { toast } from "sonner";
 
 import { useLogout } from "@/features/auth";
 import { ROUTES } from "@/shared/config";
@@ -31,13 +33,23 @@ function SidebarFooter({
   otherWorkspaceName,
 }: SidebarFooterProps) {
   const logout = useLogout();
+  const pathname = usePathname();
+  const membersHref = ROUTES.workspaceMembers(workspaceId);
+
+  // Ошибку выхода иначе никто не увидит: пользователь остался бы на странице,
+  // считая, что уже вышел.
+  const handleLogout = () => {
+    logout.mutate(undefined, {
+      onError: () => toast.error("Не удалось выйти, попробуйте ещё раз"),
+    });
+  };
 
   return (
     <div className="flex flex-col gap-2 border-t border-sidebar-border pt-3">
       <div className="flex items-center gap-1.5 px-2">
         <Link
-          href={ROUTES.workspaceMembers(workspaceId)}
-          aria-current="page"
+          href={membersHref}
+          aria-current={pathname === membersHref ? "page" : undefined}
           className="rounded-sm text-body text-sidebar-primary transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring"
         >
           Участники
@@ -99,7 +111,7 @@ function SidebarFooter({
         >
           <DropdownMenuItem
             className="text-sidebar-item-foreground focus:bg-sidebar-accent focus:text-sidebar-accent-foreground"
-            onClick={() => logout.mutate()}
+            onClick={handleLogout}
           >
             <LogOutIcon aria-hidden />
             Выйти

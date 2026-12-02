@@ -10,9 +10,17 @@ import { API_URL, ROUTES } from "@/shared/config";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 
 const push = vi.fn();
+let pathname = "/";
+
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
+  usePathname: () => pathname,
+}));
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: vi.fn() },
 }));
 
 const orbitalId = "6f1c1c3e-0000-4000-8000-000000000001";
@@ -57,6 +65,8 @@ function renderSidebar() {
 
 beforeEach(() => {
   push.mockClear();
+  toastError.mockClear();
+  pathname = ROUTES.workspaceMembers(orbitalId);
 });
 
 describe("WorkspaceSidebar", () => {
@@ -99,7 +109,53 @@ describe("WorkspaceSidebar", () => {
       "href",
       ROUTES.workspaceMembers(orbitalId),
     );
+    expect(membersLink).toHaveAttribute("aria-current", "page");
     expect(await screen.findByText("Анна Смирнова")).toBeVisible();
+  });
+
+  it("не помечает ссылку на участников текущей на другой странице", async () => {
+    pathname = `${ROUTES.workspaceMembers(orbitalId)}/settings`;
+    mockApi();
+    renderSidebar();
+
+    const membersLink = await screen.findByRole("link", { name: "Участники" });
+    expect(membersLink).not.toHaveAttribute("aria-current");
+  });
+
+  it("отключает разделы без бэкенда, не убирая их из дерева доступности", async () => {
+    mockApi();
+    renderSidebar();
+
+    const disabledItem = await screen.findByRole("button", {
+      name: /Моя работа/,
+    });
+    expect(disabledItem).toBeDisabled();
+    expect(disabledItem).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("сообщает об ошибке, если выход не удался", async () => {
+    const user = userEvent.setup();
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/auth/logout`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderSidebar();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Анна Смирнова/ }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Выйти" }));
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Не удалось выйти, попробуйте ещё раз",
+      ),
+    );
   });
 
   it("выходит из аккаунта из меню пользователя", async () => {

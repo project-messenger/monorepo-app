@@ -1,46 +1,88 @@
 import { describe, expect, it } from "vitest";
 
-import { inviteMemberSchema } from "./invite-schema";
+import { inviteMemberResolver, inviteMemberSchema } from "./invite-schema";
 
-describe("inviteMemberSchema", () => {
-  it("требует почту", () => {
-    const result = inviteMemberSchema.safeParse({ email: "", role: "member" });
+// Резолвер react-hook-form вызываем напрямую: так проверяем и тексты ошибок,
+// которые форма реально покажет.
+async function validate(values: { email: string; role: string }) {
+  return inviteMemberResolver(values as never, undefined, {
+    fields: {},
+    shouldUseNativeValidation: false,
+  });
+}
 
-    expect(result.success).toBe(false);
-    expect(result.error?.issues[0]?.message).toBe("Введите почту");
+// Тексты ошибок по полям, как их увидит форма.
+async function messages(values: { email: string; role: string }) {
+  const result = await validate(values);
+  return {
+    email: result.errors.email?.message,
+    role: result.errors.role?.message,
+  };
+}
+
+describe("inviteMemberResolver", () => {
+  it("требует почту", async () => {
+    const result = await validate({ email: "", role: "member" });
+
+    expect(result.errors.email?.message).toBe("Введите почту");
+    expect(result.errors.role).toBeUndefined();
   });
 
-  it("проверяет формат почты", () => {
-    const result = inviteMemberSchema.safeParse({
-      email: "daria@",
+  it("проверяет формат почты", async () => {
+    const { email } = await messages({ email: "daria@", role: "member" });
+
+    expect(email).toBe("Некорректная почта");
+  });
+
+  it("отклоняет адрес длиннее лимита контракта", async () => {
+    const { email } = await messages({
+      email: "a".repeat(246) + "@orbital.team",
       role: "member",
     });
 
-    expect(result.success).toBe(false);
-    expect(result.error?.issues[0]?.message).toBe("Некорректный email");
+    expect(email).toBe("Почта: максимум 254 симв.");
   });
 
-  it("обрезает пробелы вокруг почты", () => {
-    const result = inviteMemberSchema.parse({
+  it("обрезает пробелы вокруг почты", async () => {
+    const result = await validate({
       email: "  daria@orbital.team ",
       role: "member",
     });
 
-    expect(result.email).toBe("daria@orbital.team");
+    expect(result.errors).toEqual({});
+    expect(result.values.email).toBe("daria@orbital.team");
   });
 
-  it("не даёт пригласить владельца", () => {
-    const result = inviteMemberSchema.safeParse({
+  it("не даёт пригласить владельца", async () => {
+    const { role } = await messages({
       email: "daria@orbital.team",
       role: "owner",
     });
 
-    expect(result.success).toBe(false);
+    expect(role).toBe("Выберите роль");
   });
 
-  it("принимает известные роли", () => {
-    expect(
-      inviteMemberSchema.parse({ email: "a@b.ru", role: "admin" }).role,
-    ).toBe("admin");
+  it("принимает администратора", async () => {
+    const result = await validate({
+      email: "daria@orbital.team",
+      role: "admin",
+    });
+
+    expect(result.errors).toEqual({});
+    expect(result.values).toEqual({
+      email: "daria@orbital.team",
+      role: "admin",
+    });
+  });
+});
+
+describe("inviteMemberSchema", () => {
+  it("берёт лимит почты из контракта бэкенда", () => {
+    const result = inviteMemberSchema.safeParse({
+      email: "a".repeat(246) + "@orbital.team",
+      role: "member",
+    });
+
+    expect(result.success).toBe(false);
   });
 });

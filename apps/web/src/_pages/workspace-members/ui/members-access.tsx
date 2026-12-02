@@ -7,7 +7,6 @@ import {
   type UpdateMemberRoleRequest,
   type WorkspaceInvitation,
   type WorkspaceMember,
-  type WorkspaceRole,
   getMembersControllerFindAllQueryKey,
   getWorkspaceInvitationsControllerFindAllQueryKey,
   useMembersControllerFindAll,
@@ -17,6 +16,7 @@ import {
   useWorkspaceInvitationsControllerCancel,
   useWorkspaceInvitationsControllerCreate,
   useWorkspaceInvitationsControllerFindAll,
+  useWorkspacesControllerFindOne,
 } from "@/shared/api";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { Card, CardContent } from "@/shared/ui/card";
@@ -28,7 +28,6 @@ import {
   queryErrorMessage,
 } from "../model/error-messages";
 import type { InviteMemberData } from "../model/invite-schema";
-import { canManageInvitations } from "../model/permissions";
 import { assignableRoleItemsFor } from "../model/role-items";
 import { InvitationsTable } from "./invitations-table";
 import { InviteMemberForm } from "./invite-member-form";
@@ -55,6 +54,7 @@ function LoadingCard({ children }: { children: string }) {
 function MembersAccess({ workspaceId }: MembersAccessProps) {
   const queryClient = useQueryClient();
   const session = useSession();
+  const workspaceQuery = useWorkspacesControllerFindOne(workspaceId);
   const membersQuery = useMembersControllerFindAll(workspaceId);
   const invitationsQuery =
     useWorkspaceInvitationsControllerFindAll(workspaceId);
@@ -63,9 +63,9 @@ function MembersAccess({ workspaceId }: MembersAccessProps) {
   const invitations = invitationsQuery.data ?? [];
 
   const currentUserId = session.data?.id ?? "";
-  const currentUserRole: WorkspaceRole | undefined = members.find(
-    (member) => member.userId === currentUserId,
-  )?.role;
+  // Роль смотрит на данные пространства: список участников не источник прав
+  // и может быть неполным.
+  const currentUserRole = workspaceQuery.data?.role;
 
   const refetchMembers = () =>
     queryClient.invalidateQueries({
@@ -117,8 +117,19 @@ function MembersAccess({ workspaceId }: MembersAccessProps) {
     },
   });
 
-  if (membersQuery.isPending) {
+  if (workspaceQuery.isPending || membersQuery.isPending) {
     return <LoadingCard>Загружаем участников пространства…</LoadingCard>;
+  }
+
+  if (workspaceQuery.isError) {
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Не удалось загрузить пространство</AlertTitle>
+        <AlertDescription>
+          {queryErrorMessage(workspaceQuery.error)}
+        </AlertDescription>
+      </Alert>
+    );
   }
 
   if (membersQuery.isError) {
@@ -155,15 +166,28 @@ function MembersAccess({ workspaceId }: MembersAccessProps) {
     cancelInvitation.mutate({ id: workspaceId, invitationId: invitation.id });
   };
 
-  const canManage = currentUserRole
-    ? canManageInvitations(currentUserRole)
-    : false;
+  // Набор доступных для приглашения ролей непустой ровно у владельца и
+  // администратора (model/permissions.ts), поэтому отдельная проверка права
+  // приглашать не нужна.
   const roleItems = currentUserRole
     ? assignableRoleItemsFor(currentUserRole)
     : [];
+  const canManage = roleItems.length > 0;
 
   return (
     <div className="flex flex-col gap-6">
+      {currentUserRole ? null : (
+        <Alert>
+          <AlertTitle>
+            Управление доступно владельцу и администратору
+          </AlertTitle>
+          <AlertDescription>
+            Не удалось определить вашу роль в пространстве, поэтому форма
+            приглашения и управление ролями скрыты.
+          </AlertDescription>
+        </Alert>
+      )}
+
       {canManage ? (
         <Card>
           <CardContent>
@@ -180,11 +204,15 @@ function MembersAccess({ workspaceId }: MembersAccessProps) {
         <TabsList variant="filled">
           <TabsTrigger value="members">
             Участники
-            <span className="tabular-nums">{members.length}</span>
+            <Typography as="span" className="tabular-nums">
+              {members.length}
+            </Typography>
           </TabsTrigger>
           <TabsTrigger value="invitations">
             Приглашения
-            <span className="tabular-nums">{invitations.length}</span>
+            <Typography as="span" className="tabular-nums">
+              {invitations.length}
+            </Typography>
           </TabsTrigger>
         </TabsList>
 
@@ -217,9 +245,7 @@ function MembersAccess({ workspaceId }: MembersAccessProps) {
           ) : (
             <InvitationsTable
               invitations={invitations}
-              canRevoke={
-                currentUserRole ? canManageInvitations(currentUserRole) : false
-              }
+              canRevoke={canManage}
               canInvite={canManage}
               isLoading={invitationsQuery.isPending}
               onRevoke={handleRevoke}

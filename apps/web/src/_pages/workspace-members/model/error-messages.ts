@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { ApiError } from "@/shared/api";
 
 // Сообщения для страниц «Команда и доступ» и «Пространства»: у мутаций и
@@ -56,5 +57,36 @@ export function mutationErrorMessage(error: unknown): string {
       if (error.status >= 500) return "Ошибка сервера, попробуйте позже";
 
       return "Не удалось выполнить действие";
+  }
+}
+
+type ValidationIssue = Parameters<
+  NonNullable<z.core.ParseContext<z.core.$ZodIssue>["error"]>
+>[0];
+
+// Заголовки полей формы приглашения для текстов проверок контракта.
+const inviteFieldTitles: Readonly<Record<string, string>> = {
+  email: "Почта",
+  role: "Роль",
+};
+
+// Тексты для проверок контракта `CreateInvitationRequest` (max 254, regex,
+// enum роли): подключается через `inviteMemberResolver`, поэтому форма не
+// увидит английский текст Zod.
+export function inviteErrorMessage(issue: ValidationIssue): string | undefined {
+  const field = String(issue.path?.[0] ?? "");
+  if (field === "role" && issue.code === "invalid_value")
+    return "Выберите роль";
+
+  const label = inviteFieldTitles[field];
+  if (!label) return undefined;
+
+  switch (issue.code) {
+    case "too_big":
+      return `${label}: максимум ${issue.maximum} симв.`;
+    case "invalid_format":
+      return "Некорректная почта";
+    default:
+      return undefined;
   }
 }
