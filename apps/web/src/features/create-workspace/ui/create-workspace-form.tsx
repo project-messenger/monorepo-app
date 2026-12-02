@@ -1,9 +1,15 @@
 "use client";
 
 import { useForm } from "react-hook-form";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
-import type { CreateWorkspaceRequest } from "@/shared/api";
-import { useInvitationsControllerFindMine } from "@/shared/api";
+import { ApiError } from "@/shared/api";
+import {
+  getWorkspacesControllerFindMineQueryKey,
+  useInvitationsControllerFindMine,
+  useWorkspacesControllerCreate,
+} from "@/shared/api";
 import {
   createWorkspaceResolver,
   type CreateWorkspaceData,
@@ -18,9 +24,11 @@ import { WorkspaceOwnerRole } from "./workspace-owner-role";
 import { WorkspaceSetupSteps } from "./workspace-setup-steps";
 
 export function CreateWorkspaceForm() {
+  const queryClient = useQueryClient();
+  const createWorkspace = useWorkspacesControllerCreate();
   const { data: invitations } = useInvitationsControllerFindMine();
   const {
-    formState: { errors },
+    formState: { errors, isSubmitting },
     handleSubmit,
     register,
   } = useForm<CreateWorkspaceFormValues, unknown, CreateWorkspaceData>({
@@ -29,9 +37,21 @@ export function CreateWorkspaceForm() {
     resolver: createWorkspaceResolver,
   });
 
-  function onSubmit(values: CreateWorkspaceRequest) {
-    // Подключим создание пространства отдельным шагом.
-    void values;
+  async function onSubmit(values: CreateWorkspaceData) {
+    try {
+      const workspace = await createWorkspace.mutateAsync({ data: values });
+      void queryClient.invalidateQueries({
+        queryKey: getWorkspacesControllerFindMineQueryKey(),
+      });
+      toast.success(`Пространство «${workspace.name}» создано`);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        toast.error("Войдите в аккаунт, чтобы создать пространство.");
+        return;
+      }
+
+      toast.error("Не удалось создать пространство. Попробуйте ещё раз.");
+    }
   }
 
   return (
@@ -49,7 +69,10 @@ export function CreateWorkspaceForm() {
       </section>
       <WorkspaceNameField error={errors.name} register={register("name")} />
       <WorkspaceOwnerRole />
-      <CreateWorkspaceActions isCreateDisabled={!!errors.name} />
+      <CreateWorkspaceActions
+        isCreateDisabled={!!errors.name}
+        isCreating={isSubmitting}
+      />
     </form>
   );
 }
