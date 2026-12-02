@@ -1,0 +1,102 @@
+import { type INestApplicationContext, Logger } from '@nestjs/common';
+import { IoAdapter } from '@nestjs/platform-socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
+import { createClient, type RedisClientType } from 'redis';
+import type { Server, ServerOptions } from 'socket.io';
+
+export interface RedisConnection {
+  host: string;
+  port: number;
+  db: number;
+}
+
+/**
+ * socket.io on top of Redis pub/sub, so a broadcast, `socketsLeave()` or
+ * `disconnectSockets()` reaches sockets on every backend instance
+ * (ADR-0011). The pattern from https://docs.nestjs.com/websockets/adapter,
+ * with two additions: Redis errors are logged instead of ending the process,
+ * and the clients are closed when the app shuts down.
+ */
+export class RedisIoAdapter extends IoAdapter {
+  private readonly redisLogger = new Logger(RedisIoAdapter.name);
+  private readonly clients: RedisClientType[] = [];
+  private adapterConstructor?: ReturnType<typeof createAdapter>;
+
+  constructor(
+    app: INestApplicationContext,
+    private readonly redis: RedisConnection,
+  ) {
+    super(app);
+  }
+
+  /** Rejects when Redis is unreachable, so the server stops at startup. */
+  async connectToRedis(): Promise<void> {
+    const pubClient = this.createClient('pub');
+    const subClient = this.createClient('sub');
+    try {
+      await Promise.all([pubClient.connect(), subClient.connect()]);
+    } catch (err) {
+      await this.closeClients();
+      throw new Error(
+        `Cannot connect to Redis at ${this.redis.host}:${this.redis.port}. ` +
+          'Start it with `pnpm infra:up` and check REDIS_* in the root .env.',
+        { cause: err },
+      );
+    }
+    this.adapterConstructor = createAdapter(pubClient, subClient);
+  }
+
+  override createIOServer(
+    port: number | undefined,
+    options?: ServerOptions,
+  ): Server {
+    if (!this.adapterConstructor) {
+      throw new Error('Call connectToRedis() before the app starts');
+    }
+    const server = super.createIOServer(port, options);
+    server.adapter(this.adapterConstructor);
+    return server;
+  }
+
+  override async dispose(): Promise<void> {
+    await super.dispose();
+    await this.closeClients();
+  }
+
+  /**
+   * The first connection fails at once (so startup does not hang when Redis
+   * is down); after it, a lost connection is retried with a growing pause,
+   * and the subscriber resubscribes by itself. node-redis ends the process
+   * on an `error` event without a listener, so one is always attached.
+   */
+  private createClient(name: 'pub' | 'sub'): RedisClientType {
+    let wasReady = false;
+    const client: RedisClientType = createClient({
+      socket: {
+        host: this.redis.host,
+        port: this.redis.port,
+        reconnectStrategy: (retries, cause) =>
+          wasReady ? Math.min(retries * 200, 5000) : cause,
+      },
+      database: this.redis.db,
+    });
+    client.on('ready', () => {
+      wasReady = true;
+    });
+    client.on('error', (err: unknown) => {
+      if (wasReady) {
+        this.redisLogger.warn(
+          `Redis ${name} connection: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    });
+    this.clients.push(client);
+    return client;
+  }
+
+  private async closeClients(): Promise<void> {
+    const open = this.clients.filter((client) => client.isOpen);
+    this.clients.length = 0;
+    await Promise.all(open.map((client) => client.close()));
+  }
+}

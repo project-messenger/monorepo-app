@@ -7,6 +7,7 @@ import {
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, eq, lt } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
+import { SessionEndings } from './session-endings.js';
 import { sessions } from './sessions.table.js';
 
 /**
@@ -17,12 +18,17 @@ import { sessions } from './sessions.table.js';
  *
  * Each method follows the rule written on `SessionStore` in the package
  * types; test/session-store.e2e-spec.ts checks them against a real database.
+ *
+ * Deleting sessions is also published to SessionEndings: every way a session
+ * ends (sign-out, a sign-in replacing it, sign-out everywhere) goes through
+ * `deleteSession()` or `deleteUserSessions()`.
  */
 @Injectable()
 export class DrizzleSessionStore implements SessionStore {
   constructor(
     @InjectDrizzle() private readonly db: Database,
     storage: AuthenticationStorage,
+    private readonly endings: SessionEndings,
   ) {
     storage.registerSource({ sessions: this });
   }
@@ -73,7 +79,11 @@ export class DrizzleSessionStore implements SessionStore {
       .delete(sessions)
       .where(eq(sessions.id, id))
       .returning({ id: sessions.id });
-    return deleted.length > 0;
+    if (deleted.length === 0) {
+      return false;
+    }
+    this.endings.publish({ sessionId: id });
+    return true;
   }
 
   async listUserSessions(userId: string): Promise<SessionRecord[]> {
@@ -86,6 +96,7 @@ export class DrizzleSessionStore implements SessionStore {
 
   async deleteUserSessions(userId: string): Promise<void> {
     await this.db.delete(sessions).where(eq(sessions.userId, userId));
+    this.endings.publish({ userId });
   }
 }
 
