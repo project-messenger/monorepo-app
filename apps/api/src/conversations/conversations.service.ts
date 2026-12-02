@@ -218,6 +218,38 @@ export class ConversationsService {
   }
 
   /**
+   * Puts the user's sockets into the rooms of their conversations in the
+   * workspace, on every instance. Call it after the commit that made them a
+   * member again (an accepted invitation): the conversations they had before
+   * a removal are open to them again (ADR-0019). Never rejects, like
+   * leaveWorkspaceRooms.
+   */
+  async joinWorkspaceRooms(userId: string, workspaceId: string): Promise<void> {
+    try {
+      const rooms = await this.workspaceRooms(userId, workspaceId);
+      if (rooms.length === 0) return;
+      this.rooms.join([userId], rooms);
+      // Removed again between the commit and the join: the removal may have
+      // taken the sockets out before they came in. Read once more, as on
+      // connection (RealtimeGateway), so they don't stay in for good.
+      const [member] = await this.db
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId),
+          ),
+        );
+      if (!member) this.rooms.leave(userId, rooms);
+    } catch (err) {
+      this.logger.error(
+        `Could not put the sockets of a returning member into the conversation rooms: ${describeDatabaseError(err)}`,
+      );
+    }
+  }
+
+  /**
    * Takes the user's sockets out of the rooms of their conversations in the
    * workspace, on every instance. Call it after the commit that removed them
    * from the workspace, so a socket connecting meanwhile does not join them
@@ -230,27 +262,32 @@ export class ConversationsService {
     workspaceId: string,
   ): Promise<void> {
     try {
-      const rows = await this.db
-        .select({ id: conversations.id })
-        .from(conversationMembers)
-        .innerJoin(
-          conversations,
-          eq(conversations.id, conversationMembers.conversationId),
-        )
-        .where(
-          and(
-            eq(conversationMembers.userId, userId),
-            eq(conversations.workspaceId, workspaceId),
-          ),
-        );
-      this.rooms.leave(
-        userId,
-        rows.map((row) => chatRoom(row.id)),
-      );
+      this.rooms.leave(userId, await this.workspaceRooms(userId, workspaceId));
     } catch (err) {
       this.logger.error(
         `Could not take the sockets of a removed member out of the conversation rooms: ${describeDatabaseError(err)}`,
       );
     }
+  }
+
+  /** Rooms of the user's conversations in the workspace, member or not. */
+  private async workspaceRooms(
+    userId: string,
+    workspaceId: string,
+  ): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: conversations.id })
+      .from(conversationMembers)
+      .innerJoin(
+        conversations,
+        eq(conversations.id, conversationMembers.conversationId),
+      )
+      .where(
+        and(
+          eq(conversationMembers.userId, userId),
+          eq(conversations.workspaceId, workspaceId),
+        ),
+      );
+    return rows.map((row) => chatRoom(row.id));
   }
 }

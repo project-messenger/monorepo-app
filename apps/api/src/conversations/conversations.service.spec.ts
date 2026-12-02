@@ -189,6 +189,58 @@ describe('ConversationsService', () => {
     });
   });
 
+  describe('joinWorkspaceRooms', () => {
+    it('puts the user’s sockets into the rooms of the workspace’s conversations', async () => {
+      const conversations = service([[{ id: 'c-1' }], [{ userId: me }]]);
+
+      await conversations.joinWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('takes them out again when the user was removed meanwhile', async () => {
+      const conversations = service([[{ id: 'c-1' }], []]);
+
+      await conversations.joinWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+    });
+
+    it('does nothing without conversations', async () => {
+      const conversations = service([[]]);
+
+      await conversations.joinWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(queries).toHaveLength(1);
+    });
+
+    it('logs a failed query and does not reject', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        select: () => {
+          throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+        },
+      });
+      const failing = new ConversationsService(
+        fake.db,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(
+        failing.joinWorkspaceRooms(me, workspaceId),
+      ).resolves.toBeUndefined();
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
+      expect(String(error.mock.calls[0][0])).not.toContain(me);
+    });
+  });
+
   describe('leaveWorkspaceRooms', () => {
     it('takes the user’s sockets out of the rooms of the workspace’s conversations', async () => {
       const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }]]);

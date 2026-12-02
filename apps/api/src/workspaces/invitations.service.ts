@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, desc, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 import type { Env } from '../config/env.schema.js';
+import { ConversationsService } from '../conversations/conversations.service.js';
 import type { Database, Transaction } from '../database/database.js';
 import { invitationEmail } from '../mail/invitation-email.js';
 import { describeMailError } from '../mail/mail-error.js';
@@ -83,6 +84,7 @@ export class InvitationsService {
     private readonly users: UsersService,
     private readonly passwords: PasswordHasher,
     private readonly signInService: SignInService,
+    private readonly conversations: ConversationsService,
   ) {}
 
   // The Owner and Admins.
@@ -371,8 +373,11 @@ export class InvitationsService {
   }
 
   /** Accept by id or by token: the invitation is gone, the user is a member. */
-  private join(user: PublicUser, where: SQL | undefined): Promise<Workspace> {
-    return this.db.transaction(async (tx) => {
+  private async join(
+    user: PublicUser,
+    where: SQL | undefined,
+  ): Promise<Workspace> {
+    const workspace = await this.db.transaction(async (tx) => {
       const invitation = await takeInvitation(tx, where);
       // The throw rolls the DELETE back: the invitation stays for its owner.
       if (invitation.email !== user.email) {
@@ -383,6 +388,11 @@ export class InvitationsService {
       await addMember(tx, invitation, user.id);
       return { ...invitation.workspace, role: invitation.role };
     });
+    // After the commit: someone removed before and invited again gets the
+    // messages of their old direct conversations on open sockets at once,
+    // without reconnecting (ADR-0019).
+    await this.conversations.joinWorkspaceRooms(user.id, workspace.id);
+    return workspace;
   }
 
   /**

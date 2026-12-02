@@ -562,9 +562,8 @@ describe('Direct messages (e2e, PostgreSQL, Redis)', () => {
       const bobTab = await socketOf(bob, second);
 
       await removeBob();
-      // Back in the workspace straight in the database: their old socket
-      // stays out of the room until it reconnects (ADR-0019), a new one
-      // joins it.
+      // Back in the workspace straight in the database, not through an
+      // invitation: nothing puts their old socket back, a new one joins.
       await db
         .insert(workspaceMembers)
         .values({ workspaceId, userId: bob.id, role: 'member' });
@@ -584,6 +583,29 @@ describe('Direct messages (e2e, PostgreSQL, Redis)', () => {
           ),
         );
       expect(membership).toBeDefined();
+    });
+
+    it('puts their open sockets back when they accept a new invitation', async () => {
+      const dm = await openDm(ann, bob);
+      const annTab = await socketOf(ann);
+      const bobTab = await socketOf(bob, second);
+      await removeBob();
+      const [{ email }] = await db
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, bob.id));
+      const invitation = await http(owner)
+        .post(`/api/workspaces/${workspaceId}/invitations`)
+        .send({ email, role: 'member' })
+        .expect(201);
+
+      await http(bob)
+        .post(`/api/invitations/${invitation.body.id}/accept`)
+        .expect(200);
+      const message = await sent(annTab, dm.id);
+
+      // The socket opened before the removal, on the other instance.
+      expect(await bobTab.waitFor('message:new')).toEqual(message);
     });
   });
 });
