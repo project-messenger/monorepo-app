@@ -50,36 +50,29 @@ export class ProjectsService {
    * non-member of the workspace.
    */
   async findAll(userId: string, workspaceId: string): Promise<Project[]> {
-    // Two queries, one snapshot (repeatable read): the list is chosen by the
-    // role read in the same state, never by a role that changed in between.
-    return this.db.transaction(
-      async (tx) => {
-        const [membership] = await tx
-          .select({ role: workspaceMembers.role })
-          .from(workspaceMembers)
-          .where(
-            and(
-              eq(workspaceMembers.workspaceId, workspaceId),
-              eq(workspaceMembers.userId, userId),
-            ),
-          );
-        if (!membership) throw workspaceNotFound();
-        const mine = and(
-          eq(projectMembers.projectId, projects.id),
-          eq(projectMembers.userId, userId),
-        );
-        // A Member: only the rows with their membership, so an inner join.
-        const query = tx.select(projectColumns).from(projects);
-        const joined =
-          membership.role === 'member'
-            ? query.innerJoin(projectMembers, mine)
-            : query.leftJoin(projectMembers, mine);
-        return joined
-          .where(eq(projects.workspaceId, workspaceId))
-          .orderBy(asc(projects.createdAt), asc(projects.id));
-      },
-      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    const [membership] = await this.db
+      .select({ role: workspaceMembers.role })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, userId),
+        ),
+      );
+    if (!membership) throw workspaceNotFound();
+    const mine = and(
+      eq(projectMembers.projectId, projects.id),
+      eq(projectMembers.userId, userId),
     );
+    // A Member: only the rows with their membership, so an inner join.
+    const query = this.db.select(projectColumns).from(projects);
+    const joined =
+      membership.role === 'member'
+        ? query.innerJoin(projectMembers, mine)
+        : query.leftJoin(projectMembers, mine);
+    return joined
+      .where(eq(projects.workspaceId, workspaceId))
+      .orderBy(asc(projects.createdAt), asc(projects.id));
   }
 
   /**
