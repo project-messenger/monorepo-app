@@ -131,7 +131,7 @@ export class RealtimeGateway
    * room, except this socket: it gets the ack. A retry with the same
    * `clientId` sends the saved message again: the first try may have failed
    * before its broadcast (ADR-0011). One socket's sends are handled one at a
-   * time, in order (`maxConcurrentMessages` in app.setup.ts).
+   * time, in order (`IO_ADAPTER_OPTIONS` in redis-io.adapter.ts).
    */
   @SubscribeMessage('message:send')
   async sendMessage(

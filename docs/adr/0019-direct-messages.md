@@ -55,13 +55,14 @@
 
 1. **Обработчики событий одного сокета идут параллельно** (по умолчанию в Nest). Две отправки подряд могут получить
    номера в обратном порядке.
-2. **По одному событию сокета за раз**: `maxConcurrentMessages: 1` адаптера Nest. Следующее событие ждёт, пока
-   обработчик предыдущего вернёт ответ.
+2. **По одному событию одного вида за раз**: `maxConcurrentMessages: 1` адаптера Nest. Nest ограничивает каждый
+   обработчик отдельно, поэтому следующий `message:send` сокета ждёт, пока предыдущий вернёт ответ, а события
+   разных видов (`message:send` и `message:sync`) могут идти параллельно.
 
 ## Решение
 
-- **Одна таблица** (вариант 1.1): `conversations` (`kind`, счётчик `last_seq`, для `dm` — пара `dm_user_a <
-  dm_user_b`), `conversation_members` и `messages` (`src/conversations/conversations.table.ts`). Уникальный индекс
+- **Одна таблица** (вариант 1.1): `conversations` (`kind`, счётчик `last_seq`, для `dm` — пара
+  `dm_user_a < dm_user_b`), `conversation_members` и `messages` (`src/conversations/conversations.table.ts`). Уникальный индекс
   `(workspace_id, dm_user_a, dm_user_b)`: одна переписка на пару в пространстве, даже если оба открыли её
   одновременно. Кто может читать и писать, решает только `conversation_members` и членство в пространстве, для всех
   видов одинаково.
@@ -79,9 +80,11 @@
 
   Redis-адаптер только публикует `socketsJoin`/`socketsLeave`, поэтому `RealtimeRooms` сначала двигает сокеты своего
   экземпляра напрямую (`server.local`), как закрытие сокетов в ADR-0018.
-- **По одному событию сокета за раз** (вариант 4.2): `IO_ADAPTER_OPTIONS` в `src/realtime/redis-io.adapter.ts`, с
-  Redis и без. Номер берётся под `FOR UPDATE` строки переписки, в той же транзакции, что и вставка, поэтому номера
-  разных сокетов идут в порядке коммита и без дыр (ADR-0011).
+
+- **По одному событию одного вида за раз** (вариант 4.2): `IO_ADAPTER_OPTIONS` в `src/realtime/redis-io.adapter.ts`,
+  с Redis и без. Порядок нужен только отправкам; `message:sync` параллельно с ними безопасен: он читает снимок. Номер
+  берётся под `FOR UPDATE` строки переписки, в той же транзакции, что и вставка, поэтому номера разных сокетов идут
+  в порядке коммита и без дыр (ADR-0011).
 - **Контракт.** HTTP (OpenAPI): `POST /api/workspaces/:id/direct-messages` (открыть или получить), `GET` того же пути
   (список, сначала с последним сообщением), `GET /api/conversations/:id/messages?limit&beforeSeq` (история назад).
   WebSocket (`@app/shared`, `src/schemas/message.ts`): `message:send` и `message:sync` с ack, `message:new` от

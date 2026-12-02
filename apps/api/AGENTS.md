@@ -86,8 +86,8 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
 - Delete sessions only through `DrizzleSessionStore`: it tells the gateway (`SessionEndings`), which closes the
   sockets of the session.
 - A handler of a client event checks the payload with its `@app/shared` schema, checks access in the database (never
-  by the socket's rooms) and returns the ack. Events of one socket are handled one at a time (`IO_ADAPTER_OPTIONS`
-  in `redis-io.adapter.ts`).
+  by the socket's rooms) and returns the ack. Events of one kind (e.g. `message:send`) from one socket are handled
+  one at a time (`IO_ADAPTER_OPTIONS` in `redis-io.adapter.ts`); events of different kinds may run in parallel.
 - To move sockets in or out of a room after a commit, use `RealtimeRooms` (`src/realtime/realtime-rooms.ts`): it
   moves this instance's sockets directly and the other instances' through the Redis adapter.
 
