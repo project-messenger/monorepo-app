@@ -25,9 +25,9 @@ export const RETRY_CHECK_MS = 60_000;
  * session ended; events come in later tasks (direct messages, KAN-96).
  *
  * Every socket belongs to a signed-in user: the handshake middleware refuses
- * anyone else, so handlers can rely on `socket.data`. The global
- * AuthenticationGuard additionally checks the session on every incoming
- * message.
+ * anyone else, so handlers can rely on `socket.data`. Incoming events are
+ * also checked by the global guard (ADR-0013); an e2e test of that comes
+ * with the first event (KAN-96).
  */
 // Only the `websocket` transport: long-polling needs sticky sessions with
 // several instances (https://socket.io/docs/v4/using-multiple-nodes/), so the
@@ -44,6 +44,8 @@ export class RealtimeGateway
   /** The next session check of each socket on this instance, by socket id. */
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private subscription?: Subscription;
+  /** Set on shutdown: a check that finishes later schedules nothing. */
+  private destroyed = false;
 
   constructor(
     private readonly wsAuth: WsAuthenticator,
@@ -66,14 +68,19 @@ export class RealtimeGateway
       });
     });
 
-    // A deleted session closes its sockets on every instance (the Redis
-    // adapter carries `disconnectSockets()`). The store publishes after the
-    // DELETE, so a client that reconnects at once no longer has a session.
+    // A deleted session closes its sockets on every instance. The store
+    // publishes after the DELETE, so a client that reconnects at once no
+    // longer has a session.
     this.subscription = this.endings.ended$.subscribe((ended) => {
       const room =
         'sessionId' in ended
           ? sessionRoom(ended.sessionId)
           : userRoom(ended.userId);
+      // The Redis adapter only publishes `disconnectSockets()`, even for
+      // this instance's sockets, which close when the message comes back.
+      // So the sockets here are closed directly first: while Redis is
+      // down, a sign-out still closes them.
+      server.local.in(room).disconnectSockets(true);
       server.in(room).disconnectSockets(true);
     });
   }
@@ -92,6 +99,7 @@ export class RealtimeGateway
   }
 
   onModuleDestroy(): void {
+    this.destroyed = true;
     this.subscription?.unsubscribe();
     for (const timer of this.timers.values()) {
       clearTimeout(timer);
@@ -125,8 +133,9 @@ export class RealtimeGateway
       );
       delay = RETRY_CHECK_MS;
     }
-    // It may have disconnected while the database answered.
-    if (socket.connected) {
+    // It may have disconnected, or the app shut down, while the database
+    // answered.
+    if (socket.connected && !this.destroyed) {
       const timer = setTimeout(
         () => void this.checkSession(socket),
         Math.min(delay, MAX_TIMER_DELAY_MS),

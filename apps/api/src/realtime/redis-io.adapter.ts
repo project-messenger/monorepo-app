@@ -14,8 +14,9 @@ export interface RedisConnection {
  * socket.io on top of Redis pub/sub, so a broadcast, `socketsLeave()` or
  * `disconnectSockets()` reaches sockets on every backend instance
  * (ADR-0011). The pattern from https://docs.nestjs.com/websockets/adapter,
- * with two additions: Redis errors are logged instead of ending the process,
- * and the clients are closed when the app shuts down.
+ * with two additions: Redis errors are logged instead of ending the process
+ * (connection errors and failed publishes), and the clients are closed when
+ * the app shuts down.
  */
 export class RedisIoAdapter extends IoAdapter {
   private readonly redisLogger = new Logger(RedisIoAdapter.name);
@@ -43,6 +44,7 @@ export class RedisIoAdapter extends IoAdapter {
         { cause: err },
       );
     }
+    logFailedPublishes(pubClient, this.redisLogger);
     this.adapterConstructor = createAdapter(pubClient, subClient);
   }
 
@@ -99,4 +101,29 @@ export class RedisIoAdapter extends IoAdapter {
     this.clients.length = 0;
     await Promise.all(open.map((client) => client.close()));
   }
+}
+
+/**
+ * The adapter calls `publish()` without waiting for it. When the connection
+ * drops, node-redis rejects the commands that wait for a reply, and an
+ * unhandled rejection ends Node. So a failed publish is logged instead: the
+ * message is lost (a broadcast misses the other instances), as with any
+ * Redis outage.
+ */
+export function logFailedPublishes(
+  client: Pick<RedisClientType, 'publish'>,
+  logger: Pick<Logger, 'warn'>,
+): void {
+  const publish = client.publish.bind(client);
+  // `publish` is read-only in the types, a method of the prototype at run
+  // time: an own property on the instance shadows it.
+  Object.defineProperty(client, 'publish', {
+    value: (channel: string, message: string) =>
+      publish(channel, message).catch((err: unknown) => {
+        logger.warn(
+          `Redis publish failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return 0;
+      }),
+  });
 }

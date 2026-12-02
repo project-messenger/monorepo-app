@@ -24,6 +24,7 @@ describe('RealtimeGateway', () => {
 
   function fakeServer() {
     const disconnectSockets = vi.fn();
+    const disconnectLocalSockets = vi.fn();
     const fake = {
       middleware: undefined as
         ((socket: AppSocket, next: (err?: Error) => void) => void) | undefined,
@@ -31,7 +32,12 @@ describe('RealtimeGateway', () => {
         fake.middleware = fn;
       }),
       in: vi.fn(() => ({ disconnectSockets })),
+      /** This instance only, without Redis. */
+      local: {
+        in: vi.fn(() => ({ disconnectSockets: disconnectLocalSockets })),
+      },
       disconnectSockets,
+      disconnectLocalSockets,
     };
     return fake;
   }
@@ -205,14 +211,37 @@ describe('RealtimeGateway', () => {
 
       expect(getSession).toHaveBeenCalledTimes(1);
     });
+
+    it('schedules nothing when the app shut down during a check', async () => {
+      let answer!: (session: unknown) => void;
+      getSession.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      gateway.onModuleDestroy();
+      await vi.waitFor(() => expect(getSession).toHaveBeenCalled());
+      answer(sessionEndingIn(HOUR));
+      await connecting;
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   describe('ended sessions', () => {
-    it('closes the sockets of a deleted session', () => {
+    it('closes the sockets of a deleted session, here and on other instances', () => {
       endings.publish({ sessionId: 'session-1' });
 
       expect(server.in).toHaveBeenCalledWith('session:session-1');
       expect(server.disconnectSockets).toHaveBeenCalledWith(true);
+      // Directly too: through Redis alone they would stay open while it is down.
+      expect(server.local.in).toHaveBeenCalledWith('session:session-1');
+      expect(server.disconnectLocalSockets).toHaveBeenCalledWith(true);
     });
 
     it('closes every socket of a user whose sessions were all deleted', () => {
@@ -220,6 +249,8 @@ describe('RealtimeGateway', () => {
 
       expect(server.in).toHaveBeenCalledWith('user:user-1');
       expect(server.disconnectSockets).toHaveBeenCalledWith(true);
+      expect(server.local.in).toHaveBeenCalledWith('user:user-1');
+      expect(server.disconnectLocalSockets).toHaveBeenCalledWith(true);
     });
   });
 });

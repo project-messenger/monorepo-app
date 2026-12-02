@@ -53,7 +53,12 @@ export function connectSocket(
     ws.addEventListener('error', () =>
       reject(new Error(`WebSocket to ${url} failed`)),
     );
-    ws.addEventListener('close', () => markClosed());
+    ws.addEventListener('close', () => {
+      markClosed();
+      // Closed before CONNECT or CONNECT_ERROR: fail at once instead of at
+      // the test timeout (a settled promise ignores this).
+      reject(new Error(`WebSocket to ${url} closed before the handshake`));
+    });
     ws.addEventListener('message', (event: MessageEvent<string>) => {
       const packet = event.data;
       switch (packet[0]) {
