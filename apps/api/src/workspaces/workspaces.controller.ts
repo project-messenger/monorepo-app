@@ -45,9 +45,9 @@ import { WorkspacesService } from './workspaces.service.js';
 
 // Contract — KAN-73, implementation — KAN-75: the logic is in
 // WorkspacesService. All endpoints need a session (ADR-0013). Who may do what —
-// docs/permissions.md. Members, roles, ownership transfer (KAN-74) are in
+// docs/permissions.md. Members, roles, ownership transfer are in
 // members.controller.ts, invitations in workspace-invitations.controller.ts and
-// invitations.controller.ts; they answer 501 until KAN-79.
+// invitations.controller.ts (contract KAN-74, implementation KAN-79).
 @Controller('workspaces')
 export class WorkspacesController {
   constructor(private readonly workspaces: WorkspacesService) {}

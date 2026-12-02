@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Param,
   Post,
 } from '@nestjs/common';
@@ -20,6 +19,7 @@ import {
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { CurrentUser } from '@nestjs/authentication';
 import { z } from 'zod';
 import {
   BadRequestResponseSchema,
@@ -39,15 +39,20 @@ import {
   type CreateInvitationRequest,
   type WorkspaceInvitation,
 } from './invitations.schema.js';
+import { InvitationsService } from './invitations.service.js';
+import type { PublicUser } from '../users/users.service.js';
 import { WorkspaceIdSchema } from './workspaces.schema.js';
 
 const MEMBER_FORBIDDEN =
   'The current user is a Member: only the Owner and Admins manage invitations.';
 
-// KAN-74: only the contract (501). The invitations of one workspace as its
-// Owner and Admins see them. The recipient's side is InvitationsController.
+// Contract KAN-74, implementation KAN-79 (InvitationsService). The invitations
+// of one workspace as its Owner and Admins see them. The recipient's side is
+// InvitationsController.
 @Controller('workspaces/:id/invitations')
 export class WorkspaceInvitationsController {
+  constructor(private readonly invitations: InvitationsService) {}
+
   @Post()
   @ApiCreatedResponse({
     standardSchema: WorkspaceInvitationSchema,
@@ -76,11 +81,12 @@ export class WorkspaceInvitationsController {
       'The email belongs to a member already: `errorCode: already_member`. Or the email has a pending invitation to this workspace: `errorCode: invitation_pending` (cancel it to invite with another role).',
   })
   create(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
     @Body({ schema: CreateInvitationRequestSchema })
-    _body: CreateInvitationRequest,
-  ): WorkspaceInvitation {
-    throw new NotImplementedException();
+    body: CreateInvitationRequest,
+  ): Promise<WorkspaceInvitation> {
+    return this.invitations.create(user, id, body);
   }
 
   @Get()
@@ -106,9 +112,10 @@ export class WorkspaceInvitationsController {
     description: NOT_FOUND,
   })
   findAll(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-  ): WorkspaceInvitation[] {
-    throw new NotImplementedException();
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+  ): Promise<WorkspaceInvitation[]> {
+    return this.invitations.findAll(user.id, id);
   }
 
   @Post(':invitationId/resend')
@@ -140,11 +147,12 @@ export class WorkspaceInvitationsController {
       'Less than 60 seconds since the last attempt for this invitation, or a second click while the first one is still sending. No `errorCode`: 429 has one meaning here.',
   })
   resend(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
     @Param('invitationId', { schema: InvitationIdSchema })
-    _invitationId: string,
-  ): WorkspaceInvitation {
-    throw new NotImplementedException();
+    invitationId: string,
+  ): Promise<WorkspaceInvitation> {
+    return this.invitations.resend(user, id, invitationId);
   }
 
   @Delete(':invitationId')
@@ -170,10 +178,11 @@ export class WorkspaceInvitationsController {
     description: `${NOT_FOUND} Also: no pending invitation with this id in the workspace.`,
   })
   cancel(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
     @Param('invitationId', { schema: InvitationIdSchema })
-    _invitationId: string,
-  ): void {
-    throw new NotImplementedException();
+    invitationId: string,
+  ): Promise<void> {
+    return this.invitations.cancel(user.id, id, invitationId);
   }
 }

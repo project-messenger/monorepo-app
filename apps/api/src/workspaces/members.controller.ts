@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Param,
   Patch,
   Post,
@@ -19,6 +18,7 @@ import {
   ApiOkResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { CurrentUser } from '@nestjs/authentication';
 import { z } from 'zod';
 import {
   BadRequestResponseSchema,
@@ -31,6 +31,7 @@ import {
   NOT_FOUND,
   UNAUTHORIZED,
 } from './api-descriptions.js';
+import type { PublicUser } from '../users/users.service.js';
 import {
   TransferOwnershipRequestSchema,
   UpdateMemberRoleRequestSchema,
@@ -40,6 +41,7 @@ import {
   type UpdateMemberRoleRequest,
   type WorkspaceMember,
 } from './members.schema.js';
+import { MembersService } from './members.service.js';
 import {
   WorkspaceIdSchema,
   WorkspaceSchema,
@@ -48,11 +50,12 @@ import {
 
 const MEMBER_NOT_FOUND = `${NOT_FOUND} Also: the user in the path is not a member of this workspace.`;
 
-// KAN-74: only the contract, like WorkspacesController (KAN-73). Every endpoint
-// validates its input and answers 501 until the implementation lands. All of
-// them need a session (ADR-0013). Who may do what — docs/permissions.md.
+// Contract KAN-74, implementation KAN-79 (MembersService). All endpoints need a
+// session (ADR-0013). Who may do what — docs/permissions.md.
 @Controller('workspaces/:id')
 export class MembersController {
+  constructor(private readonly members: MembersService) {}
+
   @Get('members')
   @ApiOkResponse({
     standardSchema: z.array(WorkspaceMemberSchema),
@@ -72,9 +75,10 @@ export class MembersController {
     description: NOT_FOUND,
   })
   findAll(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-  ): WorkspaceMember[] {
-    throw new NotImplementedException();
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+  ): Promise<WorkspaceMember[]> {
+    return this.members.findAll(user.id, id);
   }
 
   @Patch('members/:userId')
@@ -99,12 +103,13 @@ export class MembersController {
     description: MEMBER_NOT_FOUND,
   })
   updateRole(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('userId', { schema: UserIdSchema }) _userId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('userId', { schema: UserIdSchema }) userId: string,
     @Body({ schema: UpdateMemberRoleRequestSchema })
-    _body: UpdateMemberRoleRequest,
-  ): WorkspaceMember {
-    throw new NotImplementedException();
+    body: UpdateMemberRoleRequest,
+  ): Promise<WorkspaceMember> {
+    return this.members.updateRole(user.id, id, userId, body.role);
   }
 
   @Delete('members/:userId')
@@ -130,10 +135,11 @@ export class MembersController {
     description: MEMBER_NOT_FOUND,
   })
   removeMember(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('userId', { schema: UserIdSchema }) _userId: string,
-  ): void {
-    throw new NotImplementedException();
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('userId', { schema: UserIdSchema }) userId: string,
+  ): Promise<void> {
+    return this.members.remove(user.id, id, userId);
   }
 
   @Post('leave')
@@ -162,8 +168,11 @@ export class MembersController {
     description:
       'The current user is the Owner: `errorCode: owner_cannot_leave`. Transfer ownership or delete the workspace first.',
   })
-  leave(@Param('id', { schema: WorkspaceIdSchema }) _id: string): void {
-    throw new NotImplementedException();
+  leave(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+  ): Promise<void> {
+    return this.members.leave(user.id, id);
   }
 
   @Post('transfer-ownership')
@@ -190,10 +199,11 @@ export class MembersController {
     description: `${NOT_FOUND} Also: \`userId\` is not a member of this workspace.`,
   })
   transferOwnership(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
     @Body({ schema: TransferOwnershipRequestSchema })
-    _body: TransferOwnershipRequest,
-  ): Workspace {
-    throw new NotImplementedException();
+    body: TransferOwnershipRequest,
+  ): Promise<Workspace> {
+    return this.members.transferOwnership(user.id, id, body.userId);
   }
 }

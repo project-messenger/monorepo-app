@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { idSchema } from '../common/id.schema.js';
 import { RegisterRequestSchema } from '../auth/auth.schema.js';
 import { AssignableWorkspaceRoleSchema } from './members.schema.js';
 
@@ -81,7 +82,7 @@ export type RegisterByInvitationRequest = z.infer<
 >;
 
 // Path parameters.
-export const InvitationIdSchema = z.uuid();
+export const InvitationIdSchema = idSchema;
 // The token from the email link. The server generates it and stores only its
 // hash, like session tokens. Re-sending the email issues a new token, and the
 // old link stops working. The format is base64url (RFC 4648, section 5:
