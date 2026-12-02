@@ -10,8 +10,12 @@ import { WorkspaceInvitationsDialog } from "./workspace-invitations-dialog";
 
 export function WorkspaceInvitationsNotice({
   invitations,
+  onAcceptInvitation,
+  onDeclineInvitation,
 }: {
   invitations: IncomingInvitation[];
+  onAcceptInvitation?: (invitation: IncomingInvitation) => void;
+  onDeclineInvitation?: (invitation: IncomingInvitation) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const count = invitations.length;
@@ -42,6 +46,8 @@ export function WorkspaceInvitationsNotice({
       </aside>
       <WorkspaceInvitationsDialog
         invitations={invitations}
+        onAcceptInvitation={onAcceptInvitation}
+        onDeclineInvitation={onDeclineInvitation}
         onOpenChange={setIsOpen}
       />
     </Dialog>

@@ -18,17 +18,17 @@ import {
 } from "@/shared/ui/dialog";
 import { Button } from "@/shared/ui/button";
 import { Typography } from "@/shared/ui/typography";
-
-const invitationRoleLabels = {
-  admin: "Администратор",
-  member: "Участник",
-} as const;
+import { invitationRoleLabels } from "../config/workspace-invitations";
 
 export function WorkspaceInvitationsDialog({
   invitations,
+  onAcceptInvitation,
+  onDeclineInvitation,
   onOpenChange,
 }: {
   invitations: IncomingInvitation[];
+  onAcceptInvitation?: (invitation: IncomingInvitation) => void;
+  onDeclineInvitation?: (invitation: IncomingInvitation) => void;
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
@@ -43,6 +43,11 @@ export function WorkspaceInvitationsDialog({
   }
 
   async function handleAccept(invitation: IncomingInvitation) {
+    if (onAcceptInvitation) {
+      onAcceptInvitation(invitation);
+      return;
+    }
+
     try {
       const workspace = await acceptInvitation.mutateAsync({
         invitationId: invitation.id,
@@ -56,6 +61,11 @@ export function WorkspaceInvitationsDialog({
   }
 
   async function handleDecline(invitation: IncomingInvitation) {
+    if (onDeclineInvitation) {
+      onDeclineInvitation(invitation);
+      return;
+    }
+
     try {
       await declineInvitation.mutateAsync({ invitationId: invitation.id });
       await refreshInvitations();
