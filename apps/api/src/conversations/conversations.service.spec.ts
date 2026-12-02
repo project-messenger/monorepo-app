@@ -51,6 +51,8 @@ describe('ConversationsService', () => {
       { id: me, name: 'Me' },
       { id: other, name: 'Ann' },
     ];
+    // The membership read once more after the join: both are still in.
+    const stillIn = [{ userId: me }, { userId: other }];
 
     it('answers 404 when the caller is not a member of the workspace', async () => {
       const conversations = service([[people[1]]]);
@@ -71,7 +73,7 @@ describe('ConversationsService', () => {
     });
 
     it('creates the conversation with the pair in order and both members', async () => {
-      const conversations = service([people, [conversation], []]);
+      const conversations = service([people, [conversation], [], stillIn]);
 
       const result = await conversations.openDirectMessage(
         me,
@@ -102,7 +104,7 @@ describe('ConversationsService', () => {
         lastSeq: '7',
         lastMessageAt: new Date('2026-12-01T11:00:00Z'),
       };
-      const conversations = service([people, [], [existing]]);
+      const conversations = service([people, [], [existing], stillIn]);
 
       const result = await conversations.openDirectMessage(
         me,
@@ -119,11 +121,27 @@ describe('ConversationsService', () => {
     });
 
     it('puts the sockets of both people into its room after the commit', async () => {
-      const conversations = service([people, [], [conversation]]);
+      const conversations = service([people, [], [conversation], stillIn]);
 
       await conversations.openDirectMessage(me, workspaceId, other);
 
       expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:c-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('takes out again the one removed between the check and the join', async () => {
+      const conversations = service([
+        people,
+        [],
+        [conversation],
+        [{ userId: me }],
+      ]);
+
+      await conversations.openDirectMessage(me, workspaceId, other);
+
+      expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledOnce();
+      expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:c-1']);
     });
 
     it('moves no sockets when the transaction fails', async () => {

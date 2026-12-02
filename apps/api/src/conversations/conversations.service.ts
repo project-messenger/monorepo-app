@@ -98,7 +98,11 @@ export class ConversationsService {
 
     // After the commit, so a socket that joins can already read it. Also for
     // a conversation that existed: joining twice does nothing.
-    this.rooms.join([userId, otherId], [chatRoom(conversation.id)]);
+    const room = [chatRoom(conversation.id)];
+    this.rooms.join([userId, otherId], room);
+    // Removed between the first read and the join: the removal may have taken
+    // the sockets out before they came in (ADR-0020).
+    await this.leaveIfRemoved([userId, otherId], workspaceId, room);
     return {
       id: conversation.id,
       workspaceId: conversation.workspaceId,
@@ -230,18 +234,8 @@ export class ConversationsService {
       if (rooms.length === 0) return;
       this.rooms.join([userId], rooms);
       // Removed again between the commit and the join: the removal may have
-      // taken the sockets out before they came in. Read once more, as on
-      // connection (RealtimeGateway), so they don't stay in for good.
-      const [member] = await this.db
-        .select({ userId: workspaceMembers.userId })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, workspaceId),
-            eq(workspaceMembers.userId, userId),
-          ),
-        );
-      if (!member) this.rooms.leave(userId, rooms);
+      // taken the sockets out before they came in.
+      await this.leaveIfRemoved([userId], workspaceId, rooms);
     } catch (err) {
       this.logger.error(
         `Could not put the sockets of a returning member into the conversation rooms: ${describeDatabaseError(err)}`,
@@ -267,6 +261,33 @@ export class ConversationsService {
       this.logger.error(
         `Could not take the sockets of a removed member out of the conversation rooms: ${describeDatabaseError(err)}`,
       );
+    }
+  }
+
+  /**
+   * Reads the membership once more after a join and takes those no longer in
+   * the workspace out of `rooms` again, as on connection (RealtimeGateway).
+   * Otherwise a removal at that moment would leave their sockets in the
+   * rooms until they reconnect (ADR-0020).
+   */
+  private async leaveIfRemoved(
+    userIds: string[],
+    workspaceId: string,
+    rooms: string[],
+  ): Promise<void> {
+    const members = await this.db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          inArray(workspaceMembers.userId, userIds),
+        ),
+      );
+    for (const userId of userIds) {
+      if (!members.some((member) => member.userId === userId)) {
+        this.rooms.leave(userId, rooms);
+      }
     }
   }
 
