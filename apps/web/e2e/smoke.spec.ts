@@ -7,6 +7,6 @@ test("открываются главная и вход", async ({ page }) => {
 
   await page.goto("/login");
   await expect(
-    page.getByRole("heading", { name: "Вход в аккаунт" }),
+    page.getByRole("heading", { name: "С возвращением" }),
   ).toBeVisible();
 });

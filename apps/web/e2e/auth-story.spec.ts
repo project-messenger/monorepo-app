@@ -23,7 +23,7 @@ for (const route of ["login", "register"]) {
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(viewport.width);
         await expect(main.getByRole("heading", { level: 1 })).toBeVisible();
-        const email = main.getByLabel("Рабочий email", { exact: true });
+        const email = main.getByLabel("Рабочая почта", { exact: true });
         await expect(email).toBeVisible();
         expect((await email.boundingBox())?.width).toBeGreaterThan(240);
         await expect(home).toBeVisible();
