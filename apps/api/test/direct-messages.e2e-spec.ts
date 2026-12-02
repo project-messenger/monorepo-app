@@ -6,7 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { and, eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
-import type { App } from 'supertest/types.js';
+import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
 import { sessions } from './../src/auth/sessions.table.js';
@@ -29,7 +29,7 @@ import { connectSocket, type TestSocket } from './socket-client.js';
 const MISSING_ID = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
 
 interface Instance {
-  app: INestApplication<App>;
+  app: INestApplication<Server>;
   port: number;
 }
 
@@ -76,7 +76,7 @@ describe('Direct messages (e2e, PostgreSQL, Redis)', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    const app = moduleRef.createNestApplication<INestApplication<App>>();
+    const app = moduleRef.createNestApplication<INestApplication<Server>>();
     setupApp(app);
     await connectWebSockets(app);
     await app.listen(0, '127.0.0.1');
@@ -150,6 +150,13 @@ describe('Direct messages (e2e, PostgreSQL, Redis)', () => {
       throw new Error(`Expected a connection, got "${result.error}"`);
     }
     openSockets.push(result.socket);
+    // `connect` comes before the socket has joined its rooms. Every event
+    // waits for the joins (RealtimeGateway), so the ack of any event means
+    // the socket is ready to receive `message:new`.
+    await result.socket.emitWithAck('message:sync', {
+      conversationId: randomUUID(),
+      afterChangeSeq: null,
+    });
     return result.socket;
   }
 

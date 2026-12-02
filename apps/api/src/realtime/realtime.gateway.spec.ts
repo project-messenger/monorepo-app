@@ -1,3 +1,4 @@
+import type { MockInstance } from 'vitest';
 import { Logger } from '@nestjs/common';
 import type { WsAuthenticator } from '@nestjs/authentication';
 import { SessionEndings } from '../auth/session-endings.js';
@@ -25,7 +26,7 @@ describe('RealtimeGateway', () => {
   const send = vi.fn();
   const sync = vi.fn();
   let rooms: RealtimeRooms;
-  let attach: ReturnType<typeof vi.spyOn<RealtimeRooms, 'attach'>>;
+  let attach: MockInstance<RealtimeRooms['attach']>;
   let endings: SessionEndings;
   let gateway: RealtimeGateway;
   let server: ReturnType<typeof fakeServer>;
