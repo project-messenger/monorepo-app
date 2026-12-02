@@ -3,6 +3,7 @@
 import { useForm } from "react-hook-form";
 
 import type { CreateWorkspaceRequest } from "@/shared/api";
+import { useInvitationsControllerFindMine } from "@/shared/api";
 import {
   createWorkspaceResolver,
   type CreateWorkspaceData,
@@ -10,11 +11,16 @@ import {
 } from "../model/schemas";
 import { CreateWorkspaceActions } from "./create-workspace-actions";
 import { WorkspaceFormHeading } from "./workspace-form-heading";
+import { WorkspaceFormDescription } from "./workspace-form-description";
+import { WorkspaceInvitationsNotice } from "./workspace-invitations-notice";
 import { WorkspaceNameField } from "./workspace-name-field";
 import { WorkspaceOwnerRole } from "./workspace-owner-role";
 import { WorkspaceSetupSteps } from "./workspace-setup-steps";
 
 export function CreateWorkspaceForm() {
+  const { data: invitations } = useInvitationsControllerFindMine({
+    query: { retry: false },
+  });
   const {
     formState: { errors },
     handleSubmit,
@@ -36,7 +42,13 @@ export function CreateWorkspaceForm() {
       onSubmit={handleSubmit(onSubmit)}
     >
       <WorkspaceSetupSteps />
-      <WorkspaceFormHeading />
+      <section className="flex flex-col gap-4">
+        <WorkspaceFormHeading />
+        {invitations && invitations.length > 0 && (
+          <WorkspaceInvitationsNotice count={invitations.length} />
+        )}
+        <WorkspaceFormDescription />
+      </section>
       <WorkspaceNameField error={errors.name} register={register("name")} />
       <WorkspaceOwnerRole />
       <CreateWorkspaceActions isCreateDisabled={!!errors.name} />
