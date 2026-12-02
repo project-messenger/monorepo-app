@@ -3,9 +3,8 @@
 - **Статус:** принято
 - **Дата:** 2026-12-02
 - **Область:** api, web, shared
-- **Подготовил:** ИИ-агент по запросу foxprogs. foxprogs согласовал задачу и пакеты (`@nestjs/websockets`,
-  `@nestjs/platform-socket.io`, `socket.io`, `@socket.io/redis-adapter`, `redis`) 2026-12-01. Варианты ниже агент выбрал
-  сам, пока foxprogs не было; они принимаются вместе с PR.
+- **Подготовил:** ИИ-агент по запросу foxprogs; решения утвердил foxprogs 2026-12-02. Пакеты (`@nestjs/websockets`,
+  `@nestjs/platform-socket.io`, `socket.io`, `@socket.io/redis-adapter`, `redis`) согласованы 2026-12-01.
 - **Задача:** [KAN-95](https://project-group-11.atlassian.net/browse/KAN-95)
 
 ## Контекст
@@ -88,8 +87,8 @@ KAN-95 подключает socket.io к API: первая задача, где 
 - Для API нужен Redis и в разработке, и в CI: в `ci.yml` добавлен сервис `redis`. Без Redis работают e2e-тесты,
   которые не вызывают `connectWebSockets()`, и `pnpm --filter api openapi`: Nest берёт адаптер в памяти.
 - `test/realtime.e2e-spec.ts` запускает два экземпляра API и проверяет, что выход на одном закрывает сокет на другом.
-  Клиент в тестах — `test/socket-client.ts` поверх встроенного в Node WebSocket: `socket.io-client` в зависимостях нет.
-  Добавить его в `devDependencies` — решение команды.
+  Клиент в тестах — `test/socket-client.ts` поверх встроенного в Node WebSocket: свой маленький клиент
+  вместо пакета `socket.io-client`, чтобы не добавлять зависимость только ради тестов.
 - **Фронтенду**, когда он подключит сокеты:
   - `io(API_URL, { transports: ['websocket'] })` и дженерики из `@app/shared`;
   - на `connect_error` клиент сам не переподключается, если отказал middleware
