@@ -46,22 +46,29 @@ export class ProjectMembersService {
     workspaceId: string,
     projectId: string,
   ): Promise<ProjectMember[]> {
-    const { projectRole } = await findProjectAccess(
-      this.db,
-      userId,
-      workspaceId,
-      projectId,
+    // Two queries, one snapshot (repeatable read): the list is of the same
+    // moment as the membership that let the caller see it.
+    return this.db.transaction(
+      async (tx) => {
+        const { projectRole } = await findProjectAccess(
+          tx,
+          userId,
+          workspaceId,
+          projectId,
+        );
+        if (!canSeeProjectMembers(projectRole)) {
+          throw new ForbiddenException('Join the project to see its members');
+        }
+        const rows = await tx
+          .select(memberColumns)
+          .from(projectMembers)
+          .innerJoin(users, eq(users.id, projectMembers.userId))
+          .where(eq(projectMembers.projectId, projectId))
+          .orderBy(asc(projectMembers.createdAt), asc(projectMembers.userId));
+        return rows.map(toMember);
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
-    if (!canSeeProjectMembers(projectRole)) {
-      throw new ForbiddenException('Join the project to see its members');
-    }
-    const rows = await this.db
-      .select(memberColumns)
-      .from(projectMembers)
-      .innerJoin(users, eq(users.id, projectMembers.userId))
-      .where(eq(projectMembers.projectId, projectId))
-      .orderBy(asc(projectMembers.createdAt), asc(projectMembers.userId));
-    return rows.map(toMember);
   }
 
   /**

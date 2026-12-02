@@ -3,7 +3,7 @@ import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
@@ -518,6 +518,21 @@ describe('Projects (e2e)', () => {
 
   describe('GET …/projects/:projectId/members', () => {
     it('shows every member with their role, oldest first', async () => {
+      // The fixture adds all three in one transaction, at one time. Spread
+      // them in an order that is neither creation nor id order.
+      const joined = [dev, owner, lead];
+      for (const [index, user] of joined.entries()) {
+        await db
+          .update(projectMembers)
+          .set({ createdAt: new Date(Date.UTC(2026, 0, 1 + index)) })
+          .where(
+            and(
+              eq(projectMembers.projectId, projectId),
+              eq(projectMembers.userId, user.id),
+            ),
+          );
+      }
+
       const response = await signedIn(dev).get(membersPath()).expect(200);
 
       expect(
@@ -525,14 +540,11 @@ describe('Projects (e2e)', () => {
           m.userId,
           m.role,
         ]),
-      ).toEqual(
-        expect.arrayContaining([
-          [owner.id, 'project_admin'],
-          [lead.id, 'project_admin'],
-          [dev.id, 'developer'],
-        ]),
-      );
-      expect(response.body).toHaveLength(3);
+      ).toEqual([
+        [dev.id, 'developer'],
+        [owner.id, 'project_admin'],
+        [lead.id, 'project_admin'],
+      ]);
       expect(response.body[0]).toEqual({
         userId: expect.any(String),
         name: expect.any(String),
@@ -727,7 +739,10 @@ describe('Projects (e2e)', () => {
         .delete(`/api/workspaces/${workspaceId}/members/${dev.id}`)
         .expect(204);
 
-      expect(await projectRoles()).not.toHaveProperty(dev.id);
+      expect(await projectRoles()).toEqual({
+        [owner.id]: 'project_admin',
+        [lead.id]: 'project_admin',
+      });
     });
 
     it('removes a member who leaves from its projects', async () => {
@@ -735,7 +750,10 @@ describe('Projects (e2e)', () => {
         .post(`/api/workspaces/${workspaceId}/leave`)
         .expect(204);
 
-      expect(await projectRoles()).not.toHaveProperty(lead.id);
+      expect(await projectRoles()).toEqual({
+        [owner.id]: 'project_admin',
+        [dev.id]: 'developer',
+      });
     });
 
     it('deletes the projects with the workspace', async () => {
