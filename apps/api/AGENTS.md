@@ -26,10 +26,13 @@ ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
 cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
-[Authentication](#authentication). Workspaces (`src/workspaces/`): create, list mine, get one by id, rename, delete
-are implemented (KAN-75) — who may do what is in `workspace-permissions.ts` (the matrix of
-[docs/permissions.md](../../docs/permissions.md)), a stranger gets the same 404 as for a missing workspace. Members,
-roles, ownership transfer and invitations are a contract only (501, KAN-74) until KAN-79.
+[Authentication](#authentication). Workspaces (`src/workspaces/`): the workspace itself (KAN-75) and its members — list,
+role change, removal, leave, ownership transfer (KAN-79) — are implemented. Who may do what is in
+`workspace-permissions.ts` (the matrix of [docs/permissions.md](../../docs/permissions.md)); a stranger gets the same
+404 as for a missing workspace; a transaction that changes a workspace or its members starts with `lockMembership()`
+(`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
+(accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
+decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
 
 ### Database
 
@@ -99,6 +102,8 @@ In addition to the root criteria:
 - **ESM only.** Nest packages and this project are ESM: relative imports end in `.js`, `__dirname` doesn't exist
   (use `import.meta.dirname`).
 - **Tests run on Vitest:** mocks are `vi.fn()`, not `jest.fn()`. Unit tests — `src/**/*.spec.ts`, e2e — `test/`.
+  A unit spec of a service that queries the database answers its queries with `fakeDatabase()` (`test/fake-database.ts`)
+  and checks what the service does with the rows; what the SQL finds and locks is for e2e.
 - **One domain — one Nest module** in `src/<domain>/` (module, controller, service, their specs next to them). Keep
   controllers thin: HTTP in the controller, logic in the service.
 - **Validation** works with Zod (Standard Schema) without classes: `StandardSchemaValidationPipe` with
@@ -111,6 +116,8 @@ In addition to the root criteria:
   `src/common/user-text.schema.ts`, not a bare `z.string()`: it trims and rejects U+0000, which PostgreSQL can't store.
   In general, when the next layer limits a string in its own way (the database, `PasswordHasher` bytes after NFKC in
   `src/auth/auth.schema.ts`), check that limit in the Zod schema and add an e2e test that expects 400, not 500.
+- **Ids the client sends** (path parameters, body fields) — `idSchema` from `src/common/id.schema.ts`, not a bare
+  `z.uuid()`: it lower-cases the UUID, as PostgreSQL returns it, so `===` with an id from the database works.
 - **Error codes.** When the client must tell one error from another, give it an `errorCode`: add the code to
   `ErrorCodeSchema` (`src/common/error.schema.ts`) and throw `new ConflictException('English text', { errorCode: 'x' })`.
   `message` stays English and is for developers; user-facing texts live on the frontend (ADR-0013). HTTP request/response schemas (DTOs)

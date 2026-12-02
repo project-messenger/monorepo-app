@@ -33,7 +33,11 @@ export async function findMessages(
       messages: MailpitSummary[];
     };
     if (messages.length >= count) {
-      return messages.toSorted((a, b) => b.Created.localeCompare(a.Created));
+      // As times, not strings: Mailpit drops trailing zeros (`…13.8Z`), so
+      // `…13.8Z` would sort after `…13.81Z`.
+      return messages.toSorted(
+        (a, b) => Date.parse(b.Created) - Date.parse(a.Created),
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
