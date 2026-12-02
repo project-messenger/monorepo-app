@@ -24,7 +24,9 @@ monorepo-app/
   бэкенд (`node dist/main.js`) загружает их напрямую: Node.js отбрасывает типы
   ([type stripping](https://nodejs.org/api/typescript.html#type-stripping)). Поэтому внутри `@app/shared` относительные
   импорты заканчиваются на `.ts`, а в `tsconfig` приложений включены `rewriteRelativeImportExtensions` (api) и
-  `allowImportingTsExtensions` (web). Предложено агентом в KAN-96, ждёт решения команды.
+  `allowImportingTsExtensions` (web). Решено в KAN-96 ([ADR-0019](./adr/0019-direct-messages.md)). Node.js не
+  отбрасывает типы в файлах внутри `node_modules`, поэтому будущий Dockerfile бэкенда копирует workspace целиком, а не
+  собирает образ через `pnpm deploy`; если это станет неудобно — собрать `@app/shared` через `tsc`.
 
 ## Как всё связано
 

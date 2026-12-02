@@ -10,4 +10,6 @@
 ## Что сделать
 
 - [ ] KAN-37: проверить и дополнить инструкцию первого запуска вместе с другим участником команды.
-- [ ] Позже: Dockerfile для `web` и `api` — вместе с задачей [Процесс релиза](./release.md).
+- [ ] Позже: Dockerfile для `web` и `api` — вместе с задачей [Процесс релиза](./release.md). Образ `api` копирует
+      workspace целиком, а не `pnpm deploy`: бэкенд загружает исходники `@app/shared` через type stripping, а Node.js не
+      делает этого внутри `node_modules` ([architecture.md](../architecture.md)).
