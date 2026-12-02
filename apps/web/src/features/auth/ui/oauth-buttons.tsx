@@ -28,21 +28,23 @@ function OAuthButtonList({
   return (
     <Field>
       {error && <FieldError className="text-center">{error}</FieldError>}
-      {OAUTH_PROVIDERS.map((provider) => {
-        const Icon = providerIcons[provider.id];
-        return (
-          // Полный переход, а не next/link: OAuth уходит на бэкенд и к провайдеру.
-          <Button
-            key={provider.id}
-            variant="outline"
-            nativeButton={false}
-            render={<a href={buildOAuthUrl(provider.id, returnTo)} />}
-          >
-            <Icon data-icon="inline-start" />
-            {labels[intent](provider.name)}
-          </Button>
-        );
-      })}
+      {OAUTH_PROVIDERS.filter((provider) => provider.id === "github").map(
+        (provider) => {
+          const Icon = providerIcons[provider.id];
+          return (
+            // Полный переход, а не next/link: OAuth уходит на бэкенд и к провайдеру.
+            <Button
+              key={provider.id}
+              variant="outline"
+              nativeButton={false}
+              render={<a href={buildOAuthUrl(provider.id, returnTo)} />}
+            >
+              <Icon data-icon="inline-start" />
+              {labels[intent](provider.name)}
+            </Button>
+          );
+        },
+      )}
     </Field>
   );
 }

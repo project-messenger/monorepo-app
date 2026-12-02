@@ -25,7 +25,7 @@ export function AuthLayout({ children }: LayoutProps<"/">) {
           <ThemeToggle />
         </div>
         <main className="flex flex-1 items-center justify-center py-6">
-          <div className="w-full max-w-sm">{children}</div>
+          <div className="w-full max-w-lg">{children}</div>
         </main>
       </div>
     </div>
