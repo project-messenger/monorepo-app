@@ -20,7 +20,11 @@ monorepo-app/
 - **pnpm workspaces** связывают пакеты: `"@app/shared": "workspace:^"` — ссылка на папку, а не пакет из npm.
   Изменили `packages/shared` — оба приложения видят изменения сразу.
 - **Turborepo** запускает задачи (`dev`, `build`, `lint`, `typecheck`) во всех пакетах и кэширует результат.
-- `@app/shared` отдаёт исходники TypeScript без сборки; во фронтенде он указан в `transpilePackages`.
+- `@app/shared` отдаёт исходники TypeScript без сборки. Фронтенд собирает их сам (`transpilePackages`), а собранный
+  бэкенд (`node dist/main.js`) загружает их напрямую: Node.js отбрасывает типы
+  ([type stripping](https://nodejs.org/api/typescript.html#type-stripping)). Поэтому внутри `@app/shared` относительные
+  импорты заканчиваются на `.ts`, а в `tsconfig` приложений включены `rewriteRelativeImportExtensions` (api) и
+  `allowImportingTsExtensions` (web). Предложено агентом в KAN-96, ждёт решения команды.
 
 ## Как всё связано
 
