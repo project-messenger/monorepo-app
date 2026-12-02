@@ -8,6 +8,7 @@ import {
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq } from 'drizzle-orm';
 import type { ValidationErrorResponse } from '../common/error.schema.js';
+import { ConversationsService } from '../conversations/conversations.service.js';
 import type { Database, Transaction } from '../database/database.js';
 import { users } from '../users/users.table.js';
 import type {
@@ -45,7 +46,10 @@ const memberColumns = {
  */
 @Injectable()
 export class MembersService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly conversations: ConversationsService,
+  ) {}
 
   /** Every member may see the list (404 for a non-member). Oldest first. */
   async findAll(
@@ -102,12 +106,15 @@ export class MembersService {
         throw new ForbiddenException('Not allowed to remove this member');
       }
       // Only the membership: the user, their messages and tasks stay
-      // (docs/permissions.md, "Выбывшие участники"). Tasks and messages don't
-      // exist yet; their tasks will lose the assignee here.
+      // (docs/permissions.md, "Выбывшие участники"). Tasks don't exist yet;
+      // their tasks will lose the assignee here.
       await tx
         .delete(workspaceMembers)
         .where(membership(workspaceId, targetId));
     });
+    // After the commit: their open sockets stop getting the messages of the
+    // workspace's conversations (ADR-0019).
+    await this.conversations.leaveWorkspaceRooms(targetId, workspaceId);
   }
 
   /** Any member except the Owner (409 `owner_cannot_leave`). */
@@ -122,6 +129,7 @@ export class MembersService {
       }
       await tx.delete(workspaceMembers).where(membership(workspaceId, userId));
     });
+    await this.conversations.leaveWorkspaceRooms(userId, workspaceId);
   }
 
   /**

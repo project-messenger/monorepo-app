@@ -31,6 +31,10 @@ role change, removal, leave, ownership transfer (KAN-79) — are implemented. Wh
 (`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
 (accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
 decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
+Direct messages (KAN-96, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md)): one
+`conversations` table with `kind`, `conversation_members`, `messages`. Read or write a conversation only after
+`findAccessibleConversation()` (`conversation-access.ts`): the user is in the conversation **and** still in its
+workspace; otherwise answer `conversationNotFound()` (404 / `not_found`). Membership rows stay after a user leaves.
 
 ### Database
 
@@ -43,6 +47,8 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
   `drizzle-kit push`. After merging main — `db:check`.
 - Unique violations — only `isUniqueViolation(err, constraint)` (`src/database/unique-violation.ts`).
+- Log a failed query with `describeDatabaseError(err)` (`src/database/database-error.ts`), never the error itself:
+  its message and parameters may hold private message text.
 - The connection check stays in `main.ts`: `openapi` (CI) builds `AppModule` without a DB. e2e tests need one
   (`pnpm infra:up`, `db:migrate`); CI applies the migrations before them.
 
@@ -79,6 +85,11 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
   too (`test/realtime.e2e-spec.ts`, client — `test/socket-client.ts`).
 - Delete sessions only through `DrizzleSessionStore`: it tells the gateway (`SessionEndings`), which closes the
   sockets of the session.
+- A handler of a client event checks the payload with its `@app/shared` schema, checks access in the database (never
+  by the socket's rooms) and returns the ack. Events of one socket are handled one at a time (`IO_ADAPTER_OPTIONS`
+  in `redis-io.adapter.ts`).
+- To move sockets in or out of a room after a commit, use `RealtimeRooms` (`src/realtime/realtime-rooms.ts`): it
+  moves this instance's sockets directly and the other instances' through the Redis adapter.
 
 ## Commands
 

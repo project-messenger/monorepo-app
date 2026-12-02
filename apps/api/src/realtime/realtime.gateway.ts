@@ -1,16 +1,29 @@
+import {
+  SendMessagePayloadSchema,
+  SyncMessagesPayloadSchema,
+  type SendMessageAck,
+  type SyncMessagesAck,
+} from '@app/shared';
 import { Logger, type OnModuleDestroy } from '@nestjs/common';
 import { WsAuthenticator } from '@nestjs/authentication';
 import {
+  ConnectedSocket,
+  MessageBody,
   type OnGatewayConnection,
   type OnGatewayDisconnect,
   type OnGatewayInit,
+  SubscribeMessage,
   WebSocketGateway,
 } from '@nestjs/websockets';
 import type { Subscription } from 'rxjs';
 import { SessionEndings } from '../auth/session-endings.js';
 import { sessionDeadline } from '../auth/session-lifetime.js';
 import { DrizzleSessionStore } from '../auth/session.store.js';
-import { sessionRoom, userRoom } from './rooms.js';
+import { ConversationsService } from '../conversations/conversations.service.js';
+import { MessagesService } from '../conversations/messages.service.js';
+import { describeDatabaseError } from '../database/database-error.js';
+import { RealtimeRooms } from './realtime-rooms.js';
+import { chatRoom, sessionRoom, userRoom } from './rooms.js';
 import { authenticateHandshake } from './socket-auth.js';
 import type { AppServer, AppSocket } from './socket.types.js';
 
@@ -21,13 +34,13 @@ export const RETRY_CHECK_MS = 60_000;
 
 /**
  * The socket.io server on the API's HTTP port, path `/socket.io`
- * (ADR-0018). It only knows who is connected and closes sockets whose
- * session ended; events come in later tasks (direct messages, KAN-96).
+ * (ADR-0018). It closes sockets whose session ended and carries the
+ * messages of conversations (KAN-96, ADR-0019).
  *
  * Every socket belongs to a signed-in user: the handshake middleware refuses
  * anyone else, so handlers can rely on `socket.data`. Incoming events are
- * also checked by the global guard (ADR-0013); an e2e test of that comes
- * with the first event (KAN-96).
+ * also checked by the global guard (ADR-0013): after the session ends, an
+ * event gets `exception` instead of its ack.
  */
 // Only the `websocket` transport: long-polling needs sticky sessions with
 // several instances (https://socket.io/docs/v4/using-multiple-nodes/), so the
@@ -44,6 +57,13 @@ export class RealtimeGateway
   /** The next session check of each socket on this instance, by socket id. */
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private subscription?: Subscription;
+  /**
+   * Resolves when the socket is in the rooms of its conversations, by socket
+   * id. Nest takes events as soon as `handleConnection()` starts, so every
+   * handler waits for it: a message sent before would miss the answers to it
+   * from the other tabs.
+   */
+  private readonly ready = new Map<string, Promise<void>>();
   /** Set on shutdown: a check that finishes later schedules nothing. */
   private destroyed = false;
 
@@ -51,9 +71,14 @@ export class RealtimeGateway
     private readonly wsAuth: WsAuthenticator,
     private readonly sessions: DrizzleSessionStore,
     private readonly endings: SessionEndings,
+    private readonly rooms: RealtimeRooms,
+    private readonly conversations: ConversationsService,
+    private readonly messages: MessagesService,
   ) {}
 
   afterInit(server: AppServer): void {
+    this.rooms.attach(server);
+
     // Middleware only finds out who the user is. Rooms are joined on
     // `connection`: until the middleware is done, the socket is not in
     // `namespace.sockets`, and `disconnectSockets()` would miss it (ADR-0011).
@@ -86,8 +111,10 @@ export class RealtimeGateway
   }
 
   async handleConnection(socket: AppSocket): Promise<void> {
-    const { userId, sessionId } = socket.data;
-    await socket.join([userRoom(userId), sessionRoom(sessionId)]);
+    // Set before the first `await`: events may come right after this call.
+    const ready = this.joinRooms(socket);
+    this.ready.set(socket.id, ready);
+    await ready;
     // Checked again after joining: a sign-out between the handshake and the
     // join called `disconnectSockets()` before this socket was in the room
     // (ADR-0013, "WebSocket после выхода").
@@ -96,6 +123,54 @@ export class RealtimeGateway
 
   handleDisconnect(socket: AppSocket): void {
     this.clearTimer(socket.id);
+    this.ready.delete(socket.id);
+  }
+
+  /**
+   * Saves the message and sends it as `message:new` to the conversation's
+   * room, except this socket: it gets the ack. A retry with the same
+   * `clientId` sends the saved message again: the first try may have failed
+   * before its broadcast (ADR-0011). One socket's sends are handled one at a
+   * time, in order (`maxConcurrentMessages` in app.setup.ts).
+   */
+  @SubscribeMessage('message:send')
+  async sendMessage(
+    @ConnectedSocket() socket: AppSocket,
+    @MessageBody() body: unknown,
+  ): Promise<SendMessageAck> {
+    await this.ready.get(socket.id);
+    const payload = SendMessagePayloadSchema.safeParse(body);
+    if (!payload.success) return { ok: false, error: 'invalid_payload' };
+    let ack: SendMessageAck;
+    try {
+      ack = await this.messages.send(socket.data.userId, payload.data);
+    } catch (err) {
+      this.logger.warn(`message:send failed: ${describeDatabaseError(err)}`);
+      return { ok: false, error: 'unavailable' };
+    }
+    if (ack.ok) {
+      socket
+        .to(chatRoom(ack.message.conversationId))
+        .emit('message:new', ack.message);
+    }
+    return ack;
+  }
+
+  /** What changed in a conversation since the client's number (ADR-0011). */
+  @SubscribeMessage('message:sync')
+  async syncMessages(
+    @ConnectedSocket() socket: AppSocket,
+    @MessageBody() body: unknown,
+  ): Promise<SyncMessagesAck> {
+    await this.ready.get(socket.id);
+    const payload = SyncMessagesPayloadSchema.safeParse(body);
+    if (!payload.success) return { ok: false, error: 'invalid_payload' };
+    try {
+      return await this.messages.sync(socket.data.userId, payload.data);
+    } catch (err) {
+      this.logger.warn(`message:sync failed: ${describeDatabaseError(err)}`);
+      return { ok: false, error: 'unavailable' };
+    }
   }
 
   onModuleDestroy(): void {
@@ -105,6 +180,34 @@ export class RealtimeGateway
       clearTimeout(timer);
     }
     this.timers.clear();
+  }
+
+  /**
+   * Joins the user's rooms and the rooms of their conversations. Never
+   * rejects; closes the socket when the database fails, so the client
+   * reconnects instead of missing messages.
+   *
+   * The conversations are read after joining `user:<id>`, and read again
+   * after joining their rooms, because services move sockets through that
+   * room: a conversation opened meanwhile is either in the first read or
+   * joined through `user:<id>`; one the user lost meanwhile (left the
+   * workspace) is left again here (ADR-0011, "Комнаты").
+   */
+  private async joinRooms(socket: AppSocket): Promise<void> {
+    const { userId, sessionId } = socket.data;
+    await socket.join([userRoom(userId), sessionRoom(sessionId)]);
+    try {
+      const ids = await this.conversations.accessibleIds(userId);
+      await socket.join(ids.map(chatRoom));
+      const still = new Set(await this.conversations.accessibleIds(userId));
+      const lost = ids.filter((id) => !still.has(id)).map(chatRoom);
+      for (const room of lost) await socket.leave(room);
+    } catch (err) {
+      this.logger.warn(
+        `Could not read the conversations of a new socket, closing it: ${describeDatabaseError(err)}`,
+      );
+      socket.disconnect(true);
+    }
   }
 
   /**

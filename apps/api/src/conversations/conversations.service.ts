@@ -1,0 +1,256 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { InjectDrizzle } from '@nestjs/drizzle';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { describeDatabaseError } from '../database/database-error.js';
+import type { Database } from '../database/database.js';
+import { RealtimeRooms } from '../realtime/realtime-rooms.js';
+import { chatRoom } from '../realtime/rooms.js';
+import { users } from '../users/users.table.js';
+import { workspaceNotFound } from '../workspaces/workspace-locks.js';
+import { workspaceMembers } from '../workspaces/workspaces.table.js';
+import type { DirectMessage } from './conversations.schema.js';
+import { conversationMembers, conversations } from './conversations.table.js';
+
+/**
+ * Direct conversations of a workspace (KAN-96, ADR-0019) and the rooms of
+ * their sockets. Messages are in MessagesService.
+ *
+ * Who may see a conversation: its members who are still members of its
+ * workspace. Leaving the workspace keeps the conversation_members row, so the
+ * conversation comes back if they are invited again.
+ */
+@Injectable()
+export class ConversationsService {
+  private readonly logger = new Logger(ConversationsService.name);
+
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly rooms: RealtimeRooms,
+  ) {}
+
+  /**
+   * The direct conversation of the current user with `otherId` in the
+   * workspace, created on the first call. 404 when the caller is not a
+   * member of the workspace, or `otherId` is not. The caller checks that
+   * `otherId` is someone else.
+   */
+  async openDirectMessage(
+    userId: string,
+    workspaceId: string,
+    otherId: string,
+  ): Promise<DirectMessage> {
+    // No locks: if one of them leaves the workspace at the same moment, the
+    // conversation is simply read-only from the start, as after a later
+    // removal.
+    const people = await this.db
+      .select({ id: users.id, name: users.name })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          inArray(workspaceMembers.userId, [userId, otherId]),
+        ),
+      );
+    if (!people.some((person) => person.id === userId)) {
+      throw workspaceNotFound();
+    }
+    const other = people.find((person) => person.id === otherId);
+    if (!other) throw new NotFoundException('Member not found');
+
+    // The pair in the order of the CHECK and the unique index. `<` of two
+    // lower-case UUID strings is the order PostgreSQL gives `uuid` values.
+    const [dmUserA, dmUserB] =
+      userId < otherId ? [userId, otherId] : [otherId, userId];
+    const conversation = await this.db.transaction(async (tx) => {
+      // Two people opening it at once: the second INSERT waits for the
+      // first one's commit and does nothing, then the SELECT finds the row.
+      const [created] = await tx
+        .insert(conversations)
+        .values({ workspaceId, kind: 'dm', dmUserA, dmUserB })
+        .onConflictDoNothing({
+          target: [
+            conversations.workspaceId,
+            conversations.dmUserA,
+            conversations.dmUserB,
+          ],
+        })
+        .returning();
+      if (created) {
+        await tx.insert(conversationMembers).values([
+          { conversationId: created.id, userId: dmUserA },
+          { conversationId: created.id, userId: dmUserB },
+        ]);
+        return created;
+      }
+      const [found] = await tx
+        .select()
+        .from(conversations)
+        .where(
+          and(
+            eq(conversations.workspaceId, workspaceId),
+            eq(conversations.dmUserA, dmUserA),
+            eq(conversations.dmUserB, dmUserB),
+          ),
+        );
+      return found;
+    });
+
+    // After the commit, so a socket that joins can already read it. Also for
+    // a conversation that existed: joining twice does nothing.
+    this.rooms.join([userId, otherId], [chatRoom(conversation.id)]);
+    return {
+      id: conversation.id,
+      workspaceId: conversation.workspaceId,
+      otherUser: { id: other.id, name: other.name, isMember: true },
+      lastChangeSeq: conversation.lastSeq,
+      lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
+      createdAt: conversation.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * The current user's direct conversations in the workspace, the latest
+   * message first (a conversation without messages by when it was opened).
+   * 404 for a non-member.
+   */
+  async findDirectMessages(
+    userId: string,
+    workspaceId: string,
+  ): Promise<DirectMessage[]> {
+    const [membership] = await this.db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, userId),
+        ),
+      );
+    if (!membership) throw workspaceNotFound();
+
+    const rows = await this.db
+      .select({
+        id: conversations.id,
+        workspaceId: conversations.workspaceId,
+        lastSeq: conversations.lastSeq,
+        lastMessageAt: conversations.lastMessageAt,
+        createdAt: conversations.createdAt,
+        otherId: users.id,
+        otherName: users.name,
+        // Set when the other person is still a member of the workspace.
+        otherMembership: workspaceMembers.userId,
+      })
+      .from(conversationMembers)
+      .innerJoin(
+        conversations,
+        eq(conversations.id, conversationMembers.conversationId),
+      )
+      // The other one of the pair.
+      .innerJoin(
+        users,
+        or(
+          and(
+            eq(conversations.dmUserA, userId),
+            eq(users.id, conversations.dmUserB),
+          ),
+          and(
+            eq(conversations.dmUserB, userId),
+            eq(users.id, conversations.dmUserA),
+          ),
+        ),
+      )
+      .leftJoin(
+        workspaceMembers,
+        and(
+          eq(workspaceMembers.workspaceId, conversations.workspaceId),
+          eq(workspaceMembers.userId, users.id),
+        ),
+      )
+      .where(
+        and(
+          eq(conversationMembers.userId, userId),
+          eq(conversations.workspaceId, workspaceId),
+          eq(conversations.kind, 'dm'),
+        ),
+      )
+      .orderBy(
+        desc(
+          sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`,
+        ),
+        asc(conversations.id),
+      );
+    return rows.map((row) => ({
+      id: row.id,
+      workspaceId: row.workspaceId,
+      otherUser: {
+        id: row.otherId,
+        name: row.otherName,
+        isMember: row.otherMembership !== null,
+      },
+      lastChangeSeq: row.lastSeq,
+      lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  /**
+   * Ids of the conversations the user may see now, in every workspace: the
+   * rooms a new socket joins.
+   */
+  async accessibleIds(userId: string): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: conversations.id })
+      .from(conversationMembers)
+      .innerJoin(
+        conversations,
+        eq(conversations.id, conversationMembers.conversationId),
+      )
+      .innerJoin(
+        workspaceMembers,
+        and(
+          eq(workspaceMembers.workspaceId, conversations.workspaceId),
+          eq(workspaceMembers.userId, userId),
+        ),
+      )
+      .where(eq(conversationMembers.userId, userId));
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * Takes the user's sockets out of the rooms of their conversations in the
+   * workspace, on every instance. Call it after the commit that removed them
+   * from the workspace, so a socket connecting meanwhile does not join them
+   * again (see RealtimeGateway). Never rejects: the removal is already
+   * done, and the rooms only decide where `message:new` goes; access to
+   * messages is checked in the database anyway.
+   */
+  async leaveWorkspaceRooms(
+    userId: string,
+    workspaceId: string,
+  ): Promise<void> {
+    try {
+      const rows = await this.db
+        .select({ id: conversations.id })
+        .from(conversationMembers)
+        .innerJoin(
+          conversations,
+          eq(conversations.id, conversationMembers.conversationId),
+        )
+        .where(
+          and(
+            eq(conversationMembers.userId, userId),
+            eq(conversations.workspaceId, workspaceId),
+          ),
+        );
+      this.rooms.leave(
+        userId,
+        rows.map((row) => chatRoom(row.id)),
+      );
+    } catch (err) {
+      this.logger.error(
+        `Could not take the sockets of a removed member out of the conversation rooms: ${describeDatabaseError(err)}`,
+      );
+    }
+  }
+}

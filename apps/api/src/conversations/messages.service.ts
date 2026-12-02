@@ -1,0 +1,236 @@
+import type {
+  Message,
+  SendMessageAck,
+  SendMessagePayload,
+  SyncMessagesAck,
+  SyncMessagesPayload,
+} from '@app/shared';
+import { Injectable } from '@nestjs/common';
+import { InjectDrizzle } from '@nestjs/drizzle';
+import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm';
+import type { Database, Transaction } from '../database/database.js';
+import { isUniqueViolation } from '../database/unique-violation.js';
+import { workspaceMembers } from '../workspaces/workspaces.table.js';
+import {
+  conversationNotFound,
+  findAccessibleConversation,
+} from './conversation-access.js';
+import type {
+  MessageHistoryQuery,
+  MessagePage,
+} from './conversations.schema.js';
+import { conversations, messages } from './conversations.table.js';
+
+/** Most messages in one `message:sync` answer. */
+export const SYNC_PAGE_SIZE = 100;
+
+const messageColumns = {
+  id: messages.id,
+  conversationId: messages.conversationId,
+  seq: messages.seq,
+  changeSeq: messages.changeSeq,
+  clientId: messages.clientId,
+  userId: messages.userId,
+  text: messages.text,
+  createdAt: messages.createdAt,
+};
+
+// A read only snapshot: the messages and the conversation's counter are read
+// as of one moment, so `lastChangeSeq` never skips a message (ADR-0011).
+const SNAPSHOT = {
+  isolationLevel: 'repeatable read',
+  accessMode: 'read only',
+} as const;
+
+/**
+ * Messages of a conversation (ADR-0011, ADR-0019): send, sync and history.
+ * Access is checked in the database on every call (conversation-access.ts).
+ * Sending returns the ack; RealtimeGateway sends `message:new`.
+ */
+@Injectable()
+export class MessagesService {
+  constructor(@InjectDrizzle() private readonly db: Database) {}
+
+  /**
+   * Saves a message, or returns the one saved with the same `clientId`
+   * before (a retry). Rejects only when the database fails: the gateway
+   * answers `unavailable` then.
+   */
+  async send(
+    userId: string,
+    payload: SendMessagePayload,
+  ): Promise<SendMessageAck> {
+    try {
+      return await this.db.transaction((tx) =>
+        this.sendInTransaction(tx, userId, payload),
+      );
+    } catch (err) {
+      // The same `clientId` in another conversation at the same moment: the
+      // conversation locks don't make them wait for each other, the unique
+      // index does.
+      if (!isUniqueViolation(err, 'messages_user_client_id_unique')) throw err;
+      const existing = await this.findByClientId(
+        this.db,
+        userId,
+        payload.clientId,
+      );
+      if (existing?.conversationId !== payload.conversationId) {
+        return { ok: false, error: 'invalid_payload' };
+      }
+      return { ok: true, message: existing };
+    }
+  }
+
+  /**
+   * Changes in the conversation after `afterChangeSeq`, oldest first, at
+   * most SYNC_PAGE_SIZE.
+   */
+  async sync(
+    userId: string,
+    { conversationId, afterChangeSeq }: SyncMessagesPayload,
+  ): Promise<SyncMessagesAck> {
+    return this.db.transaction(async (tx) => {
+      const conversation = await findAccessibleConversation(
+        tx,
+        userId,
+        conversationId,
+      );
+      if (!conversation) return { ok: false, error: 'not_found' };
+      const rows = await tx
+        .select(messageColumns)
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, conversationId),
+            afterChangeSeq === null
+              ? undefined
+              : gt(messages.changeSeq, afterChangeSeq),
+          ),
+        )
+        .orderBy(asc(messages.changeSeq))
+        .limit(SYNC_PAGE_SIZE + 1);
+      return {
+        ok: true,
+        messages: rows.slice(0, SYNC_PAGE_SIZE).map(toMessage),
+        hasMore: rows.length > SYNC_PAGE_SIZE,
+        lastChangeSeq: conversation.lastSeq,
+      };
+    }, SNAPSHOT);
+  }
+
+  /** A page of history, oldest first. 404 without access. */
+  async findPage(
+    userId: string,
+    conversationId: string,
+    { beforeSeq, limit }: MessageHistoryQuery,
+  ): Promise<MessagePage> {
+    return this.db.transaction(async (tx) => {
+      const conversation = await findAccessibleConversation(
+        tx,
+        userId,
+        conversationId,
+      );
+      if (!conversation) throw conversationNotFound();
+      // The latest `limit` before `beforeSeq`, then turned oldest first.
+      const rows = await tx
+        .select(messageColumns)
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, conversationId),
+            beforeSeq === undefined ? undefined : lt(messages.seq, beforeSeq),
+          ),
+        )
+        .orderBy(desc(messages.seq))
+        .limit(limit + 1);
+      return {
+        messages: rows.slice(0, limit).reverse().map(toMessage),
+        hasMore: rows.length > limit,
+        lastChangeSeq: conversation.lastSeq,
+      };
+    }, SNAPSHOT);
+  }
+
+  private async sendInTransaction(
+    tx: Transaction,
+    userId: string,
+    { conversationId, clientId, text }: SendMessagePayload,
+  ): Promise<SendMessageAck> {
+    // Locked first: sends to one conversation take numbers one at a time, in
+    // the order they commit, and a retry waits for the first try to finish.
+    const conversation = await findAccessibleConversation(
+      tx,
+      userId,
+      conversationId,
+      { lock: true },
+    );
+    if (!conversation) return { ok: false, error: 'not_found' };
+
+    // A retry: the first try is committed, the lock above waited for it.
+    const existing = await this.findByClientId(tx, userId, clientId);
+    if (existing) {
+      return existing.conversationId === conversationId
+        ? { ok: true, message: existing }
+        : { ok: false, error: 'invalid_payload' };
+    }
+
+    // A direct conversation is read-only once the other person has left the
+    // workspace (ADR-0019).
+    const otherId =
+      conversation.dmUserA === userId
+        ? conversation.dmUserB
+        : conversation.dmUserA;
+    if (otherId !== null) {
+      const [other] = await tx
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, conversation.workspaceId),
+            eq(workspaceMembers.userId, otherId),
+          ),
+        );
+      if (!other) return { ok: false, error: 'read_only' };
+    }
+
+    // `now()` is the transaction's start, the same as the message's
+    // `created_at` default.
+    const [{ lastSeq }] = await tx
+      .update(conversations)
+      .set({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+        lastMessageAt: sql`now()`,
+      })
+      .where(eq(conversations.id, conversationId))
+      .returning({ lastSeq: conversations.lastSeq });
+    const [row] = await tx
+      .insert(messages)
+      .values({
+        conversationId,
+        userId,
+        clientId,
+        seq: lastSeq,
+        changeSeq: lastSeq,
+        text,
+      })
+      .returning(messageColumns);
+    return { ok: true, message: toMessage(row) };
+  }
+
+  private async findByClientId(
+    db: Database | Transaction,
+    userId: string,
+    clientId: string,
+  ): Promise<Message | undefined> {
+    const [row] = await db
+      .select(messageColumns)
+      .from(messages)
+      .where(and(eq(messages.userId, userId), eq(messages.clientId, clientId)));
+    return row && toMessage(row);
+  }
+}
+
+// The database gives a Date; the contract has an ISO string.
+function toMessage(row: Omit<Message, 'createdAt'> & { createdAt: Date }) {
+  return { ...row, createdAt: row.createdAt.toISOString() };
+}
