@@ -320,7 +320,7 @@ describe('Password reset (e2e, PostgreSQL, Mailpit)', () => {
       await logApp.close();
     });
 
-    it('never contain the link token or the new password', async () => {
+    it('never contain the link token, the new password or the address', async () => {
       for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
         vi.spyOn(console, method).mockImplementation(capture);
       }
@@ -357,7 +357,7 @@ describe('Password reset (e2e, PostgreSQL, Mailpit)', () => {
         );
 
         expect(logged.join('\n')).toContain('/api/auth/reset-password');
-        for (const secret of [token, newPassword]) {
+        for (const secret of [token, newPassword, account.email]) {
           expect(logged.join('\n')).not.toContain(secret);
           for (const response of responses) {
             expect(response.text).not.toContain(secret);

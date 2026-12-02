@@ -19,7 +19,7 @@ import { emailTokens } from './email-tokens.table.js';
  * The package asks the store to stay bounded, because anyone can ask for a
  * link: expired rows are deleted as new ones are saved. There is no extra
  * cap. A token is only saved for an existing account, and
- * PasswordResetMailer keeps at most one live link per user (it deletes the
+ * PasswordResetAccountHandler keeps at most one live link per user (it deletes the
  * older ones), so the table holds at most about one row per user.
  *
  * Each method follows the rule written on `EmailTokenStore` in the package

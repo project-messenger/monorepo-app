@@ -22,10 +22,12 @@ describe('PasswordResetAccountHandler', () => {
     new Date(createdAt.getTime() - seconds * 1000);
 
   let queries: FakeQuery[];
+  let fakeDb: ReturnType<typeof fakeDatabase>['db'];
   let logError: ReturnType<typeof vi.spyOn>;
   function handler(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
+    fakeDb = fake.db;
     return new PasswordResetAccountHandler(
       fake.db,
       mail as unknown as MailService,
@@ -70,8 +72,13 @@ describe('PasswordResetAccountHandler', () => {
   });
 
   describe('send', () => {
-    it('emails the link and deletes the older links', async () => {
+    it('emails the link, then deletes the older links', async () => {
       const reset = handler([...sendAnswers([secondsBefore(61)]), []]);
+      mail.send.mockImplementationOnce(() => {
+        // The older links are still there while the email goes out.
+        expect(deletes()).toEqual([]);
+        return Promise.resolve();
+      });
 
       await reset.send(link);
 
@@ -112,19 +119,42 @@ describe('PasswordResetAccountHandler', () => {
       expect(mail.send).not.toHaveBeenCalled();
     });
 
-    it('logs a failed email without the link or the address, and does not throw', async () => {
+    it('logs a failed email without the link or the address, keeps the older links and does not throw', async () => {
       mail.send.mockRejectedValueOnce(
         new Error(`550 no such user ${link.email}`),
       );
-      const reset = handler([...sendAnswers([]), []]);
+      const reset = handler(sendAnswers([secondsBefore(61)]));
 
       await expect(reset.send(link)).resolves.toBeUndefined();
 
+      expect(deletes()).toEqual([]);
       expect(logError).toHaveBeenCalledOnce();
       const [message] = logError.mock.calls[0] as [string];
       expect(message).toContain(link.userId);
       expect(message).not.toContain(token);
       expect(message).not.toContain(link.email);
+    });
+
+    it('logs a database error without its text and does not throw', async () => {
+      // As Drizzle fails: the query and its parameters in `message`, the
+      // driver's error with PostgreSQL's code in `cause`.
+      const failed = new Error(`Failed query: select … params: ${link.email}`, {
+        cause: Object.assign(new Error('deadlock detected'), {
+          code: '40P01',
+        }),
+      });
+      const reset = handler([]);
+      vi.spyOn(fakeDb, 'transaction').mockRejectedValueOnce(failed);
+
+      await expect(reset.send(link)).resolves.toBeUndefined();
+
+      expect(mail.send).not.toHaveBeenCalled();
+      expect(logError).toHaveBeenCalledOnce();
+      const [message] = logError.mock.calls[0] as [string];
+      expect(message).toContain(link.userId);
+      expect(message).toContain('code=40P01');
+      expect(message).not.toContain(link.email);
+      expect(message).not.toContain(token);
     });
   });
 
