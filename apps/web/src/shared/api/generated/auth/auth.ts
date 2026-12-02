@@ -23,10 +23,12 @@ import type {
 import type {
   BadRequestResponse,
   ErrorResponse,
+  ForgotPasswordRequest,
   LoginRequest,
   RegisterRequest,
   RegisterResponse,
   ResendVerificationCodeRequest,
+  ResetPasswordRequest,
   User,
   VerifyEmailRequest,
 } from "../model";
@@ -516,6 +518,240 @@ export const useAuthControllerResendCode = <
 > => {
   return useMutation(
     getAuthControllerResendCodeMutationOptions(options),
+    queryClient,
+  );
+};
+export const getAuthControllerForgotPasswordUrl = () => {
+  return `/api/auth/forgot-password`;
+};
+
+export const authControllerForgotPassword = async (
+  forgotPasswordRequest: ForgotPasswordRequest,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<void>(getAuthControllerForgotPasswordUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(forgotPasswordRequest),
+  });
+};
+
+export const getAuthControllerForgotPasswordMutationKey = () =>
+  ["authControllerForgotPassword"] as const;
+
+export const getAuthControllerForgotPasswordMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof authControllerForgotPassword>>,
+    TError,
+    AuthControllerForgotPasswordMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof authControllerForgotPassword>>,
+  TError,
+  AuthControllerForgotPasswordMutationVariables,
+  TContext
+> => {
+  const mutationKey = getAuthControllerForgotPasswordMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof authControllerForgotPassword>>,
+    AuthControllerForgotPasswordMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return authControllerForgotPassword(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type AuthControllerForgotPasswordMutationResult = NonNullable<
+  Awaited<ReturnType<typeof authControllerForgotPassword>>
+>;
+export type AuthControllerForgotPasswordMutationBody = ForgotPasswordRequest;
+export type AuthControllerForgotPasswordMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type AuthControllerForgotPasswordMutationVariables = {
+  data: ForgotPasswordRequest;
+};
+
+export const useAuthControllerForgotPassword = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof authControllerForgotPassword>>,
+      TError,
+      AuthControllerForgotPasswordMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof authControllerForgotPassword>>,
+  TError,
+  AuthControllerForgotPasswordMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getAuthControllerForgotPasswordMutationOptions(options),
+    queryClient,
+  );
+};
+export const getAuthControllerResetPasswordUrl = () => {
+  return `/api/auth/reset-password`;
+};
+
+export const authControllerResetPassword = async (
+  resetPasswordRequest: ResetPasswordRequest,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<void>(getAuthControllerResetPasswordUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(resetPasswordRequest),
+  });
+};
+
+export const getAuthControllerResetPasswordMutationKey = () =>
+  ["authControllerResetPassword"] as const;
+
+export const getAuthControllerResetPasswordMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof authControllerResetPassword>>,
+    TError,
+    AuthControllerResetPasswordMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof authControllerResetPassword>>,
+  TError,
+  AuthControllerResetPasswordMutationVariables,
+  TContext
+> => {
+  const mutationKey = getAuthControllerResetPasswordMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof authControllerResetPassword>>,
+    AuthControllerResetPasswordMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return authControllerResetPassword(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type AuthControllerResetPasswordMutationResult = NonNullable<
+  Awaited<ReturnType<typeof authControllerResetPassword>>
+>;
+export type AuthControllerResetPasswordMutationBody = ResetPasswordRequest;
+export type AuthControllerResetPasswordMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type AuthControllerResetPasswordMutationVariables = {
+  data: ResetPasswordRequest;
+};
+
+export const useAuthControllerResetPassword = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof authControllerResetPassword>>,
+      TError,
+      AuthControllerResetPasswordMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof authControllerResetPassword>>,
+  TError,
+  AuthControllerResetPasswordMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getAuthControllerResetPasswordMutationOptions(options),
     queryClient,
   );
 };

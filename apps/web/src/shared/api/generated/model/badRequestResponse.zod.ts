@@ -37,6 +37,7 @@ export const BadRequestResponse = zod.union([
         "invitation_pending",
         "owner_cannot_leave",
         "invitation_email_mismatch",
+        "invalid_reset_token",
       ])
       .optional(),
   }),
