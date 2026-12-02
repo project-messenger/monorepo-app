@@ -25,6 +25,10 @@ import { workspaceMembers, workspaces } from './workspaces.table.js';
  * and its cascade waits for the Admin's membership. Because all of them queue
  * on the workspace row first, a transaction that then locks two memberships
  * (lockMember) can take them in any order.
+ *
+ * Code that deletes workspace_members rows (e.g. a future account deletion,
+ * KAN-90) must lock the workspace first too: the delete cascades into
+ * project_members, and ProjectMembersService relies on the same queue.
  */
 export async function lockMembership(
   tx: Transaction,

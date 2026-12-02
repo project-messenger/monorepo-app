@@ -139,8 +139,8 @@ describe('ProjectsService', () => {
       expect(writes()).toEqual([]);
     });
 
-    it('answers 400 when the creator is in members, before the database', async () => {
-      const projects = service([]);
+    it('answers 400 when the creator is in members, after the role check', async () => {
+      const projects = service(signedInAs('owner'));
 
       const error = await errorOf(
         projects.create(me, workspace.id, {
@@ -150,7 +150,21 @@ describe('ProjectsService', () => {
       );
 
       expect(error.status).toBe(400);
-      expect(queries).toEqual([]);
+      expect(queries).toHaveLength(2);
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 404, not 400, to a stranger who lists themselves', async () => {
+      const projects = service([[workspace], []]);
+
+      expect(
+        await errorOf(
+          projects.create(me, workspace.id, {
+            name: 'Site',
+            members: [{ userId: me, role: 'developer' }],
+          }),
+        ),
+      ).toMatchObject({ status: 404 });
     });
   });
 

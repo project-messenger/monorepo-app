@@ -86,18 +86,20 @@ export class ProjectsService {
     body: CreateProjectRequest,
   ): Promise<Project> {
     const members = body.members ?? [];
-    // `===` is safe: idSchema lower-cases the ids (src/common/id.schema.ts).
-    if (members.some((member) => member.userId === userId)) {
-      // A frontend error, not a user's one: the form never offers the creator.
-      throw new BadRequestException(
-        'The creator is the Project Admin already: do not list them in members',
-      );
-    }
     return this.db.transaction(async (tx) => {
+      // First: a stranger to the workspace gets 404 whatever the body is.
       const { role } = await lockMembership(tx, userId, workspaceId);
       if (!canCreateProject(role)) {
         throw new ForbiddenException(
           'Only the Owner or an Admin may create projects',
+        );
+      }
+      // `===` is safe: idSchema lower-cases the ids (src/common/id.schema.ts).
+      if (members.some((member) => member.userId === userId)) {
+        // A frontend error, not a user's one: the form never offers the
+        // creator.
+        throw new BadRequestException(
+          'The creator is the Project Admin already: do not list them in members',
         );
       }
       if (members.length > 0) {

@@ -178,7 +178,8 @@ export class ProjectMembersService {
         throw new ForbiddenException('Only a Project Admin removes members');
       }
       // Only the membership. Tasks don't exist yet; their tasks will lose the
-      // assignee here (docs/permissions.md, "Выбывшие участники").
+      // assignee here (docs/permissions.md, "Исключение пользователя и
+      // сохранение истории").
       const removed = await tx
         .delete(projectMembers)
         .where(membership(projectId, targetId))

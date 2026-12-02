@@ -398,17 +398,50 @@ describe('Projects (e2e)', () => {
       expect(hidden.body).toEqual(missing.body);
     });
 
-    it('answers 404 for a project of another workspace', async () => {
-      const other = await signedIn(owner)
-        .post('/api/workspaces')
-        .send({ name: 'Other team' })
-        .expect(201);
-      workspaceIds.push(other.body.id);
+    // The Owner of both workspaces sends a project id of the first one under
+    // the second one's URL: every route answers 404 and changes nothing.
+    // Paths and bodies are functions: the users exist only in beforeEach.
+    it.each([
+      ['GET', 'get', () => '', undefined],
+      ['PATCH', 'patch', () => '', () => ({ name: 'Hijacked' })],
+      ['DELETE', 'delete', () => '', undefined],
+      ['GET …/members', 'get', () => '/members', undefined],
+      [
+        'POST …/members',
+        'post',
+        () => '/members',
+        () => ({ userId: owner.id, role: 'project_admin' }),
+      ],
+      [
+        'PATCH …/members/:userId',
+        'patch',
+        () => `/members/${dev.id}`,
+        () => ({ role: 'project_admin' }),
+      ],
+      [
+        'DELETE …/members/:userId',
+        'delete',
+        () => `/members/${dev.id}`,
+        undefined,
+      ],
+    ] as const)(
+      '%s answers 404 for a project of another workspace',
+      async (_, method, suffix, body) => {
+        const other = await signedIn(owner)
+          .post('/api/workspaces')
+          .send({ name: 'Other team' })
+          .expect(201);
+        workspaceIds.push(other.body.id);
+        const rolesBefore = await projectRoles();
+        const path = `/api/workspaces/${other.body.id}/projects/${projectId}${suffix()}`;
 
-      await signedIn(owner)
-        .get(`/api/workspaces/${other.body.id}/projects/${projectId}`)
-        .expect(404);
-    });
+        await signedIn(owner)[method](path).send(body?.()).expect(404);
+
+        const card = await signedIn(owner).get(projectPath()).expect(200);
+        expect(card.body.name).toBe('Site');
+        expect(await projectRoles()).toEqual(rolesBefore);
+      },
+    );
   });
 
   describe('PATCH /api/workspaces/:id/projects/:projectId', () => {
