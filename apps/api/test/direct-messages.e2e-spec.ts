@@ -396,6 +396,11 @@ describe('Direct messages (e2e, PostgreSQL, Redis)', () => {
       ]);
       const c = await socket.emitWithAck('message:send', payload);
 
+      // Equal acks alone would also pass if all three were errors.
+      expect(a).toMatchObject({
+        ok: true,
+        message: { clientId: payload.clientId, text: 'Hi' },
+      });
       expect(b).toEqual(a);
       expect(c).toEqual(a);
       const rows = await db

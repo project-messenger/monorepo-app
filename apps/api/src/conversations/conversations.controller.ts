@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -21,7 +20,6 @@ import { z } from 'zod';
 import {
   BadRequestResponseSchema,
   ErrorResponseSchema,
-  type ValidationErrorResponse,
 } from '../common/error.schema.js';
 import type { PublicUser } from '../users/users.service.js';
 import {
@@ -84,9 +82,6 @@ export class ConversationsController {
     @Body({ schema: OpenDirectMessageRequestSchema })
     body: OpenDirectMessageRequest,
   ): Promise<DirectMessage> {
-    // `===` is safe: idSchema lower-cases `userId`, as PostgreSQL returns
-    // `user.id` (src/common/id.schema.ts).
-    if (body.userId === user.id) throw directMessageToSelf();
     return this.conversations.openDirectMessage(user.id, id, body.userId);
   }
 
@@ -141,23 +136,4 @@ export class ConversationsController {
   ): Promise<MessagePage> {
     return this.messages.findPage(user.id, id, query);
   }
-}
-
-// Same shape as a 400 of the validation pipe (src/common/validation.ts), so the
-// client shows it like any other invalid value.
-function directMessageToSelf() {
-  const body: ValidationErrorResponse = {
-    statusCode: 400,
-    message: 'Validation failed',
-    error: 'Bad Request',
-    errorCode: 'validation_failed',
-    errors: [
-      {
-        path: 'userId',
-        code: 'custom',
-        message: 'Must be another member, not the current user',
-      },
-    ],
-  };
-  return new BadRequestException(body);
 }

@@ -1,6 +1,12 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import type { ValidationErrorResponse } from '../common/error.schema.js';
 import { describeDatabaseError } from '../database/database-error.js';
 import type { Database } from '../database/database.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
@@ -30,15 +36,17 @@ export class ConversationsService {
 
   /**
    * The direct conversation of the current user with `otherId` in the
-   * workspace, created on the first call. 404 when the caller is not a
-   * member of the workspace, or `otherId` is not. The caller checks that
-   * `otherId` is someone else.
+   * workspace, created on the first call. 400 when `otherId` is the caller,
+   * 404 when the caller is not a member of the workspace, or `otherId` is not.
    */
   async openDirectMessage(
     userId: string,
     workspaceId: string,
     otherId: string,
   ): Promise<DirectMessage> {
+    // `===` is safe: idSchema lower-cases the id from the body, as PostgreSQL
+    // returns `user.id` (src/common/id.schema.ts).
+    if (otherId === userId) throw directMessageToSelf();
     // No locks: if one of them leaves the workspace at the same moment, the
     // conversation is simply read-only from the start, as after a later
     // removal.
@@ -93,6 +101,9 @@ export class ConversationsService {
             eq(conversations.dmUserB, dmUserB),
           ),
         );
+      // The row the INSERT stumbled on was deleted before this SELECT: its
+      // workspace or one of the two users was deleted (FK cascade).
+      if (!found) throw workspaceNotFound();
       return found;
     });
 
@@ -311,4 +322,23 @@ export class ConversationsService {
       );
     return rows.map((row) => chatRoom(row.id));
   }
+}
+
+// Same shape as a 400 of the validation pipe (src/common/validation.ts), so the
+// client shows it like any other invalid value.
+function directMessageToSelf() {
+  const body: ValidationErrorResponse = {
+    statusCode: 400,
+    message: 'Validation failed',
+    error: 'Bad Request',
+    errorCode: 'validation_failed',
+    errors: [
+      {
+        path: 'userId',
+        code: 'custom',
+        message: 'Must be another member, not the current user',
+      },
+    ],
+  };
+  return new BadRequestException(body);
 }

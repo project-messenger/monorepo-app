@@ -54,6 +54,22 @@ describe('ConversationsService', () => {
     // The membership read once more after the join: both are still in.
     const stillIn = [{ userId: me }, { userId: other }];
 
+    it('answers 400 with the field when the other person is the caller', async () => {
+      const conversations = service([]);
+
+      const error: unknown = await conversations
+        .openDirectMessage(me, workspaceId, me)
+        .catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        statusCode: 400,
+        errorCode: 'validation_failed',
+        errors: [{ path: 'userId' }],
+      });
+      expect(queries).toEqual([]);
+    });
+
     it('answers 404 when the caller is not a member of the workspace', async () => {
       const conversations = service([[people[1]]]);
 
@@ -118,6 +134,16 @@ describe('ConversationsService', () => {
         lastChangeSeq: '7',
         lastMessageAt: '2026-12-01T11:00:00.000Z',
       });
+    });
+
+    it('answers 404 and moves no sockets when the existing row is gone', async () => {
+      // The INSERT hit the row, then a cascade deleted it before the SELECT.
+      const conversations = service([people, [], []]);
+
+      expect(
+        await statusOf(conversations.openDirectMessage(me, workspaceId, other)),
+      ).toBe(404);
+      expect(rooms.join).not.toHaveBeenCalled();
     });
 
     it('puts the sockets of both people into its room after the commit', async () => {
