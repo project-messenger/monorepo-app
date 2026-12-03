@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
+import { createWorkspaceRequestNameMax } from "@/shared/api/generated/model";
 
 import { CreateWorkspaceForm } from "./create-workspace-form";
 
@@ -93,6 +94,53 @@ describe("CreateWorkspaceForm", () => {
         "Пространство «Orbital» создано",
       );
     });
+  });
+
+  it("принимает название длиной 100 символов", async () => {
+    let requestBody: { name: string } | undefined;
+    server.use(
+      http.post(createWorkspaceUrl, async ({ request }) => {
+        requestBody = (await request.json()) as { name: string };
+        return HttpResponse.json(workspaceResponse, { status: 201 });
+      }),
+    );
+    renderForm();
+    const user = await fillWorkspaceName(
+      "a".repeat(createWorkspaceRequestNameMax),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Создать и пригласить команду" }),
+    );
+
+    await waitFor(() => {
+      expect(requestBody?.name).toHaveLength(createWorkspaceRequestNameMax);
+      expect(toast.success).toHaveBeenCalledWith(
+        `Пространство «${workspaceResponse.name}» создано`,
+      );
+    });
+  });
+
+  it("не отправляет название длиннее 100 символов и отключает кнопку", async () => {
+    let requestWasSent = false;
+    server.use(
+      http.post(createWorkspaceUrl, () => {
+        requestWasSent = true;
+        return HttpResponse.json(workspaceResponse, { status: 201 });
+      }),
+    );
+    renderForm();
+    await fillWorkspaceName("a".repeat(createWorkspaceRequestNameMax + 1));
+
+    expect(
+      await screen.findByText(
+        `Название пространства должно быть не длиннее ${createWorkspaceRequestNameMax} символов.`,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Создать и пригласить команду" }),
+    ).toBeDisabled();
+    expect(requestWasSent).toBe(false);
   });
 
   it("показывает состояние отправки, пока ждёт ответ API", async () => {

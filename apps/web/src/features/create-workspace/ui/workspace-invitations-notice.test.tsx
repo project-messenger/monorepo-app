@@ -212,4 +212,31 @@ describe("WorkspaceInvitationsNotice", () => {
       expect(screen.getByRole("dialog")).toBeInTheDocument();
     });
   });
+
+  it("оставляет модалку открытой и показывает ошибку, если отклонить приглашение не удалось", async () => {
+    server.use(
+      http.post(`${API_URL}/api/invitations/${invitation.id}/decline`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderNotice([invitation]);
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /Вас пригласили в 1 пространство.*Посмотреть приглашения/,
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Отклонить" }));
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        "Не удалось отклонить приглашение. Попробуйте ещё раз.",
+      );
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+  });
 });
