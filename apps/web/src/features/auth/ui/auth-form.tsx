@@ -145,7 +145,7 @@ function AuthForm(props: AuthFormProps) {
                     aria-invalid={invalid("terms")}
                     {...field}
                   />
-                  <FieldLabel htmlFor="terms" className="font-normal">
+                  <FieldLabel htmlFor="terms">
                     Принимаю условия использования и политику конфиденциальности
                   </FieldLabel>
                 </Field>
