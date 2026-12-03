@@ -23,6 +23,7 @@ export const ErrorResponse = zod.object({
       "invitation_pending",
       "owner_cannot_leave",
       "invitation_email_mismatch",
+      "already_project_member",
       "invalid_reset_token",
     ])
     .optional(),
