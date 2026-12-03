@@ -6,6 +6,7 @@ import {
   RegisterRequest as RegisterRequestSchema,
 } from "@/shared/api/generated/model";
 import { authErrorMessage } from "./error-messages";
+import type { AuthMode } from "./types";
 
 // Проверки полей берём из контракта бэкенда (`generated/model/*.zod.ts`):
 // `.pipe(...)` прогоняет уже подготовленное значение через ту же схему, что
@@ -72,8 +73,8 @@ export const registerResolver = zodResolver(registerSchema, {
   error: authErrorMessage,
 });
 
-export function createAuthResolver(isRegister: boolean) {
-  const schema = isRegister ? registerSchema : loginSchema;
+export function createAuthResolver(mode: AuthMode) {
+  const schema = mode === "register" ? registerSchema : loginSchema;
 
   return zodResolver(schema, {
     error: authErrorMessage,

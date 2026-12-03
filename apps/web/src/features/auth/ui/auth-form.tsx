@@ -44,7 +44,7 @@ function AuthForm(props: AuthFormProps) {
     getFieldState,
     formState: { errors },
   } = useForm<AuthFormValues, unknown, AuthFormData>({
-    resolver: createAuthResolver(isRegister),
+    resolver: createAuthResolver(props.mode),
     defaultValues: isRegister
       ? {
           name: "",

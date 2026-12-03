@@ -5,51 +5,44 @@ import { Suspense } from "react";
 
 import { Button } from "@/shared/ui/button";
 import { Field, FieldError } from "@/shared/ui/field";
-import { OAUTH_PROVIDERS } from "../config/providers";
+import {
+  OAUTH_BUTTON_LABELS,
+  VISIBLE_OAUTH_PROVIDERS,
+} from "../config/providers";
 import { buildOAuthUrl, oauthErrorMessage } from "../lib/oauth";
 import { providerIcons } from "./provider-icons";
+import type { AuthMode } from "../model/types";
 
-type Intent = "login" | "register";
-
-const labels: Record<Intent, (provider: string) => string> = {
-  login: (provider) => `Войти через ${provider}`,
-  register: (provider) => `Продолжить с ${provider}`,
-};
-
-function OAuthButtonList({
-  intent,
-  returnTo,
-  error,
-}: {
-  intent: Intent;
+type OAuthButtonListProps = {
+  intent: AuthMode;
   returnTo?: string | null;
   error?: string | null;
-}) {
+};
+
+function OAuthButtonList({ intent, returnTo, error }: OAuthButtonListProps) {
   return (
     <Field>
       {error && <FieldError className="text-center">{error}</FieldError>}
-      {OAUTH_PROVIDERS.filter((provider) => provider.id === "github").map(
-        (provider) => {
-          const Icon = providerIcons[provider.id];
-          return (
-            // Полный переход, а не next/link: OAuth уходит на бэкенд и к провайдеру.
-            <Button
-              key={provider.id}
-              variant="outline"
-              nativeButton={false}
-              render={<a href={buildOAuthUrl(provider.id, returnTo)} />}
-            >
-              <Icon data-icon="inline-start" />
-              {labels[intent](provider.name)}
-            </Button>
-          );
-        },
-      )}
+      {VISIBLE_OAUTH_PROVIDERS.map((provider) => {
+        const Icon = providerIcons[provider.id];
+        return (
+          // Полный переход, а не next/link: OAuth уходит на бэкенд и к провайдеру.
+          <Button
+            key={provider.id}
+            variant="outline"
+            nativeButton={false}
+            render={<a href={buildOAuthUrl(provider.id, returnTo)} />}
+          >
+            <Icon data-icon="inline-start" />
+            {OAUTH_BUTTON_LABELS[intent](provider.name)}
+          </Button>
+        );
+      })}
     </Field>
   );
 }
 
-function OAuthButtonsFromUrl({ intent }: { intent: Intent }) {
+function OAuthButtonsFromUrl({ intent }: { intent: AuthMode }) {
   const searchParams = useSearchParams();
   return (
     <OAuthButtonList
@@ -66,7 +59,7 @@ function OAuthButtonsFromUrl({ intent }: { intent: Intent }) {
  * требует Suspense, иначе страница не пререндерится, поэтому до гидрации
  * показываем те же кнопки с возвратом на главную.
  */
-export function OAuthButtons({ intent }: { intent: Intent }) {
+export function OAuthButtons({ intent }: { intent: AuthMode }) {
   return (
     <Suspense fallback={<OAuthButtonList intent={intent} />}>
       <OAuthButtonsFromUrl intent={intent} />
