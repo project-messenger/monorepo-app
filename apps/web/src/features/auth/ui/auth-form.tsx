@@ -108,11 +108,12 @@ function AuthForm(props: AuthFormProps) {
             id="password"
             autoComplete={isRegister ? "new-password" : "current-password"}
             aria-invalid={invalid("password")}
+            aria-describedby={passwordError ? "password-error" : undefined}
             {...register("password")}
           />
 
           {passwordError ? (
-            <FieldError errors={[passwordError]} />
+            <FieldError id="password-error" errors={[passwordError]} />
           ) : isRegister ? (
             <FieldDescription>
               Минимум {registerRequestPasswordMin} символов
@@ -126,9 +127,15 @@ function AuthForm(props: AuthFormProps) {
               id="confirm"
               autoComplete="new-password"
               aria-invalid={invalid("confirm")}
+              aria-describedby={
+                invalid("confirm") ? "confirm-error" : undefined
+              }
               {...register("confirm")}
             />
-            <FieldError errors={[getFieldState("confirm").error]} />
+            <FieldError
+              id="confirm-error"
+              errors={[getFieldState("confirm").error]}
+            />
           </Field>
         )}
         {isRegister && (
@@ -143,6 +150,9 @@ function AuthForm(props: AuthFormProps) {
                     checked={value}
                     onCheckedChange={onChange}
                     aria-invalid={invalid("terms")}
+                    aria-describedby={
+                      invalid("terms") ? "terms-error" : undefined
+                    }
                     {...field}
                   />
                   <FieldLabel htmlFor="terms">
@@ -152,6 +162,7 @@ function AuthForm(props: AuthFormProps) {
               )}
             />
             <FieldError
+              id="terms-error"
               className="-mt-3"
               errors={[getFieldState("terms").error]}
             />

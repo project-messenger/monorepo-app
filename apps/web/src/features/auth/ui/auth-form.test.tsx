@@ -71,6 +71,14 @@ describe("AuthForm", () => {
 
     expect(await screen.findByText("Введите email")).toBeInTheDocument();
     expect(screen.getByText("Введите пароль")).toBeInTheDocument();
+
+    expect(screen.getByLabelText("Рабочая почта")).toHaveAccessibleDescription(
+      "Введите email",
+    );
+    expect(screen.getByLabelText("Пароль")).toHaveAccessibleDescription(
+      "Введите пароль",
+    );
+
     expect(onSubmit).not.toHaveBeenCalled();
   });
 

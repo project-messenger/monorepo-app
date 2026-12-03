@@ -11,12 +11,18 @@ type TextFieldProps = ComponentProps<typeof Input> & {
 
 function TextField({ id, label, error, ...props }: TextFieldProps) {
   const invalid = !!error || undefined;
+  const errorId = `${id}-error`;
 
   return (
     <Field data-invalid={invalid}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input id={id} {...props} aria-invalid={invalid} />
-      <FieldError errors={[error]} />
+      <Input
+        id={id}
+        {...props}
+        aria-invalid={invalid}
+        aria-describedby={error ? errorId : undefined}
+      />
+      <FieldError id={errorId} errors={[error]} />
     </Field>
   );
 }
