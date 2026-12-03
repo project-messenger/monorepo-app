@@ -96,7 +96,6 @@ export function WorkspaceInvitationsDialog({
           Выберите пространство, чтобы присоединиться и начать работу.
         </DialogDescription>
       </DialogHeader>
-
       <ul className="flex max-h-[50svh] flex-col gap-3 overflow-y-auto">
         {invitations.map((invitation) => (
           <li
@@ -135,7 +134,6 @@ export function WorkspaceInvitationsDialog({
           </li>
         ))}
       </ul>
-
       <Typography as="p" variant="body-small" className="text-muted-foreground">
         Можно создать своё пространство и принять приглашения позже.
       </Typography>
