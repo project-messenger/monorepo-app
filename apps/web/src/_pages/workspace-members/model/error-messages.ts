@@ -5,7 +5,7 @@ import { ApiError } from "@/shared/api";
 // запросов тут разные причины падения, но тексты общие.
 
 /** Что показать, когда запрос списка или данных пространства упал. */
-export function queryErrorMessage(error: unknown): string {
+function queryErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return "Сессия истекла, войдите заново";
     if (error.status === 403) return "Недостаточно прав";
@@ -18,10 +18,10 @@ export function queryErrorMessage(error: unknown): string {
   return "Нет сети, попробуйте позже";
 }
 
-interface ErrorBody {
+type ErrorBody = {
   message?: string;
   errorCode?: string;
-}
+};
 
 function errorCodeOf(body: unknown): string | undefined {
   if (typeof body !== "object" || body === null) return undefined;
@@ -30,7 +30,7 @@ function errorCodeOf(body: unknown): string | undefined {
 }
 
 /** Что показать, когда мутация (приглашение, роль, удаление) упала. */
-export function mutationErrorMessage(error: unknown): string {
+function mutationErrorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return "Нет сети, попробуйте позже";
 
   switch (errorCodeOf(error.body)) {
@@ -73,7 +73,7 @@ const inviteFieldTitles: Readonly<Record<string, string>> = {
 // Тексты для проверок контракта `CreateInvitationRequest` (max 254, regex,
 // enum роли): подключается через `inviteMemberResolver`, поэтому форма не
 // увидит английский текст Zod.
-export function inviteErrorMessage(issue: ValidationIssue): string | undefined {
+function inviteErrorMessage(issue: ValidationIssue): string | undefined {
   const field = String(issue.path?.[0] ?? "");
   if (field === "role" && issue.code === "invalid_value")
     return "Выберите роль";
@@ -90,3 +90,5 @@ export function inviteErrorMessage(issue: ValidationIssue): string | undefined {
       return undefined;
   }
 }
+
+export { queryErrorMessage, mutationErrorMessage, inviteErrorMessage };

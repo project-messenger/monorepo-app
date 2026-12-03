@@ -24,23 +24,25 @@ import {
   inviteMemberResolver,
 } from "../model/invite-schema";
 
-interface RoleItem {
+type RoleItem = {
   value: AssignableRole;
   label: string;
-}
+};
 
-interface InviteMemberFormProps {
+type InviteMemberFormProps = {
   /** Отправляет приглашение; `false` — ошибка, поля не сбрасываем. */
   onInvite: (data: InviteMemberData) => Promise<boolean>;
   isPending?: boolean;
   roleItems?: RoleItem[];
-}
+};
 
-function InviteMemberForm({
-  onInvite,
-  isPending = false,
-  roleItems = ASSIGNABLE_ROLE_ITEMS,
-}: InviteMemberFormProps) {
+function InviteMemberForm(props: InviteMemberFormProps) {
+  const {
+    onInvite,
+    isPending = false,
+    roleItems = ASSIGNABLE_ROLE_ITEMS,
+  } = props;
+
   const defaultValues: InviteMemberFormValues = {
     email: "",
     role: roleItems[0]?.value ?? "member",

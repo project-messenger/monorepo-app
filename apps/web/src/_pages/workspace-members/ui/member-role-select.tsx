@@ -17,19 +17,16 @@ import {
 const isAssignableRole = (value: string | null): value is AssignableRole =>
   ASSIGNABLE_ROLE_ITEMS.some((item) => item.value === value);
 
-interface MemberRoleSelectProps {
+type MemberRoleSelectProps = {
   value: AssignableRole;
   memberName: string;
   onValueChange: (role: AssignableRole) => void;
   disabled?: boolean;
-}
+};
 
-function MemberRoleSelect({
-  value,
-  memberName,
-  onValueChange,
-  disabled,
-}: MemberRoleSelectProps) {
+function MemberRoleSelect(props: MemberRoleSelectProps) {
+  const { value, memberName, onValueChange, disabled } = props;
+
   return (
     <Select
       items={ASSIGNABLE_ROLE_ITEMS}

@@ -18,19 +18,18 @@ const workspaceSwitcherVariants = cva(
   },
 );
 
-function WorkspaceSwitcher({
-  className,
-  variant = "workspace",
-  children,
-  ...props
-}: React.ComponentProps<"button"> &
-  VariantProps<typeof workspaceSwitcherVariants>) {
+type WorkspaceSwitcherProps = React.ComponentProps<"button"> &
+  VariantProps<typeof workspaceSwitcherVariants>;
+
+function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
+  const { className, variant = "workspace", children, ...rest } = props;
+
   return (
     <button
       type="button"
       data-slot="workspace-switcher"
       className={cn(workspaceSwitcherVariants({ variant }), className)}
-      {...props}
+      {...rest}
     >
       <span className="min-w-0 truncate">{children}</span>
       <ChevronDownIcon aria-hidden className="size-4 shrink-0" />

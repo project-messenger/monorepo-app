@@ -2,17 +2,15 @@
 
 import { Button } from "@/shared/ui/button";
 
-interface RemoveMemberButtonProps {
+type RemoveMemberButtonProps = {
   memberName: string;
   onClick: () => void;
   disabled?: boolean;
-}
+};
 
-function RemoveMemberButton({
-  memberName,
-  onClick,
-  disabled,
-}: RemoveMemberButtonProps) {
+function RemoveMemberButton(props: RemoveMemberButtonProps) {
+  const { memberName, onClick, disabled } = props;
+
   return (
     <Button
       variant="link-destructive"

@@ -3,7 +3,7 @@
 // и показываем неактивными, чтобы каркас совпадал с макетом
 // (docs/backlog/workspace-ui.md).
 
-export interface SidebarNavItem {
+export type SidebarNavItem = {
   id: string;
   label: string;
   /** Счётчик справа: задачи «Моя работа», уведомления, непрочитанные. */
@@ -13,14 +13,14 @@ export interface SidebarNavItem {
   /** Раскрыт ли узел проекта; `undefined` — у пункта нет детей. */
   expanded?: boolean;
   children?: SidebarNavItem[];
-}
+};
 
-export interface SidebarNavSection {
+export type SidebarNavSection = {
   id: string;
   /** Заголовок секции; у верхнего блока пунктов его нет. */
   label?: string;
   items: SidebarNavItem[];
-}
+};
 
 export const SIDEBAR_NAV_SECTIONS: SidebarNavSection[] = [
   {

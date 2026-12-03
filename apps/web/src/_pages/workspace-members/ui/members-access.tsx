@@ -35,11 +35,17 @@ import type { AssignableRole } from "./member-role-select";
 import { MembersTable } from "./members-table";
 import { RolesInfoBox } from "./roles-info-box";
 
-interface MembersAccessProps {
+type MembersAccessProps = {
   workspaceId: string;
-}
+};
 
-function LoadingCard({ children }: { children: string }) {
+type LoadingCardProps = {
+  children: string;
+};
+
+function LoadingCard(props: LoadingCardProps) {
+  const { children } = props;
+
   return (
     <Card>
       <CardContent>
@@ -51,7 +57,9 @@ function LoadingCard({ children }: { children: string }) {
   );
 }
 
-function MembersAccess({ workspaceId }: MembersAccessProps) {
+function MembersAccess(props: MembersAccessProps) {
+  const { workspaceId } = props;
+
   const queryClient = useQueryClient();
   const session = useSession();
   const workspaceQuery = useWorkspacesControllerFindOne(workspaceId);

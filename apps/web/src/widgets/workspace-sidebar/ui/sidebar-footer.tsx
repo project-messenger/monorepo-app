@@ -15,23 +15,21 @@ import {
 } from "@/shared/ui/dropdown-menu";
 import { Typography } from "@/shared/ui/typography";
 
-interface SidebarFooterProps {
+type SidebarFooterProps = {
   workspaceId: string;
   /** Имя пользователя для карточки внизу сайдбара. */
   userName?: string;
   /** Название второго пространства для строки «Ещё пространство». */
   otherWorkspaceName?: string;
-}
+};
 
 /**
  * Футер сайдбара: переходы по пространству, подсказка о втором пространстве
  * и карточка пользователя с выходом.
  */
-function SidebarFooter({
-  workspaceId,
-  userName,
-  otherWorkspaceName,
-}: SidebarFooterProps) {
+function SidebarFooter(props: SidebarFooterProps) {
+  const { workspaceId, userName, otherWorkspaceName } = props;
+
   const logout = useLogout();
   const pathname = usePathname();
   const membersHref = ROUTES.workspaceMembers(workspaceId);

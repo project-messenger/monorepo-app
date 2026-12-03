@@ -7,11 +7,13 @@ import { MembersAccess } from "./members-access";
 
 export const metadata: Metadata = { title: "Команда и доступ" };
 
-interface WorkspaceMembersPageProps {
+type WorkspaceMembersPageProps = {
   workspaceId: string;
-}
+};
 
-function WorkspaceMembersPage({ workspaceId }: WorkspaceMembersPageProps) {
+function WorkspaceMembersPage(props: WorkspaceMembersPageProps) {
+  const { workspaceId } = props;
+
   return (
     <div className="flex flex-col">
       <div className="border-b border-border-subtle bg-card">

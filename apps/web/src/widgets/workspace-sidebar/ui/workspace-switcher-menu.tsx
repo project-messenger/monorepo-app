@@ -17,7 +17,7 @@ import {
 import { Typography } from "@/shared/ui/typography";
 import { WorkspaceSwitcher } from "@/shared/ui/workspace-switcher";
 
-interface WorkspaceSwitcherMenuProps {
+type WorkspaceSwitcherMenuProps = {
   /** Пространства пользователя из `GET /api/workspaces`. */
   workspaces: Workspace[];
   /** Пространство открытой страницы: помечается галочкой в списке. */
@@ -25,20 +25,16 @@ interface WorkspaceSwitcherMenuProps {
   isLoading?: boolean;
   isError?: boolean;
   className?: string;
-}
+};
 
 /**
  * Переключатель пространств в сайдбаре (`menu_example.png`): список пространств
  * пользователя и пункт «Создать пространство». Выход — в меню карточки
  * пользователя в футере сайдбара.
  */
-function WorkspaceSwitcherMenu({
-  workspaces,
-  currentWorkspace,
-  isLoading,
-  isError,
-  className,
-}: WorkspaceSwitcherMenuProps) {
+function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
+  const { workspaces, currentWorkspace, isLoading, isError, className } = props;
+
   const router = useRouter();
 
   return (

@@ -2,17 +2,15 @@
 
 import { Button } from "@/shared/ui/button";
 
-interface RevokeInvitationButtonProps {
+type RevokeInvitationButtonProps = {
   email: string;
   onClick: () => void;
   disabled?: boolean;
-}
+};
 
-function RevokeInvitationButton({
-  email,
-  onClick,
-  disabled,
-}: RevokeInvitationButtonProps) {
+function RevokeInvitationButton(props: RevokeInvitationButtonProps) {
+  const { email, onClick, disabled } = props;
+
   return (
     <Button
       variant="link-destructive"

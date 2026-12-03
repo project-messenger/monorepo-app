@@ -18,10 +18,11 @@ export const ASSIGNABLE_ROLE_ITEMS: {
  * Роли, которые текущий пользователь вправе назначить приглашённому:
  * Admin приглашает только участника, Owner — и админа (docs/permissions.md).
  */
-export function assignableRoleItemsFor(role: WorkspaceRole) {
+function assignableRoleItemsFor(role: WorkspaceRole) {
   return ASSIGNABLE_ROLE_ITEMS.filter((item) =>
     canInviteWithRole(role, item.value),
   );
 }
 
+export { assignableRoleItemsFor };
 export type { AssignableRole };

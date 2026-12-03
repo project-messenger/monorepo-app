@@ -2,16 +2,15 @@ import type { ReactNode } from "react";
 
 import { SidebarMobile, WorkspaceSidebar } from "@/widgets/workspace-sidebar";
 
-interface WorkspaceLayoutProps {
+type WorkspaceLayoutProps = {
   workspaceId: string;
   children: ReactNode;
-}
+};
 
 /** Каркас страниц пространства: сайдбар слева, контент справа. */
-export function WorkspaceLayout({
-  workspaceId,
-  children,
-}: WorkspaceLayoutProps) {
+function WorkspaceLayout(props: WorkspaceLayoutProps) {
+  const { workspaceId, children } = props;
+
   return (
     <div className="flex min-h-svh flex-1 flex-col lg:flex-row">
       <WorkspaceSidebar workspaceId={workspaceId} />
@@ -22,3 +21,5 @@ export function WorkspaceLayout({
     </div>
   );
 }
+
+export { WorkspaceLayout };

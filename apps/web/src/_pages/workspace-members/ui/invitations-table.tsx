@@ -17,7 +17,7 @@ import { WORKSPACE_ROLE_LABELS } from "../model/labels";
 import type { WorkspaceInvitation } from "../model/types";
 import { RevokeInvitationButton } from "./revoke-invitation-button";
 
-interface InvitationsTableProps {
+type InvitationsTableProps = {
   invitations: WorkspaceInvitation[];
   canRevoke: boolean;
   /** Показывать ли подсказку про форму приглашения в пустом списке. */
@@ -25,7 +25,7 @@ interface InvitationsTableProps {
   isLoading?: boolean;
   onRevoke: (invitation: WorkspaceInvitation) => void;
   pendingInvitationId?: string | null;
-}
+};
 
 function emptyStateText(canInvite: boolean) {
   return canInvite
@@ -33,14 +33,16 @@ function emptyStateText(canInvite: boolean) {
     : "Приглашений пока нет.";
 }
 
-function InvitationsTable({
-  invitations,
-  canRevoke,
-  canInvite = false,
-  isLoading = false,
-  onRevoke,
-  pendingInvitationId = null,
-}: InvitationsTableProps) {
+function InvitationsTable(props: InvitationsTableProps) {
+  const {
+    invitations,
+    canRevoke,
+    canInvite = false,
+    isLoading = false,
+    onRevoke,
+    pendingInvitationId = null,
+  } = props;
+
   if (isLoading) {
     return (
       <Card>

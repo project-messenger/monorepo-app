@@ -9,14 +9,19 @@ import {
   type SidebarNavSection,
 } from "../config/nav-sections";
 
-// Разделы без бэкенда: пункты на месте, но отключены (docs/backlog/workspace-ui.md).
-function NavItemRow({
-  item,
-  nested,
-}: {
+type NavItemRowProps = {
   item: SidebarNavItem;
   nested?: boolean;
-}) {
+};
+
+type NavSectionLabelProps = {
+  section: SidebarNavSection;
+};
+
+// Разделы без бэкенда: пункты на месте, но отключены (docs/backlog/workspace-ui.md).
+function NavItemRow(props: NavItemRowProps) {
+  const { item, nested } = props;
+
   return (
     <>
       <button
@@ -72,7 +77,9 @@ function NavItemRow({
   );
 }
 
-function NavSectionLabel({ section }: { section: SidebarNavSection }) {
+function NavSectionLabel(props: NavSectionLabelProps) {
+  const { section } = props;
+
   return (
     <div className="flex items-center justify-between px-2 pt-4 pb-1">
       <Typography
@@ -88,7 +95,7 @@ function NavSectionLabel({ section }: { section: SidebarNavSection }) {
 }
 
 /** Дерево разделов сайдбара из `config/nav-sections.ts`. */
-export function SidebarNav() {
+function SidebarNav() {
   return (
     <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
       {SIDEBAR_NAV_SECTIONS.map((section) => (
@@ -102,3 +109,5 @@ export function SidebarNav() {
     </nav>
   );
 }
+
+export { SidebarNav };

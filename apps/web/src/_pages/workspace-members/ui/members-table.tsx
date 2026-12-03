@@ -18,23 +18,25 @@ import { MemberIdentity } from "./member-identity";
 import { MemberRoleSelect, type AssignableRole } from "./member-role-select";
 import { RemoveMemberButton } from "./remove-member-button";
 
-interface MembersTableProps {
+type MembersTableProps = {
   members: WorkspaceMember[];
   currentUserId: string;
   currentUserRole?: WorkspaceRole;
   onChangeRole: (member: WorkspaceMember, role: AssignableRole) => void;
   onRemove: (member: WorkspaceMember) => void;
   pendingUserId?: string | null;
-}
+};
 
-function MembersTable({
-  members,
-  currentUserId,
-  currentUserRole,
-  onChangeRole,
-  onRemove,
-  pendingUserId = null,
-}: MembersTableProps) {
+function MembersTable(props: MembersTableProps) {
+  const {
+    members,
+    currentUserId,
+    currentUserRole,
+    onChangeRole,
+    onRemove,
+    pendingUserId = null,
+  } = props;
+
   return (
     <Card className="[--card-spacing:0]">
       <Table className="max-md:block">

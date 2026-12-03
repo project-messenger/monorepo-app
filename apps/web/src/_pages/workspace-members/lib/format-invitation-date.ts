@@ -5,10 +5,12 @@ const invitationDateFormatter = new Intl.DateTimeFormat("ru-RU", {
 });
 
 /** Дата создания приглашения: `2 декабря 2026`. */
-export function formatInvitationDate(createdAt: string): string {
+function formatInvitationDate(createdAt: string): string {
   const date = new Date(createdAt);
 
   return Number.isNaN(date.getTime())
     ? createdAt
     : invitationDateFormatter.format(date);
 }
+
+export { formatInvitationDate };

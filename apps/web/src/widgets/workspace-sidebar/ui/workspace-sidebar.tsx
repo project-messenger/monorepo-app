@@ -8,17 +8,17 @@ import { SidebarFooter } from "./sidebar-footer";
 import { SidebarNav } from "./sidebar-nav";
 import { WorkspaceSwitcherMenu } from "./workspace-switcher-menu";
 
-interface WorkspaceSidebarContentProps {
+type WorkspaceSidebarContentProps = {
   workspaceId: string;
-}
+};
 
 /**
  * Содержимое сайдбара: одно и то же в `aside` на десктопе и в `Sheet`
  * на узких экранах.
  */
-function WorkspaceSidebarContent({
-  workspaceId,
-}: WorkspaceSidebarContentProps) {
+function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
+  const { workspaceId } = props;
+
   const session = useSession();
   const workspaces = useWorkspacesControllerFindMine();
   const currentWorkspace = workspaces.data?.find(
@@ -52,12 +52,14 @@ function WorkspaceSidebarContent({
   );
 }
 
-interface WorkspaceSidebarProps extends WorkspaceSidebarContentProps {
+type WorkspaceSidebarProps = WorkspaceSidebarContentProps & {
   className?: string;
-}
+};
 
 /** Сайдбар пространства: тёмная панель слева от контента на `lg` и шире. */
-function WorkspaceSidebar({ className, ...props }: WorkspaceSidebarProps) {
+function WorkspaceSidebar(props: WorkspaceSidebarProps) {
+  const { className, ...rest } = props;
+
   return (
     <aside
       className={cn(
@@ -65,7 +67,7 @@ function WorkspaceSidebar({ className, ...props }: WorkspaceSidebarProps) {
         className,
       )}
     >
-      <WorkspaceSidebarContent {...props} />
+      <WorkspaceSidebarContent {...rest} />
     </aside>
   );
 }

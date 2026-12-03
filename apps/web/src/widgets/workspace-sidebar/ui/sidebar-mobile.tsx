@@ -14,9 +14,9 @@ import {
 
 import { WorkspaceSidebarContent } from "./workspace-sidebar";
 
-interface SidebarMobileProps {
+type SidebarMobileProps = {
   workspaceId: string;
-}
+};
 
 /** Клик по ссылке внутри меню закрывает его, чтобы не оставаться поверх страницы. */
 function closeOnLinkClick(close: () => void) {
@@ -30,7 +30,9 @@ function closeOnLinkClick(close: () => void) {
 /**
  * Узкие экраны: шапка с логотипом и кнопкой, открывающей сайдбар в `Sheet`.
  */
-function SidebarMobile({ workspaceId }: SidebarMobileProps) {
+function SidebarMobile(props: SidebarMobileProps) {
+  const { workspaceId } = props;
+
   const [open, setOpen] = useState(false);
 
   return (
