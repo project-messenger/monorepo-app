@@ -1,4 +1,4 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/shared/ui/button";
 import { Link } from "@/shared/ui/link";
@@ -18,6 +18,13 @@ export function CreateWorkspaceActions({
         size="app"
         type="submit"
       >
+        {isCreating && (
+          <LoaderCircle
+            aria-hidden="true"
+            className="animate-spin"
+            data-icon="inline-start"
+          />
+        )}
         {isCreating ? "Создаём пространство…" : "Создать и пригласить команду"}
         {!isCreating && (
           <ArrowRight aria-hidden="true" data-icon="inline-end" />

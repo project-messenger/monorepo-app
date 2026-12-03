@@ -167,9 +167,13 @@ describe("CreateWorkspaceForm", () => {
     );
     await requestStarted;
 
+    const submitButton = screen.getByRole("button", {
+      name: "Создаём пространство…",
+    });
+    expect(submitButton).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Создаём пространство…" }),
-    ).toBeDisabled();
+      submitButton.querySelector('[data-icon="inline-start"]'),
+    ).toBeInTheDocument();
 
     releaseResponse();
 
