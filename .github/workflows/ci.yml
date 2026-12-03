@@ -51,6 +51,18 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 12
+      # Redis для e2e-теста WebSocket (apps/api/test/realtime.e2e-spec.ts): два экземпляра
+      # API закрывают сокеты друг друга через Redis-адаптер socket.io. Тот же образ, что в
+      # docker-compose.yml; значения REDIS_* по умолчанию указывают на 127.0.0.1:6379.
+      redis:
+        image: redis:8.10.3-trixie
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
 
     # Переменные для API и drizzle-kit (схема — apps/api/src/config/env.schema.ts).
     # Должны совпадать с env сервиса postgres выше: в services контекст env недоступен.
