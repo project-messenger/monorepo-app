@@ -13,6 +13,11 @@ import {
 } from './password-reset.handler.js';
 import { SessionAuth } from './session-auth.provider.js';
 import { sessionCookieName } from './session-cookie.js';
+import { SessionEndings } from './session-endings.js';
+import {
+  SESSION_ABSOLUTE_TTL_MS,
+  SESSION_IDLE_TTL_MS,
+} from './session-lifetime.js';
 import { DrizzleSessionStore } from './session.store.js';
 import { VerificationCodeService } from './verification-code.service.js';
 
@@ -24,10 +29,10 @@ import { VerificationCodeService } from './verification-code.service.js';
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({
         session: {
-          // ADR-0013: one lifetime for everyone, no "remember me". The
-          // package defaults are shorter ('7d' and '1d').
-          absoluteTtl: '30d',
-          idleTtl: '7d',
+          // ADR-0013 lifetimes, in session-lifetime.ts: the WebSocket gateway
+          // needs them too.
+          absoluteTtl: SESSION_ABSOLUTE_TTL_MS,
+          idleTtl: SESSION_IDLE_TTL_MS,
           // `sid` in local development, `__Host-sid` on HTTPS (Safari).
           cookieName: sessionCookieName(
             config.get('CORS_ORIGIN', { infer: true }),
@@ -58,6 +63,10 @@ import { VerificationCodeService } from './verification-code.service.js';
     DrizzleEmailTokenStore,
     SessionAuth,
     PasswordResetAccountHandler,
+    SessionEndings,
   ],
+  // For the WebSocket gateway (src/realtime/): it reads sessions and closes
+  // sockets of ended ones.
+  exports: [DrizzleSessionStore, SessionEndings],
 })
 export class AuthModule {}
