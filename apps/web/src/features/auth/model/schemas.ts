@@ -71,3 +71,11 @@ export type RegisterData = z.output<typeof registerSchema>;
 export const registerResolver = zodResolver(registerSchema, {
   error: authErrorMessage,
 });
+
+export function createAuthResolver(isRegister: boolean) {
+  const schema = isRegister ? registerSchema : loginSchema;
+
+  return zodResolver(schema, {
+    error: authErrorMessage,
+  });
+}

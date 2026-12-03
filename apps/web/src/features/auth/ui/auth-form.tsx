@@ -6,10 +6,8 @@ import {
   type LoginFormValues,
   type RegisterData,
   type RegisterFormValues,
-  loginSchema,
-  registerSchema,
+  createAuthResolver,
 } from "../model/schemas";
-import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Field,
   FieldDescription,
@@ -17,13 +15,12 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/shared/ui/field";
-import { Input } from "@/shared/ui/input";
 import { Link } from "@/shared/ui/link";
 import { PasswordInput } from "@/shared/ui/password-input";
 import { Checkbox } from "@/shared/ui/checkbox";
 import { Button } from "@/shared/ui/button";
-import { authErrorMessage } from "../model/error-messages";
 import { registerRequestPasswordMin } from "@/shared/api/generated/model";
+import { TextField } from "./text-field";
 
 type AuthFormProps =
   | {
@@ -40,7 +37,6 @@ type AuthFormData = LoginData | RegisterData;
 
 function AuthForm(props: AuthFormProps) {
   const isRegister = props.mode === "register";
-  const schema = isRegister ? registerSchema : loginSchema;
   const {
     register,
     control,
@@ -48,9 +44,7 @@ function AuthForm(props: AuthFormProps) {
     getFieldState,
     formState: { errors },
   } = useForm<AuthFormValues, unknown, AuthFormData>({
-    resolver: zodResolver(schema, {
-      error: authErrorMessage,
-    }),
+    resolver: createAuthResolver(isRegister),
     defaultValues: isRegister
       ? {
           name: "",
@@ -68,6 +62,8 @@ function AuthForm(props: AuthFormProps) {
   const invalid = (name: keyof LoginFormValues | keyof RegisterFormValues) =>
     name in errors || undefined;
 
+  const passwordError = getFieldState("password").error;
+
   function submit(data: AuthFormData) {
     if (props.mode === "login") {
       props.onSubmit(data);
@@ -80,32 +76,24 @@ function AuthForm(props: AuthFormProps) {
     <form noValidate onSubmit={handleSubmit(submit)}>
       <FieldGroup>
         {isRegister && (
-          <Field data-invalid={invalid("name")}>
-            <FieldLabel htmlFor="name">Имя</FieldLabel>
-            <Input
-              id="name"
-              autoComplete="name"
-              placeholder="Иван Иванов"
-              aria-invalid={invalid("name")}
-              {...register("name")}
-            />
-            <FieldError errors={[getFieldState("name").error]} />
-          </Field>
-        )}
-
-        <Field data-invalid={invalid("email")}>
-          <FieldLabel htmlFor="email">Рабочая почта</FieldLabel>
-          <Input
-            id="email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@company.ru"
-            aria-invalid={invalid("email")}
-            {...register("email")}
+          <TextField
+            id="name"
+            label="Имя"
+            autoComplete="name"
+            placeholder="Иван Иванов"
+            error={getFieldState("name").error}
+            {...register("name")}
           />
-          <FieldError errors={[errors.email]} />
-        </Field>
-
+        )}
+        <TextField
+          id="email"
+          label="Рабочая почта"
+          type="email"
+          autoComplete="email"
+          placeholder="you@company.ru"
+          error={getFieldState("email").error}
+          {...register("email")}
+        />
         <Field data-invalid={invalid("password")}>
           <div className="flex items-center justify-between">
             <FieldLabel htmlFor="password">Пароль</FieldLabel>
@@ -123,15 +111,14 @@ function AuthForm(props: AuthFormProps) {
             {...register("password")}
           />
 
-          {errors.password ? (
-            <FieldError errors={[errors.password]} />
+          {passwordError ? (
+            <FieldError errors={[passwordError]} />
           ) : isRegister ? (
             <FieldDescription>
               Минимум {registerRequestPasswordMin} символов
             </FieldDescription>
           ) : null}
         </Field>
-
         {isRegister && (
           <Field data-invalid={invalid("confirm")}>
             <FieldLabel htmlFor="confirm">Повторите пароль</FieldLabel>
@@ -144,7 +131,6 @@ function AuthForm(props: AuthFormProps) {
             <FieldError errors={[getFieldState("confirm").error]} />
           </Field>
         )}
-
         {isRegister && (
           <>
             <Controller
@@ -171,7 +157,6 @@ function AuthForm(props: AuthFormProps) {
             />
           </>
         )}
-
         <Field>
           <Button type="submit">
             {isRegister ? "Создать аккаунт" : "Войти"}
