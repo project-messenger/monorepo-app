@@ -8,7 +8,7 @@ import { AuthStory, authStoryContent } from "@/widgets/auth-story";
 
 export function AuthLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="grid min-h-svh flex-1 lg:grid-cols-2">
+    <div className="grid min-h-svh flex-1 lg:grid-cols-[2fr_3fr]">
       <AuthStory content={authStoryContent} />
       <div className="flex min-w-0 flex-col p-4 sm:p-6">
         <div className="flex items-center justify-between gap-2">
