@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 
+export * from "./addProjectMemberRequest.zod.ts";
 export * from "./assignableWorkspaceRole.zod.ts";
 export * from "./authControllerLoginBody.zod.ts";
 export * from "./authControllerRegisterBody.zod.ts";
@@ -14,6 +15,7 @@ export * from "./badRequestResponse.zod.ts";
 export * from "./conversationsControllerFindMessagesParams.zod.ts";
 export * from "./conversationsControllerOpenDirectMessageBody.zod.ts";
 export * from "./createInvitationRequest.zod.ts";
+export * from "./createProjectRequest.zod.ts";
 export * from "./createWorkspaceRequest.zod.ts";
 export * from "./directMessage.zod.ts";
 export * from "./directMessageUser.zod.ts";
@@ -31,12 +33,21 @@ export * from "./membersControllerUpdateRoleBody.zod.ts";
 export * from "./message.zod.ts";
 export * from "./messagePage.zod.ts";
 export * from "./openDirectMessageRequest.zod.ts";
+export * from "./project.zod.ts";
+export * from "./projectMember.zod.ts";
+export * from "./projectMembersControllerAddBody.zod.ts";
+export * from "./projectMembersControllerUpdateRoleBody.zod.ts";
+export * from "./projectRole.zod.ts";
+export * from "./projectsControllerCreateBody.zod.ts";
+export * from "./projectsControllerUpdateBody.zod.ts";
 export * from "./registerByInvitationRequest.zod.ts";
 export * from "./registerRequest.zod.ts";
 export * from "./registerResponse.zod.ts";
 export * from "./resendVerificationCodeRequest.zod.ts";
 export * from "./transferOwnershipRequest.zod.ts";
 export * from "./updateMemberRoleRequest.zod.ts";
+export * from "./updateProjectMemberRoleRequest.zod.ts";
+export * from "./updateProjectRequest.zod.ts";
 export * from "./updateWorkspaceRequest.zod.ts";
 export * from "./user.zod.ts";
 export * from "./validationErrorResponse.zod.ts";
