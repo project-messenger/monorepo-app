@@ -27,8 +27,10 @@ vi.mock("sonner", () => ({
 
 import { toast } from "sonner";
 
-function renderForm() {
-  server.use(http.get(invitationsUrl, () => HttpResponse.json([])));
+function renderForm(
+  invitationsHandler: () => Response = () => HttpResponse.json([]),
+) {
+  server.use(http.get(invitationsUrl, invitationsHandler));
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -73,6 +75,51 @@ describe("CreateWorkspaceForm", () => {
     expect(requestWasSent).toBe(false);
   });
 
+  it("показывает переход на главную как ссылку", () => {
+    renderForm();
+
+    expect(
+      screen.getByRole("link", { name: "Пропустить создание" }),
+    ).toHaveAttribute("href", "/");
+  });
+
+  it("показывает ошибку загрузки приглашений и позволяет повторить запрос", async () => {
+    let requestCount = 0;
+    renderForm(() => {
+      requestCount += 1;
+
+      if (requestCount === 1) {
+        return HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        );
+      }
+
+      return HttpResponse.json([
+        {
+          id: "301c47e1-9ae8-4dc7-b833-48bcd8d7f63b",
+          workspace: {
+            id: "83b48883-c76f-4378-b753-4bcde55be25d",
+            name: "Orbital",
+          },
+          role: "member",
+          createdAt: "2026-11-18T10:30:00.000Z",
+        },
+      ]);
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Не удалось загрузить приглашения",
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+
+    expect(
+      await screen.findByText("Посмотреть приглашения"),
+    ).toBeInTheDocument();
+    expect(requestCount).toBe(2);
+  });
+
   it("отправляет очищенное от пробелов название и показывает успех", async () => {
     let requestBody: unknown;
     server.use(
@@ -93,6 +140,7 @@ describe("CreateWorkspaceForm", () => {
       expect(toast.success).toHaveBeenCalledWith(
         "Пространство «Orbital» создано",
       );
+      expect(screen.getByLabelText("Название пространства")).toHaveValue("");
     });
   });
 

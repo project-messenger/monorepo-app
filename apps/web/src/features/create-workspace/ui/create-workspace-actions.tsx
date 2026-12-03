@@ -1,6 +1,6 @@
 import { ArrowRight, LoaderCircle } from "lucide-react";
 
-import { Button } from "@/shared/ui/button";
+import { Button, buttonVariants } from "@/shared/ui/button";
 import { Link } from "@/shared/ui/link";
 
 export function CreateWorkspaceActions({
@@ -30,15 +30,16 @@ export function CreateWorkspaceActions({
           <ArrowRight aria-hidden="true" data-icon="inline-end" />
         )}
       </Button>
-      <Button
-        nativeButton={false}
-        render={<Link href={"/"} />}
-        variant="secondary"
-        className="w-full justify-start py-7"
-        size="app"
+      <Link
+        className={buttonVariants({
+          variant: "secondary",
+          size: "app",
+          className: "w-full justify-start py-7",
+        })}
+        href="/"
       >
         Пропустить создание
-      </Button>
+      </Link>
     </div>
   );
 }

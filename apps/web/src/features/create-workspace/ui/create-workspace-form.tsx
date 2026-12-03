@@ -18,6 +18,7 @@ import {
 import { CreateWorkspaceActions } from "./create-workspace-actions";
 import { WorkspaceFormHeading } from "./workspace-form-heading";
 import { WorkspaceFormDescription } from "./workspace-form-description";
+import { WorkspaceInvitationsError } from "./workspace-invitations-error";
 import { WorkspaceInvitationsNotice } from "./workspace-invitations-notice";
 import { WorkspaceNameField } from "./workspace-name-field";
 import { WorkspaceOwnerRole } from "./workspace-owner-role";
@@ -26,11 +27,17 @@ import { WorkspaceSetupSteps } from "./workspace-setup-steps";
 export function CreateWorkspaceForm() {
   const queryClient = useQueryClient();
   const createWorkspace = useWorkspacesControllerCreate();
-  const { data: invitations } = useInvitationsControllerFindMine();
+  const {
+    data: invitations,
+    isError: isInvitationsError,
+    isFetching: isInvitationsFetching,
+    refetch: refetchInvitations,
+  } = useInvitationsControllerFindMine();
   const {
     formState: { errors, isSubmitting },
     handleSubmit,
     register,
+    reset,
   } = useForm<CreateWorkspaceFormValues, unknown, CreateWorkspaceData>({
     defaultValues: { name: "" },
     mode: "onChange",
@@ -40,6 +47,7 @@ export function CreateWorkspaceForm() {
   async function onSubmit(values: CreateWorkspaceData) {
     try {
       const workspace = await createWorkspace.mutateAsync({ data: values });
+      reset();
       void queryClient.invalidateQueries({
         queryKey: getWorkspacesControllerFindMineQueryKey(),
       });
@@ -62,9 +70,14 @@ export function CreateWorkspaceForm() {
       <WorkspaceSetupSteps />
       <section className="flex flex-col gap-4">
         <WorkspaceFormHeading />
-        {invitations && invitations.length > 0 && (
+        {isInvitationsError && invitations === undefined ? (
+          <WorkspaceInvitationsError
+            isRetrying={isInvitationsFetching}
+            onRetry={() => void refetchInvitations()}
+          />
+        ) : invitations && invitations.length > 0 ? (
           <WorkspaceInvitationsNotice invitations={invitations} />
-        )}
+        ) : null}
         <WorkspaceFormDescription />
       </section>
       <WorkspaceNameField error={errors.name} register={register("name")} />
