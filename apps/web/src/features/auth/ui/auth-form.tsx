@@ -62,7 +62,6 @@ function AuthForm(props: AuthFormProps) {
       : {
           email: "",
           password: "",
-          remember: true,
         },
   });
 
@@ -171,26 +170,6 @@ function AuthForm(props: AuthFormProps) {
               errors={[getFieldState("terms").error]}
             />
           </>
-        )}
-
-        {!isRegister && (
-          <Controller
-            control={control}
-            name="remember"
-            render={({ field: { value, onChange, ...field } }) => (
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="remember"
-                  checked={value}
-                  onCheckedChange={onChange}
-                  {...field}
-                />
-                <FieldLabel htmlFor="remember" className="font-normal">
-                  Запомнить меня
-                </FieldLabel>
-              </Field>
-            )}
-          />
         )}
 
         <Field>

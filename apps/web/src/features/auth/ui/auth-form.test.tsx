@@ -102,10 +102,10 @@ describe("AuthForm", () => {
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("checkbox", {
+      screen.queryByRole("checkbox", {
         name: "Запомнить меня",
       }),
-    ).toBeChecked();
+    ).not.toBeInTheDocument();
 
     expect(screen.queryByLabelText("Имя")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Повторите пароль")).not.toBeInTheDocument();

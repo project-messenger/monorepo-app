@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { LoginRequest, RegisterRequest } from "@/shared/api";
+import type { RegisterRequest } from "@/shared/api";
 import {
   LoginRequest as LoginRequestSchema,
   RegisterRequest as RegisterRequestSchema,
@@ -26,8 +26,7 @@ export const loginSchema = LoginRequestSchema.extend({
   password: requiredPassword("Введите пароль").pipe(
     LoginRequestSchema.shape.password,
   ),
-  remember: z.boolean(),
-}).transform(({ email, password }): LoginRequest => ({ email, password }));
+});
 
 export type LoginFormValues = z.input<typeof loginSchema>;
 export type LoginData = z.output<typeof loginSchema>;

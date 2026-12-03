@@ -40,7 +40,6 @@ async function submit<TValues extends FieldValues, TTransformed = TValues>(
 const login: LoginFormValues = {
   email: "you@company.ru",
   password: "secret",
-  remember: true,
 };
 
 describe("loginResolver", () => {
@@ -49,7 +48,6 @@ describe("loginResolver", () => {
       await messages(loginResolver, {
         email: "",
         password: "",
-        remember: true,
       }),
     ).toEqual({ email: "Введите email", password: "Введите пароль" });
   });
@@ -68,7 +66,7 @@ describe("loginResolver", () => {
     });
   });
 
-  it("пропускает валидное значение дальше без полей формы", async () => {
+  it("возвращает валидные данные согласно контракту", async () => {
     const result = await submit(loginResolver, login);
 
     expect(result.errors).toEqual({});
