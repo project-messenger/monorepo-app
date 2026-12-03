@@ -18,6 +18,7 @@ export const ErrorCode = zod.enum([
   "invitation_pending",
   "owner_cannot_leave",
   "invitation_email_mismatch",
+  "already_project_member",
 ]);
 
 export type ErrorCode = zod.input<typeof ErrorCode>;
