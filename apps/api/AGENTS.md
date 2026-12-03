@@ -34,6 +34,10 @@ decline and cancel delete the row) and only the SHA-256 of the link token; the e
 Projects (`src/projects/`): only the contract so far (KAN-71) — every endpoint validates its input and answers 501.
 The implementation must also extend `MembersService.remove()` and `leave()`: a user who leaves a workspace leaves all
 its projects in the same transaction (docs/permissions.md).
+Direct messages (KAN-96, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md)): one
+`conversations` table with `kind`, `conversation_members`, `messages`. Read or write a conversation only after
+`findAccessibleConversation()` (`conversation-access.ts`): the user is in the conversation **and** still in its
+workspace; otherwise answer `conversationNotFound()` (404 / `not_found`). Membership rows stay after a user leaves.
 
 ### Database
 
@@ -46,6 +50,13 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
   `drizzle-kit push`. After merging main — `db:check`.
 - Unique violations — only `isUniqueViolation(err, constraint)` (`src/database/unique-violation.ts`).
+- Log a failed query with `describeDatabaseError(err)` (`src/database/database-error.ts`), never the error itself:
+  its message and parameters may hold private message text.
+- Races ([ADR-0020](../../docs/adr/0020-check-then-act-races.md)): a few-ms window between a permission check and
+  the read or write after it is accepted — don't add locks or merge queries for it. Data invariants (no duplicates,
+  `seq` order, an Owner per workspace, counters, limits) are always kept by the database: unique index, `CHECK`,
+  `FOR UPDATE`, a single `UPDATE`. A race that leaves a wrong state for good (a socket stays in a room) is always
+  closed, e.g. by checking again after the action.
 - The connection check stays in `main.ts`: `openapi` (CI) builds `AppModule` without a DB. e2e tests need one
   (`pnpm infra:up`, `db:migrate`); CI applies the migrations before them.
 
@@ -82,6 +93,11 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
   too (`test/realtime.e2e-spec.ts`, client — `test/socket-client.ts`).
 - Delete sessions only through `DrizzleSessionStore`: it tells the gateway (`SessionEndings`), which closes the
   sockets of the session.
+- A handler of a client event checks the payload with its `@app/shared` schema, checks access in the database (never
+  by the socket's rooms) and returns the ack. Events of one kind (e.g. `message:send`) from one socket are handled
+  one at a time (`IO_ADAPTER_OPTIONS` in `redis-io.adapter.ts`); events of different kinds may run in parallel.
+- To move sockets in or out of a room after a commit, use `RealtimeRooms` (`src/realtime/realtime-rooms.ts`): it
+  moves this instance's sockets directly and the other instances' through the Redis adapter.
 
 ## Commands
 

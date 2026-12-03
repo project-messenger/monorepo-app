@@ -1,0 +1,64 @@
+import { RealtimeRooms } from './realtime-rooms.js';
+import type { AppServer } from './socket.types.js';
+
+// A fake socket.io server: which sockets really move is checked in
+// test/direct-messages.e2e-spec.ts.
+describe('RealtimeRooms', () => {
+  function fakeServer() {
+    const local = { socketsJoin: vi.fn(), socketsLeave: vi.fn() };
+    const all = { socketsJoin: vi.fn(), socketsLeave: vi.fn() };
+    const server = {
+      in: vi.fn(() => all),
+      local: { in: vi.fn(() => local) },
+    };
+    return { server, local, all };
+  }
+
+  it('moves the users’ sockets into the rooms, here and on other instances', () => {
+    const { server, local, all } = fakeServer();
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+
+    rooms.join(['u-1', 'u-2'], ['chat:c-1']);
+
+    expect(server.local.in).toHaveBeenCalledWith(['user:u-1', 'user:u-2']);
+    expect(local.socketsJoin).toHaveBeenCalledWith(['chat:c-1']);
+    // Directly too: through Redis alone they would not move while it is down.
+    expect(server.in).toHaveBeenCalledWith(['user:u-1', 'user:u-2']);
+    expect(all.socketsJoin).toHaveBeenCalledWith(['chat:c-1']);
+  });
+
+  it('takes the user’s sockets out of the rooms, here and on other instances', () => {
+    const { server, local, all } = fakeServer();
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+
+    rooms.leave('u-1', ['chat:c-1', 'chat:c-2']);
+
+    expect(server.local.in).toHaveBeenCalledWith('user:u-1');
+    expect(local.socketsLeave).toHaveBeenCalledWith(['chat:c-1', 'chat:c-2']);
+    expect(server.in).toHaveBeenCalledWith('user:u-1');
+    expect(all.socketsLeave).toHaveBeenCalledWith(['chat:c-1', 'chat:c-2']);
+  });
+
+  it('does nothing without rooms', () => {
+    const { server } = fakeServer();
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+
+    rooms.join(['u-1'], []);
+    rooms.leave('u-1', []);
+
+    expect(server.in).not.toHaveBeenCalled();
+    expect(server.local.in).not.toHaveBeenCalled();
+  });
+
+  it('does nothing before the server starts', () => {
+    const rooms = new RealtimeRooms();
+
+    expect(() => {
+      rooms.join(['u-1'], ['chat:c-1']);
+      rooms.leave('u-1', ['chat:c-1']);
+    }).not.toThrow();
+  });
+});
