@@ -150,12 +150,13 @@
 Как устроена форма (образец — `features/auth`):
 
 1. Схема в `model/schemas.ts`: правила полей и тексты ошибок на русском. Проверки лимитов и форматов берите из
-   сгенерированной модели (`.pipe(Model.shape.<поле>)`), а тексты для них — в `model/error-messages.ts`. Схема и
-   резолвер экспортируются вместе (`loginResolver`, `registerResolver`) — так форму нельзя подключить без
-   переводов (см. [state-and-data](./state-and-data.md#модели-zod-схемы)).
-2. В компоненте `useForm({ resolver: loginResolver, defaultValues })`.
+   сгенерированной модели (`.pipe(Model.shape.<поле>)`), а тексты для них — в `model/error-messages.ts`.
+   Схемы, резолверы (`loginResolver`, `registerResolver`) и функция `createAuthResolver(mode)` экспортируются
+   из модели с общей настройкой текстов ошибок (см. [state-and-data](./state-and-data.md#модели-zod-схемы)).
+2. В общей форме `AuthForm` — `useForm({ resolver: createAuthResolver(props.mode), defaultValues })`.
 3. Обычные инпуты — `{...register("email")}`; компоненты Base UI (чекбокс, селект) — через `<Controller>`.
-4. Ошибки — `<FieldError errors={[errors.email]} />` из `shared/ui/field`.
+4. Ошибки получаем через `getFieldState("email").error` и отображаем с помощью `FieldError`
+   из `shared/ui/field`.
 
 ---
 

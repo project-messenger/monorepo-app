@@ -213,9 +213,12 @@ export const registerSchema = registerFields
 
 - **Тексты ошибок контракта задаёт резолвер, а не схема.** У проверки из контракта нет русского текста, а если
   писать его в схеме, придётся снова объявить `.min(...)` — то есть вернуть копию правила. Поэтому перевод живёт
-  в `features/*/model/error-messages.ts`, а резолвер собирается там же, где схема: `features/*/model/schemas.ts`
-  экспортирует `loginResolver` / `registerResolver` (`zodResolver(schema, { error: authErrorMessage })`).
-  Форма подключает готовый резолвер и не может забыть про тексты. Функция получает ошибку zod и возвращает текст,
+  в `features/*/model/error-messages.ts`, а резолвер собирается там же, где схема: `features/*/model/schemas.ts`.
+  В фиче `auth` экспортируются `loginResolver`, `registerResolver` и функция `createAuthResolver(mode)`,
+  которая выбирает схему в зависимости от режима входа или регистрации.
+  Общая форма `AuthForm` подключает резолвер через `createAuthResolver(props.mode)`.
+  Настройка текстов ошибок остаётся в модели (`zodResolver(schema, { error: authErrorMessage })`).
+  Функция `authErrorMessage` получает ошибку zod и возвращает текст,
   а числа берёт из неё же (`issue.minimum`, `issue.maximum`) — при смене контракта устаревать нечему.
   Незнакомые поля и проверки она не трогает: там работают сообщения из схемы.
 - **Граница простая** — куда писать текст ошибки:
