@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { CreateWorkspaceForm } from "@/features/create-workspace";
+import { CreateWorkspaceForm } from "./create-workspace-form";
 
 export const metadata: Metadata = { title: "Создание пространства" };
 
