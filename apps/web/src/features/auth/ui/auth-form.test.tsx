@@ -58,6 +58,23 @@ describe("AuthForm", () => {
     await user.click(screen.getByRole("button", { name: "Создать аккаунт" }));
 
     expect(await screen.findByText("Введите имя")).toBeInTheDocument();
+
+    expect(screen.getByLabelText("Имя")).toHaveAccessibleDescription(
+      "Введите имя",
+    );
+    expect(screen.getByLabelText("Рабочая почта")).toHaveAccessibleDescription(
+      "Введите email",
+    );
+    expect(screen.getByLabelText("Пароль")).toHaveAccessibleDescription(
+      "Введите пароль",
+    );
+    expect(
+      screen.getByLabelText("Повторите пароль"),
+    ).toHaveAccessibleDescription("Повторите пароль");
+    expect(screen.getByRole("checkbox")).toHaveAccessibleDescription(
+      "Нужно принять условия",
+    );
+
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
