@@ -25,7 +25,7 @@ export function CreateWorkspaceActions({
             data-icon="inline-start"
           />
         )}
-        {isCreating ? "Создаём пространство…" : "Создать и пригласить команду"}
+        {isCreating ? "Создаём пространство…" : "Создать пространство"}
         {!isCreating && (
           <ArrowRight aria-hidden="true" data-icon="inline-end" />
         )}

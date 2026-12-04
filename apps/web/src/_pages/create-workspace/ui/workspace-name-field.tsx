@@ -14,6 +14,7 @@ export function WorkspaceNameField({
   register: UseFormRegisterReturn<"name">;
 }) {
   const invalid = !!error || undefined;
+  const errorId = error ? "workspace-name-error" : undefined;
 
   return (
     <Field className="mt-8" data-invalid={invalid}>
@@ -26,9 +27,10 @@ export function WorkspaceNameField({
         variant="default"
         className="h-12 rounded-md bg-surface px-3 text-body"
         aria-invalid={invalid}
+        aria-describedby={errorId}
         {...register}
       />
-      <FieldError errors={[error]} />
+      <FieldError id={errorId} errors={[error]} />
     </Field>
   );
 }

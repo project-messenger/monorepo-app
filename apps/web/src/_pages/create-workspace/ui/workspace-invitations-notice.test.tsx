@@ -125,8 +125,26 @@ describe("WorkspaceInvitationsNotice", () => {
   it("принимает приглашение, обновляет список и закрывает пустую модалку", async () => {
     let remainingInvitations = [invitation];
     let acceptWasCalled = false;
+    let releaseRefresh!: () => void;
+    let notifyRefreshStarted!: () => void;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const refreshStarted = new Promise<void>((resolve) => {
+      notifyRefreshStarted = resolve;
+    });
+    let invitationsRequestCount = 0;
     server.use(
-      http.get(invitationsUrl, () => HttpResponse.json(remainingInvitations)),
+      http.get(invitationsUrl, async () => {
+        invitationsRequestCount += 1;
+
+        if (invitationsRequestCount > 1) {
+          notifyRefreshStarted();
+          await refreshGate;
+        }
+
+        return HttpResponse.json(remainingInvitations);
+      }),
       http.post(`${API_URL}/api/invitations/${invitation.id}/accept`, () => {
         acceptWasCalled = true;
         remainingInvitations = [];
@@ -142,6 +160,12 @@ describe("WorkspaceInvitationsNotice", () => {
       }),
     );
     await user.click(screen.getByRole("button", { name: "Принять" }));
+
+    await refreshStarted;
+    expect(screen.getByRole("button", { name: "Принять" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Отклонить" })).toBeDisabled();
+
+    releaseRefresh();
 
     await waitFor(() => {
       expect(acceptWasCalled).toBe(true);

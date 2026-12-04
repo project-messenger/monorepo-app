@@ -65,13 +65,14 @@ describe("CreateWorkspaceForm", () => {
 
     await userEvent
       .setup()
-      .click(
-        screen.getByRole("button", { name: "Создать и пригласить команду" }),
-      );
+      .click(screen.getByRole("button", { name: "Создать пространство" }));
 
     expect(
-      await screen.findByText("Введите название пространства."),
-    ).toBeInTheDocument();
+      await screen.findByRole("textbox", {
+        name: "Название пространства",
+        description: "Введите название пространства.",
+      }),
+    ).toHaveAttribute("aria-invalid", "true");
     expect(requestWasSent).toBe(false);
   });
 
@@ -132,7 +133,7 @@ describe("CreateWorkspaceForm", () => {
     const user = await fillWorkspaceName("  Orbital  ");
 
     await user.click(
-      screen.getByRole("button", { name: "Создать и пригласить команду" }),
+      screen.getByRole("button", { name: "Создать пространство" }),
     );
 
     await waitFor(() => {
@@ -158,7 +159,7 @@ describe("CreateWorkspaceForm", () => {
     );
 
     await user.click(
-      screen.getByRole("button", { name: "Создать и пригласить команду" }),
+      screen.getByRole("button", { name: "Создать пространство" }),
     );
 
     await waitFor(() => {
@@ -186,7 +187,7 @@ describe("CreateWorkspaceForm", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Создать и пригласить команду" }),
+      screen.getByRole("button", { name: "Создать пространство" }),
     ).toBeDisabled();
     expect(requestWasSent).toBe(false);
   });
@@ -211,7 +212,7 @@ describe("CreateWorkspaceForm", () => {
     const user = await fillWorkspaceName();
 
     await user.click(
-      screen.getByRole("button", { name: "Создать и пригласить команду" }),
+      screen.getByRole("button", { name: "Создать пространство" }),
     );
     await requestStarted;
 
@@ -245,7 +246,7 @@ describe("CreateWorkspaceForm", () => {
     const user = await fillWorkspaceName();
 
     await user.click(
-      screen.getByRole("button", { name: "Создать и пригласить команду" }),
+      screen.getByRole("button", { name: "Создать пространство" }),
     );
 
     await waitFor(() => {
@@ -268,7 +269,7 @@ describe("CreateWorkspaceForm", () => {
     const user = await fillWorkspaceName();
 
     await user.click(
-      screen.getByRole("button", { name: "Создать и пригласить команду" }),
+      screen.getByRole("button", { name: "Создать пространство" }),
     );
 
     await waitFor(() => {

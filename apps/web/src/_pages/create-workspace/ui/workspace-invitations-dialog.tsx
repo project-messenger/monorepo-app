@@ -32,15 +32,19 @@ export function WorkspaceInvitationsDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const acceptInvitation = useInvitationsControllerAccept();
-  const declineInvitation = useInvitationsControllerDecline();
-  const isPending = acceptInvitation.isPending || declineInvitation.isPending;
-
-  async function refreshInvitations() {
-    await queryClient.invalidateQueries({
+  function refreshInvitations() {
+    return queryClient.invalidateQueries({
       queryKey: getInvitationsControllerFindMineQueryKey(),
     });
   }
+
+  const acceptInvitation = useInvitationsControllerAccept({
+    mutation: { onSuccess: refreshInvitations },
+  });
+  const declineInvitation = useInvitationsControllerDecline({
+    mutation: { onSuccess: refreshInvitations },
+  });
+  const isPending = acceptInvitation.isPending || declineInvitation.isPending;
 
   async function handleAccept(invitation: IncomingInvitation) {
     if (onAcceptInvitation) {
@@ -52,7 +56,6 @@ export function WorkspaceInvitationsDialog({
       const workspace = await acceptInvitation.mutateAsync({
         invitationId: invitation.id,
       });
-      await refreshInvitations();
       toast.success(`Вы присоединились к пространству «${workspace.name}»`);
       if (invitations.length === 1) onOpenChange(false);
     } catch {
@@ -68,7 +71,6 @@ export function WorkspaceInvitationsDialog({
 
     try {
       await declineInvitation.mutateAsync({ invitationId: invitation.id });
-      await refreshInvitations();
       toast.success(`Приглашение в «${invitation.workspace.name}» отклонено`);
       if (invitations.length === 1) onOpenChange(false);
     } catch {
