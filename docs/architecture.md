@@ -36,8 +36,8 @@ flowchart LR
 ```
 
 PostgreSQL подключён к бэкенду через Drizzle ([ADR-0012](./adr/0012-orm-drizzle.md),
-[README API](../apps/api/README.md#база-данных)). Redis и WebSocket ещё не подключены — это план, а не текущее
-состояние.
+[README API](../apps/api/README.md#база-данных)). WebSocket (socket.io) работает через Redis-адаптер, событий в нём пока нет
+([ADR-0018](./adr/0018-websocket-gateway.md)).
 Локальные PostgreSQL и Redis запускаются через Docker Compose; приложения работают на компьютере разработчика.
 Инструкция — в [корневом README](../README.md#локальные-postgresql-и-redis),
 решение и его причины — в [ADR-0010](./adr/0010-local-infrastructure.md).

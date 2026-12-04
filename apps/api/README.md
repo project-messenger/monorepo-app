@@ -14,8 +14,9 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 [`localhost:3001/api/docs`](http://localhost:3001/api/docs) и файл [`openapi.json`](./openapi.json), из которого
 фронтенд генерирует клиент ([ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md)). PostgreSQL подключён
 через Drizzle (см. [«База данных»](#база-данных)). Для писем есть `MailService` из
-[`src/mail/`](./src/mail/), SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)); пока его никто не вызывает. Ещё не подключены Redis и WebSocket — каждое из
-этого отдельная задача. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
+[`src/mail/`](./src/mail/), SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)); пока его никто не вызывает. WebSocket — socket.io на том же порту, путь
+`/socket.io`, только транспорт `websocket`; между инстансами — через Redis ([`src/realtime/`](./src/realtime/),
+[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Без Redis API не запускается, как и без PostgreSQL. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
 
 ## Переменные окружения
 
@@ -62,8 +63,8 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 
 Переменные файлов не используют подстановки `${...}`: хост, порт и учётные данные хранятся отдельными полями.
 
-Эти же переменные `POSTGRES_*` читают и API, и `drizzle-kit` (см. [«База данных»](#база-данных)). Redis-клиент
-подключается отдельной задачей.
+Эти же переменные `POSTGRES_*` читают и API, и `drizzle-kit` (см. [«База данных»](#база-данных)). Переменные `REDIS_*`
+читает адаптер socket.io (`connectWebSockets()` в [`src/app.setup.ts`](./src/app.setup.ts)).
 
 ## База данных
 

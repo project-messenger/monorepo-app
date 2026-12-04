@@ -7,6 +7,10 @@ import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test, TestingModule } from '@nestjs/testing';
 import { eq, inArray } from 'drizzle-orm';
 import { AppModule } from './../src/app.module.js';
+import {
+  SessionEndings,
+  type SessionEnded,
+} from './../src/auth/session-endings.js';
 import { DrizzleSessionStore } from './../src/auth/session.store.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
@@ -20,6 +24,7 @@ describe('DrizzleSessionStore (e2e, PostgreSQL)', () => {
   let db: Database;
   let storage: AuthenticationStorage;
   let store: DrizzleSessionStore;
+  let ended: SessionEnded[];
   const createdUserIds: string[] = [];
 
   beforeAll(async () => {
@@ -32,7 +37,10 @@ describe('DrizzleSessionStore (e2e, PostgreSQL)', () => {
 
   beforeEach(() => {
     storage = new AuthenticationStorage();
-    store = new DrizzleSessionStore(db, storage);
+    const endings = new SessionEndings();
+    ended = [];
+    endings.ended$.subscribe((e) => ended.push(e));
+    store = new DrizzleSessionStore(db, storage, endings);
   });
 
   afterAll(async () => {
@@ -159,6 +167,9 @@ describe('DrizzleSessionStore (e2e, PostgreSQL)', () => {
     expect(await store.deleteSession(record.id)).toBe(true);
     expect(await store.deleteSession(record.id)).toBe(false);
     expect(await store.getSession(record.id)).toBeUndefined();
+    // Published once, by the call that deleted it: the WebSocket gateway
+    // closes the sockets of that session.
+    expect(ended).toEqual([{ sessionId: record.id }]);
   });
 
   it("lists and deletes only the given user's sessions", async () => {
@@ -180,6 +191,7 @@ describe('DrizzleSessionStore (e2e, PostgreSQL)', () => {
 
     expect(await store.listUserSessions(userId)).toEqual([]);
     expect(await store.getSession(other.id)).toBeDefined();
+    expect(ended).toEqual([{ userId }]);
   });
 
   it('deletes the sessions of a deleted user', async () => {

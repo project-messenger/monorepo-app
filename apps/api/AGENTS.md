@@ -19,10 +19,8 @@ PostgreSQL is connected through Drizzle — see [Database](#database). Outgoing 
 keep each email's text in its own builder next to it (`invitation-email.ts`) and escape user values in HTML; what a
 request does when sending fails — [ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md). Never log links with
 tokens; log a failed send with `describeMailError()` (`src/mail/mail-error.ts`), never the error's message or stack:
-nodemailer puts the server's answer there, often with the recipient's address. Not set up yet (planned): Redis,
-WebSockets.
-**Don't add any of them as a side effect of another task** — each one is a separate task and, where it is a fork, an
-ADR (`docs/adr/`). HTTP contract: DTOs are Zod schemas in
+nodemailer puts the server's answer there, often with the recipient's address. WebSocket: see
+[WebSocket](#websocket). HTTP contract: DTOs are Zod schemas in
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
 cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
@@ -33,6 +31,9 @@ role change, removal, leave, ownership transfer (KAN-79) — are implemented. Wh
 (`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
 (accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
 decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
+Projects (`src/projects/`): only the contract so far (KAN-71) — every endpoint validates its input and answers 501.
+The implementation must also extend `MembersService.remove()` and `leave()`: a user who leaves a workspace leaves all
+its projects in the same transaction (docs/permissions.md).
 
 ### Database
 
@@ -66,6 +67,21 @@ Workflow for people — [README.md](./README.md#база-данных).
 - The cookie name comes from `sessionCookieName()` (`src/auth/session-cookie.ts`); e2e tests run with the dev origin,
   so they expect `sid`.
 - Tests that hash passwords override it with `new PasswordHasher({ logN: 10 })` (see `test/auth-flow.e2e-spec.ts`).
+
+### WebSocket
+
+socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.md), rules of realtime —
+[ADR-0011](../../docs/adr/0011-realtime-messaging.md)).
+
+- One gateway, `RealtimeGateway`: its handshake middleware lets in only a signed-in user, so `socket.data`
+  (`SocketData`) always has `userId` and `sessionId`. Join rooms in `connection`, never in middleware. Room names come
+  from `src/realtime/rooms.ts`.
+- Event names and payload schemas live in `@app/shared` (`ClientToServerEvents`, `ServerToClientEvents`); check every
+  payload the client sends with its schema, as an HTTP body.
+- The Redis adapter is connected in `main.ts` (`connectWebSockets()`); e2e tests that need several instances call it
+  too (`test/realtime.e2e-spec.ts`, client — `test/socket-client.ts`).
+- Delete sessions only through `DrizzleSessionStore`: it tells the gateway (`SessionEndings`), which closes the
+  sockets of the session.
 
 ## Commands
 

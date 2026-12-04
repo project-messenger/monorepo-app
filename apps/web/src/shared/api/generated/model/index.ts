@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 
+export * from "./addProjectMemberRequest.zod";
 export * from "./assignableWorkspaceRole.zod";
 export * from "./authControllerLoginBody.zod";
 export * from "./authControllerRegisterBody.zod";
@@ -12,6 +13,7 @@ export * from "./authControllerResendCodeBody.zod";
 export * from "./authControllerVerifyEmailBody.zod";
 export * from "./badRequestResponse.zod";
 export * from "./createInvitationRequest.zod";
+export * from "./createProjectRequest.zod";
 export * from "./createWorkspaceRequest.zod";
 export * from "./errorCode.zod";
 export * from "./errorResponse.zod";
@@ -24,12 +26,21 @@ export * from "./invitationsControllerRegisterByTokenBody.zod";
 export * from "./loginRequest.zod";
 export * from "./membersControllerTransferOwnershipBody.zod";
 export * from "./membersControllerUpdateRoleBody.zod";
+export * from "./project.zod";
+export * from "./projectMember.zod";
+export * from "./projectMembersControllerAddBody.zod";
+export * from "./projectMembersControllerUpdateRoleBody.zod";
+export * from "./projectRole.zod";
+export * from "./projectsControllerCreateBody.zod";
+export * from "./projectsControllerUpdateBody.zod";
 export * from "./registerByInvitationRequest.zod";
 export * from "./registerRequest.zod";
 export * from "./registerResponse.zod";
 export * from "./resendVerificationCodeRequest.zod";
 export * from "./transferOwnershipRequest.zod";
 export * from "./updateMemberRoleRequest.zod";
+export * from "./updateProjectMemberRoleRequest.zod";
+export * from "./updateProjectRequest.zod";
 export * from "./updateWorkspaceRequest.zod";
 export * from "./user.zod";
 export * from "./validationErrorResponse.zod";

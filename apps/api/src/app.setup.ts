@@ -7,6 +7,7 @@ import {
 } from '@nestjs/swagger';
 import { createValidationPipe } from './common/validation.js';
 import type { Env } from './config/env.schema.js';
+import { RedisIoAdapter } from './realtime/redis-io.adapter.js';
 
 /**
  * App-wide settings that live outside AppModule. Shared by main.ts and e2e tests,
@@ -60,4 +61,24 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
     .setVersion('1.0')
     .build();
   return SwaggerModule.createDocument(app, config);
+}
+
+/**
+ * Connects socket.io to Redis, so WebSocket events reach sockets on every
+ * backend instance (ADR-0018). Call it after `setupApp()` and before
+ * `app.init()` or `app.listen()`; it rejects when Redis is unreachable.
+ *
+ * Separate from `setupApp()`, which stays synchronous and needs no Redis:
+ * the OpenAPI generator and e2e tests without sockets run without it, with
+ * Nest's in-memory adapter.
+ */
+export async function connectWebSockets(app: INestApplication): Promise<void> {
+  const config = app.get<ConfigService<Env, true>>(ConfigService);
+  const adapter = new RedisIoAdapter(app, {
+    host: config.get('REDIS_HOST', { infer: true }),
+    port: config.get('REDIS_PORT', { infer: true }),
+    db: config.get('REDIS_DB', { infer: true }),
+  });
+  await adapter.connectToRedis();
+  app.useWebSocketAdapter(adapter);
 }
