@@ -12,3 +12,15 @@ export const authStoryContent = {
   },
   footer: "Меньше переключений. Больше результата.",
 } satisfies AuthStoryContent;
+
+export const workspaceSetupStoryContent = {
+  heading: "Одна команда. Общий контекст.",
+  description: "Пространство объединяет людей, проекты и все важные решения.",
+  card: {
+    overline: "ВАША КОМАНДА — ВАШИ ПРАВИЛА",
+    channel: "Владелец управляет доступом.",
+    message: "Участники видят только свои проекты.",
+    outcome: "Можно состоять в нескольких пространствах.",
+  },
+  footer: "Меньше переключений. Больше результата.",
+} satisfies AuthStoryContent;
