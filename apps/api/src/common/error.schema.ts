@@ -35,6 +35,8 @@ export const ErrorCodeSchema = z
     // 403 on accepting by the email link: the invitation is for another email
     // than the signed-in account's.
     'invitation_email_mismatch',
+    // 409 on adding a project member: the user is in the project already.
+    'already_project_member',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

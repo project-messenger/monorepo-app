@@ -1,6 +1,7 @@
 # События WebSocket в `@app/shared`
 
-[← к бэклогу](./README.md) · Jira: —
+[← к бэклогу](./README.md) · Jira: [KAN-95](https://project-group-11.atlassian.net/browse/KAN-95) (интерфейсы, сделано),
+[KAN-96](https://project-group-11.atlassian.net/browse/KAN-96) (первые события)
 
 ## Зачем
 
@@ -12,12 +13,12 @@ Realtime в ТЗ — socket.io. Swagger описывает только HTTP, п
 
 ## Что сделать
 
-- [ ] Описать события как интерфейсы `ClientToServerEvents` и `ServerToClientEvents` — socket.io принимает их
-      дженериками и на сервере, и в клиенте (проверить по документации socket.io раздел про TypeScript).
+Интерфейсы `ClientToServerEvents` и `ServerToClientEvents` есть в `packages/shared/src/socket-events.ts` (KAN-95,
+[ADR-0018](../adr/0018-websocket-gateway.md)), но пока пустые. Осталось:
+
 - [ ] Данные событий **обоих направлений** описать Zod-схемами в `@app/shared`, типы для интерфейсов выше — через
       `z.infer`. Бэкенд обязательно проверяет то, что прислал клиент, так же, как тело HTTP-запроса — клиенту доверять
       нельзя. Фронтенд проверяет данные от сервера той же схемой — как ответы HTTP.
-- [ ] Заменить текущий `enum SocketEvents` в `packages/shared/src/index.ts`.
 - [ ] Учесть требования ТЗ: проверка прав на каждое событие; удалённый из канала участник перестаёт получать сообщения
       через уже открытое соединение; повторная отправка сообщения не создаёт дубль (id сообщения от клиента). Как
       именно — [ADR-0011](../adr/0011-realtime-messaging.md).
@@ -75,5 +76,3 @@ interface ServerToClientEvents {
 - Ответы в треде — те же `message:new` / `message:updated` с `parentId`. В ленте канала клиент их не показывает, а
   под исходным сообщением обновляет счётчик ответов.
 - `ai:stream` — куски ответа ИИ во время генерации. Готовый ответ приходит обычным `message:new`.
-
-Установка socket.io — после согласия команды.
