@@ -102,8 +102,9 @@ export class MembersService {
         throw new ForbiddenException('Not allowed to remove this member');
       }
       // Only the membership: the user, their messages and tasks stay
-      // (docs/permissions.md, "Выбывшие участники"). Tasks and messages don't
-      // exist yet; their tasks will lose the assignee here.
+      // (docs/permissions.md, "Исключение пользователя и сохранение
+      // истории"). Tasks and messages don't exist yet; their tasks will lose
+      // the assignee here.
       await tx
         .delete(workspaceMembers)
         .where(membership(workspaceId, targetId));

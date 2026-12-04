@@ -6,9 +6,10 @@ import { workspaceMembers, workspaces } from './workspaces.table.js';
 /**
  * The workspace row, then the user's membership row, both locked until the
  * transaction ends. 404 when there is no such workspace or `userId` is not a
- * member. Every transaction that changes a workspace, its members or its
- * invitations starts here (WorkspacesService, MembersService,
- * InvitationsService), or with lockWorkspace() when the user is not a member.
+ * member. Every transaction that changes a workspace, its members, its
+ * invitations or its projects starts here (WorkspacesService, MembersService,
+ * InvitationsService, ProjectsService, ProjectMembersService), or with
+ * lockWorkspace() when the user is not a member.
  *
  * Without the lock, "check the role, then act" is two steps, and the role
  * may change in between: e.g. the Owner transfers ownership while their delete
@@ -24,6 +25,10 @@ import { workspaceMembers, workspaces } from './workspaces.table.js';
  * and its cascade waits for the Admin's membership. Because all of them queue
  * on the workspace row first, a transaction that then locks two memberships
  * (lockMember) can take them in any order.
+ *
+ * Code that deletes workspace_members rows (e.g. a future account deletion,
+ * KAN-90) must lock the workspace first too: the delete cascades into
+ * project_members, and ProjectMembersService relies on the same queue.
  */
 export async function lockMembership(
   tx: Transaction,

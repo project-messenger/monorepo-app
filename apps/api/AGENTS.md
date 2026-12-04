@@ -31,9 +31,11 @@ role change, removal, leave, ownership transfer (KAN-79) — are implemented. Wh
 (`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
 (accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
 decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
-Projects (`src/projects/`): only the contract so far (KAN-71) — every endpoint validates its input and answers 501.
-The implementation must also extend `MembersService.remove()` and `leave()`: a user who leaves a workspace leaves all
-its projects in the same transaction (docs/permissions.md).
+Projects (`src/projects/`): projects and their members (contract KAN-71, implementation KAN-93). Who may do what is in
+`project-permissions.ts`; `findProjectAccess()` (`project-access.ts`) reads the project with the caller's roles and
+answers 404 to whoever may not see it; changes start with `lockMembership()` like the workspace ones.
+`project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a workspace
+takes the user out of its projects without code in `MembersService`.
 
 ### Database
 
