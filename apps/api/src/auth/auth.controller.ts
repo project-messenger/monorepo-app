@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -6,7 +7,11 @@ import {
   HttpStatus,
   Post,
 } from '@nestjs/common';
-import { CurrentUser, Public } from '@nestjs/authentication';
+import {
+  CurrentUser,
+  PasswordResetService,
+  Public,
+} from '@nestjs/authentication';
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
@@ -20,16 +25,20 @@ import {
   ErrorResponseSchema,
 } from '../common/error.schema.js';
 import {
+  ForgotPasswordRequestSchema,
   LoginRequestSchema,
   RegisterRequestSchema,
   RegisterResponseSchema,
   ResendVerificationCodeRequestSchema,
+  ResetPasswordRequestSchema,
   UserSchema,
   VerifyEmailRequestSchema,
+  type ForgotPasswordRequest,
   type LoginRequest,
   type RegisterRequest,
   type RegisterResponse,
   type ResendVerificationCodeRequest,
+  type ResetPasswordRequest,
   type User,
   type VerifyEmailRequest,
 } from './auth.schema.js';
@@ -51,7 +60,12 @@ const BAD_REQUEST =
 // handlers only return the body.
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    // The package's service (KAN-89); our side of it is
+    // PasswordResetAccountHandler.
+    private readonly passwordResets: PasswordResetService,
+  ) {}
 
   @Post('register')
   @Public()
@@ -148,6 +162,57 @@ export class AuthController {
     body: ResendVerificationCodeRequest,
   ): Promise<void> {
     return this.auth.resendCode(body);
+  }
+
+  @Post('forgot-password')
+  @Public()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description:
+      'Always 204, so it does not reveal which emails are registered. If the email has an account, a link to `/reset-password?token=…` on the frontend is emailed. The link works once and for 1 hour; only the newest link works. At most one email per account in 60 s: a repeat within that time sends nothing, and the earlier link keeps working. The frontend runs the countdown itself.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_REQUEST,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  forgotPassword(
+    @Body({ schema: ForgotPasswordRequestSchema }) body: ForgotPasswordRequest,
+  ): void {
+    // Returns at once: the lookup and the email run after the answer, so the
+    // response time does not reveal whether the account exists either.
+    this.passwordResets.request(body.email);
+  }
+
+  @Post('reset-password')
+  @Public()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description:
+      'The password is changed, every session of the account is ended (on this browser too), and the email counts as verified. Not signed in: show the login form.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `\`errorCode: invalid_reset_token\`: the link does not work. It is unknown, used, expired, not the newest one, or the password changed since it was sent. Offer to ask for a new one. ${BAD_REQUEST}`,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  async resetPassword(
+    @Body({ schema: ResetPasswordRequestSchema }) body: ResetPasswordRequest,
+  ): Promise<void> {
+    // No sign-in afterwards (the team's choice in KAN-89): the person signs in
+    // with the new password.
+    const result = await this.passwordResets.reset(body.token, body.password);
+    if (!result) {
+      throw new BadRequestException('The password reset link does not work', {
+        errorCode: 'invalid_reset_token',
+      });
+    }
   }
 
   // Public: without a session it still answers 204 (see the contract below),
