@@ -7,9 +7,11 @@
 
 export * from "./addProjectMemberRequest.zod";
 export * from "./assignableWorkspaceRole.zod";
+export * from "./authControllerForgotPasswordBody.zod";
 export * from "./authControllerLoginBody.zod";
 export * from "./authControllerRegisterBody.zod";
 export * from "./authControllerResendCodeBody.zod";
+export * from "./authControllerResetPasswordBody.zod";
 export * from "./authControllerVerifyEmailBody.zod";
 export * from "./badRequestResponse.zod";
 export * from "./createInvitationRequest.zod";
@@ -18,6 +20,7 @@ export * from "./createWorkspaceRequest.zod";
 export * from "./errorCode.zod";
 export * from "./errorResponse.zod";
 export * from "./fieldError.zod";
+export * from "./forgotPasswordRequest.zod";
 export * from "./healthStatus.zod";
 export * from "./incomingInvitation.zod";
 export * from "./invitationEmailStatus.zod";
@@ -37,6 +40,7 @@ export * from "./registerByInvitationRequest.zod";
 export * from "./registerRequest.zod";
 export * from "./registerResponse.zod";
 export * from "./resendVerificationCodeRequest.zod";
+export * from "./resetPasswordRequest.zod";
 export * from "./transferOwnershipRequest.zod";
 export * from "./updateMemberRoleRequest.zod";
 export * from "./updateProjectMemberRoleRequest.zod";
