@@ -1,3 +1,4 @@
+import { escapeHtml } from './escape-html.js';
 import type { Email } from './mail.service.js';
 
 export interface InvitationEmailParams {
@@ -45,13 +46,4 @@ export function invitationEmail(params: InvitationEmailParams): Email {
     text,
     html,
   };
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }

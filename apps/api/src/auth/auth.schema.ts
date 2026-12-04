@@ -84,3 +84,21 @@ export const ResendVerificationCodeRequestSchema = z
 export type ResendVerificationCodeRequest = z.infer<
   typeof ResendVerificationCodeRequestSchema
 >;
+
+// KAN-89. It always answers 204, so the format check is its only error.
+export const ForgotPasswordRequestSchema = z
+  .object({ email })
+  .meta({ id: 'ForgotPasswordRequest' });
+export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordRequestSchema>;
+
+export const ResetPasswordRequestSchema = z
+  .object({
+    // The `token` query parameter of the link, passed on as it is. No format
+    // check here: a mangled token gets the same `invalid_reset_token` as an
+    // expired one, which is what the page should show.
+    token: z.string().min(1).max(256),
+    // The same rules as a new password at sign-up.
+    password: RegisterRequestSchema.shape.password,
+  })
+  .meta({ id: 'ResetPasswordRequest' });
+export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
