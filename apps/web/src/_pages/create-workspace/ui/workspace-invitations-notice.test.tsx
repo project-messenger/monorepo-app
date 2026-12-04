@@ -30,6 +30,15 @@ const invitation = {
   role: "member",
   createdAt: "2026-11-18T10:30:00.000Z",
 } satisfies IncomingInvitation;
+const otherInvitation = {
+  ...invitation,
+  id: "1b1486bb-9bc5-47fa-8a3c-f84ff65bf784",
+  workspace: {
+    id: "b55a10b1-a59b-4b3b-8fe1-fbcb3f32d665",
+    name: "Studio",
+  },
+  role: "admin",
+} satisfies IncomingInvitation;
 const acceptedWorkspace = {
   id: invitation.workspace.id,
   name: invitation.workspace.name,
@@ -70,6 +79,74 @@ function renderNoticeFromApi() {
   );
 
   return queryClient;
+}
+
+async function expectProcessedInvitationRemovedWhenRefreshFails({
+  action,
+  buttonName,
+  successMessage,
+  response,
+}: {
+  action: "accept" | "decline";
+  buttonName: "Принять" | "Отклонить";
+  successMessage: string;
+  response: () => Response;
+}) {
+  let invitationsRequestCount = 0;
+  server.use(
+    http.get(invitationsUrl, () => {
+      invitationsRequestCount += 1;
+
+      if (invitationsRequestCount === 1) {
+        return HttpResponse.json([invitation, otherInvitation]);
+      }
+
+      return HttpResponse.json(
+        { statusCode: 500, message: "Internal server error" },
+        { status: 500 },
+      );
+    }),
+    http.post(
+      `${API_URL}/api/invitations/${invitation.id}/${action}`,
+      response,
+    ),
+  );
+  const user = userEvent.setup();
+  renderNoticeFromApi();
+
+  await user.click(
+    await screen.findByRole("button", {
+      name: /Вас пригласили в 2 пространства.*Посмотреть приглашения/,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
+  const processedInvitation = within(dialog)
+    .getByRole("heading", { name: invitation.workspace.name })
+    .closest("li");
+
+  if (!processedInvitation) {
+    throw new Error("Не найдена карточка обработанного приглашения");
+  }
+
+  await user.click(
+    within(processedInvitation).getByRole("button", { name: buttonName }),
+  );
+
+  await waitFor(() => {
+    expect(
+      within(dialog).queryByRole("heading", {
+        name: invitation.workspace.name,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("heading", {
+        name: otherInvitation.workspace.name,
+      }),
+    ).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith(successMessage);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+  expect(invitationsRequestCount).toBe(2);
 }
 
 describe("WorkspaceInvitationsNotice", () => {
@@ -122,8 +199,8 @@ describe("WorkspaceInvitationsNotice", () => {
     );
   });
 
-  it("принимает приглашение, обновляет список и закрывает пустую модалку", async () => {
-    let remainingInvitations = [invitation];
+  it("блокирует действия до обновления списка после принятия приглашения", async () => {
+    let remainingInvitations = [invitation, otherInvitation];
     let acceptWasCalled = false;
     let releaseRefresh!: () => void;
     let notifyRefreshStarted!: () => void;
@@ -147,6 +224,62 @@ describe("WorkspaceInvitationsNotice", () => {
       }),
       http.post(`${API_URL}/api/invitations/${invitation.id}/accept`, () => {
         acceptWasCalled = true;
+        remainingInvitations = [otherInvitation];
+        return HttpResponse.json(acceptedWorkspace);
+      }),
+    );
+    const user = userEvent.setup();
+    renderNoticeFromApi();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Вас пригласили в 2 пространства.*Посмотреть приглашения/,
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const orbitalInvitation = within(dialog)
+      .getByRole("heading", { name: "Orbital" })
+      .closest("li");
+
+    if (!orbitalInvitation) {
+      throw new Error("Не найдена карточка приглашения Orbital");
+    }
+
+    await user.click(
+      within(orbitalInvitation).getByRole("button", { name: "Принять" }),
+    );
+
+    await refreshStarted;
+    expect(
+      within(dialog).getByRole("button", { name: "Принять" }),
+    ).toBeDisabled();
+    expect(
+      within(dialog).getByRole("button", { name: "Отклонить" }),
+    ).toBeDisabled();
+
+    releaseRefresh();
+
+    await waitFor(() => {
+      expect(acceptWasCalled).toBe(true);
+      expect(toast.success).toHaveBeenCalledWith(
+        "Вы присоединились к пространству «Orbital»",
+      );
+      expect(
+        screen.getByText(/Вас пригласили в 1 пространство/),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("dialog")).queryByRole("heading", {
+          name: "Orbital",
+        }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("принимает последнее приглашение, обновляет список и закрывает модалку", async () => {
+    let remainingInvitations = [invitation];
+    server.use(
+      http.get(invitationsUrl, () => HttpResponse.json(remainingInvitations)),
+      http.post(`${API_URL}/api/invitations/${invitation.id}/accept`, () => {
         remainingInvitations = [];
         return HttpResponse.json(acceptedWorkspace);
       }),
@@ -161,17 +294,11 @@ describe("WorkspaceInvitationsNotice", () => {
     );
     await user.click(screen.getByRole("button", { name: "Принять" }));
 
-    await refreshStarted;
-    expect(screen.getByRole("button", { name: "Принять" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Отклонить" })).toBeDisabled();
-
-    releaseRefresh();
-
     await waitFor(() => {
-      expect(acceptWasCalled).toBe(true);
       expect(toast.success).toHaveBeenCalledWith(
         "Вы присоединились к пространству «Orbital»",
       );
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(
         screen.queryByRole("button", { name: /Вас пригласили/ }),
       ).not.toBeInTheDocument();
@@ -207,6 +334,24 @@ describe("WorkspaceInvitationsNotice", () => {
       expect(
         screen.queryByRole("button", { name: /Вас пригласили/ }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  it("убирает принятое приглашение из кэша, если обновление списка завершается ошибкой", async () => {
+    await expectProcessedInvitationRemovedWhenRefreshFails({
+      action: "accept",
+      buttonName: "Принять",
+      successMessage: "Вы присоединились к пространству «Orbital»",
+      response: () => HttpResponse.json(acceptedWorkspace),
+    });
+  });
+
+  it("убирает отклонённое приглашение из кэша, если обновление списка завершается ошибкой", async () => {
+    await expectProcessedInvitationRemovedWhenRefreshFails({
+      action: "decline",
+      buttonName: "Отклонить",
+      successMessage: "Приглашение в «Orbital» отклонено",
+      response: () => new HttpResponse(null, { status: 204 }),
     });
   });
 

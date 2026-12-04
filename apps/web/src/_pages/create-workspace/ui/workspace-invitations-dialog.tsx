@@ -32,17 +32,26 @@ export function WorkspaceInvitationsDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  function refreshInvitations() {
-    return queryClient.invalidateQueries({
-      queryKey: getInvitationsControllerFindMineQueryKey(),
-    });
+  function refreshInvitations(invitationId: string) {
+    const queryKey = getInvitationsControllerFindMineQueryKey();
+    queryClient.setQueryData<IncomingInvitation[]>(queryKey, (current) =>
+      current?.filter((invitation) => invitation.id !== invitationId),
+    );
+
+    return queryClient.invalidateQueries({ queryKey });
   }
 
   const acceptInvitation = useInvitationsControllerAccept({
-    mutation: { onSuccess: refreshInvitations },
+    mutation: {
+      onSuccess: (_workspace, { invitationId }) =>
+        refreshInvitations(invitationId),
+    },
   });
   const declineInvitation = useInvitationsControllerDecline({
-    mutation: { onSuccess: refreshInvitations },
+    mutation: {
+      onSuccess: (_result, { invitationId }) =>
+        refreshInvitations(invitationId),
+    },
   });
   const isPending = acceptInvitation.isPending || declineInvitation.isPending;
 
