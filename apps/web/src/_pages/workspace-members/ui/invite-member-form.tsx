@@ -5,29 +5,23 @@ import { Controller, useForm } from "react-hook-form";
 import { Button } from "@/shared/ui/button";
 import { Field, FieldError, FieldLabel } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/shared/ui/select";
+import { SingleSelect } from "@/shared/ui/single-select";
 import { Typography } from "@/shared/ui/typography";
 
 import {
-  ASSIGNABLE_ROLE_ITEMS,
-  type AssignableRole,
-} from "../model/role-items";
+  EMAIL_FIELD_LABEL,
+  EMAIL_PLACEHOLDER,
+  ROLE_FIELD_LABEL,
+  SUBMIT_ACTION_LABEL,
+  defaultInviteValues,
+} from "../model/invite-form";
+import { ASSIGNABLE_ROLE_ITEMS } from "../model/role-items";
 import {
   type InviteMemberData,
   type InviteMemberFormValues,
   inviteMemberResolver,
 } from "../model/invite-schema";
-
-type RoleItem = {
-  value: AssignableRole;
-  label: string;
-};
+import type { RoleItem } from "../model/use-members-access";
 
 type InviteMemberFormProps = {
   /** Отправляет приглашение; `false` — ошибка, поля не сбрасываем. */
@@ -43,10 +37,7 @@ function InviteMemberForm(props: InviteMemberFormProps) {
     roleItems = ASSIGNABLE_ROLE_ITEMS,
   } = props;
 
-  const defaultValues: InviteMemberFormValues = {
-    email: "",
-    role: roleItems[0]?.value ?? "member",
-  };
+  const defaultValues = defaultInviteValues(roleItems[0]?.value);
 
   const {
     register,
@@ -76,14 +67,14 @@ function InviteMemberForm(props: InviteMemberFormProps) {
     >
       <Field data-invalid={invalid("email")}>
         <FieldLabel htmlFor="invite-email" className="text-muted-foreground">
-          Почта участника
+          {EMAIL_FIELD_LABEL}
         </FieldLabel>
         <Input
           id="invite-email"
           type="email"
           variant="app"
           autoComplete="email"
-          placeholder="name@company.ru"
+          placeholder={EMAIL_PLACEHOLDER}
           aria-invalid={invalid("email")}
           {...register("email")}
         />
@@ -96,30 +87,19 @@ function InviteMemberForm(props: InviteMemberFormProps) {
         render={({ field }) => (
           <Field data-invalid={invalid("role")}>
             <FieldLabel htmlFor="invite-role" className="text-muted-foreground">
-              Роль
+              {ROLE_FIELD_LABEL}
             </FieldLabel>
-            <Select
-              items={roleItems}
+            <SingleSelect
+              id="invite-role"
+              name="role"
+              variant="app"
+              className="w-full"
+              options={roleItems}
               value={field.value}
               onValueChange={(value) => field.onChange(value)}
-            >
-              <SelectTrigger
-                id="invite-role"
-                variant="app"
-                className="w-full"
-                aria-invalid={invalid("role")}
-                onBlur={field.onBlur}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {roleItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onBlur={field.onBlur}
+              invalid={invalid("role")}
+            />
             <FieldError errors={[errors.role]} />
           </Field>
         )}
@@ -134,7 +114,7 @@ function InviteMemberForm(props: InviteMemberFormProps) {
           aria-hidden
           className="invisible"
         >
-          Действие
+          {SUBMIT_ACTION_LABEL}
         </Typography>
         <Button type="submit" size="app" className="h-12" disabled={isPending}>
           {isPending ? "Отправляем…" : "Отправить"}

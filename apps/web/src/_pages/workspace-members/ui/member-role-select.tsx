@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/shared/ui/select";
+import { SingleSelect } from "@/shared/ui/single-select";
 
 import {
   ASSIGNABLE_ROLE_ITEMS,
@@ -28,28 +22,16 @@ function MemberRoleSelect(props: MemberRoleSelectProps) {
   const { value, memberName, onValueChange, disabled } = props;
 
   return (
-    <Select
-      items={ASSIGNABLE_ROLE_ITEMS}
+    <SingleSelect
+      options={ASSIGNABLE_ROLE_ITEMS}
       value={value}
       disabled={disabled}
+      variant="inline"
       onValueChange={(next) => {
         if (isAssignableRole(next)) onValueChange(next);
       }}
-    >
-      <SelectTrigger
-        variant="inline"
-        aria-label={`Роль участника ${memberName}`}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {ASSIGNABLE_ROLE_ITEMS.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      aria-label={`Роль участника ${memberName}`}
+    />
   );
 }
 
