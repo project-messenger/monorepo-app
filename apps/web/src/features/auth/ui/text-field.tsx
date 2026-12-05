@@ -15,9 +15,15 @@ function TextField({ id, label, error, ...props }: TextFieldProps) {
 
   return (
     <Field data-invalid={invalid}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel
+        htmlFor={id}
+        className="text-muted-foreground group-data-[invalid=true]/field:text-destructive"
+      >
+        {label}
+      </FieldLabel>
       <Input
         id={id}
+        variant="auth"
         {...props}
         aria-invalid={invalid}
         aria-describedby={error ? errorId : undefined}

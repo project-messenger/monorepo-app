@@ -29,7 +29,9 @@ function OAuthButtonList({ intent, returnTo, error }: OAuthButtonListProps) {
           // Полный переход, а не next/link: OAuth уходит на бэкенд и к провайдеру.
           <Button
             key={provider.id}
-            variant="outline"
+            variant="secondary"
+            size="auth"
+            className="justify-start"
             nativeButton={false}
             render={<a href={buildOAuthUrl(provider.id, returnTo)} />}
           >

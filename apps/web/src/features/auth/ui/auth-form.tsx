@@ -16,6 +16,7 @@ import { TextField } from "./text-field";
 import { getDefaultValues } from "../lib/get-default-values";
 import { PasswordField } from "./password-field";
 import { Typography } from "@/shared/ui/typography";
+import { ArrowRight } from "lucide-react";
 
 type AuthFormProps =
   | {
@@ -78,8 +79,13 @@ function AuthForm(props: AuthFormProps) {
           error={getFieldState("password", formState).error}
           labelAction={
             !isRegister && (
-              <Link href="#" variant="inline">
-                Забыли пароль?
+              <Link
+                href="#"
+                className="text-primary underline-offset-4 hover:text-primary hover:underline"
+              >
+                <Typography as="span" variant="body-small">
+                  Забыли пароль?
+                </Typography>
               </Link>
             )
           }
@@ -97,17 +103,18 @@ function AuthForm(props: AuthFormProps) {
             {...register("confirm")}
           />
         )}
-        <Field>
-          <Button type="submit">
-            {isRegister ? "Создать аккаунт" : "Войти"}
-          </Button>
-        </Field>
         {isRegister && (
           <Typography variant="caption" className="text-muted-foreground">
             Продолжая, вы принимаете условия использования и политику
             конфиденциальности.
           </Typography>
         )}
+        <Field>
+          <Button type="submit" size="auth" className="justify-start">
+            {isRegister ? "Создать аккаунт" : "Войти"}
+            <ArrowRight data-icon="inline-end" aria-hidden="true" />
+          </Button>
+        </Field>
       </FieldGroup>
     </form>
   );
