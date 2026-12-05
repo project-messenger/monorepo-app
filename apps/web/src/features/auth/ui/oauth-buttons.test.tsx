@@ -18,19 +18,26 @@ function hrefOf(name: string) {
 }
 
 describe("OAuthButtons", () => {
-  it("показывает кнопку для каждого провайдера", () => {
+  it("показывает только кнопку GitHub для входа", () => {
     render(<OAuthButtons intent="login" />);
 
-    expect(hrefOf("Войти через Google").pathname).toBe("/auth/google");
     expect(hrefOf("Войти через GitHub").pathname).toBe("/auth/github");
+
+    expect(
+      screen.queryByRole("button", { name: "Войти через Google" }),
+    ).not.toBeInTheDocument();
   });
 
-  it("подписывает кнопки под регистрацию", () => {
+  it("показывает только кнопку GitHub для регистрации", () => {
     render(<OAuthButtons intent="register" />);
 
     expect(
-      screen.getByRole("button", { name: "Продолжить с Google" }),
+      screen.getByRole("button", { name: "Продолжить с GitHub" }),
     ).toBeInTheDocument();
+
+    expect(
+      screen.queryByRole("button", { name: "Продолжить с Google" }),
+    ).not.toBeInTheDocument();
   });
 
   it("передаёт returnTo из URL страницы", () => {
