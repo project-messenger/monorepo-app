@@ -21,7 +21,9 @@ describe("RegisterForm", () => {
     expect(await screen.findByText("Введите имя")).toBeInTheDocument();
     expect(screen.getByText("Введите email")).toBeInTheDocument();
     expect(screen.getByText("Введите пароль")).toBeInTheDocument();
-    expect(screen.getByText("Нужно принять условия")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Повторите пароль"),
+    ).toHaveAccessibleDescription("Повторите пароль");
     expect(screen.getByLabelText("Имя")).toHaveAttribute(
       "aria-invalid",
       "true",

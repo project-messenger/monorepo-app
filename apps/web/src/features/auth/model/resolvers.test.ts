@@ -83,7 +83,6 @@ describe("registerResolver", () => {
     email: "you@company.ru",
     password: "secret123",
     confirm: "secret123",
-    terms: true,
   };
 
   it("отдаёт русские тексты для ошибок контракта", async () => {
@@ -97,15 +96,13 @@ describe("registerResolver", () => {
       await messages(registerResolver, {
         ...valid,
         confirm: "other123",
-        terms: false,
       }),
     ).toMatchObject({
       confirm: "Пароли не совпадают",
-      terms: "Нужно принять условия",
     });
   });
 
-  it("убирает из результата поля, которых нет в контракте", async () => {
+  it("убирает из результата поле confirm, которого нет в контракте", async () => {
     const result = await submit(registerResolver, valid);
 
     expect(result.errors).toEqual({});

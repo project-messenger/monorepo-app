@@ -153,10 +153,14 @@
    сгенерированной модели (`.pipe(Model.shape.<поле>)`), а тексты для них — в `model/error-messages.ts`.
    Схемы, резолверы (`loginResolver`, `registerResolver`) и функция `createAuthResolver(mode)` экспортируются
    из модели с общей настройкой текстов ошибок (см. [state-and-data](./state-and-data.md#модели-zod-схемы)).
-2. В общей форме `AuthForm` — `useForm({ resolver: createAuthResolver(props.mode), defaultValues })`.
-3. Обычные инпуты — `{...register("email")}`; компоненты Base UI (чекбокс, селект) — через `<Controller>`.
-4. Ошибки получаем через `getFieldState("email").error` и отображаем с помощью `FieldError`
-   из `shared/ui/field`.
+2. В общей форме `AuthForm` — `useForm({ resolver: createAuthResolver(props.mode), defaultValues: getDefaultValues(props.mode) })`.
+   Начальные значения определяются в `lib/get-default-values.ts`.
+3. Обычные инпуты — `{...register("email")}`; компоненты Base UI (чекбокс, селект) — через `<Controller>`. В `AuthForm` используются
+   переиспользуемые компоненты `TextField` и `PasswordField`.
+4. Ошибки получаем через `getFieldState("email", formState).error` и передаём
+   в компоненты полей. `TextField` и `PasswordField` отображают ошибки с помощью
+   `FieldError` из `shared/ui/field` и связывают их с полями через `aria-describedby`,
+   сохраняя `aria-invalid`.
 
 ---
 

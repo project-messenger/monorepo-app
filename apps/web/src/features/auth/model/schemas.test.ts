@@ -111,7 +111,6 @@ describe("registerSchema", () => {
     email: "you@company.ru",
     password: "password1",
     confirm: "password1",
-    terms: true,
   };
 
   it("принимает корректные данные", () => {
@@ -124,14 +123,12 @@ describe("registerSchema", () => {
       email: "",
       password: "",
       confirm: "",
-      terms: false,
     });
     expect(fieldErrors(result)).toEqual({
       name: "Введите имя",
       email: "Введите email",
       password: "Введите пароль",
       confirm: "Повторите пароль",
-      terms: "Нужно принять условия",
     });
   });
 

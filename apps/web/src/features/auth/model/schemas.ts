@@ -45,7 +45,6 @@ const registerFields = RegisterRequestSchema.extend({
     RegisterRequestSchema.shape.password,
   ),
   confirm: z.string().min(1, { error: "Повторите пароль" }),
-  terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
 });
 
 const passwordPair = registerFields.pick({ password: true, confirm: true });
@@ -58,7 +57,7 @@ export const registerSchema = registerFields
     // Сверяем пароли, как только оба поля сами по себе валидны.
     when: (payload) => passwordPair.safeParse(payload.value).success,
   })
-  // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest.
+  // confirm нужен только форме — на бэкенд уходит тело RegisterRequest.
   // Поля перечислены явно: новое поле формы не уйдёт в запрос по ошибке.
   .transform(({ name, email, password }): RegisterRequest => ({
     name,

@@ -15,7 +15,6 @@ describe("AuthForm", () => {
     await user.type(screen.getByLabelText("Рабочая почта"), "you@company.ru");
     await user.type(screen.getByLabelText("Пароль"), "password1");
     await user.type(screen.getByLabelText("Повторите пароль"), "password1");
-    await user.click(screen.getByRole("checkbox"));
 
     await user.click(screen.getByRole("button", { name: "Создать аккаунт" }));
 
@@ -71,10 +70,6 @@ describe("AuthForm", () => {
     expect(
       screen.getByLabelText("Повторите пароль"),
     ).toHaveAccessibleDescription("Повторите пароль");
-    expect(screen.getByRole("checkbox")).toHaveAccessibleDescription(
-      "Нужно принять условия",
-    );
-
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
@@ -107,11 +102,12 @@ describe("AuthForm", () => {
     expect(screen.getByLabelText("Пароль")).toBeInTheDocument();
     expect(screen.getByLabelText("Повторите пароль")).toBeInTheDocument();
     expect(
-      screen.getByRole("checkbox", {
-        name: "Принимаю условия использования и политику конфиденциальности",
-      }),
+      screen.getByText(
+        "Продолжая, вы принимаете условия использования и политику конфиденциальности.",
+      ),
     ).toBeInTheDocument();
 
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByText("Запомнить меня")).not.toBeInTheDocument();
     expect(screen.queryByText("Забыли пароль?")).not.toBeInTheDocument();
   });
@@ -136,7 +132,7 @@ describe("AuthForm", () => {
     expect(screen.queryByLabelText("Повторите пароль")).not.toBeInTheDocument();
     expect(
       screen.queryByText(
-        "Принимаю условия использования и политику конфиденциальности",
+        "Продолжая, вы принимаете условия использования и политику конфиденциальности.",
       ),
     ).not.toBeInTheDocument();
   });
