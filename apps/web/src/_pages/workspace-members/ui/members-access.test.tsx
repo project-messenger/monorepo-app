@@ -241,6 +241,31 @@ describe("MembersAccess", () => {
     expect(screen.getByText("Недостаточно прав")).toBeInTheDocument();
   });
 
+  it("не показывает счётчик приглашений, если приглашения не загрузились", async () => {
+    mockSession();
+    server.use(
+      http.get(invitationsUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal Server Error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByRole("tab", { name: "Приглашения" }),
+    ).not.toHaveTextContent(/\d/);
+    expect(
+      screen.getByRole("tab", { name: /Участники\s*2/ }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Приглашения" }));
+    expect(
+      await screen.findByText("Не удалось загрузить приглашения"),
+    ).toBeInTheDocument();
+  });
+
   it("берёт роль из данных пространства, даже если себя нет в списке", async () => {
     mockSession();
     server.use(http.get(membersUrl, () => HttpResponse.json([member])));
