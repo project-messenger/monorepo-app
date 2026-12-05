@@ -1,7 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { LogOutIcon } from "lucide-react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 
@@ -13,6 +13,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
+import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
 type SidebarFooterProps = {
@@ -23,85 +24,118 @@ type SidebarFooterProps = {
   otherWorkspaceName?: string;
 };
 
+const FOOTER_MUTED_CLASS_NAME = "text-sidebar-muted-foreground";
+const USER_MENU_BUTTON_CLASS_NAME =
+  "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 text-left transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-sidebar-ring/50";
+
+const SIDEBAR_FOOTER_LOGOUT_ERROR = "Не удалось выйти, попробуйте ещё раз";
+
+function useSidebarFooter(workspaceId: string) {
+  const logout = useLogout();
+  const pathname = usePathname();
+  const membersHref = ROUTES.workspaceMembers(workspaceId);
+  const isMembersCurrent = pathname === membersHref;
+
+  // Ошибку выхода иначе никто не увидит: пользователь остался бы на странице,
+  // считая, что уже вышел.
+  const handleLogout = () => {
+    logout.mutate(undefined, {
+      onError: () => toast.error(SIDEBAR_FOOTER_LOGOUT_ERROR),
+    });
+  };
+
+  return { membersHref, isMembersCurrent, handleLogout };
+}
+
+function FooterSeparator() {
+  return (
+    <Typography
+      as="span"
+      variant="body-small"
+      aria-hidden
+      className={FOOTER_MUTED_CLASS_NAME}
+    >
+      ·
+    </Typography>
+  );
+}
+
+function FooterMutedText(props: {
+  children: ReactNode;
+  ariaDisabled?: boolean;
+}) {
+  return (
+    <Typography
+      as="span"
+      variant="body-small"
+      aria-disabled={props.ariaDisabled || undefined}
+      className={FOOTER_MUTED_CLASS_NAME}
+    >
+      {props.children}
+    </Typography>
+  );
+}
+
+function OtherWorkspaceHint(props: { workspaceName: string }) {
+  return (
+    <Typography
+      as="p"
+      variant="body-small"
+      className={`px-2 ${FOOTER_MUTED_CLASS_NAME}`}
+    >
+      Ещё пространство: {props.workspaceName}
+    </Typography>
+  );
+}
+
+function UserMenuTrigger(props: { userName?: string }) {
+  return (
+    <DropdownMenuTrigger
+      render={<button type="button" className={USER_MENU_BUTTON_CLASS_NAME} />}
+    >
+      <span
+        aria-hidden
+        className="size-2 shrink-0 rounded-full bg-sidebar-primary"
+      />
+      <Typography
+        as="span"
+        variant="body"
+        className="min-w-0 flex-1 truncate text-sidebar-foreground"
+      >
+        {props.userName ?? "Профиль"}
+      </Typography>
+    </DropdownMenuTrigger>
+  );
+}
+
 /**
  * Футер сайдбара: переходы по пространству, подсказка о втором пространстве
  * и карточка пользователя с выходом.
  */
 function SidebarFooter(props: SidebarFooterProps) {
   const { workspaceId, userName, otherWorkspaceName } = props;
-
-  const logout = useLogout();
-  const pathname = usePathname();
-  const membersHref = ROUTES.workspaceMembers(workspaceId);
-
-  // Ошибку выхода иначе никто не увидит: пользователь остался бы на странице,
-  // считая, что уже вышел.
-  const handleLogout = () => {
-    logout.mutate(undefined, {
-      onError: () => toast.error("Не удалось выйти, попробуйте ещё раз"),
-    });
-  };
+  const { membersHref, isMembersCurrent, handleLogout } =
+    useSidebarFooter(workspaceId);
 
   return (
     <div className="flex flex-col gap-2 border-t border-sidebar-border pt-3">
       <div className="flex items-center gap-1.5 px-2">
         <Link
           href={membersHref}
-          aria-current={pathname === membersHref ? "page" : undefined}
-          className="rounded-sm text-body text-sidebar-primary transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring"
+          variant="sidebar"
+          aria-current={isMembersCurrent ? "page" : undefined}
         >
           Участники
         </Link>
-        <Typography
-          as="span"
-          variant="body-small"
-          aria-hidden
-          className="text-sidebar-muted-foreground"
-        >
-          ·
-        </Typography>
+        <FooterSeparator />
         {/* Страницы настроек пространства пока нет (docs/backlog/workspace-ui.md). */}
-        <Typography
-          as="span"
-          aria-disabled="true"
-          variant="body-small"
-          className="text-sidebar-muted-foreground"
-        >
-          Настройки
-        </Typography>
+        <FooterMutedText ariaDisabled>Настройки</FooterMutedText>
       </div>
-
-      {otherWorkspaceName ? (
-        <Typography
-          as="p"
-          variant="body-small"
-          className="px-2 text-sidebar-muted-foreground"
-        >
-          Ещё пространство: {otherWorkspaceName}
-        </Typography>
-      ) : null}
-
+      {otherWorkspaceName && (
+        <OtherWorkspaceHint workspaceName={otherWorkspaceName} />
+      )}
       <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <button
-              type="button"
-              className="flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 text-left transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-sidebar-ring/50"
-            />
-          }
-        >
-          <span
-            aria-hidden
-            className="size-2 shrink-0 rounded-full bg-sidebar-primary"
-          />
-          <Typography
-            as="span"
-            variant="body"
-            className="min-w-0 flex-1 truncate text-sidebar-foreground"
-          >
-            {userName ?? "Профиль"}
-          </Typography>
-        </DropdownMenuTrigger>
+        <UserMenuTrigger userName={userName} />
         <DropdownMenuContent
           align="start"
           side="top"

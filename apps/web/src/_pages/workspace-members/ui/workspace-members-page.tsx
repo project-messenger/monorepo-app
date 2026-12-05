@@ -5,7 +5,10 @@ import { Typography } from "@/shared/ui/typography";
 
 import { MembersAccess } from "./members-access";
 
-export const metadata: Metadata = { title: "Команда и доступ" };
+// Заголовок один для вкладки браузера и заголовка страницы
+const PAGE_TITLE = "Команда и доступ";
+
+export const metadata: Metadata = { title: PAGE_TITLE };
 
 type WorkspaceMembersPageProps = {
   workspaceId: string;
@@ -18,7 +21,7 @@ function WorkspaceMembersPage(props: WorkspaceMembersPageProps) {
     <div className="flex flex-col">
       <div className="border-b border-border-subtle bg-card">
         <Container className="py-6 lg:py-8">
-          <Typography as="h1">Команда и доступ</Typography>
+          <Typography as="h1">{PAGE_TITLE}</Typography>
         </Container>
       </div>
 

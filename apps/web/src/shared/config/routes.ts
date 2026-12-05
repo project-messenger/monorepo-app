@@ -1,3 +1,5 @@
+// Соглашение об именах: статические пути — константы SCREAMING_SNAKE_CASE,
+// пути с параметром — функции camelCase: так параметр виден на месте вызова.
 export const ROUTES = {
   LANDING: "/",
   LOGIN: "/login",

@@ -25,6 +25,33 @@ it("keeps an anchor keyboard accessible and forwards click and ref", async () =>
   expect(onClick).toHaveBeenCalledOnce();
 });
 
+it("применяет цвета сайдбара для варианта sidebar", () => {
+  render(
+    <Link variant="sidebar" href="/x">
+      Sidebar link
+    </Link>,
+  );
+  const link = screen.getByRole("link", { name: "Sidebar link" });
+  expect(link).toHaveClass(
+    "text-body",
+    "text-sidebar-primary",
+    "hover:opacity-80",
+    "focus-visible:outline-sidebar-ring",
+  );
+});
+
+it("вариант sidebar перекрывает hover-цвет базового варианта", () => {
+  render(
+    <Link variant="sidebar" href="/x">
+      Sidebar link
+    </Link>,
+  );
+  const link = screen.getByRole("link", { name: "Sidebar link" });
+  expect(link).toHaveClass("hover:text-sidebar-primary");
+  // tailwind-merge оставляет последний hover-цвет — sidebar, базовый вырезан.
+  expect(link).not.toHaveClass("hover:text-foreground");
+});
+
 it("preserves external target, rel and Next URL objects for the inline variant", () => {
   render(
     <Link
