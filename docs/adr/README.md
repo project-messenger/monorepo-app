@@ -29,6 +29,7 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0015](./0015-email-smtp-nodemailer.md)         | Исходящая почта: SMTP через nodemailer              | api              | принято |
 | [0016](./0016-soft-delete-account.md)           | Удаление аккаунта — мягкое                          | api, web         | принято |
 | [0017](./0017-email-verification-code.md)       | Подтверждение почты кодом: сессия только после кода | api, web         | принято |
+| [0018](./0018-websocket-gateway.md)             | WebSocket-сервер: подключение, конец сессии, Redis  | api, web, shared | принято |
 
 ## Когда писать ADR
 

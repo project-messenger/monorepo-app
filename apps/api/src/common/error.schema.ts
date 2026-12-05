@@ -35,6 +35,12 @@ export const ErrorCodeSchema = z
     // 403 on accepting by the email link: the invitation is for another email
     // than the signed-in account's.
     'invitation_email_mismatch',
+    // 409 on adding a project member: the user is in the project already.
+    'already_project_member',
+    // 400 on reset-password: the link does not work. It is unknown, used,
+    // expired, replaced by a newer one, or the password changed since it was
+    // sent. The package doesn't tell these apart. Ask for a new link.
+    'invalid_reset_token',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

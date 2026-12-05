@@ -5,6 +5,8 @@ import { AuthModule } from './auth/auth.module.js';
 import { envSchema } from './config/env.schema.js';
 import { DatabaseModule } from './database/database.module.js';
 import { HealthModule } from './health/health.module.js';
+import { ProjectsModule } from './projects/projects.module.js';
+import { RealtimeModule } from './realtime/realtime.module.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
 
 @Module({
@@ -21,6 +23,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     HealthModule,
     AuthModule,
     WorkspacesModule,
+    ProjectsModule,
+    RealtimeModule,
   ],
 })
 export class AppModule {}
