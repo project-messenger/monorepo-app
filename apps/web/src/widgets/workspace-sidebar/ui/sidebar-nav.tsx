@@ -1,4 +1,4 @@
-import { ChevronRightIcon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 
 import { cn } from "@/shared/lib/utils";
 import { Typography } from "@/shared/ui/typography";
@@ -81,7 +81,7 @@ function NavSectionLabel(props: NavSectionLabelProps) {
   const { section } = props;
 
   return (
-    <div className="flex items-center justify-between px-2 pt-4 pb-1">
+    <div className="px-2 pt-4 pb-1">
       <Typography
         as="span"
         variant="label-sidebar-section"
@@ -89,7 +89,6 @@ function NavSectionLabel(props: NavSectionLabelProps) {
       >
         {section.label}
       </Typography>
-      <PlusIcon aria-hidden className="size-3 text-sidebar-muted-foreground" />
     </div>
   );
 }

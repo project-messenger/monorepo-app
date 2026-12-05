@@ -16,6 +16,28 @@ import {
 } from "@/shared/ui/dropdown-menu";
 import { Typography } from "@/shared/ui/typography";
 import { WorkspaceSwitcher } from "@/shared/ui/workspace-switcher";
+import { workspaceSwitcherStatus } from "../config/switcher-status";
+
+type WorkspaceSwitcherStatus = ReturnType<typeof workspaceSwitcherStatus>;
+
+const MENU_ITEM_CLASS_NAME =
+  "text-sidebar-item-foreground focus:bg-sidebar-accent focus:text-sidebar-accent-foreground";
+const STATUS_TEXT_CLASS_NAME = "px-1.5 py-2 text-sidebar-muted-foreground";
+
+const SWITCHER_STATUS_TEXT: Record<
+  Exclude<WorkspaceSwitcherStatus, "ready">,
+  string
+> = {
+  loading: "Загружаем пространства…",
+  error: "Не удалось загрузить пространства",
+  empty: "Пока нет пространств",
+};
+
+type WorkspaceMenuItemProps = {
+  workspace: Workspace;
+  isCurrent: boolean;
+  onSelect: (workspaceId: string) => void;
+};
 
 type WorkspaceSwitcherMenuProps = {
   /** Пространства пользователя из `GET /api/workspaces`. */
@@ -27,6 +49,38 @@ type WorkspaceSwitcherMenuProps = {
   className?: string;
 };
 
+function SwitcherStatusText(props: { children: string }) {
+  return (
+    <Typography as="p" variant="body-small" className={STATUS_TEXT_CLASS_NAME}>
+      {props.children}
+    </Typography>
+  );
+}
+
+function WorkspaceMenuItem(props: WorkspaceMenuItemProps) {
+  const { workspace, isCurrent, onSelect } = props;
+
+  return (
+    <DropdownMenuItem
+      className={MENU_ITEM_CLASS_NAME}
+      aria-current={isCurrent ? "true" : undefined}
+      onClick={() => {
+        if (!isCurrent) {
+          onSelect(workspace.id);
+        }
+      }}
+    >
+      <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+      {isCurrent && (
+        <CheckIcon
+          aria-hidden
+          className="size-4 shrink-0 text-sidebar-primary"
+        />
+      )}
+    </DropdownMenuItem>
+  );
+}
+
 /**
  * Переключатель пространств в сайдбаре (`menu_example.png`): список пространств
  * пользователя и пункт «Создать пространство». Выход — в меню карточки
@@ -36,6 +90,11 @@ function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
   const { workspaces, currentWorkspace, isLoading, isError, className } = props;
 
   const router = useRouter();
+  const status = workspaceSwitcherStatus({
+    isLoading: isLoading ?? false,
+    isError: isError ?? false,
+    workspacesLength: workspaces.length,
+  });
 
   return (
     <DropdownMenu>
@@ -51,67 +110,25 @@ function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
             Пространства
           </DropdownMenuLabel>
 
-          {isLoading ? (
-            <Typography
-              as="p"
-              variant="body-small"
-              className="px-1.5 py-2 text-sidebar-muted-foreground"
-            >
-              Загружаем пространства…
-            </Typography>
-          ) : null}
-
-          {!isLoading && isError ? (
-            <Typography
-              as="p"
-              variant="body-small"
-              className="px-1.5 py-2 text-sidebar-muted-foreground"
-            >
-              Не удалось загрузить пространства
-            </Typography>
-          ) : null}
-
-          {!isLoading && !isError && workspaces.length === 0 ? (
-            <Typography
-              as="p"
-              variant="body-small"
-              className="px-1.5 py-2 text-sidebar-muted-foreground"
-            >
-              Пока нет пространств
-            </Typography>
-          ) : null}
-
-          {workspaces.map((workspace) => {
-            const isCurrent = workspace.id === currentWorkspace?.id;
-
-            return (
-              <DropdownMenuItem
+          {status === "ready" ? (
+            workspaces.map((workspace) => (
+              <WorkspaceMenuItem
                 key={workspace.id}
-                className="text-sidebar-item-foreground focus:bg-sidebar-accent focus:text-sidebar-accent-foreground"
-                aria-current={isCurrent ? "true" : undefined}
-                onClick={() => {
-                  if (!isCurrent) {
-                    router.push(ROUTES.workspaceMembers(workspace.id));
-                  }
-                }}
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  {workspace.name}
-                </span>
-                {isCurrent ? (
-                  <CheckIcon
-                    aria-hidden
-                    className="size-4 shrink-0 text-sidebar-primary"
-                  />
-                ) : null}
-              </DropdownMenuItem>
-            );
-          })}
+                workspace={workspace}
+                isCurrent={workspace.id === currentWorkspace?.id}
+                onSelect={(id) => router.push(ROUTES.workspaceMembers(id))}
+              />
+            ))
+          ) : (
+            <SwitcherStatusText>
+              {SWITCHER_STATUS_TEXT[status]}
+            </SwitcherStatusText>
+          )}
         </DropdownMenuGroup>
 
         <DropdownMenuSeparator className="bg-sidebar-border" />
         <DropdownMenuItem
-          className="text-sidebar-item-foreground focus:bg-sidebar-accent focus:text-sidebar-accent-foreground"
+          className={MENU_ITEM_CLASS_NAME}
           onClick={() => router.push(ROUTES.CREATE_WORKSPACE)}
         >
           <PlusCircleIcon aria-hidden />
