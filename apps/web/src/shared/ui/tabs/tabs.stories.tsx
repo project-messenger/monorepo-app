@@ -36,6 +36,23 @@ export const Line: Story = {
     </Tabs>
   ),
 };
+export const Filled: Story = {
+  render: (args) => (
+    <Tabs {...args} className="max-w-md">
+      <TabsList variant="filled">
+        <TabsTrigger value="chats">
+          Чаты <span className="tabular-nums">4</span>
+        </TabsTrigger>
+        <TabsTrigger value="tasks">
+          Задачи <span className="tabular-nums">1</span>
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="chats">Список чатов команды.</TabsContent>
+      <TabsContent value="tasks">Канбан задач проекта.</TabsContent>
+    </Tabs>
+  ),
+};
+
 export const Vertical: Story = {
   args: { orientation: "vertical" },
   render: (args) => (
