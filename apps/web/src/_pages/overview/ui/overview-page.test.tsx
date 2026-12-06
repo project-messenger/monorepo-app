@@ -1,0 +1,292 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { server } from "@/shared/api/mocks/node";
+import { API_URL } from "@/shared/config";
+
+import { OverviewPage } from "./overview-page";
+
+const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
+const base = `${API_URL}/api`;
+const user = { id: "user", name: "Анна", email: "anna@example.com" };
+const invitation = {
+  id: "invitation",
+  workspace: { id: "studio", name: "Studio" },
+  role: "member",
+  createdAt: "2026-12-01T10:00:00Z",
+};
+
+function renderPage() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <OverviewPage />
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+beforeEach(() => {
+  replace.mockReset();
+  server.use(
+    http.get(`${base}/auth/me`, () => HttpResponse.json(user)),
+    http.get(`${base}/workspaces`, () => HttpResponse.json([])),
+    http.get(`${base}/invitations`, () => HttpResponse.json([])),
+  );
+});
+
+describe("OverviewPage", () => {
+  it("shows loading until private data arrives", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(`${base}/invitations`, async () => {
+        await gate;
+        return HttpResponse.json([]);
+      }),
+    );
+    renderPage();
+    expect(
+      await screen.findByText("Загрузка пространств и приглашений…"),
+    ).toHaveAttribute("role", "status");
+    expect(screen.queryByText(/Пока нет пространств/)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText(/Пока нет пространств/)).toBeInTheDocument();
+  });
+
+  it("disables invitation actions while the server is responding", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let accepted = false;
+    server.use(
+      http.get(`${base}/invitations`, () =>
+        HttpResponse.json(accepted ? [] : [invitation]),
+      ),
+      http.post(`${base}/invitations/invitation/accept`, async () => {
+        await gate;
+        accepted = true;
+        return HttpResponse.json({
+          id: "studio",
+          name: "Studio",
+          role: "member",
+        });
+      }),
+    );
+    renderPage();
+    const accept = await screen.findByRole("button", {
+      name: "Принять приглашение в Studio",
+    });
+    await userEvent.click(accept);
+    expect(accept).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Отклонить приглашение в Studio" }),
+    ).toBeDisabled();
+    release();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Принять приглашение в Studio" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("refreshes a stale invitation after a 404 response", async () => {
+    let expired = false;
+    server.use(
+      http.get(`${base}/invitations`, () =>
+        HttpResponse.json(expired ? [] : [invitation]),
+      ),
+      http.post(`${base}/invitations/invitation/accept`, () => {
+        expired = true;
+        return new HttpResponse(null, { status: 404 });
+      }),
+    );
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Принять приглашение в Studio",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Принять приглашение в Studio" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "уже не действует",
+    );
+  });
+  it("retries a session error without exposing the overview", async () => {
+    server.use(
+      http.get(
+        `${base}/auth/me`,
+        () => new HttpResponse(null, { status: 500 }),
+      ),
+    );
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Не удалось проверить сессию",
+    );
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    server.use(http.get(`${base}/auth/me`, () => HttpResponse.json(user)));
+    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
+      "Соберите команду",
+    );
+  });
+
+  it("redirects once when a protected query returns 401", async () => {
+    let requests = 0;
+    server.use(
+      http.get(`${base}/workspaces`, () => {
+        requests++;
+        return new HttpResponse(null, { status: 401 });
+      }),
+    );
+    renderPage();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(requests).toBe(1);
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+  });
+  it("shows the empty overview with no links to missing screens", async () => {
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
+      "Соберите команду",
+    );
+    expect(await screen.findByText(/Пока нет пространств/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /синк/ })).toHaveAttribute(
+      "href",
+      "/overview",
+    );
+    expect(
+      screen.getByRole("button", { name: "Создать пространство" }),
+    ).toBeDisabled();
+  });
+
+  it("redirects without requesting protected data when the session is missing", async () => {
+    let protectedRequests = 0;
+    server.use(
+      http.get(
+        `${base}/auth/me`,
+        () => new HttpResponse(null, { status: 401 }),
+      ),
+      http.get(`${base}/workspaces`, () => {
+        protectedRequests++;
+        return HttpResponse.json([]);
+      }),
+    );
+    renderPage();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(protectedRequests).toBe(0);
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+  });
+
+  it("accepts an invitation, refreshes workspaces and stays on the overview", async () => {
+    let accepted = false;
+    server.use(
+      http.get(`${base}/invitations`, () =>
+        HttpResponse.json(accepted ? [] : [invitation]),
+      ),
+      http.get(`${base}/workspaces`, () =>
+        HttpResponse.json(
+          accepted ? [{ id: "studio", name: "Studio", role: "member" }] : [],
+        ),
+      ),
+      http.post(`${base}/invitations/invitation/accept`, () => {
+        accepted = true;
+        return HttpResponse.json({
+          id: "studio",
+          name: "Studio",
+          role: "member",
+        });
+      }),
+    );
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Принять приглашение в Studio",
+      }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Приглашение принято",
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /Принять приглашение/ }),
+      ).not.toBeInTheDocument(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
+    expect(await screen.findByText("Studio")).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("keeps an invitation after a failed decline and allows retry", async () => {
+    let declined = false;
+    let attempts = 0;
+    server.use(
+      http.get(`${base}/invitations`, () =>
+        HttpResponse.json(declined ? [] : [invitation]),
+      ),
+      http.post(`${base}/invitations/invitation/decline`, () => {
+        if (++attempts === 1) return new HttpResponse(null, { status: 500 });
+        declined = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Отклонить приглашение в Studio",
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Отклонить приглашение в Studio" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /Отклонить приглашение/ }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("shows a recoverable data error instead of the empty state", async () => {
+    server.use(
+      http.get(
+        `${base}/workspaces`,
+        () => new HttpResponse(null, { status: 500 }),
+      ),
+    );
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Не удалось загрузить",
+    );
+    expect(screen.queryByText(/Пока нет пространств/)).not.toBeInTheDocument();
+    server.use(http.get(`${base}/workspaces`, () => HttpResponse.json([])));
+    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText(/Пока нет пространств/)).toBeInTheDocument();
+  });
+
+  it("logs out and removes private cached data", async () => {
+    server.use(
+      http.post(
+        `${base}/auth/logout`,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const client = renderPage();
+    await userEvent.click(await screen.findByText("Анна"));
+    await userEvent.click(await screen.findByRole("button", { name: "Выйти" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(client.getQueryData(["/api/workspaces"])).toBeUndefined();
+  });
+});
