@@ -276,6 +276,40 @@ describe("OverviewPage", () => {
     expect(await screen.findByText(/Пока нет пространств/)).toBeInTheDocument();
   });
 
+  it("shows a data error while the other private query is still loading", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(
+        `${base}/workspaces`,
+        () => new HttpResponse(null, { status: 500 }),
+      ),
+      http.get(`${base}/invitations`, async () => {
+        await gate;
+        return HttpResponse.json([]);
+      }),
+    );
+
+    try {
+      renderPage();
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Повторить" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Пространства" }),
+      );
+      expect(
+        await screen.findByText("Не удалось загрузить пространства."),
+      ).toBeInTheDocument();
+    } finally {
+      release();
+    }
+  });
+
   it("logs out and removes private cached data", async () => {
     server.use(
       http.post(

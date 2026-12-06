@@ -88,7 +88,7 @@ function OverviewPage() {
               >
                 Создать пространство
               </Button>
-              {loading ? (
+              {workspaces.isPending ? (
                 <p>Загрузка пространств…</p>
               ) : workspaces.isError ? (
                 <p>Не удалось загрузить пространства.</p>
@@ -180,9 +180,7 @@ function OverviewPage() {
               {notice}
             </p>
           )}
-          {loading ? (
-            <p role="status">Загрузка пространств и приглашений…</p>
-          ) : dataError ? (
+          {dataError ? (
             <div>
               <p role="alert">
                 Не удалось загрузить пространства и приглашения.
@@ -197,6 +195,8 @@ function OverviewPage() {
                 Повторить
               </Button>
             </div>
+          ) : loading ? (
+            <p role="status">Загрузка пространств и приглашений…</p>
           ) : (
             <>
               {hasInvitations ? (
