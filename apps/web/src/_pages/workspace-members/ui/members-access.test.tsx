@@ -239,6 +239,14 @@ describe("MembersAccess", () => {
       await screen.findByText("Не удалось загрузить участников"),
     ).toBeInTheDocument();
     expect(screen.getByText("Недостаточно прав")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Участники/ })).toBeInTheDocument();
+    // При ошибке счётчик скрыт: members.length — лживый «0».
+    expect(
+      screen.getByRole("tab", { name: "Участники" }),
+    ).not.toHaveTextContent(/\d/);
+
+    await userEvent.click(screen.getByRole("tab", { name: /Приглашения/ }));
+    expect(await screen.findByText("daria@orbital.team")).toBeInTheDocument();
   });
 
   it("не показывает счётчик приглашений, если приглашения не загрузились", async () => {

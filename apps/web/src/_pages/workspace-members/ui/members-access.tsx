@@ -51,15 +51,6 @@ function MembersAccess(props: MembersAccessProps) {
     );
   }
 
-  if (membersError) {
-    return (
-      <QueryErrorAlert
-        title="Не удалось загрузить участников"
-        error={membersError}
-      />
-    );
-  }
-
   return (
     <div className="flex flex-col gap-6">
       {!currentUserRole && (
@@ -91,6 +82,7 @@ function MembersAccess(props: MembersAccessProps) {
         members={members}
         invitations={invitations}
         invitationsLoading={isInvitationsLoading}
+        membersError={membersError}
         invitationsError={invitationsError}
         pendingUserId={pendingUserId}
         pendingInvitationId={pendingInvitationId}

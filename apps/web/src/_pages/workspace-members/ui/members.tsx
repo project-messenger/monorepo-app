@@ -20,6 +20,8 @@ type MembersProps = {
   members: WorkspaceMember[];
   invitations: WorkspaceInvitation[];
   invitationsLoading: boolean;
+  /** Ошибка загрузки участников: null — ошибки нет. */
+  membersError: unknown;
   /** Ошибка загрузки приглашений: null — ошибки нет. */
   invitationsError: unknown;
   pendingUserId: string | null;
@@ -38,6 +40,7 @@ function Members(props: MembersProps) {
     members,
     invitations,
     invitationsLoading,
+    membersError,
     invitationsError,
     pendingUserId,
     pendingInvitationId,
@@ -51,9 +54,12 @@ function Members(props: MembersProps) {
       <TabsList variant="filled">
         <TabsTrigger value="members">
           Участники
-          <Typography as="span" className="tabular-nums">
-            {members.length}
-          </Typography>
+          {/* При ошибке счётчик скрыт: members.length — лживый «0». */}
+          {!membersError && (
+            <Typography as="span" className="tabular-nums">
+              {members.length}
+            </Typography>
+          )}
         </TabsTrigger>
         <TabsTrigger value="invitations">
           Приглашения
@@ -66,15 +72,24 @@ function Members(props: MembersProps) {
         </TabsTrigger>
       </TabsList>
       <TabsContent value="members" className="flex flex-col gap-4">
-        <MembersTable
-          members={members}
-          currentUserId={currentUserId}
-          currentUserRole={currentUserRole}
-          onChangeRole={onChangeRole}
-          onRemove={onRemove}
-          pendingUserId={pendingUserId}
-        />
-        <RolesInfoBox />
+        {membersError ? (
+          <QueryErrorAlert
+            title="Не удалось загрузить участников"
+            error={membersError}
+          />
+        ) : (
+          <>
+            <MembersTable
+              members={members}
+              currentUserId={currentUserId}
+              currentUserRole={currentUserRole}
+              onChangeRole={onChangeRole}
+              onRemove={onRemove}
+              pendingUserId={pendingUserId}
+            />
+            <RolesInfoBox />
+          </>
+        )}
       </TabsContent>
       <TabsContent value="invitations">
         {invitationsError ? (
