@@ -1,46 +1,16 @@
 "use client";
 
-import NextLink from "next/link";
-import { Controller, useForm } from "react-hook-form";
+import { FieldGroup, FieldSeparator } from "@/shared/ui/field";
 
-import { Button } from "@/shared/ui/button";
-import { Checkbox } from "@/shared/ui/checkbox";
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldSeparator,
-} from "@/shared/ui/field";
-import { Input } from "@/shared/ui/input";
-import { PasswordInput } from "@/shared/ui/password-input";
-import { Link } from "@/shared/ui/link";
-import {
-  type LoginData,
-  type LoginFormValues,
-  loginResolver,
-} from "../model/schemas";
+import type { LoginData } from "../model/schemas";
+import { AuthForm } from "./auth-form";
 import { AuthHeader } from "./auth-header";
 import { OAuthButtons } from "./oauth-buttons";
-
-const defaultValues: LoginFormValues = {
-  email: "",
-  password: "",
-  remember: true,
-};
+import { Typography } from "@/shared/ui/typography";
+import { Link } from "@/shared/ui/link";
+import { ArrowRight } from "lucide-react";
 
 function LoginForm() {
-  const {
-    register,
-    control,
-    handleSubmit,
-    formState: { errors, isSubmitSuccessful },
-  } = useForm<LoginFormValues, unknown, LoginData>({
-    resolver: loginResolver,
-    defaultValues,
-  });
-
   // TODO: подключить бэкенд авторизации
   function onSubmit(data: LoginData) {
     void data;
@@ -48,77 +18,50 @@ function LoginForm() {
 
   return (
     <>
+      <Typography
+        variant="body"
+        className="text-right text-primary not-last:mb-6 lg:not-last:mb-14"
+      >
+        Нет аккаунта?{" "}
+        <Link
+          href="/register"
+          className="text-primary underline-offset-4 hover:text-primary hover:underline"
+        >
+          Зарегистрироваться
+        </Link>
+      </Typography>
+
       <AuthHeader
-        title="Вход в аккаунт"
-        description="Введите email и пароль, чтобы продолжить"
+        title="С возвращением"
+        description="Войдите, чтобы продолжить работу с командой."
       />
-      <form noValidate onSubmit={handleSubmit(onSubmit)}>
-        <FieldGroup>
-          <Field data-invalid={!!errors.email || undefined}>
-            <FieldLabel htmlFor="email">Рабочий email</FieldLabel>
-            <Input
-              id="email"
-              type="email"
-              autoComplete="email"
-              placeholder="you@company.ru"
-              aria-invalid={!!errors.email || undefined}
-              {...register("email")}
-            />
-            <FieldError errors={[errors.email]} />
-          </Field>
 
-          <Field data-invalid={!!errors.password || undefined}>
-            <div className="flex items-center justify-between">
-              <FieldLabel htmlFor="password">Пароль</FieldLabel>
-              <Link href="#" variant="inline">
-                Забыли пароль?
-              </Link>
-            </div>
-            <PasswordInput
-              id="password"
-              autoComplete="current-password"
-              aria-invalid={!!errors.password || undefined}
-              {...register("password")}
-            />
-            <FieldError errors={[errors.password]} />
-          </Field>
+      <FieldGroup>
+        <AuthForm mode="login" onSubmit={onSubmit} />
+        <FieldSeparator>или</FieldSeparator>
+        <OAuthButtons intent="login" />
+        <div className="flex min-h-24 flex-col gap-2.25 rounded-lg bg-surface-linked px-4 py-3.5">
+          <Typography as="h2" variant="label-button">
+            Не получается войти?
+          </Typography>
 
-          <Controller
-            control={control}
-            name="remember"
-            render={({ field: { value, onChange, ...field } }) => (
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="remember"
-                  checked={value}
-                  onCheckedChange={onChange}
-                  {...field}
+          <Typography variant="body-small">
+            <Link
+              href="#"
+              className="text-primary hover:text-primary hover:underline"
+            >
+              Отправить ссылку для сброса пароля
+              <span className="block">
+                на рабочую почту{" "}
+                <ArrowRight
+                  className="inline-block size-3.5 align-middle"
+                  aria-hidden="true"
                 />
-                <FieldLabel htmlFor="remember" className="font-normal">
-                  Запомнить меня
-                </FieldLabel>
-              </Field>
-            )}
-          />
-
-          <Field>
-            <Button type="submit">Войти</Button>
-            {isSubmitSuccessful && (
-              <FieldDescription className="text-center">
-                Форма валидна — бэкенд ещё не подключён.
-              </FieldDescription>
-            )}
-          </Field>
-
-          <FieldSeparator>или</FieldSeparator>
-
-          <OAuthButtons intent="login" />
-          <FieldDescription className="text-center">
-            Нет аккаунта?{" "}
-            <NextLink href="/register">Зарегистрироваться</NextLink>
-          </FieldDescription>
-        </FieldGroup>
-      </form>
+              </span>
+            </Link>
+          </Typography>
+        </div>
+      </FieldGroup>
     </>
   );
 }

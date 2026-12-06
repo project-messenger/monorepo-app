@@ -40,7 +40,6 @@ async function submit<TValues extends FieldValues, TTransformed = TValues>(
 const login: LoginFormValues = {
   email: "you@company.ru",
   password: "secret",
-  remember: true,
 };
 
 describe("loginResolver", () => {
@@ -49,7 +48,6 @@ describe("loginResolver", () => {
       await messages(loginResolver, {
         email: "",
         password: "",
-        remember: true,
       }),
     ).toEqual({ email: "Введите email", password: "Введите пароль" });
   });
@@ -68,7 +66,7 @@ describe("loginResolver", () => {
     });
   });
 
-  it("пропускает валидное значение дальше без полей формы", async () => {
+  it("возвращает валидные данные согласно контракту", async () => {
     const result = await submit(loginResolver, login);
 
     expect(result.errors).toEqual({});
@@ -85,7 +83,6 @@ describe("registerResolver", () => {
     email: "you@company.ru",
     password: "secret123",
     confirm: "secret123",
-    terms: true,
   };
 
   it("отдаёт русские тексты для ошибок контракта", async () => {
@@ -99,15 +96,13 @@ describe("registerResolver", () => {
       await messages(registerResolver, {
         ...valid,
         confirm: "other123",
-        terms: false,
       }),
     ).toMatchObject({
       confirm: "Пароли не совпадают",
-      terms: "Нужно принять условия",
     });
   });
 
-  it("убирает из результата поля, которых нет в контракте", async () => {
+  it("убирает из результата поле confirm, которого нет в контракте", async () => {
     const result = await submit(registerResolver, valid);
 
     expect(result.errors).toEqual({});

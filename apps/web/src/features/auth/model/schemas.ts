@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { LoginRequest, RegisterRequest } from "@/shared/api";
+import type { RegisterRequest } from "@/shared/api";
 import {
   LoginRequest as LoginRequestSchema,
   RegisterRequest as RegisterRequestSchema,
 } from "@/shared/api/generated/model";
 import { authErrorMessage } from "./error-messages";
+import type { AuthMode } from "./types";
 
 // Проверки полей берём из контракта бэкенда (`generated/model/*.zod.ts`):
 // `.pipe(...)` прогоняет уже подготовленное значение через ту же схему, что
@@ -26,8 +27,7 @@ export const loginSchema = LoginRequestSchema.extend({
   password: requiredPassword("Введите пароль").pipe(
     LoginRequestSchema.shape.password,
   ),
-  remember: z.boolean(),
-}).transform(({ email, password }): LoginRequest => ({ email, password }));
+});
 
 export type LoginFormValues = z.input<typeof loginSchema>;
 export type LoginData = z.output<typeof loginSchema>;
@@ -45,7 +45,6 @@ const registerFields = RegisterRequestSchema.extend({
     RegisterRequestSchema.shape.password,
   ),
   confirm: z.string().min(1, { error: "Повторите пароль" }),
-  terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
 });
 
 const passwordPair = registerFields.pick({ password: true, confirm: true });
@@ -58,7 +57,7 @@ export const registerSchema = registerFields
     // Сверяем пароли, как только оба поля сами по себе валидны.
     when: (payload) => passwordPair.safeParse(payload.value).success,
   })
-  // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest.
+  // confirm нужен только форме — на бэкенд уходит тело RegisterRequest.
   // Поля перечислены явно: новое поле формы не уйдёт в запрос по ошибке.
   .transform(({ name, email, password }): RegisterRequest => ({
     name,
@@ -72,3 +71,11 @@ export type RegisterData = z.output<typeof registerSchema>;
 export const registerResolver = zodResolver(registerSchema, {
   error: authErrorMessage,
 });
+
+export function createAuthResolver(mode: AuthMode) {
+  const schema = mode === "register" ? registerSchema : loginSchema;
+
+  return zodResolver(schema, {
+    error: authErrorMessage,
+  });
+}

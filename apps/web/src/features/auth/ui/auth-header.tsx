@@ -1,3 +1,5 @@
+import { Typography } from "@/shared/ui/typography";
+
 function AuthHeader({
   title,
   description,
@@ -6,9 +8,13 @@ function AuthHeader({
   description: string;
 }) {
   return (
-    <div className="mb-6 flex flex-col gap-1.5 text-center">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-      <p className="text-sm text-muted-foreground">{description}</p>
+    <div className="flex flex-col gap-4 not-last:mb-10">
+      <Typography as="h1" variant="heading-auth">
+        {title}
+      </Typography>
+      <Typography variant="body-landing" className="text-muted-foreground">
+        {description}
+      </Typography>
     </div>
   );
 }
