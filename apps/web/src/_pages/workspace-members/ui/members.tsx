@@ -12,7 +12,7 @@ import { MembersTable } from "./members-table";
 import { QueryErrorAlert } from "./query-error-alert";
 import { RolesInfoBox } from "./roles-info-box";
 
-type MembersTabsProps = {
+type MembersProps = {
   currentUserId: string;
   /** Роль из данных пространства; undefined — определить не удалось. */
   currentUserRole?: WorkspaceRole;
@@ -29,8 +29,8 @@ type MembersTabsProps = {
   onRevoke: (invitation: WorkspaceInvitation) => void;
 };
 
-/** Табы «Участники / Приглашения» со списками и счётчиками. */
-function MembersTabs(props: MembersTabsProps) {
+/** Блок «Участники / Приглашения»: табы, списки и счётчики. */
+function Members(props: MembersProps) {
   const {
     currentUserId,
     currentUserRole,
@@ -58,14 +58,13 @@ function MembersTabs(props: MembersTabsProps) {
         <TabsTrigger value="invitations">
           Приглашения
           {/* При ошибке счётчик скрыт: invitations.length — лживый «0». */}
-          {invitationsError ? null : (
+          {!invitationsError && (
             <Typography as="span" className="tabular-nums">
               {invitations.length}
             </Typography>
           )}
         </TabsTrigger>
       </TabsList>
-
       <TabsContent value="members" className="flex flex-col gap-4">
         <MembersTable
           members={members}
@@ -77,7 +76,6 @@ function MembersTabs(props: MembersTabsProps) {
         />
         <RolesInfoBox />
       </TabsContent>
-
       <TabsContent value="invitations">
         {invitationsError ? (
           <QueryErrorAlert
@@ -99,5 +97,5 @@ function MembersTabs(props: MembersTabsProps) {
   );
 }
 
-export { MembersTabs };
-export type { MembersTabsProps };
+export { Members };
+export type { MembersProps };

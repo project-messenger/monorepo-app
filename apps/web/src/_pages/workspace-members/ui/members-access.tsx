@@ -2,34 +2,16 @@
 
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { Card, CardContent } from "@/shared/ui/card";
-import { Typography } from "@/shared/ui/typography";
 
 import { useMembersAccess } from "../model/use-members-access";
 import { InviteMemberForm } from "./invite-member-form";
-import { MembersTabs } from "./members-tabs";
+import { LoadingCard } from "./loading-card";
+import { Members } from "./members";
 import { QueryErrorAlert } from "./query-error-alert";
 
 type MembersAccessProps = {
   workspaceId: string;
 };
-
-type LoadingCardProps = {
-  children: string;
-};
-
-function LoadingCard(props: LoadingCardProps) {
-  const { children } = props;
-
-  return (
-    <Card>
-      <CardContent>
-        <Typography as="p" className="text-muted-foreground">
-          {children}
-        </Typography>
-      </CardContent>
-    </Card>
-  );
-}
 
 function MembersAccess(props: MembersAccessProps) {
   const { workspaceId } = props;
@@ -57,7 +39,7 @@ function MembersAccess(props: MembersAccessProps) {
   } = useMembersAccess(workspaceId);
 
   if (isWorkspaceLoading || isMembersLoading) {
-    return <LoadingCard>Загружаем участников пространства…</LoadingCard>;
+    return <LoadingCard description="Загружаем участников пространства…" />;
   }
 
   if (workspaceError) {
@@ -80,7 +62,7 @@ function MembersAccess(props: MembersAccessProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      {currentUserRole ? null : (
+      {!currentUserRole && (
         <Alert>
           <AlertTitle>
             Управление доступно владельцу и администратору
@@ -91,8 +73,7 @@ function MembersAccess(props: MembersAccessProps) {
           </AlertDescription>
         </Alert>
       )}
-
-      {canManage ? (
+      {canManage && (
         <Card>
           <CardContent>
             <InviteMemberForm
@@ -102,9 +83,8 @@ function MembersAccess(props: MembersAccessProps) {
             />
           </CardContent>
         </Card>
-      ) : null}
-
-      <MembersTabs
+      )}
+      <Members
         currentUserId={currentUserId}
         currentUserRole={currentUserRole}
         canManage={canManage}

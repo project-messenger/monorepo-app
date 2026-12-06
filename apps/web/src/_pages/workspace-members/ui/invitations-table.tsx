@@ -107,13 +107,13 @@ function InvitationsTable(props: InvitationsTableProps) {
                   </Typography>
                 </TableCell>
                 <TableCell className="max-md:ml-auto max-md:p-0 max-md:whitespace-normal">
-                  {canRevoke ? (
+                  {canRevoke && (
                     <RevokeInvitationButton
                       email={invitation.email}
                       disabled={isPending}
                       onClick={() => onRevoke(invitation)}
                     />
-                  ) : null}
+                  )}
                 </TableCell>
               </TableRow>
             );

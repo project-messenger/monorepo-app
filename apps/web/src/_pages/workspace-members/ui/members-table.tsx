@@ -47,6 +47,7 @@ function MembersTable(props: MembersTableProps) {
         </TableHeader>
         <TableBody className="max-md:block">
           {members.map((member) => {
+            const isPending = member.userId === pendingUserId;
             const access = getMemberRowAccess({
               member,
               currentUserId,
@@ -58,7 +59,7 @@ function MembersTable(props: MembersTableProps) {
                 key={member.userId}
                 member={member}
                 access={access}
-                isPending={member.userId === pendingUserId}
+                isPending={isPending}
                 onChangeRole={onChangeRole}
                 onRemove={onRemove}
               />

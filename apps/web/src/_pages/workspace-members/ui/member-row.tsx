@@ -23,6 +23,7 @@ function MemberRow(props: MemberRowProps) {
   const selectedRole = access.hasRoleSelect ? access.assignableRole : null;
   const roleLabelClassName =
     member.role === "owner" ? "text-primary" : undefined;
+  const showsRoleSelect = selectedRole !== null;
 
   return (
     <TableRow className="max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:p-4">
@@ -34,7 +35,7 @@ function MemberRow(props: MemberRowProps) {
         />
       </TableCell>
       <TableCell className="max-md:p-0 max-md:whitespace-normal">
-        {selectedRole !== null ? (
+        {showsRoleSelect ? (
           <MemberRoleSelect
             value={selectedRole}
             memberName={member.name}
