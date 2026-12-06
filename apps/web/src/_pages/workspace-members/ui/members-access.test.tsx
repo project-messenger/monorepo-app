@@ -80,6 +80,40 @@ describe("MembersAccess", () => {
     expect(screen.getByText("Илья Орлов")).toBeInTheDocument();
   });
 
+  it("показывает пустое состояние, если список участников пуст", async () => {
+    mockSession();
+    server.use(http.get(membersUrl, () => HttpResponse.json([])));
+    renderPage();
+
+    expect(
+      await screen.findByText("В пространстве пока нет участников."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: /Участники\s*0/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("показывает загрузку списка участников внутри таба, не скрывая табы", async () => {
+    mockSession();
+    server.use(
+      http.get(membersUrl, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return HttpResponse.json([owner, member]);
+      }),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText("Загружаем участников…"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Участники/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: /Приглашения/ }),
+    ).toBeInTheDocument();
+
+    expect(await screen.findByText("Илья Орлов")).toBeInTheDocument();
+  });
+
   it("переключается на приглашения и показывает статус письма", async () => {
     mockSession();
     renderPage();

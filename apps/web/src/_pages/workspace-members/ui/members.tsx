@@ -1,5 +1,4 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
-import { Typography } from "@/shared/ui/typography";
 
 import type {
   WorkspaceInvitation,
@@ -11,6 +10,7 @@ import type { AssignableRole } from "./member-role-select";
 import { MembersTable } from "./members-table";
 import { QueryErrorAlert } from "./query-error-alert";
 import { RolesInfoBox } from "./roles-info-box";
+import { TabCount } from "./tab-count";
 
 type MembersProps = {
   currentUserId: string;
@@ -20,6 +20,8 @@ type MembersProps = {
   members: WorkspaceMember[];
   invitations: WorkspaceInvitation[];
   invitationsLoading: boolean;
+  /** Загрузка списка участников: таб показывает своё состояние. */
+  membersLoading: boolean;
   /** Ошибка загрузки участников: null — ошибки нет. */
   membersError: unknown;
   /** Ошибка загрузки приглашений: null — ошибки нет. */
@@ -40,6 +42,7 @@ function Members(props: MembersProps) {
     members,
     invitations,
     invitationsLoading,
+    membersLoading,
     membersError,
     invitationsError,
     pendingUserId,
@@ -54,21 +57,11 @@ function Members(props: MembersProps) {
       <TabsList variant="filled">
         <TabsTrigger value="members">
           Участники
-          {/* При ошибке счётчик скрыт: members.length — лживый «0». */}
-          {!membersError && (
-            <Typography as="span" className="tabular-nums">
-              {members.length}
-            </Typography>
-          )}
+          <TabCount count={members.length} error={membersError} />
         </TabsTrigger>
         <TabsTrigger value="invitations">
           Приглашения
-          {/* При ошибке счётчик скрыт: invitations.length — лживый «0». */}
-          {!invitationsError && (
-            <Typography as="span" className="tabular-nums">
-              {invitations.length}
-            </Typography>
-          )}
+          <TabCount count={invitations.length} error={invitationsError} />
         </TabsTrigger>
       </TabsList>
       <TabsContent value="members" className="flex flex-col gap-4">
@@ -81,6 +74,7 @@ function Members(props: MembersProps) {
           <>
             <MembersTable
               members={members}
+              isLoading={membersLoading}
               currentUserId={currentUserId}
               currentUserRole={currentUserRole}
               onChangeRole={onChangeRole}

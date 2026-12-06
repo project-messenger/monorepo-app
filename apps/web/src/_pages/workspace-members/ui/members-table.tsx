@@ -8,6 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/shared/ui/table";
+import { Typography } from "@/shared/ui/typography";
 
 import { getMemberRowAccess } from "../model/member-row-access";
 import type { WorkspaceMember, WorkspaceRole } from "../model/types";
@@ -21,6 +22,7 @@ type MembersTableProps = {
   onChangeRole: (member: WorkspaceMember, role: AssignableRole) => void;
   onRemove: (member: WorkspaceMember) => void;
   pendingUserId?: string | null;
+  isLoading?: boolean;
 };
 
 function MembersTable(props: MembersTableProps) {
@@ -31,7 +33,28 @@ function MembersTable(props: MembersTableProps) {
     onChangeRole,
     onRemove,
     pendingUserId = null,
+    isLoading = false,
   } = props;
+
+  if (isLoading) {
+    return (
+      <Card>
+        <Typography as="p" className="p-6 text-muted-foreground">
+          Загружаем участников…
+        </Typography>
+      </Card>
+    );
+  }
+
+  if (members.length === 0) {
+    return (
+      <Card>
+        <Typography as="p" className="p-6 text-muted-foreground">
+          В пространстве пока нет участников.
+        </Typography>
+      </Card>
+    );
+  }
 
   return (
     <Card className="[--card-spacing:0]">

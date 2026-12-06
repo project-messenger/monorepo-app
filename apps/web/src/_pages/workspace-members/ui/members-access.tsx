@@ -38,8 +38,8 @@ function MembersAccess(props: MembersAccessProps) {
     handleRevoke,
   } = useMembersAccess(workspaceId);
 
-  if (isWorkspaceLoading || isMembersLoading) {
-    return <LoadingCard description="Загружаем участников пространства…" />;
+  if (isWorkspaceLoading) {
+    return <LoadingCard description="Загружаем пространство…" />;
   }
 
   if (workspaceError) {
@@ -82,6 +82,7 @@ function MembersAccess(props: MembersAccessProps) {
         members={members}
         invitations={invitations}
         invitationsLoading={isInvitationsLoading}
+        membersLoading={isMembersLoading}
         membersError={membersError}
         invitationsError={invitationsError}
         pendingUserId={pendingUserId}
