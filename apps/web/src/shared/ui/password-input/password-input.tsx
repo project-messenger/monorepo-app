@@ -26,7 +26,7 @@ function PasswordInput({
         type="button"
         variant="ghost"
         size="icon-sm"
-        className="absolute top-1/2 right-0.5 -translate-y-1/2 text-muted-foreground"
+        className="absolute inset-y-0 right-0.5 my-auto text-muted-foreground"
         onClick={() => setVisible((v) => !v)}
         aria-label={visible ? "Скрыть пароль" : "Показать пароль"}
       >

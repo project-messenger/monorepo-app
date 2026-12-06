@@ -10,7 +10,11 @@ for (const [name, width] of Object.entries(LANDING_VIEWPORT_WIDTHS)) {
     await page.goto("/login");
     await page.evaluate(() => document.fonts.ready);
 
-    const link = page.locator('a[data-slot="link"]');
+    const link = page.getByRole("link", {
+      name: "Забыли пароль?",
+      exact: true,
+    });
+    const text = link.getByText("Забыли пароль?", { exact: true });
     await expect(link).toHaveAttribute("href", "#");
 
     for (const theme of ["light", "dark"]) {
@@ -18,9 +22,9 @@ for (const [name, width] of Object.entries(LANDING_VIEWPORT_WIDTHS)) {
         document.documentElement.classList.toggle("dark", value === "dark");
       }, theme);
       await expect(link).toBeVisible();
-      await expect(link).toHaveCSS("font-size", "14px");
-      await expect(link).toHaveCSS("font-weight", "400");
-      await expect(link).toHaveCSS("line-height", "20.3px");
+      await expect(text).toHaveCSS("font-size", "13px");
+      await expect(text).toHaveCSS("font-weight", "400");
+      await expect(text).toHaveCSS("line-height", "18.85px");
       await link.focus();
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");

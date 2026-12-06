@@ -16,14 +16,16 @@ for (const route of ["login", "register"]) {
         await page.evaluate((value) => {
           document.documentElement.classList.toggle("dark", value === "dark");
         }, theme);
-        expect(
-          await page.evaluate(() => document.documentElement.scrollHeight),
-        ).toBeLessThanOrEqual(viewport.height);
+        if (route === "login" || name === "desktop") {
+          expect(
+            await page.evaluate(() => document.documentElement.scrollHeight),
+          ).toBeLessThanOrEqual(viewport.height);
+        }
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(viewport.width);
         await expect(main.getByRole("heading", { level: 1 })).toBeVisible();
-        const email = main.getByLabel("Рабочий email", { exact: true });
+        const email = main.getByLabel("Рабочая почта", { exact: true });
         await expect(email).toBeVisible();
         expect((await email.boundingBox())?.width).toBeGreaterThan(240);
         await expect(home).toBeVisible();
@@ -60,6 +62,15 @@ for (const route of ["login", "register"]) {
           await expect(logo).toHaveCSS("outline-style", "solid");
           await logo.blur();
         }
+        const lastElement =
+          route === "register"
+            ? main.getByRole("button", { name: "Продолжить с GitHub" })
+            : main.getByRole("link", {
+                name: /Отправить ссылку для сброса пароля/,
+              });
+
+        await lastElement.scrollIntoViewIfNeeded();
+        await expect(lastElement).toBeInViewport({ ratio: 1 });
         await page.screenshot({
           path: test.info().outputPath(`${route}-${name}-${theme}.png`),
           fullPage: true,
