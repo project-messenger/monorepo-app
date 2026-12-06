@@ -9,8 +9,8 @@ type ValidationIssue = Parameters<
   NonNullable<z.core.ParseContext<z.core.$ZodIssue>["error"]>
 >[0];
 
-// Заголовок поля в сообщении. Полей формы, которых нет в контракте
-// (confirm, terms), здесь нет: у них свои тексты в схеме.
+// Заголовок поля в сообщении. Поля confirm здесь нет,
+// поскольку оно отсутствует в контракте и имеет свои тексты ошибок в схеме.
 const fieldTitles: Readonly<Record<string, string>> = {
   name: "Имя",
   email: "Email",

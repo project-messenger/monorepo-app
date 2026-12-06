@@ -42,7 +42,7 @@ function fieldErrors(result: {
 }
 
 describe("loginSchema", () => {
-  const valid = { email: "you@company.ru", password: "secret", remember: true };
+  const valid = { email: "you@company.ru", password: "secret" };
 
   it("принимает корректные данные и обрезает пробелы в email", () => {
     const result = loginSchema.safeParse({
@@ -71,7 +71,7 @@ describe("loginSchema", () => {
     ).toEqual({ password: "Введите пароль" });
   });
 
-  it("не отправляет remember в теле запроса", () => {
+  it("отправляет на бэкенд только поля контракта", () => {
     expect(loginSchema.parse(valid)).toEqual({
       email: "you@company.ru",
       password: "secret",
@@ -111,7 +111,6 @@ describe("registerSchema", () => {
     email: "you@company.ru",
     password: "password1",
     confirm: "password1",
-    terms: true,
   };
 
   it("принимает корректные данные", () => {
@@ -124,14 +123,12 @@ describe("registerSchema", () => {
       email: "",
       password: "",
       confirm: "",
-      terms: false,
     });
     expect(fieldErrors(result)).toEqual({
       name: "Введите имя",
       email: "Введите email",
       password: "Введите пароль",
       confirm: "Повторите пароль",
-      terms: "Нужно принять условия",
     });
   });
 

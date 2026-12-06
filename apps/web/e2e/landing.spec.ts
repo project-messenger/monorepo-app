@@ -80,16 +80,6 @@ for (const [name, width] of Object.entries(LANDING_VIEWPORT_WIDTHS)) {
       });
     }
 
-    const registration = cta.getByRole("link");
-    await expect(registration).toHaveAttribute("target", "_blank");
-    await expect(registration).toHaveAttribute("rel", "noopener noreferrer");
-    const popupPromise = page.waitForEvent("popup");
-    await registration.click();
-    const popup = await popupPromise;
-    await expect(popup).toHaveURL(/\/register$/);
-    expect(await popup.evaluate(() => window.opener === null)).toBe(true);
-    await popup.close();
-
     const lightBackground = await cta.evaluate(
       (element) => getComputedStyle(element).backgroundColor,
     );
@@ -110,5 +100,10 @@ for (const [name, width] of Object.entries(LANDING_VIEWPORT_WIDTHS)) {
         path: test.info().outputPath(`${sectionName}-${name}-dark.png`),
       });
     }
+    const registration = cta.getByRole("link");
+    await expect(registration).toHaveAttribute("href", "/register");
+    await expect(registration).not.toHaveAttribute("target", "_blank");
+    await registration.click();
+    await expect(page).toHaveURL(/\/register$/);
   });
 }
