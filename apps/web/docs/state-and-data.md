@@ -215,9 +215,10 @@ export const registerSchema = registerFields
   в `features/*/model/error-messages.ts`, а резолвер собирается там же, где схема: `features/*/model/schemas.ts`.
   В фиче `auth` экспортируются `loginResolver`, `registerResolver` и функция `createAuthResolver(mode)`,
   которая выбирает схему в зависимости от режима входа или регистрации.
-  Общая форма `AuthForm` подключает резолвер через `createAuthResolver(props.mode)`.
+  Хук `useAuthForm` (`features/auth/model/use-auth-form.ts`) подключает резолвер через `createAuthResolver(props.mode)`.
   Начальные значения формы определяет функция `getDefaultValues(mode)` из `features/auth/lib/get-default-values.ts`.
-  Общая форма подключает их через `defaultValues: getDefaultValues(props.mode)`.
+  Хук подключает их через `defaultValues: getDefaultValues(props.mode)`.
+  Компонент `AuthForm` получает состояние и методы формы из `useAuthForm`.
   Настройка текстов ошибок остаётся в модели (`zodResolver(schema, { error: authErrorMessage })`).
   Функция `authErrorMessage` получает ошибку zod и возвращает текст,
   а числа берёт из неё же (`issue.minimum`, `issue.maximum`) — при смене контракта устаревать нечему.

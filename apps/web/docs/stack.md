@@ -142,10 +142,10 @@
 
 ## 4. Формы
 
-| Библиотека              | Что это и зачем                                                   | Где                                     | Статус   |
-| ----------------------- | ----------------------------------------------------------------- | --------------------------------------- | -------- |
-| **react-hook-form**     | Состояние формы без лишних ререндеров: значения, ошибки, отправка | `features/auth/ui/*-form.tsx` — образец | Работает |
-| **@hookform/resolvers** | Мост: отдаёт валидацию формы zod-схеме (`zodResolver(schema)`)    | `model/schemas.ts` фичи                 | Работает |
+| Библиотека              | Что это и зачем                                                   | Где                                              | Статус   |
+| ----------------------- | ----------------------------------------------------------------- | ------------------------------------------------ | -------- |
+| **react-hook-form**     | Состояние формы без лишних ререндеров: значения, ошибки, отправка | `features/auth/model/use-auth-form.ts` — образец | Работает |
+| **@hookform/resolvers** | Мост: отдаёт валидацию формы zod-схеме (`zodResolver(schema)`)    | `model/schemas.ts` фичи                          | Работает |
 
 Как устроена форма (образец — `features/auth`):
 
@@ -153,8 +153,12 @@
    сгенерированной модели (`.pipe(Model.shape.<поле>)`), а тексты для них — в `model/error-messages.ts`.
    Схемы, резолверы (`loginResolver`, `registerResolver`) и функция `createAuthResolver(mode)` экспортируются
    из модели с общей настройкой текстов ошибок (см. [state-and-data](./state-and-data.md#модели-zod-схемы)).
-2. В общей форме `AuthForm` — `useForm({ resolver: createAuthResolver(props.mode), defaultValues: getDefaultValues(props.mode) })`.
+2. Логика общей формы вынесена в хук `useAuthForm` (`model/use-auth-form.ts`).
+   Хук инициализирует `useForm({ resolver: createAuthResolver(props.mode), defaultValues: getDefaultValues(props.mode) })`
+   и обрабатывает отправку валидных данных в зависимости от режима формы.
    Начальные значения определяются в `lib/get-default-values.ts`.
+   Общие типы формы находятся в `model/types.ts`.
+   Компонент `AuthForm` использует хук для получения состояния и методов формы и отвечает за отображение интерфейса.
 3. Обычные инпуты — `{...register("email")}`; компоненты Base UI (чекбокс, селект) — через `<Controller>`. В `AuthForm` используются
    переиспользуемые компоненты `TextField` и `PasswordField`.
 4. Ошибки получаем через `getFieldState("email", formState).error` и передаём

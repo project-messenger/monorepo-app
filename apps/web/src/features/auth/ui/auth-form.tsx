@@ -1,54 +1,27 @@
 "use client";
 
-import { useForm } from "react-hook-form";
-import {
-  type LoginData,
-  type LoginFormValues,
-  type RegisterData,
-  type RegisterFormValues,
-  createAuthResolver,
-} from "../model/schemas";
-import { Field, FieldGroup } from "@/shared/ui/field";
-import { Link } from "@/shared/ui/link";
-import { Button } from "@/shared/ui/button";
-import { registerRequestPasswordMin } from "@/shared/api/generated/model";
-import { TextField } from "./text-field";
-import { getDefaultValues } from "../lib/get-default-values";
-import { PasswordField } from "./password-field";
-import { Typography } from "@/shared/ui/typography";
 import { ArrowRight } from "lucide-react";
 
-type AuthFormProps =
-  | {
-      mode: "login";
-      onSubmit: (data: LoginData) => void;
-    }
-  | {
-      mode: "register";
-      onSubmit: (data: RegisterData) => void;
-    };
+import { registerRequestPasswordMin } from "@/shared/api/generated/model";
+import { Button } from "@/shared/ui/button";
+import { Field, FieldGroup } from "@/shared/ui/field";
+import { Link } from "@/shared/ui/link";
+import { Typography } from "@/shared/ui/typography";
 
-type AuthFormValues = LoginFormValues | RegisterFormValues;
-type AuthFormData = LoginData | RegisterData;
+import type { AuthFormProps } from "../model/types";
+import { useAuthForm } from "../model/use-auth-form";
+import { PasswordField } from "./password-field";
+import { TextField } from "./text-field";
 
 function AuthForm(props: AuthFormProps) {
-  const isRegister = props.mode === "register";
-  const { register, handleSubmit, getFieldState, formState } = useForm<
-    AuthFormValues,
-    unknown,
-    AuthFormData
-  >({
-    resolver: createAuthResolver(props.mode),
-    defaultValues: getDefaultValues(props.mode),
-  });
-
-  function submit(data: AuthFormData) {
-    if (props.mode === "login") {
-      props.onSubmit(data);
-    } else if ("name" in data) {
-      props.onSubmit(data);
-    }
-  }
+  const {
+    isRegister,
+    register,
+    handleSubmit,
+    getFieldState,
+    formState,
+    submit,
+  } = useAuthForm(props);
 
   return (
     <form noValidate onSubmit={handleSubmit(submit)}>
