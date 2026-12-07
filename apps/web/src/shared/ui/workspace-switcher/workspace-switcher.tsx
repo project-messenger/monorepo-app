@@ -4,7 +4,7 @@ import { cn } from "@/shared/lib/utils";
 import { ChevronDownIcon } from "lucide-react";
 
 const workspaceSwitcherVariants = cva(
-  "flex w-full items-center justify-between gap-2 border-0 text-left text-label-button text-sidebar-primary-foreground transition-colors outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 disabled:pointer-events-none disabled:opacity-50",
+  "flex w-full items-center justify-between gap-2 border-0 text-left text-label-button text-sidebar-foreground transition-colors outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
@@ -18,19 +18,18 @@ const workspaceSwitcherVariants = cva(
   },
 );
 
-function WorkspaceSwitcher({
-  className,
-  variant = "workspace",
-  children,
-  ...props
-}: React.ComponentProps<"button"> &
-  VariantProps<typeof workspaceSwitcherVariants>) {
+type WorkspaceSwitcherProps = React.ComponentProps<"button"> &
+  VariantProps<typeof workspaceSwitcherVariants>;
+
+function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
+  const { className, variant = "workspace", children, ...rest } = props;
+
   return (
     <button
       type="button"
       data-slot="workspace-switcher"
       className={cn(workspaceSwitcherVariants({ variant }), className)}
-      {...props}
+      {...rest}
     >
       <span className="min-w-0 truncate">{children}</span>
       <ChevronDownIcon aria-hidden className="size-4 shrink-0" />

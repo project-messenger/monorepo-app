@@ -26,12 +26,15 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list inline-flex w-fit items-center justify-center rounded-lg p-[3px] text-muted-foreground group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
+  "group/tabs-list inline-flex w-fit items-center justify-center text-muted-foreground group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
   {
     variants: {
       variant: {
-        default: "bg-muted",
-        line: "gap-1 bg-transparent",
+        default:
+          "rounded-lg bg-muted p-[0.1875rem] group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit",
+        line: "gap-1 bg-transparent p-[0.1875rem] group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit",
+        // Залитые вкладки: активная — пилюля primary, остальные — прозрачные.
+        filled: "gap-2 bg-transparent p-0",
       },
     },
     defaultVariants: {
@@ -64,6 +67,9 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
         "group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-active:bg-transparent dark:group-data-[variant=line]/tabs-list:data-active:border-transparent dark:group-data-[variant=line]/tabs-list:data-active:bg-transparent",
         "data-active:bg-background data-active:text-foreground dark:data-active:border-input dark:data-active:bg-input/30 dark:data-active:text-foreground",
         "after:absolute after:bg-foreground after:opacity-0 after:transition-opacity group-data-horizontal/tabs:after:inset-x-0 group-data-horizontal/tabs:after:bottom-[-5px] group-data-horizontal/tabs:after:h-0.5 group-data-vertical/tabs:after:inset-y-0 group-data-vertical/tabs:after:-right-1 group-data-vertical/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:data-active:after:opacity-100",
+        // Залитые вкладки: высота и горизонтальные отступы как у кнопки «app»,
+        // активная — пилюля primary со светлым текстом, счётчик — полупрозрачный.
+        "group-data-[variant=filled]/tabs-list:h-11 group-data-[variant=filled]/tabs-list:rounded-md group-data-[variant=filled]/tabs-list:border-0 group-data-[variant=filled]/tabs-list:px-4 group-data-[variant=filled]/tabs-list:text-muted-foreground group-data-[variant=filled]/tabs-list:after:hidden group-data-[variant=filled]/tabs-list:hover:bg-muted group-data-[variant=filled]/tabs-list:data-active:bg-primary group-data-[variant=filled]/tabs-list:data-active:text-primary-foreground group-data-[variant=filled]/tabs-list:data-active:hover:bg-primary/90 group-data-[variant=filled]/tabs-list:data-active:hover:text-primary-foreground group-data-[variant=filled]/tabs-list:[&>span]:text-muted-foreground group-data-[variant=filled]/tabs-list:data-active:[&>span]:text-primary-foreground/80",
         className,
       )}
       {...props}

@@ -24,6 +24,7 @@ const typographyVariants = cva("", {
       "heading-subsection": "text-heading-subsection",
       "label-button": "text-label-button",
       "label-field": "text-label-field",
+      "label-sidebar-section": "text-label-sidebar-section",
       body: "text-body",
       "body-small": "text-body-small",
       caption: "text-caption",
@@ -61,12 +62,9 @@ type TypographyProps = VariantProps<typeof typographyVariants> &
       } & React.HTMLAttributes<HTMLElement>)
   );
 
-function Typography({
-  as: Tag = "p",
-  variant,
-  className,
-  ...props
-}: TypographyProps) {
+function Typography(props: TypographyProps) {
+  const { as: Tag = "p", variant, className, ...rest } = props;
+
   const Element = Tag as React.ElementType;
 
   return (
@@ -76,7 +74,7 @@ function Typography({
         typographyVariants({ variant: variant ?? defaultVariantByTag[Tag] }),
         className,
       )}
-      {...props}
+      {...rest}
     />
   );
 }
