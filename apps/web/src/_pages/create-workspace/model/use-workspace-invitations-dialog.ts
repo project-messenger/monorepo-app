@@ -1,0 +1,90 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+import type { IncomingInvitation } from "@/shared/api";
+import {
+  getInvitationsControllerFindMineQueryKey,
+  useInvitationsControllerAccept,
+  useInvitationsControllerDecline,
+} from "@/shared/api";
+
+type UseWorkspaceInvitationsDialogProps = {
+  invitations: IncomingInvitation[];
+  onAcceptInvitation?: (invitation: IncomingInvitation) => void;
+  onDeclineInvitation?: (invitation: IncomingInvitation) => void;
+  onOpenChange: (open: boolean) => void;
+};
+
+function useWorkspaceInvitationsDialog({
+  invitations,
+  onAcceptInvitation,
+  onDeclineInvitation,
+  onOpenChange,
+}: UseWorkspaceInvitationsDialogProps) {
+  const queryClient = useQueryClient();
+
+  function refreshInvitations(invitationId: string) {
+    const queryKey = getInvitationsControllerFindMineQueryKey();
+    queryClient.setQueryData<IncomingInvitation[]>(queryKey, (current) =>
+      current?.filter((invitation) => invitation.id !== invitationId),
+    );
+
+    return queryClient.invalidateQueries({ queryKey });
+  }
+
+  const acceptInvitation = useInvitationsControllerAccept({
+    mutation: {
+      onSuccess: (_workspace, { invitationId }) =>
+        refreshInvitations(invitationId),
+    },
+  });
+  const declineInvitation = useInvitationsControllerDecline({
+    mutation: {
+      onSuccess: (_result, { invitationId }) =>
+        refreshInvitations(invitationId),
+    },
+  });
+
+  async function handleAcceptInvitation(invitation: IncomingInvitation) {
+    if (onAcceptInvitation) {
+      onAcceptInvitation(invitation);
+      return;
+    }
+
+    try {
+      const workspace = await acceptInvitation.mutateAsync({
+        invitationId: invitation.id,
+      });
+      toast.success(`Вы присоединились к пространству «${workspace.name}»`);
+      if (invitations.length === 1) onOpenChange(false);
+    } catch {
+      toast.error("Не удалось принять приглашение. Попробуйте ещё раз.");
+    }
+  }
+
+  async function handleDeclineInvitation(invitation: IncomingInvitation) {
+    if (onDeclineInvitation) {
+      onDeclineInvitation(invitation);
+      return;
+    }
+
+    try {
+      await declineInvitation.mutateAsync({ invitationId: invitation.id });
+      toast.success(`Приглашение в «${invitation.workspace.name}» отклонено`);
+      if (invitations.length === 1) onOpenChange(false);
+    } catch {
+      toast.error("Не удалось отклонить приглашение. Попробуйте ещё раз.");
+    }
+  }
+
+  return {
+    isPending: acceptInvitation.isPending || declineInvitation.isPending,
+    handleAcceptInvitation,
+    handleDeclineInvitation,
+  };
+}
+
+export { useWorkspaceInvitationsDialog };
+export type { UseWorkspaceInvitationsDialogProps };

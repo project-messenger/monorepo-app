@@ -1,14 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-
 import type { IncomingInvitation } from "@/shared/api";
-import {
-  getInvitationsControllerFindMineQueryKey,
-  useInvitationsControllerAccept,
-  useInvitationsControllerDecline,
-} from "@/shared/api";
 import {
   DialogClose,
   DialogContent,
@@ -16,9 +8,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/shared/ui/dialog";
+import { invitationRoleLabels } from "../config/workspace-invitations";
+import { useWorkspaceInvitationsDialog } from "../model/use-workspace-invitations-dialog";
 import { Button } from "@/shared/ui/button";
 import { Typography } from "@/shared/ui/typography";
-import { invitationRoleLabels } from "../config/workspace-invitations";
 
 export function WorkspaceInvitationsDialog({
   invitations,
@@ -31,61 +24,13 @@ export function WorkspaceInvitationsDialog({
   onDeclineInvitation?: (invitation: IncomingInvitation) => void;
   onOpenChange: (open: boolean) => void;
 }) {
-  const queryClient = useQueryClient();
-  function refreshInvitations(invitationId: string) {
-    const queryKey = getInvitationsControllerFindMineQueryKey();
-    queryClient.setQueryData<IncomingInvitation[]>(queryKey, (current) =>
-      current?.filter((invitation) => invitation.id !== invitationId),
-    );
-
-    return queryClient.invalidateQueries({ queryKey });
-  }
-
-  const acceptInvitation = useInvitationsControllerAccept({
-    mutation: {
-      onSuccess: (_workspace, { invitationId }) =>
-        refreshInvitations(invitationId),
-    },
-  });
-  const declineInvitation = useInvitationsControllerDecline({
-    mutation: {
-      onSuccess: (_result, { invitationId }) =>
-        refreshInvitations(invitationId),
-    },
-  });
-  const isPending = acceptInvitation.isPending || declineInvitation.isPending;
-
-  async function handleAccept(invitation: IncomingInvitation) {
-    if (onAcceptInvitation) {
-      onAcceptInvitation(invitation);
-      return;
-    }
-
-    try {
-      const workspace = await acceptInvitation.mutateAsync({
-        invitationId: invitation.id,
-      });
-      toast.success(`Вы присоединились к пространству «${workspace.name}»`);
-      if (invitations.length === 1) onOpenChange(false);
-    } catch {
-      toast.error("Не удалось принять приглашение. Попробуйте ещё раз.");
-    }
-  }
-
-  async function handleDecline(invitation: IncomingInvitation) {
-    if (onDeclineInvitation) {
-      onDeclineInvitation(invitation);
-      return;
-    }
-
-    try {
-      await declineInvitation.mutateAsync({ invitationId: invitation.id });
-      toast.success(`Приглашение в «${invitation.workspace.name}» отклонено`);
-      if (invitations.length === 1) onOpenChange(false);
-    } catch {
-      toast.error("Не удалось отклонить приглашение. Попробуйте ещё раз.");
-    }
-  }
+  const { isPending, handleAcceptInvitation, handleDeclineInvitation } =
+    useWorkspaceInvitationsDialog({
+      invitations,
+      onAcceptInvitation,
+      onDeclineInvitation,
+      onOpenChange,
+    });
 
   return (
     <DialogContent
@@ -128,7 +73,7 @@ export function WorkspaceInvitationsDialog({
             <Button
               className="w-full"
               disabled={isPending}
-              onClick={() => void handleDecline(invitation)}
+              onClick={() => void handleDeclineInvitation(invitation)}
               size="app-lg"
               variant="secondary"
             >
@@ -137,7 +82,7 @@ export function WorkspaceInvitationsDialog({
             <Button
               className="w-full"
               disabled={isPending}
-              onClick={() => void handleAccept(invitation)}
+              onClick={() => void handleAcceptInvitation(invitation)}
               size="app-lg"
             >
               Принять

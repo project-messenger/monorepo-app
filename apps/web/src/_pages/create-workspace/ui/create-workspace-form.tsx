@@ -1,20 +1,6 @@
 "use client";
 
-import { useForm } from "react-hook-form";
-import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-
-import { ApiError } from "@/shared/api";
-import {
-  getWorkspacesControllerFindMineQueryKey,
-  useInvitationsControllerFindMine,
-  useWorkspacesControllerCreate,
-} from "@/shared/api";
-import {
-  createWorkspaceResolver,
-  type CreateWorkspaceData,
-  type CreateWorkspaceFormValues,
-} from "../model/schemas";
+import { useCreateWorkspaceForm } from "../model/use-create-workspace-form";
 import { CreateWorkspaceActions } from "./create-workspace-actions";
 import { WorkspaceFormHeading } from "./workspace-form-heading";
 import { WorkspaceFormDescription } from "./workspace-form-description";
@@ -25,66 +11,43 @@ import { WorkspaceOwnerRole } from "./workspace-owner-role";
 import { WorkspaceSetupSteps } from "./workspace-setup-steps";
 
 export function CreateWorkspaceForm() {
-  const queryClient = useQueryClient();
-  const createWorkspace = useWorkspacesControllerCreate();
   const {
-    data: invitations,
-    isError: isInvitationsError,
-    isFetching: isInvitationsFetching,
-    refetch: refetchInvitations,
-  } = useInvitationsControllerFindMine();
-  const {
-    formState: { errors, isSubmitting },
-    handleSubmit,
-    register,
-    reset,
-  } = useForm<CreateWorkspaceFormValues, unknown, CreateWorkspaceData>({
-    defaultValues: { name: "" },
-    mode: "onChange",
-    resolver: createWorkspaceResolver,
-  });
-
-  async function onSubmit(values: CreateWorkspaceData) {
-    try {
-      const workspace = await createWorkspace.mutateAsync({ data: values });
-      reset();
-      void queryClient.invalidateQueries({
-        queryKey: getWorkspacesControllerFindMineQueryKey(),
-      });
-      toast.success(`Пространство «${workspace.name}» создано`);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        toast.error("Войдите в аккаунт, чтобы создать пространство.");
-        return;
-      }
-
-      toast.error("Не удалось создать пространство. Попробуйте ещё раз.");
-    }
-  }
+    handleFormSubmit,
+    registerName,
+    nameError,
+    isCreateDisabled,
+    isCreating,
+    invitations,
+    showInvitationsError,
+    showInvitationsNotice,
+    isInvitationsRetrying,
+    retryInvitations,
+  } = useCreateWorkspaceForm();
 
   return (
     <form
       className="mx-auto flex min-h-[calc(100svh-3rem)] w-full max-w-[35rem] flex-col gap-10 py-12"
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={handleFormSubmit}
     >
       <WorkspaceSetupSteps />
       <section className="flex flex-col gap-4">
         <WorkspaceFormHeading />
-        {isInvitationsError && invitations === undefined ? (
+        {showInvitationsError && (
           <WorkspaceInvitationsError
-            isRetrying={isInvitationsFetching}
-            onRetry={() => void refetchInvitations()}
+            isRetrying={isInvitationsRetrying}
+            onRetry={retryInvitations}
           />
-        ) : invitations && invitations.length > 0 ? (
+        )}
+        {showInvitationsNotice && invitations && (
           <WorkspaceInvitationsNotice invitations={invitations} />
-        ) : null}
+        )}
         <WorkspaceFormDescription />
       </section>
-      <WorkspaceNameField error={errors.name} register={register("name")} />
+      <WorkspaceNameField error={nameError} register={registerName} />
       <WorkspaceOwnerRole />
       <CreateWorkspaceActions
-        isCreateDisabled={!!errors.name}
-        isCreating={isSubmitting}
+        isCreateDisabled={isCreateDisabled}
+        isCreating={isCreating}
       />
     </form>
   );
