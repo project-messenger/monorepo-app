@@ -38,6 +38,9 @@ const selectTriggerVariants = cva(
         app: "h-12 rounded-md border-border bg-input-background py-3 pr-3 pl-3.5 text-body",
         settings:
           "h-11 rounded-sm border-border bg-input-background px-3 py-3 text-body",
+        // Без рамки — для смены значения прямо в строке списка (роль участника).
+        inline:
+          "h-auto rounded-sm border-transparent bg-transparent py-0.5 pr-1 pl-1.5 text-body text-primary hover:bg-muted focus-visible:border-ring",
         "status-todo":
           "h-10 rounded-md border-transparent bg-status-todo px-3.5 py-2.5 text-body-small font-semibold text-foreground",
         "status-in-progress":

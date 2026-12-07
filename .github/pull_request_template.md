@@ -16,6 +16,8 @@ Follow docs/workflow.md. Complete all sections and remove this comment before su
 
 <!-- List the checks performed and their results. Also list checks that were not performed and explain why. Include manual testing steps and any additional actions required (dependency updates, environment variables, migrations). -->
 
+### Checklist
+
 - [ ] The working branch is based on the latest `main`. The PR covers one Jira issue, and the branch name and PR title follow the required formats.
 - [ ] Local checks passed successfully: `pnpm typecheck && pnpm lint && pnpm build`. The relevant checks were also run for affected parts of the project: frontend — `pnpm --filter web verify`; backend — `pnpm --filter api test`.
 - [ ] New logic is covered by tests.
