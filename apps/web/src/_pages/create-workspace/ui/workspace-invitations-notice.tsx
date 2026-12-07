@@ -5,7 +5,7 @@ import { ArrowRight } from "lucide-react";
 
 import type { IncomingInvitation } from "@/shared/api";
 import { Dialog, DialogTrigger } from "@/shared/ui/dialog";
-import { workspaceForms } from "../config/workspace-forms";
+import { getWorkspaceForm } from "../config/workspace-forms";
 import { WorkspaceInvitationsDialog } from "./workspace-invitations-dialog";
 
 export function WorkspaceInvitationsNotice({
@@ -19,7 +19,6 @@ export function WorkspaceInvitationsNotice({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const count = invitations.length;
-  const pluralCategory = new Intl.PluralRules("ru").select(count);
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
@@ -36,7 +35,7 @@ export function WorkspaceInvitationsNotice({
           }
         >
           <span className="text-label-field font-semibold">
-            Вас пригласили в {count} {workspaceForms[pluralCategory]}
+            Вас пригласили в {count} {getWorkspaceForm(count)}
           </span>
           <span className="mt-1 inline-flex items-center gap-1 text-caption text-primary hover:underline">
             Посмотреть приглашения

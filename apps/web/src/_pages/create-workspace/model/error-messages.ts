@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+// TODO: Заменить локальный маппинг после согласования общего решения для ошибок валидации.
 type ValidationIssue = Parameters<
   NonNullable<z.core.ParseContext<z.core.$ZodIssue>["error"]>
 >[0];

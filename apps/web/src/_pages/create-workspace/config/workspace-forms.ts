@@ -6,3 +6,10 @@ export const workspaceForms: Record<Intl.LDMLPluralRule, string> = {
   many: "пространств",
   other: "пространства",
 };
+
+const ruRules = new Intl.PluralRules("ru-RU");
+
+export function getWorkspaceForm(count: number) {
+  const rule = ruRules.select(count);
+  return workspaceForms[rule] ?? workspaceForms.other;
+}
