@@ -1,6 +1,7 @@
 "use client";
 
 import type { IncomingInvitation } from "@/shared/api";
+import { Button } from "@/shared/ui/button";
 import {
   DialogClose,
   DialogContent,
@@ -8,10 +9,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/shared/ui/dialog";
-import { invitationRoleLabels } from "../config/workspace-invitations";
-import { useWorkspaceInvitationsDialog } from "../model/use-workspace-invitations-dialog";
-import { Button } from "@/shared/ui/button";
 import { Typography } from "@/shared/ui/typography";
+
+import { WorkspaceInvitationItem } from "./workspace-invitation-item";
+import { useWorkspaceInvitationsDialog } from "../model/use-workspace-invitations-dialog";
 
 export function WorkspaceInvitationsDialog({
   invitations,
@@ -54,40 +55,13 @@ export function WorkspaceInvitationsDialog({
       </DialogHeader>
       <ul className="flex max-h-[50svh] flex-col gap-3 overflow-y-auto">
         {invitations.map((invitation) => (
-          <li
-            className="grid gap-4 rounded-lg bg-muted p-4 sm:grid-cols-[minmax(0,1fr)_10.5rem_10.5rem] sm:items-center sm:p-6"
+          <WorkspaceInvitationItem
             key={invitation.id}
-          >
-            <div className="min-w-0">
-              <Typography as="h3" variant="heading-subsection">
-                {invitation.workspace.name}
-              </Typography>
-              <Typography
-                as="p"
-                variant="body-small"
-                className="mt-2 text-muted-foreground"
-              >
-                Ваша роль: {invitationRoleLabels[invitation.role]}
-              </Typography>
-            </div>
-            <Button
-              className="w-full"
-              disabled={isPending}
-              onClick={() => void handleDeclineInvitation(invitation)}
-              size="app-lg"
-              variant="secondary"
-            >
-              Отклонить
-            </Button>
-            <Button
-              className="w-full"
-              disabled={isPending}
-              onClick={() => void handleAcceptInvitation(invitation)}
-              size="app-lg"
-            >
-              Принять
-            </Button>
-          </li>
+            invitation={invitation}
+            isPending={isPending}
+            onAccept={handleAcceptInvitation}
+            onDecline={handleDeclineInvitation}
+          />
         ))}
       </ul>
       <Typography as="p" variant="body-small" className="text-muted-foreground">

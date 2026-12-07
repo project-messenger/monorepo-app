@@ -17,9 +17,8 @@ export function CreateWorkspaceForm() {
     nameError,
     isCreateDisabled,
     isCreating,
-    invitations,
+    invitationsForNotice,
     showInvitationsError,
-    showInvitationsNotice,
     isInvitationsRetrying,
     retryInvitations,
   } = useCreateWorkspaceForm();
@@ -38,8 +37,8 @@ export function CreateWorkspaceForm() {
             onRetry={retryInvitations}
           />
         )}
-        {showInvitationsNotice && invitations && (
-          <WorkspaceInvitationsNotice invitations={invitations} />
+        {invitationsForNotice && (
+          <WorkspaceInvitationsNotice invitations={invitationsForNotice} />
         )}
         <WorkspaceFormDescription />
       </section>

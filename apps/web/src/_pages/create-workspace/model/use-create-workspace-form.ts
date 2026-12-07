@@ -21,6 +21,7 @@ function useCreateWorkspaceForm() {
   const queryClient = useQueryClient();
   const createWorkspace = useWorkspacesControllerCreate();
   const invitationsQuery = useInvitationsControllerFindMine();
+  const invitations = invitationsQuery.data;
   const {
     formState: { errors, isSubmitting },
     handleSubmit,
@@ -56,11 +57,8 @@ function useCreateWorkspaceForm() {
     nameError: errors.name,
     isCreateDisabled: !!errors.name,
     isCreating: isSubmitting,
-    invitations: invitationsQuery.data,
-    showInvitationsError:
-      invitationsQuery.isError && invitationsQuery.data === undefined,
-    showInvitationsNotice:
-      invitationsQuery.data !== undefined && invitationsQuery.data.length > 0,
+    invitationsForNotice: invitations?.length ? invitations : undefined,
+    showInvitationsError: invitationsQuery.isError && invitations === undefined,
     isInvitationsRetrying: invitationsQuery.isFetching,
     retryInvitations: () => void invitationsQuery.refetch(),
   };
