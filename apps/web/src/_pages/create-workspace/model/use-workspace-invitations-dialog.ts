@@ -8,22 +8,23 @@ import {
   getInvitationsControllerFindMineQueryKey,
   useInvitationsControllerAccept,
   useInvitationsControllerDecline,
+  useInvitationsControllerFindMine,
 } from "@/shared/api";
 
 type UseWorkspaceInvitationsDialogProps = {
-  invitations: IncomingInvitation[];
   onAcceptInvitation?: (invitation: IncomingInvitation) => void;
   onDeclineInvitation?: (invitation: IncomingInvitation) => void;
   onOpenChange: (open: boolean) => void;
 };
 
 function useWorkspaceInvitationsDialog({
-  invitations,
   onAcceptInvitation,
   onDeclineInvitation,
   onOpenChange,
 }: UseWorkspaceInvitationsDialogProps) {
   const queryClient = useQueryClient();
+  const invitationsQuery = useInvitationsControllerFindMine();
+  const invitations = invitationsQuery.data ?? [];
 
   function refreshInvitations(invitationId: string) {
     const queryKey = getInvitationsControllerFindMineQueryKey();
@@ -80,6 +81,7 @@ function useWorkspaceInvitationsDialog({
   }
 
   return {
+    invitations,
     isPending: acceptInvitation.isPending || declineInvitation.isPending,
     handleAcceptInvitation,
     handleDeclineInvitation,

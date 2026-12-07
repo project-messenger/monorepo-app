@@ -3,21 +3,24 @@
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 
+import { useInvitationsControllerFindMine } from "@/shared/api";
 import type { IncomingInvitation } from "@/shared/api";
 import { Dialog, DialogTrigger } from "@/shared/ui/dialog";
 import { getWorkspaceForm } from "../config/workspace-forms";
 import { WorkspaceInvitationsDialog } from "./workspace-invitations-dialog";
 
 export function WorkspaceInvitationsNotice({
-  invitations,
   onAcceptInvitation,
   onDeclineInvitation,
 }: {
-  invitations: IncomingInvitation[];
   onAcceptInvitation?: (invitation: IncomingInvitation) => void;
   onDeclineInvitation?: (invitation: IncomingInvitation) => void;
 }) {
+  const { data: invitations } = useInvitationsControllerFindMine();
   const [isOpen, setIsOpen] = useState(false);
+
+  if (!invitations?.length) return null;
+
   const count = invitations.length;
 
   return (
@@ -44,7 +47,6 @@ export function WorkspaceInvitationsNotice({
         </DialogTrigger>
       </aside>
       <WorkspaceInvitationsDialog
-        invitations={invitations}
         onAcceptInvitation={onAcceptInvitation}
         onDeclineInvitation={onDeclineInvitation}
         onOpenChange={setIsOpen}

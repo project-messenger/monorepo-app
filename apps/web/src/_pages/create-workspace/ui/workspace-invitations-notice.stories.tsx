@@ -2,7 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Decorator, Meta, StoryObj } from "@storybook/nextjs-vite";
 import { useState, type PropsWithChildren } from "react";
 
-import type { IncomingInvitation } from "@/shared/api";
+import {
+  getInvitationsControllerFindMineQueryKey,
+  type IncomingInvitation,
+} from "@/shared/api";
 import { WorkspaceInvitationsNotice } from "./workspace-invitations-notice";
 
 const invitations: IncomingInvitation[] = [
@@ -27,12 +30,19 @@ const invitations: IncomingInvitation[] = [
 ];
 
 function WithQueryClient({ children }: PropsWithChildren) {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-      }),
-  );
+  const [queryClient] = useState(() => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Infinity },
+      },
+    });
+    client.setQueryData(
+      getInvitationsControllerFindMineQueryKey(),
+      invitations,
+    );
+
+    return client;
+  });
 
   return (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -49,7 +59,6 @@ const meta = {
   title: "Features/Create Workspace/Invitations Notice",
   component: WorkspaceInvitationsNotice,
   args: {
-    invitations,
     onAcceptInvitation: (invitation) =>
       console.info("Storybook: accept invitation", invitation.id),
     onDeclineInvitation: (invitation) =>

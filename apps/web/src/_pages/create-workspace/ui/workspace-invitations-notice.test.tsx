@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useInvitationsControllerFindMine } from "@/shared/api";
+import { getInvitationsControllerFindMineQueryKey } from "@/shared/api";
 import type { IncomingInvitation } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
@@ -47,34 +47,30 @@ const acceptedWorkspace = {
 
 function renderNotice(invitations: IncomingInvitation[]) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
+  queryClient.setQueryData(
+    getInvitationsControllerFindMineQueryKey(),
+    invitations,
+  );
 
   render(
     <QueryClientProvider client={queryClient}>
-      <WorkspaceInvitationsNotice invitations={invitations} />
+      <WorkspaceInvitationsNotice />
     </QueryClientProvider>,
   );
 
   return queryClient;
 }
 
-function NoticeFromApi() {
-  const { data: invitations } = useInvitationsControllerFindMine();
-
-  if (!invitations?.length) return null;
-
-  return <WorkspaceInvitationsNotice invitations={invitations} />;
-}
-
 function renderNoticeFromApi() {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, staleTime: 60 * 1000 } },
   });
 
   render(
     <QueryClientProvider client={queryClient}>
-      <NoticeFromApi />
+      <WorkspaceInvitationsNotice />
     </QueryClientProvider>,
   );
 

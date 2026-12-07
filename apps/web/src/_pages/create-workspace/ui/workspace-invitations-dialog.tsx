@@ -11,27 +11,28 @@ import {
 } from "@/shared/ui/dialog";
 import { Typography } from "@/shared/ui/typography";
 
-import { WorkspaceInvitationItem } from "./workspace-invitation-item";
 import { useWorkspaceInvitationsDialog } from "../model/use-workspace-invitations-dialog";
+import { WorkspaceInvitationItem } from "./workspace-invitation-item";
 
 export function WorkspaceInvitationsDialog({
-  invitations,
   onAcceptInvitation,
   onDeclineInvitation,
   onOpenChange,
 }: {
-  invitations: IncomingInvitation[];
   onAcceptInvitation?: (invitation: IncomingInvitation) => void;
   onDeclineInvitation?: (invitation: IncomingInvitation) => void;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { isPending, handleAcceptInvitation, handleDeclineInvitation } =
-    useWorkspaceInvitationsDialog({
-      invitations,
-      onAcceptInvitation,
-      onDeclineInvitation,
-      onOpenChange,
-    });
+  const {
+    invitations,
+    isPending,
+    handleAcceptInvitation,
+    handleDeclineInvitation,
+  } = useWorkspaceInvitationsDialog({
+    onAcceptInvitation,
+    onDeclineInvitation,
+    onOpenChange,
+  });
 
   return (
     <DialogContent

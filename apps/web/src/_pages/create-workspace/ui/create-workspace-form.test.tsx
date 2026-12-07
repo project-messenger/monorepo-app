@@ -32,7 +32,7 @@ function renderForm(
 ) {
   server.use(http.get(invitationsUrl, invitationsHandler));
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, staleTime: 60 * 1000 } },
   });
 
   render(
