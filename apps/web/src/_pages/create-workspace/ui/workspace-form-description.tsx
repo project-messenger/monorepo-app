@@ -1,9 +1,11 @@
+import { Typography } from "@/shared/ui/typography";
+
 export function WorkspaceFormDescription() {
   return (
-    <p className="text-body-landing text-muted-foreground">
+    <Typography as="p" variant="body-landing" className="text-muted-foreground">
       Создайте пространство для своей команды.
       <br />
       Позже вы сможете добавить ещё одно.
-    </p>
+    </Typography>
   );
 }

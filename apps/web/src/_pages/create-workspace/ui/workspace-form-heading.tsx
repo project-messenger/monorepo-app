@@ -1,7 +1,11 @@
+import { Typography } from "@/shared/ui/typography";
+
 export function WorkspaceFormHeading() {
   return (
     <header>
-      <h1 className="text-heading-auth">Где будем работать?</h1>
+      <Typography as="h1" variant="heading-auth">
+        Где будем работать?
+      </Typography>
     </header>
   );
 }
