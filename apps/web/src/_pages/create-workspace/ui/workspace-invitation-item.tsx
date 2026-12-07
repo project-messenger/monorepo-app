@@ -20,7 +20,11 @@ function WorkspaceInvitationItem({
   return (
     <li className="grid gap-4 rounded-lg bg-muted p-4 sm:grid-cols-[minmax(0,1fr)_10.5rem_10.5rem] sm:items-center sm:p-6">
       <div className="min-w-0">
-        <Typography as="h3" variant="heading-subsection">
+        <Typography
+          as="h3"
+          variant="heading-subsection"
+          className="wrap-break-word"
+        >
           {invitation.workspace.name}
         </Typography>
         <Typography

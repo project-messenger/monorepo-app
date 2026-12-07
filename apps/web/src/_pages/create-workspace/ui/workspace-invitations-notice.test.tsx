@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getInvitationsControllerFindMineQueryKey } from "@/shared/api";
+import {
+  getInvitationsControllerFindMineQueryKey,
+  getWorkspacesControllerFindMineQueryKey,
+} from "@/shared/api";
 import type { IncomingInvitation } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
@@ -195,6 +198,29 @@ describe("WorkspaceInvitationsNotice", () => {
     );
   });
 
+  it("переносит длинное название пространства внутри карточки", async () => {
+    const workspaceName = "A".repeat(100);
+    const user = userEvent.setup();
+    renderNotice([
+      {
+        ...invitation,
+        workspace: { ...invitation.workspace, name: workspaceName },
+      },
+    ]);
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /Вас пригласили в 1 пространство.*Посмотреть приглашения/,
+      }),
+    );
+
+    expect(
+      within(screen.getByRole("dialog")).getByRole("heading", {
+        name: workspaceName,
+      }),
+    ).toHaveClass("wrap-break-word");
+  });
+
   it("блокирует действия до обновления списка после принятия приглашения", async () => {
     let remainingInvitations = [invitation, otherInvitation];
     let acceptWasCalled = false;
@@ -281,7 +307,9 @@ describe("WorkspaceInvitationsNotice", () => {
       }),
     );
     const user = userEvent.setup();
-    renderNoticeFromApi();
+    const queryClient = renderNoticeFromApi();
+    const workspacesQueryKey = getWorkspacesControllerFindMineQueryKey();
+    queryClient.setQueryData(workspacesQueryKey, []);
 
     await user.click(
       await screen.findByRole("button", {
@@ -298,6 +326,9 @@ describe("WorkspaceInvitationsNotice", () => {
       expect(
         screen.queryByRole("button", { name: /Вас пригласили/ }),
       ).not.toBeInTheDocument();
+      expect(queryClient.getQueryState(workspacesQueryKey)?.isInvalidated).toBe(
+        true,
+      );
     });
   });
 

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import type { IncomingInvitation } from "@/shared/api";
 import {
   getInvitationsControllerFindMineQueryKey,
+  getWorkspacesControllerFindMineQueryKey,
   useInvitationsControllerAccept,
   useInvitationsControllerDecline,
   useInvitationsControllerFindMine,
@@ -37,8 +38,14 @@ function useWorkspaceInvitationsDialog({
 
   const acceptInvitation = useInvitationsControllerAccept({
     mutation: {
-      onSuccess: (_workspace, { invitationId }) =>
-        refreshInvitations(invitationId),
+      onSuccess: async (_workspace, { invitationId }) => {
+        await Promise.all([
+          refreshInvitations(invitationId),
+          queryClient.invalidateQueries({
+            queryKey: getWorkspacesControllerFindMineQueryKey(),
+          }),
+        ]);
+      },
     },
   });
   const declineInvitation = useInvitationsControllerDecline({
