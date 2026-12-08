@@ -13,6 +13,7 @@ describe("WorkspaceSwitcher", () => {
     expect(button).toHaveClass("h-[50px]");
     expect(button).toHaveClass("rounded-lg");
     expect(button).toHaveClass("bg-sidebar-switcher");
+    expect(button).toHaveClass("text-sidebar-foreground");
   });
 
   it("вызывает onClick по клику", async () => {
