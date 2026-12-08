@@ -21,12 +21,12 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
       route.fulfill({ json: user }),
     );
     await page.route("**/api/workspaces", (route) =>
-      mode === "error"
-        ? route.fulfill({ status: 500 })
-        : route.fulfill({ json: mode === "workspaces" ? [workspace] : [] }),
+      route.fulfill({ json: mode === "workspaces" ? [workspace] : [] }),
     );
     await page.route("**/api/invitations", (route) =>
-      route.fulfill({ json: mode === "invitations" ? [invitation] : [] }),
+      mode === "error"
+        ? route.fulfill({ status: 500 })
+        : route.fulfill({ json: mode === "invitations" ? [invitation] : [] }),
     );
 
     for (const state of ["empty", "invitations", "workspaces"] as const) {
@@ -37,9 +37,7 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(
         "Соберите команду в одном месте",
       );
-      await expect(
-        page.getByText("Загрузка пространств и приглашений…"),
-      ).toHaveCount(0);
+      await expect(page.getByText("Загрузка приглашений…")).toHaveCount(0);
       for (const theme of ["light", "dark"]) {
         await page.evaluate(
           (value) =>
@@ -50,21 +48,46 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(AUTH_VIEWPORTS[name].width);
-        const logo = page.getByRole("link", { name: "синк /" });
+        const mobile = name !== "desktop";
+        if (mobile)
+          await page.getByRole("button", { name: "Открыть меню" }).click();
+        const navigation = mobile
+          ? page.getByRole("dialog", { name: "Меню обзора" })
+          : page.getByRole("complementary");
+        const logo = navigation.getByRole("link", { name: "синк /" });
         await logo.focus();
         await expect(logo).toBeFocused();
         await page.keyboard.press("Tab");
         await expect(
-          page.getByRole("button", { name: "Пространства" }),
+          navigation.getByRole("button", { name: "Пространства" }),
         ).toBeFocused();
+        if (mobile) {
+          await page.screenshot({
+            path: testInfo.outputPath(`${state}-${theme}-menu.png`),
+            animations: "disabled",
+            fullPage: false,
+          });
+          await page.keyboard.press("Escape");
+          await expect(page.getByRole("dialog")).toHaveCount(0);
+        }
         await page.screenshot({
           path: testInfo.outputPath(`${state}-${theme}.png`),
+          animations: "disabled",
           fullPage: true,
         });
       }
       if (state === "workspaces") {
+        if (name !== "desktop")
+          await page.getByRole("button", { name: "Открыть меню" }).click();
         await page.getByRole("button", { name: "Пространства" }).click();
-        await expect(page.getByText("Studio", { exact: true })).toBeVisible();
+        await expect(
+          page.getByRole("menuitem", { name: "Studio" }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("menuitem", { name: "Studio" }),
+        ).toHaveAttribute("aria-disabled", "true");
+        await page.keyboard.press("Escape");
+        if (name !== "desktop") await page.keyboard.press("Escape");
       }
     }
     mode = "error";
@@ -74,7 +97,9 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
       "Не удалось загрузить",
     );
     mode = "empty";
-    await page.getByRole("button", { name: "Повторить" }).click();
+    await page
+      .getByRole("button", { name: "Повторить загрузку приглашений" })
+      .click();
     await expect(page.getByText(/Пока нет пространств/)).toBeVisible();
   });
 }
@@ -128,7 +153,7 @@ test("accept, decline and logout use the API and refresh the overview", async ({
     page.getByRole("button", { name: /Отклонить приглашение/ }),
   ).toHaveCount(0);
   await page.getByText(user.name, { exact: true }).click();
-  await page.getByRole("button", { name: "Выйти" }).click();
+  await page.getByRole("menuitem", { name: "Выйти" }).click();
   await expect(page).toHaveURL(/\/login$/);
 });
 

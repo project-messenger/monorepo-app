@@ -9,6 +9,7 @@ type UseWorkspaceSidebarDataResult = {
   isError: boolean;
   currentWorkspace?: Workspace;
   otherWorkspaceName?: string;
+  refetch: ReturnType<typeof useWorkspacesControllerFindMine>["refetch"];
 };
 
 /**
@@ -16,10 +17,16 @@ type UseWorkspaceSidebarDataResult = {
  * текущее пространство выбирается по `workspaceId`.
  */
 function useWorkspaceSidebarData(
-  workspaceId: string,
+  workspaceId: string | undefined,
+  overview = false,
 ): UseWorkspaceSidebarDataResult {
   const session = useSession();
-  const workspacesQuery = useWorkspacesControllerFindMine();
+  const workspacesQuery = useWorkspacesControllerFindMine({
+    query: {
+      enabled: !!session.data,
+      ...(overview && { retry: false, refetchOnMount: false }),
+    },
+  });
 
   const workspaces = workspacesQuery.data ?? [];
   const currentWorkspace = workspaces.find(
@@ -36,6 +43,7 @@ function useWorkspaceSidebarData(
     isError: workspacesQuery.isError,
     currentWorkspace,
     otherWorkspaceName: otherWorkspace?.name,
+    refetch: workspacesQuery.refetch,
   };
 }
 

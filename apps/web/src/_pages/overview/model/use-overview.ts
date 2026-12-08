@@ -1,83 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { useLogout } from "@/features/auth";
-import {
-  ApiError,
-  getInvitationsControllerFindMineQueryKey,
-  getWorkspacesControllerFindMineQueryKey,
-  sessionQueryKey,
-  useInvitationsControllerAccept,
-  useInvitationsControllerDecline,
-  useInvitationsControllerFindMine,
-  useSession,
-  useWorkspacesControllerFindMine,
-} from "@/shared/api";
+import { ApiError, sessionQueryKey, useSession } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
+
+import { useOverviewInvitations } from "./use-overview-invitations";
+import { useOverviewWorkspaces } from "./use-overview-workspaces";
 
 function useOverview() {
   const router = useRouter();
   const client = useQueryClient();
   const session = useSession();
-  const [notice, setNotice] = useState("");
-  const workspaces = useWorkspacesControllerFindMine({
-    query: { enabled: !!session.data, retry: false },
-  });
-  const invitations = useInvitationsControllerFindMine({
-    query: { enabled: !!session.data, retry: false },
-  });
-  const logout = useLogout();
-
-  async function refresh() {
-    await Promise.all([
-      client.invalidateQueries({
-        queryKey: getInvitationsControllerFindMineQueryKey(),
-      }),
-      client.invalidateQueries({
-        queryKey: getWorkspacesControllerFindMineQueryKey(),
-      }),
-    ]);
-  }
-
-  const accept = useInvitationsControllerAccept({
-    mutation: {
-      onSuccess: async () => {
-        // TODO(KAN-68): согласовать переход в принятое пространство на созвоне.
-        setNotice(
-          "Приглашение принято. Пространство добавлено в меню «Пространства».",
-        );
-        await refresh();
-      },
-      onError: (error) => {
-        if (error instanceof ApiError && error.status === 404) void refresh();
-      },
-    },
-  });
-  const decline = useInvitationsControllerDecline({
-    mutation: {
-      onSuccess: async () => {
-        setNotice("Приглашение отклонено.");
-        await refresh();
-      },
-      onError: (error) => {
-        if (error instanceof ApiError && error.status === 404) void refresh();
-      },
-    },
-  });
-
-  const errors = [
+  const workspaces = useOverviewWorkspaces(!!session.data);
+  const invitationState = useOverviewInvitations(!!session.data);
+  const { invitations, accept, decline } = invitationState;
+  const unauthorized = [
     workspaces.error,
     invitations.error,
     accept.error,
     decline.error,
-    logout.error,
-  ];
-  const unauthorized = errors.some(
-    (error) => error instanceof ApiError && error.status === 401,
-  );
+  ].some((error) => error instanceof ApiError && error.status === 401);
+
+  // TODO(KAN-68): согласовать общую обработку истёкшей сессии для защищённых страниц.
+  // До этого сохраняем очистку приватных данных и gate при 401 любого запроса обзора.
   useEffect(() => {
     if (session.data === null || unauthorized) {
       client.removeQueries({
@@ -88,25 +36,7 @@ function useOverview() {
     }
   }, [session.data, unauthorized, client, router]);
 
-  function respond(invitationId: string, action: "accept" | "decline") {
-    setNotice("");
-    accept.reset();
-    decline.reset();
-    if (action === "accept") accept.mutate({ invitationId });
-    else decline.mutate({ invitationId });
-  }
-
-  return {
-    session,
-    workspaces,
-    invitations,
-    accept,
-    decline,
-    logout,
-    notice,
-    respond,
-    unauthorized,
-  };
+  return { session, workspaces, ...invitationState, unauthorized };
 }
 
 export { useOverview };

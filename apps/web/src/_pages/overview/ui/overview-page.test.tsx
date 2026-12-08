@@ -6,11 +6,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
+import { sessionQueryKey } from "@/shared/api";
 
 import { OverviewPage } from "./overview-page";
 
 const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace }),
+  usePathname: () => "/overview",
+}));
 const base = `${API_URL}/api`;
 const user = { id: "user", name: "Анна", email: "anna@example.com" };
 const invitation = {
@@ -34,6 +40,7 @@ function renderPage() {
 
 beforeEach(() => {
   replace.mockReset();
+  toastError.mockReset();
   server.use(
     http.get(`${base}/auth/me`, () => HttpResponse.json(user)),
     http.get(`${base}/workspaces`, () => HttpResponse.json([])),
@@ -54,9 +61,10 @@ describe("OverviewPage", () => {
       }),
     );
     renderPage();
-    expect(
-      await screen.findByText("Загрузка пространств и приглашений…"),
-    ).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Загрузка приглашений…")).toHaveAttribute(
+      "role",
+      "status",
+    );
     expect(screen.queryByText(/Пока нет пространств/)).not.toBeInTheDocument();
     release();
     expect(await screen.findByText(/Пока нет пространств/)).toBeInTheDocument();
@@ -121,8 +129,8 @@ describe("OverviewPage", () => {
         screen.queryByRole("button", { name: "Принять приглашение в Studio" }),
       ).not.toBeInTheDocument(),
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "уже не действует",
+    expect(toastError).toHaveBeenCalledWith(
+      expect.stringContaining("уже не действует"),
     );
   });
   it("retries a session error without exposing the overview", async () => {
@@ -163,7 +171,7 @@ describe("OverviewPage", () => {
       "Соберите команду",
     );
     expect(await screen.findByText(/Пока нет пространств/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /синк/ })).toHaveAttribute(
+    expect(screen.getAllByRole("link", { name: /синк/ })[0]).toHaveAttribute(
       "href",
       "/overview",
     );
@@ -248,7 +256,11 @@ describe("OverviewPage", () => {
         name: "Отклонить приглашение в Studio",
       }),
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось");
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        expect.stringContaining("Не удалось"),
+      ),
+    );
     await userEvent.click(
       screen.getByRole("button", { name: "Отклонить приглашение в Studio" }),
     );
@@ -267,16 +279,21 @@ describe("OverviewPage", () => {
       ),
     );
     renderPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Пространства" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Не удалось загрузить",
+      "Не удалось загрузить пространства",
     );
     expect(screen.queryByText(/Пока нет пространств/)).not.toBeInTheDocument();
     server.use(http.get(`${base}/workspaces`, () => HttpResponse.json([])));
-    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Повторить загрузку пространств" }),
+    );
     expect(await screen.findByText(/Пока нет пространств/)).toBeInTheDocument();
   });
 
-  it("shows a data error while the other private query is still loading", async () => {
+  it("keeps workspace errors and invitation loading independent", async () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -294,20 +311,85 @@ describe("OverviewPage", () => {
 
     try {
       renderPage();
-      expect(await screen.findByRole("alert")).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Повторить" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("status")).not.toBeInTheDocument();
       await userEvent.click(
-        screen.getByRole("button", { name: "Пространства" }),
+        await screen.findByRole("button", { name: "Пространства" }),
       );
       expect(
         await screen.findByText("Не удалось загрузить пространства."),
       ).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitem", {
+          name: "Повторить загрузку пространств",
+        }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Загрузка приглашений",
+      );
     } finally {
       release();
     }
+  });
+
+  it("shows invitation errors while workspaces load and retries only invitations", async () => {
+    let release = () => {};
+    let workspaceRequests = 0;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(`${base}/workspaces`, async () => {
+        workspaceRequests++;
+        await gate;
+        return HttpResponse.json([]);
+      }),
+      http.get(
+        `${base}/invitations`,
+        () => new HttpResponse(null, { status: 500 }),
+      ),
+    );
+    try {
+      renderPage();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Не удалось загрузить приглашения",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Пространства" }),
+      );
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Загружаем пространства",
+      );
+      await userEvent.keyboard("{Escape}");
+      server.use(
+        http.get(`${base}/invitations`, () => HttpResponse.json([invitation])),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Повторить загрузку приглашений" }),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "Принять приглашение в Studio",
+        }),
+      ).toBeInTheDocument();
+      expect(workspaceRequests).toBe(1);
+    } finally {
+      release();
+    }
+  });
+
+  it("keeps invitations actionable when workspaces fail", async () => {
+    server.use(
+      http.get(
+        `${base}/workspaces`,
+        () => new HttpResponse(null, { status: 500 }),
+      ),
+      http.get(`${base}/invitations`, () => HttpResponse.json([invitation])),
+    );
+    renderPage();
+    expect(
+      await screen.findByRole("button", {
+        name: "Принять приглашение в Studio",
+      }),
+    ).toBeEnabled();
   });
 
   it("logs out and removes private cached data", async () => {
@@ -319,8 +401,30 @@ describe("OverviewPage", () => {
     );
     const client = renderPage();
     await userEvent.click(await screen.findByText("Анна"));
-    await userEvent.click(await screen.findByRole("button", { name: "Выйти" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Выйти" }),
+    );
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
     expect(client.getQueryData(["/api/workspaces"])).toBeUndefined();
+  });
+
+  it("clears private data and redirects when logout reports an expired session", async () => {
+    server.use(
+      http.post(
+        `${base}/auth/logout`,
+        () => new HttpResponse(null, { status: 401 }),
+      ),
+    );
+    const client = renderPage();
+    client.setQueryData(["private-test"], "secret");
+    await userEvent.click(await screen.findByRole("button", { name: "Анна" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Выйти" }),
+    );
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(client.getQueryData(["private-test"])).toBeUndefined();
+    expect(client.getQueryData(sessionQueryKey)).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    expect(toastError).not.toHaveBeenCalled();
   });
 });
