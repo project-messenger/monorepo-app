@@ -69,7 +69,8 @@ function useCreateProjectAccess(
     workspaceError:
       workspaceQuery.data === undefined ? workspaceQuery.error : null,
     membersError: membersQuery.error,
-    sessionError: session.error,
+    // Ошибка фонового обновления сессии при уже известном пользователе не блокирует форму.
+    sessionError: session.data === undefined ? session.error : null,
     refetchSession: () => {
       void session.refetch();
     },

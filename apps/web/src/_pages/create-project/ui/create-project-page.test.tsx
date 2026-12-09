@@ -242,6 +242,28 @@ describe("CreateProjectPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("сохраняет форму, если фоновое обновление сессии упало", async () => {
+    mockApi();
+    renderPage();
+
+    expect(
+      await screen.findByLabelText("Название проекта"),
+    ).toBeInTheDocument();
+
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal Server Error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    await screen.findByLabelText("Название проекта");
+    expect(
+      screen.queryByText("Не удалось определить пользователя"),
+    ).not.toBeInTheDocument();
+  });
+
   it("показывает текст о недоступном создании, если сервер ответил 501", async () => {
     mockApi();
     server.use(
