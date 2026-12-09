@@ -1,0 +1,78 @@
+"use client";
+
+import { ArrowRight } from "lucide-react";
+import { FormProvider } from "react-hook-form";
+
+import type { WorkspaceMember } from "@/shared/api";
+import { Button } from "@/shared/ui/button";
+
+import {
+  CANCEL_PROJECT_LABEL,
+  SUBMIT_PROJECT_LABEL,
+  SUBMIT_PROJECT_PENDING_LABEL,
+} from "../model/create-project-form";
+import { useCreateProjectForm } from "../model/use-create-project-form";
+import { ProjectDescriptionField } from "./project-description-field";
+import { ProjectMembersPicker } from "./project-members-picker";
+import { ProjectNameField } from "./project-name-field";
+
+type CreateProjectFormProps = {
+  workspaceId: string;
+  members: WorkspaceMember[];
+  membersLoading?: boolean;
+  membersError?: boolean;
+};
+
+function CreateProjectForm(props: CreateProjectFormProps) {
+  const { workspaceId, members, membersLoading, membersError } = props;
+  const { form, onSubmit, onCancel, isPending } =
+    useCreateProjectForm(workspaceId);
+
+  const nameRegister = form.register("name");
+  const descriptionRegister = form.register("description");
+  const nameError = form.formState.errors.name;
+  const descriptionError = form.formState.errors.description;
+  const membersValue = form.watch("members");
+
+  return (
+    <FormProvider {...form}>
+      <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
+        <div className="flex flex-col gap-6 rounded-lg border border-border bg-card p-8">
+          <ProjectNameField register={nameRegister} error={nameError} />
+          <ProjectDescriptionField
+            register={descriptionRegister}
+            error={descriptionError}
+          />
+          <ProjectMembersPicker
+            members={members}
+            value={membersValue}
+            onChange={(next) =>
+              form.setValue("members", next, { shouldValidate: false })
+            }
+            isLoading={membersLoading}
+            membersError={membersError}
+          />
+          <div className="flex items-center gap-6 pt-4">
+            <Button type="submit" size="app-lg" disabled={isPending}>
+              {isPending ? SUBMIT_PROJECT_PENDING_LABEL : SUBMIT_PROJECT_LABEL}
+              {!isPending && (
+                <ArrowRight data-icon="inline-end" aria-hidden="true" />
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="link"
+              size="default"
+              onClick={onCancel}
+            >
+              {CANCEL_PROJECT_LABEL}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </FormProvider>
+  );
+}
+
+export { CreateProjectForm };
+export type { CreateProjectFormProps };

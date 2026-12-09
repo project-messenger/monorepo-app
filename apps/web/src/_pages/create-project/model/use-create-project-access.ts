@@ -1,0 +1,70 @@
+"use client";
+
+import { useMemo } from "react";
+
+import {
+  type WorkspaceMember,
+  type WorkspaceRole,
+  useMembersControllerFindAll,
+  useSession,
+  useWorkspacesControllerFindOne,
+} from "@/shared/api";
+
+import { canCreateProject } from "./project-roles";
+import { selectableMembers } from "./use-project-members";
+
+// Данные и права страницы «Создание проекта»: пространство, список
+// участников и решение о том, может ли текущий пользователь создавать проект.
+
+/** Данные гейта доступа страницы создания проекта для одного пространства. */
+type UseCreateProjectAccessResult = {
+  currentUserId: string | undefined;
+  /** Роль из данных пространства; undefined — определить не удалось. */
+  currentUserRole: WorkspaceRole | undefined;
+  canCreate: boolean;
+  members: WorkspaceMember[];
+  isWorkspaceLoading: boolean;
+  isSessionLoading: boolean;
+  isMembersLoading: boolean;
+  workspaceError: unknown;
+  membersError: unknown;
+};
+
+/**
+ * Хук страницы создания проекта: запрашивает пространство и его участников,
+ * определяет роль текущего пользователя и право создавать проект
+ * (docs/permissions.md), а список участников отдаёт без создателя —
+ * он не выбирает сам себя.
+ */
+function useCreateProjectAccess(
+  workspaceId: string,
+): UseCreateProjectAccessResult {
+  const session = useSession();
+  const workspaceQuery = useWorkspacesControllerFindOne(workspaceId);
+  const membersQuery = useMembersControllerFindAll(workspaceId);
+
+  const currentUserId = session.data?.id;
+  // Роль смотрит на данные пространства: список участников не источник прав
+  // и может быть неполным.
+  const currentUserRole = workspaceQuery.data?.role;
+  const members = useMemo(
+    () => selectableMembers(membersQuery.data ?? [], currentUserId),
+    [membersQuery.data, currentUserId],
+  );
+  const canCreate = canCreateProject(currentUserRole);
+
+  return {
+    currentUserId,
+    currentUserRole,
+    canCreate,
+    members,
+    isWorkspaceLoading: workspaceQuery.isPending,
+    isSessionLoading: session.isPending,
+    isMembersLoading: membersQuery.isPending,
+    workspaceError: workspaceQuery.error,
+    membersError: membersQuery.error,
+  };
+}
+
+export { useCreateProjectAccess };
+export type { UseCreateProjectAccessResult };
