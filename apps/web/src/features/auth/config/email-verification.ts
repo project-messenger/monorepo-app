@@ -14,6 +14,7 @@ export const emailVerificationCopy = {
   codeHint: "Код действует 15 минут. На ввод кода даётся 3 попытки.",
   submit: "Подтвердить почту",
   resend: "Отправить код ещё раз",
+  resending: "Отправляем…",
   resendCountdown: (time: string) => `Повторная отправка через ${time}`,
   resendSent:
     "Если для этого адреса доступно подтверждение, мы отправили новое письмо.",
