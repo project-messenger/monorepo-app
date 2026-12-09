@@ -40,7 +40,7 @@ function AfterCreatePanel() {
           </li>
         ))}
       </ol>
-      <Separator />
+      <Separator className="mt-auto" />
       {/* Имя администратора появится здесь после подключения данных проекта (KAN-74); пока показываем только роль. */}
       <Typography as="p" variant="body-small" className="text-primary">
         {AFTER_CREATE_ADMIN_LABEL}

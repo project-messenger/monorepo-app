@@ -74,8 +74,8 @@ function CreateProjectAccess(props: CreateProjectAccessProps) {
   }, [isWithoutAccess]);
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
-      <div className="grid gap-6">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid h-full gap-6">
         <CreateProjectForm
           workspaceId={workspaceId}
           members={members}
