@@ -1,6 +1,7 @@
 "use client";
 
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
+import { Button } from "@/shared/ui/button";
 import { Card, CardContent } from "@/shared/ui/card";
 import { Typography } from "@/shared/ui/typography";
 
@@ -16,6 +17,8 @@ const NO_ACCESS_TITLE = "Недостаточно прав";
 const NO_ACCESS_DESCRIPTION =
   "Создавать проекты могут владелец и администратор пространства.";
 const MEMBERS_ERROR_TITLE = "Не удалось загрузить участников";
+const SESSION_ERROR_TITLE = "Не удалось определить пользователя";
+const RETRY_LABEL = "Повторить";
 
 type CreateProjectAccessProps = {
   workspaceId: string;
@@ -36,10 +39,13 @@ function CreateProjectAccess(props: CreateProjectAccessProps) {
     isMembersLoading,
     workspaceError,
     membersError,
+    sessionError,
+    refetchSession,
   } = useCreateProjectAccess(workspaceId);
 
   const isWorkspaceError = workspaceError !== null;
   const hasMembersError = membersError !== null;
+  const hasSessionError = sessionError !== null;
   const isLoading = isWorkspaceLoading || isSessionLoading;
 
   if (isLoading) {
@@ -61,6 +67,21 @@ function CreateProjectAccess(props: CreateProjectAccessProps) {
         <AlertDescription>
           {createProjectErrorMessage(workspaceError)}
         </AlertDescription>
+      </Alert>
+    );
+  }
+
+  // Без пользователя нельзя исключить создателя из выбора: форму не показываем.
+  if (hasSessionError) {
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>{SESSION_ERROR_TITLE}</AlertTitle>
+        <AlertDescription>
+          {createProjectErrorMessage(sessionError)}
+        </AlertDescription>
+        <Button type="button" variant="outline" onClick={refetchSession}>
+          {RETRY_LABEL}
+        </Button>
       </Alert>
     );
   }

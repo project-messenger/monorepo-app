@@ -22,10 +22,12 @@ import {
   MEMBERS_DIALOG_ERROR,
   MEMBERS_DIALOG_LOADING,
   MEMBERS_DIALOG_TITLE,
+  MEMBERS_LIMIT_REACHED_HINT,
 } from "../model/create-project-form";
 import { DEFAULT_PROJECT_ROLE } from "../model/project-roles";
 import {
   changeSelectedMemberRole,
+  isMembersLimitReached,
   toggleMemberInList,
   type SelectedProjectMember,
 } from "../model/use-project-members";
@@ -62,6 +64,7 @@ function ProjectMembersDialog(props: ProjectMembersDialogProps) {
   const isLoading = membersLoading;
   const isError = !membersLoading && membersError;
   const isEmpty = !isLoading && !isError && members.length === 0;
+  const isLimitReached = isMembersLimitReached(draft);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -107,6 +110,15 @@ function ProjectMembersDialog(props: ProjectMembersDialogProps) {
               className="text-destructive"
             >
               {MEMBERS_DIALOG_ERROR}
+            </Typography>
+          )}
+          {isLimitReached && (
+            <Typography
+              as="p"
+              variant="body-small"
+              className="text-muted-foreground"
+            >
+              {MEMBERS_LIMIT_REACHED_HINT}
             </Typography>
           )}
           {isEmpty && (

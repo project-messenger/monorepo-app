@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { WorkspaceMember } from "@/shared/api";
 import { Button } from "@/shared/ui/button";
-import { Field, FieldLabel } from "@/shared/ui/field";
+import { Field, FieldError, FieldLabel } from "@/shared/ui/field";
 import { Typography } from "@/shared/ui/typography";
 
 import {
@@ -28,18 +28,31 @@ type ProjectMembersPickerProps = {
   onChange: (next: SelectedProjectMember[]) => void;
   isLoading?: boolean;
   membersError?: boolean;
+  /** Ошибка проверки поля `members` (например, лимит), показывается при отправке. */
+  /** Сообщение проверки поля `members`. */
+  error?: { message?: string };
 };
 
 /** Поле «Участники проекта»: выбранные участники, кнопка добавления и диалог выбора. */
 function ProjectMembersPicker(props: ProjectMembersPickerProps) {
-  const { members, value, onChange, isLoading = false, membersError } = props;
+  const {
+    members,
+    value,
+    onChange,
+    isLoading = false,
+    membersError,
+    error,
+  } = props;
   const { selected, removeMember, commitMembers } = useProjectMembers({
     value,
     onChange,
   });
   const [isDialogOpen, setDialogOpen] = useState(false);
   const [draft, setDraft] = useState<SelectedProjectMember[]>([]);
-  const membersById = new Map(members.map((member) => [member.userId, member]));
+  const membersById = useMemo(
+    () => new Map(members.map((member) => [member.userId, member])),
+    [members],
+  );
 
   function openDialog() {
     setDraft(draftFromSelection(selected));
@@ -50,7 +63,7 @@ function ProjectMembersPicker(props: ProjectMembersPickerProps) {
     setDialogOpen(false);
   }
 
-  const isMembersError = membersError !== undefined && membersError;
+  const isMembersError = membersError === true;
   const showLoadingLine = isLoading && !isMembersError;
 
   return (
@@ -140,6 +153,7 @@ function ProjectMembersPicker(props: ProjectMembersPickerProps) {
         onDraftChange={setDraft}
         onConfirm={confirmDialog}
       />
+      <FieldError errors={[error]} />
     </Field>
   );
 }

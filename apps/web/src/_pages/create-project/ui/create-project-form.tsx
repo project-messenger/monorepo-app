@@ -33,6 +33,9 @@ function CreateProjectForm(props: CreateProjectFormProps) {
   const nameError = form.formState.errors.name;
   const descriptionError = form.formState.errors.description;
   const membersValue = form.watch("members");
+  // Ошибка массива участников (лимит, общая проверка) приходит как сообщение верхнего уровня.
+  const membersErrorField = form.formState.errors.members?.root ?? undefined;
+  const showSubmitIcon = !isPending;
 
   return (
     <FormProvider {...form}>
@@ -51,11 +54,12 @@ function CreateProjectForm(props: CreateProjectFormProps) {
             }
             isLoading={membersLoading}
             membersError={membersError}
+            error={membersErrorField}
           />
           <div className="flex items-center gap-6 pt-4">
             <Button type="submit" size="app-lg" disabled={isPending}>
               {isPending ? SUBMIT_PROJECT_PENDING_LABEL : SUBMIT_PROJECT_LABEL}
-              {!isPending && (
+              {showSubmitIcon && (
                 <ArrowRight data-icon="inline-end" aria-hidden="true" />
               )}
             </Button>

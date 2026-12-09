@@ -23,10 +23,16 @@ describe("createProjectErrorMessage", () => {
       "Недостаточно прав для создания проекта",
     );
     expect(createProjectErrorMessage(new ApiError(404, {}))).toBe(
-      "Пространство не найдено, обновите страницу",
+      "Пространство или участник не найдены, обновите список участников",
     );
     expect(createProjectErrorMessage(new ApiError(409, {}))).toBe(
       "Проект не создан, обновите страницу",
+    );
+  });
+
+  it("для 501 сообщает, что создание пока недоступно", () => {
+    expect(createProjectErrorMessage(new ApiError(501, {}))).toBe(
+      "Создание проектов пока недоступно, попробуйте позже",
     );
   });
 

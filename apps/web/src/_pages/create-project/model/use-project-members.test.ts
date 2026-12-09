@@ -1,10 +1,12 @@
 import type { WorkspaceMember } from "@/shared/api";
+import { createProjectRequestMembersMax } from "@/shared/api/generated/model/createProjectRequest.zod";
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_PROJECT_ROLE } from "./project-roles";
 import {
   changeSelectedMemberRole,
   draftFromSelection,
+  isMembersLimitReached,
   removeSelectedMember,
   selectableMembers,
   toggleMemberInList,
@@ -138,5 +140,35 @@ describe("selectableMembers", () => {
     const result = selectableMembers(members, undefined);
 
     expect(result).toEqual([alice, bob]);
+  });
+});
+
+describe("лимит участников", () => {
+  const members: WorkspaceMember[] = Array.from(
+    { length: 101 },
+    (_, index) =>
+      ({
+        userId: `user-${index}`,
+        name: `User ${index}`,
+      }) as WorkspaceMember,
+  );
+
+  it("не добавляет участника сверх createProjectRequestMembersMax", () => {
+    const full = members
+      .slice(0, createProjectRequestMembersMax)
+      .map((member) => ({ userId: member.userId, role: DEFAULT_PROJECT_ROLE }));
+    const result = toggleMemberInList(full, members[100]!);
+
+    expect(result).toHaveLength(createProjectRequestMembersMax);
+    expect(isMembersLimitReached(full)).toBe(true);
+  });
+
+  it("снятие выбора при достигнутом лимите работает", () => {
+    const full = members
+      .slice(0, createProjectRequestMembersMax)
+      .map((member) => ({ userId: member.userId, role: DEFAULT_PROJECT_ROLE }));
+    const result = toggleMemberInList(full, members[0]!);
+
+    expect(result).toHaveLength(createProjectRequestMembersMax - 1);
   });
 });

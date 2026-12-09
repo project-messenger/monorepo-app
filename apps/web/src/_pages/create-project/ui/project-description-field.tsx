@@ -18,15 +18,18 @@ type ProjectDescriptionFieldProps = {
   register: UseFormRegisterReturn;
 };
 
+const DESCRIPTION_ERROR_ID = "project-description-error";
+
 // Описание необязательное: длину проверяет контракт, ошибку показываем той же FieldError.
 function ProjectDescriptionField({
   error,
   register,
 }: ProjectDescriptionFieldProps) {
-  const invalid = error !== undefined || undefined;
+  const isInvalid = error !== undefined;
+  const errorId = isInvalid ? DESCRIPTION_ERROR_ID : undefined;
 
   return (
-    <Field data-invalid={invalid}>
+    <Field data-invalid={isInvalid || undefined}>
       <FieldLabel
         htmlFor="project-description"
         className="text-muted-foreground"
@@ -38,10 +41,11 @@ function ProjectDescriptionField({
         variant="app"
         rows={5}
         placeholder={PROJECT_DESCRIPTION_PLACEHOLDER}
-        aria-invalid={invalid}
+        aria-invalid={isInvalid || undefined}
+        aria-describedby={errorId}
         {...register}
       />
-      <FieldError errors={[error]} />
+      <FieldError id={errorId} errors={[error]} />
     </Field>
   );
 }

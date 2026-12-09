@@ -28,6 +28,9 @@ type UseCreateProjectAccessResult = {
   isMembersLoading: boolean;
   workspaceError: unknown;
   membersError: unknown;
+  sessionError: unknown;
+  /** Повторный запрос сессии: нужен, пока пользователь не получен. */
+  refetchSession: () => void;
 };
 
 /**
@@ -43,6 +46,7 @@ function useCreateProjectAccess(
   const workspaceQuery = useWorkspacesControllerFindOne(workspaceId);
   const membersQuery = useMembersControllerFindAll(workspaceId);
 
+  // Без сессии неизвестно, кто создатель: список участников не показываем.
   const currentUserId = session.data?.id;
   // Роль смотрит на данные пространства: список участников не источник прав
   // и может быть неполным.
@@ -61,8 +65,14 @@ function useCreateProjectAccess(
     isWorkspaceLoading: workspaceQuery.isPending,
     isSessionLoading: session.isPending,
     isMembersLoading: membersQuery.isPending,
-    workspaceError: workspaceQuery.error,
+    // Ошибка фонового обновления при уже загруженных данных не блокирует форму.
+    workspaceError:
+      workspaceQuery.data === undefined ? workspaceQuery.error : null,
     membersError: membersQuery.error,
+    sessionError: session.error,
+    refetchSession: () => {
+      void session.refetch();
+    },
   };
 }
 

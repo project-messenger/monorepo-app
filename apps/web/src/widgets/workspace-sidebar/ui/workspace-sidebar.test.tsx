@@ -51,14 +51,14 @@ function mockApi(logout = vi.fn()) {
   return logout;
 }
 
-function renderSidebar() {
+function renderSidebar(workspaceId: string = orbitalId) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <WorkspaceSidebar workspaceId={orbitalId} />
+      <WorkspaceSidebar workspaceId={workspaceId} />
     </QueryClientProvider>,
   );
 }
@@ -111,6 +111,31 @@ describe("WorkspaceSidebar", () => {
     );
     expect(membersLink).toHaveAttribute("aria-current", "page");
     expect(await screen.findByText("Анна Смирнова")).toBeVisible();
+  });
+
+  it("ведёт «Создать проект» на страницу создания в текущем пространстве", async () => {
+    const otherId = "6f1c1c3e-0000-4000-8000-000000000002";
+
+    mockApi();
+    const { unmount } = renderSidebar(orbitalId);
+    const firstLink = await screen.findByRole("link", {
+      name: "Создать проект",
+    });
+    expect(firstLink).toHaveAttribute(
+      "href",
+      ROUTES.workspaceNewProject(orbitalId),
+    );
+    unmount();
+
+    mockApi();
+    renderSidebar(otherId);
+    const secondLink = await screen.findByRole("link", {
+      name: "Создать проект",
+    });
+    expect(secondLink).toHaveAttribute(
+      "href",
+      ROUTES.workspaceNewProject(otherId),
+    );
   });
 
   it("не помечает ссылку на участников текущей на другой странице", async () => {

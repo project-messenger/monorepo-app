@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo } from "react";
 import type { ProjectRole, WorkspaceMember } from "@/shared/api";
+import { createProjectRequestMembersMax } from "@/shared/api/generated/model/createProjectRequest.zod";
 import { DEFAULT_PROJECT_ROLE } from "./project-roles";
 
 // Операции над списком участников проекта для страницы создания проекта:
@@ -17,13 +18,22 @@ function draftFromSelection(
   return [...selected];
 }
 
-/** Добавляет участника с ролью по умолчанию, если его нет в списке, и убирает, если есть. */
+/** Достигнут ли лимит участников контракта: добавлять новых нельзя. */
+function isMembersLimitReached(list: SelectedProjectMember[]): boolean {
+  return list.length >= createProjectRequestMembersMax;
+}
+
+/**
+ * Добавляет участника с ролью по умолчанию, если его нет в списке, и убирает, если есть.
+ * Добавление сверх лимита `createProjectRequestMembersMax` не выполняется.
+ */
 function toggleMemberInList(
   list: SelectedProjectMember[],
   member: WorkspaceMember,
 ): SelectedProjectMember[] {
   const isSelected = list.some((item) => item.userId === member.userId);
   if (isSelected) return list.filter((item) => item.userId !== member.userId);
+  if (isMembersLimitReached(list)) return list;
 
   return [...list, { userId: member.userId, role: DEFAULT_PROJECT_ROLE }];
 }
@@ -94,6 +104,7 @@ function useProjectMembers({
 
 export {
   draftFromSelection,
+  isMembersLimitReached,
   toggleMemberInList,
   changeSelectedMemberRole,
   removeSelectedMember,

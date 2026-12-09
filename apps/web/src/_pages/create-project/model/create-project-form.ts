@@ -1,4 +1,5 @@
 import { ROUTES } from "@/shared/config";
+import { createProjectRequestMembersMax } from "@/shared/api/generated/model/createProjectRequest.zod";
 import type { CreateProjectFormValues } from "./create-project-schema";
 
 // Заголовок вкладки браузера и шапки страницы создания проекта.
@@ -40,6 +41,7 @@ const MEMBERS_EMPTY_HINT =
   "Пока никого не добавили — проект можно создать и без участников.";
 const MEMBERS_REMOVE_LABEL = "Убрать";
 const membersRemoveLabel = (name: string) => `Убрать участника ${name}`;
+const MEMBERS_LIMIT_REACHED_HINT = `Нельзя добавить больше ${createProjectRequestMembersMax} участников`;
 
 // Пустые значения формы: описание и участники необязательны.
 const defaultProjectValues: CreateProjectFormValues = {
@@ -65,4 +67,5 @@ export {
   MEMBERS_EMPTY_HINT,
   MEMBERS_REMOVE_LABEL,
   membersRemoveLabel,
+  MEMBERS_LIMIT_REACHED_HINT,
 };

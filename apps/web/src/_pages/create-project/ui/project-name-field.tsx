@@ -18,11 +18,15 @@ type ProjectNameFieldProps = {
   register: UseFormRegisterReturn;
 };
 
-function ProjectNameField({ error, register }: ProjectNameFieldProps) {
-  const invalid = error !== undefined || undefined;
+const NAME_ERROR_ID = "project-name-error";
+
+function ProjectNameField(props: ProjectNameFieldProps) {
+  const { error, register } = props;
+  const isInvalid = error !== undefined;
+  const errorId = isInvalid ? NAME_ERROR_ID : undefined;
 
   return (
-    <Field data-invalid={invalid}>
+    <Field data-invalid={isInvalid || undefined}>
       <FieldLabel htmlFor="project-name" className="text-muted-foreground">
         {PROJECT_NAME_LABEL}
       </FieldLabel>
@@ -31,11 +35,12 @@ function ProjectNameField({ error, register }: ProjectNameFieldProps) {
         type="text"
         variant="app"
         placeholder={PROJECT_NAME_PLACEHOLDER}
-        aria-invalid={invalid}
+        aria-invalid={isInvalid || undefined}
+        aria-describedby={errorId}
         autoComplete="off"
         {...register}
       />
-      <FieldError errors={[error]} />
+      <FieldError id={errorId} errors={[error]} />
     </Field>
   );
 }

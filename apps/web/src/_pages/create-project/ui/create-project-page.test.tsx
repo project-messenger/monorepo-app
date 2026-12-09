@@ -219,4 +219,67 @@ describe("CreateProjectPage", () => {
       await screen.findByText("Не удалось загрузить пространство"),
     ).toBeInTheDocument();
   });
+
+  it("не показывает форму без сессии и предлагает повторить запрос", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal Server Error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    renderPage();
+
+    expect(
+      await screen.findByText("Не удалось определить пользователя"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Название проекта")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Повторить" }),
+    ).toBeInTheDocument();
+  });
+
+  it("показывает текст о недоступном создании, если сервер ответил 501", async () => {
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () =>
+        HttpResponse.json(
+          { statusCode: 501, message: "Not Implemented" },
+          { status: 501 },
+        ),
+      ),
+    );
+
+    renderPage();
+    const user = userEvent.setup();
+    await user.type(
+      await screen.findByLabelText("Название проекта"),
+      projectName,
+    );
+    await user.click(screen.getByRole("button", { name: /Создать проект/ }));
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Создание проектов пока недоступно, попробуйте позже",
+      ),
+    );
+  });
+
+  it("связывает ошибку названия с полем через aria-describedby", async () => {
+    mockApi();
+    renderPage();
+    const user = userEvent.setup();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Создать проект/ }),
+    );
+
+    const nameInput = await screen.findByLabelText("Название проекта");
+    const describedBy = nameInput.getAttribute("aria-describedby");
+    expect(describedBy).not.toBeNull();
+    expect(nameInput).toHaveAccessibleDescription("Введите название проекта");
+  });
 });

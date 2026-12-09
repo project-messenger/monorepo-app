@@ -12,11 +12,11 @@ import { createProjectErrorMessage } from "./error-messages";
 // отсутствующими, а не пустыми. Описание необязательно, и после тримминга
 // пустая строка означает отсутствие: `"   "` не должно уходить в запрос.
 function toCreateProjectRequest(data: CreateProjectData): CreateProjectRequest {
-  const description = data.description?.trim();
+  const description = data.description?.trim() || undefined;
 
   return {
     ...data,
-    description: description ? description : undefined,
+    description,
     members: data.members?.length ? data.members : undefined,
   };
 }
