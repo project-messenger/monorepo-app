@@ -100,12 +100,18 @@ describe("CreateProjectPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("не показывает форму участнику пространства", async () => {
+  it("не даёт отправить форму участнику пространства и сообщает toast", async () => {
     mockApi("member");
     renderPage();
 
-    expect(await screen.findByText("Недостаточно прав")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Создать проект/ })).toBeNull();
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Создавать проекты могут владелец и администратор пространства",
+      ),
+    );
+    expect(
+      await screen.findByRole("button", { name: /Создать проект/ }),
+    ).toBeInTheDocument();
   });
 
   it("не отправляет форму с пустым названием", async () => {
@@ -216,11 +222,16 @@ describe("CreateProjectPage", () => {
     renderPage();
 
     expect(
-      await screen.findByText("Не удалось загрузить пространство"),
+      await screen.findByLabelText("Название проекта"),
     ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Не удалось загрузить пространство: Ошибка сервера, попробуйте позже",
+      ),
+    );
   });
 
-  it("не показывает форму без сессии и предлагает повторить запрос", async () => {
+  it("показывает форму и сообщает toast, если сессия не загрузилась", async () => {
     mockApi();
     server.use(
       http.get(`${API_URL}/api/auth/me`, () =>
@@ -234,12 +245,13 @@ describe("CreateProjectPage", () => {
     renderPage();
 
     expect(
-      await screen.findByText("Не удалось определить пользователя"),
+      await screen.findByLabelText("Название проекта"),
     ).toBeInTheDocument();
-    expect(screen.queryByLabelText("Название проекта")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Повторить" }),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Не удалось определить пользователя: Ошибка сервера, попробуйте позже",
+      ),
+    );
   });
 
   it("сохраняет форму, если фоновое обновление сессии упало", async () => {
