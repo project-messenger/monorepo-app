@@ -11,7 +11,7 @@ import {
 
 function AfterCreatePanel() {
   return (
-    <aside className="flex flex-col gap-6 rounded-lg bg-muted p-6">
+    <aside className="flex flex-col gap-6 rounded-lg bg-secondary p-6">
       <Typography as="h2" variant="heading-panel">
         {AFTER_CREATE_TITLE}
       </Typography>
@@ -42,7 +42,7 @@ function AfterCreatePanel() {
       </ol>
       <Separator />
       {/* Имя администратора появится здесь после подключения данных проекта (KAN-74); пока показываем только роль. */}
-      <Typography as="p" variant="body-small" className="text-muted-foreground">
+      <Typography as="p" variant="body-small" className="text-primary">
         {AFTER_CREATE_ADMIN_LABEL}
         <br />
         {AFTER_CREATE_ADMIN_HINT}
