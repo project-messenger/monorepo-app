@@ -148,6 +148,19 @@ describe("EmailVerification", () => {
     expect(onBack).toHaveBeenCalledOnce();
   });
 
+  it("returns to the form when the user chooses to change the email", async () => {
+    const userEventInstance = userEvent.setup();
+    const onBack = vi.fn();
+
+    renderEmailVerification(vi.fn(), onBack);
+
+    await userEventInstance.click(
+      screen.getByRole("button", { name: "Изменить почту" }),
+    );
+
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
   it("does not submit a pasted code with more than six digits", async () => {
     const userEventInstance = userEvent.setup();
     const onVerified = vi.fn();
@@ -219,7 +232,10 @@ describe("EmailVerification", () => {
   });
 
   it("enables resend after 60 seconds and restarts the timer after sending", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const userEventInstance = userEvent.setup({
+      advanceTimers: vi.advanceTimersByTime,
+    });
     renderEmailVerification();
 
     const resendButton = screen.getByRole("button", {
@@ -233,11 +249,9 @@ describe("EmailVerification", () => {
 
     expect(resendButton).toHaveTextContent("Отправить код ещё раз");
     expect(resendButton).toBeEnabled();
-    vi.useRealTimers();
-    const userEventInstance = userEvent.setup();
     await userEventInstance.click(resendButton);
 
-    await waitFor(() =>
+    await vi.waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(
         "Если для этого адреса доступно подтверждение, мы отправили новое письмо.",
         { duration: 5000, closeButton: true },
@@ -248,7 +262,10 @@ describe("EmailVerification", () => {
   });
 
   it("shows a toast if the resend request fails", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const userEventInstance = userEvent.setup({
+      advanceTimers: vi.advanceTimersByTime,
+    });
     server.use(
       http.post(`${API_URL}/api/auth/verify-email/resend`, () =>
         HttpResponse.json({ message: "Server error" }, { status: 500 }),
@@ -260,13 +277,11 @@ describe("EmailVerification", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
-    vi.useRealTimers();
-    const userEventInstance = userEvent.setup();
     await userEventInstance.click(
       screen.getByRole("button", { name: "Отправить код ещё раз" }),
     );
 
-    await waitFor(() =>
+    await vi.waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(
         "Не удалось запросить новый код. Попробуйте ещё раз позже.",
         { duration: 5000, closeButton: true },
