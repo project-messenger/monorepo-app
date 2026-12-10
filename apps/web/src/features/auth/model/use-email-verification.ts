@@ -46,22 +46,31 @@ function useEmailVerification(props: UseEmailVerificationProps) {
   const { email, password, onBack, onVerified } = props;
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<FieldError>();
-  const [secondsUntilResend, setSecondsUntilResend] = useState(
-    EMAIL_VERIFICATION_RESEND_DELAY_SECONDS,
+  const [now, setNow] = useState(() => Date.now());
+  const [resendAvailableAt, setResendAvailableAt] = useState(
+    () => Date.now() + EMAIL_VERIFICATION_RESEND_DELAY_SECONDS * 1000,
   );
   const verifyEmail = useAuthControllerVerifyEmail();
   const resendCode = useAuthControllerResendCode();
   const verifyInFlight = useRef(false);
 
   useEffect(() => {
-    if (secondsUntilResend === 0) return;
+    const timerId = window.setInterval(() => {
+      const currentTime = Date.now();
+      setNow(currentTime);
 
-    const timerId = window.setTimeout(() => {
-      setSecondsUntilResend((seconds) => Math.max(0, seconds - 1));
+      if (currentTime >= resendAvailableAt) {
+        window.clearInterval(timerId);
+      }
     }, 1000);
 
-    return () => window.clearTimeout(timerId);
-  }, [secondsUntilResend]);
+    return () => window.clearInterval(timerId);
+  }, [resendAvailableAt]);
+
+  const secondsUntilResend = Math.max(
+    0,
+    Math.ceil((resendAvailableAt - now) / 1000),
+  );
 
   async function submitCode(value: string) {
     if (
@@ -150,7 +159,11 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     try {
       await resendCode.mutateAsync({ data: { email } });
       setCode("");
-      setSecondsUntilResend(EMAIL_VERIFICATION_RESEND_DELAY_SECONDS);
+      const currentTime = Date.now();
+      setNow(currentTime);
+      setResendAvailableAt(
+        currentTime + EMAIL_VERIFICATION_RESEND_DELAY_SECONDS * 1000,
+      );
       toast.success(
         emailVerificationCopy.resendSent,
         EMAIL_VERIFICATION_TOAST_OPTIONS,

@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { API_URL } from "@/shared/config";
 import { server } from "@/shared/api/mocks/node";
@@ -25,6 +25,11 @@ const user = {
   name: "Анна Смирнова",
 };
 
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+
 function renderEmailVerification(onVerified = vi.fn(), onBack = vi.fn()) {
   const queryClient = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
@@ -46,6 +51,69 @@ function renderEmailVerification(onVerified = vi.fn(), onBack = vi.fn()) {
 }
 
 describe("EmailVerification", () => {
+  it("shows invalid_code as a toast and clears the code", async () => {
+    const userEventInstance = userEvent.setup();
+    server.use(
+      http.post(verifyEmailUrl, () =>
+        HttpResponse.json(
+          { errorCode: "invalid_code", message: "Invalid code" },
+          { status: 400 },
+        ),
+      ),
+    );
+
+    renderEmailVerification();
+
+    const codeInput = screen.getByRole("textbox", {
+      name: "Шестизначный код",
+    });
+    await userEventInstance.click(codeInput);
+    await userEventInstance.paste("001234");
+    await userEventInstance.click(
+      screen.getByRole("button", { name: "Подтвердить почту" }),
+    );
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Неверный код. Проверьте его и попробуйте ещё раз.",
+        { duration: 5000, closeButton: true },
+      ),
+    );
+    expect(codeInput).toHaveValue("");
+  });
+
+  it("shows code_expired as a toast while resend is in cooldown", async () => {
+    const userEventInstance = userEvent.setup();
+    server.use(
+      http.post(verifyEmailUrl, () =>
+        HttpResponse.json(
+          { errorCode: "code_expired", message: "Code expired" },
+          { status: 400 },
+        ),
+      ),
+    );
+
+    renderEmailVerification();
+
+    await userEventInstance.click(
+      screen.getByRole("textbox", { name: "Шестизначный код" }),
+    );
+    await userEventInstance.paste("001234");
+    await userEventInstance.click(
+      screen.getByRole("button", { name: "Подтвердить почту" }),
+    );
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Код больше не действует: истёк срок или закончились попытки. Запросите новый код.",
+        { duration: 5000, closeButton: true },
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: "Повторная отправка через 01:00" }),
+    ).toBeDisabled();
+  });
+
   it("shows backend errors in a toast and returns to the form for invalid credentials", async () => {
     const userEventInstance = userEvent.setup();
     const onBack = vi.fn();
@@ -148,5 +216,61 @@ describe("EmailVerification", () => {
       duration: 5000,
       closeButton: true,
     });
+  });
+
+  it("enables resend after 60 seconds and restarts the timer after sending", async () => {
+    vi.useFakeTimers();
+    renderEmailVerification();
+
+    const resendButton = screen.getByRole("button", {
+      name: "Повторная отправка через 01:00",
+    });
+    expect(resendButton).toBeDisabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(resendButton).toHaveTextContent("Отправить код ещё раз");
+    expect(resendButton).toBeEnabled();
+    vi.useRealTimers();
+    const userEventInstance = userEvent.setup();
+    await userEventInstance.click(resendButton);
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Если для этого адреса доступно подтверждение, мы отправили новое письмо.",
+        { duration: 5000, closeButton: true },
+      ),
+    );
+    expect(resendButton).toBeDisabled();
+    expect(resendButton).toHaveTextContent("Повторная отправка через 01:00");
+  });
+
+  it("shows a toast if the resend request fails", async () => {
+    vi.useFakeTimers();
+    server.use(
+      http.post(`${API_URL}/api/auth/verify-email/resend`, () =>
+        HttpResponse.json({ message: "Server error" }, { status: 500 }),
+      ),
+    );
+
+    renderEmailVerification();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    vi.useRealTimers();
+    const userEventInstance = userEvent.setup();
+    await userEventInstance.click(
+      screen.getByRole("button", { name: "Отправить код ещё раз" }),
+    );
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Не удалось запросить новый код. Попробуйте ещё раз позже.",
+        { duration: 5000, closeButton: true },
+      ),
+    );
   });
 });
