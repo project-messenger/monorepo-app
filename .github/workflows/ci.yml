@@ -94,6 +94,8 @@ jobs:
           python3 -B -m unittest discover -s deploy/dev -p 'test_*.py' -v
           bash -n deploy/dev/install-deploy.sh
           bash -n deploy/dev/reconcile.sh
+          bash -n deploy/dev/prepare-monitoring.sh
+          bash -n deploy/dev/monitoring-smoke.sh
 
       - name: 5. Check TypeScript types
         run: pnpm typecheck
@@ -135,4 +137,5 @@ jobs:
           KAN49_TEST_IMAGE: messenger-api:kan49-test
         run: |
           docker build -f apps/api/Dockerfile -t "$KAN49_TEST_IMAGE" .
+          KAN47_TEST_IMAGE="$KAN49_TEST_IMAGE" bash deploy/dev/smoke-test.sh
           python3 -B deploy/dev/integration-test.py

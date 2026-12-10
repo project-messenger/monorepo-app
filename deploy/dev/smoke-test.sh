@@ -41,12 +41,19 @@ HTTP_PORT=$http_port
 HTTPS_PORT=$https_port
 ACME_WEBROOT=$scratch/acme
 MAIL_AUTH_FILE=$scratch/mail.htpasswd
+GRAFANA_ADMIN_PASSWORD_FILE=$scratch/grafana-admin-password
+GRAFANA_PUBLIC_PORT=:$https_port
+COMPOSE_PROJECT_NAME=$project
 EOF
 chmod 600 "$scratch/stack.env"
 mail_hash=$(printf '%s' "$password" | openssl passwd -apr1 -stdin)
 printf 'dev:%s\n' "$mail_hash" > "$scratch/mail.htpasswd"
 printf 'user = "dev:%s"\n' "$password" > "$scratch/mail-curl.conf"
 chmod 600 "$scratch/mail-curl.conf"
+printf '%s\n' "$password" > "$scratch/grafana-admin-password"
+chmod 644 "$scratch/grafana-admin-password"
+printf 'user = "admin:%s"\n' "$password" > "$scratch/grafana-curl.conf"
+chmod 600 "$scratch/grafana-curl.conf"
 trap cleanup EXIT
 
 stack config --quiet
@@ -78,8 +85,22 @@ test "$(curl --silent --cacert "$scratch/tls/fullchain.pem" -o /dev/null -w '%{h
 curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
   "https://localhost:$https_port/mail/api/v1/info" > /dev/null
 echo 'PASS: shared Mailpit over HTTPS requires authentication'
+monitor_probe="KAN50-$(date +%s)-$$"
+bash deploy/dev/monitoring-smoke.sh "$scratch/tls/fullchain.pem" \
+  "https://localhost:$https_port" "$scratch/grafana-curl.conf" "$monitor_probe"
 
-for service in postgres redis api mailpit; do
+for dependency in postgres redis; do
+  stack stop "$dependency"
+  test "$(curl --silent --show-error --max-time 5 --cacert "$scratch/tls/fullchain.pem" \
+    -o /dev/null -w '%{http_code}' "https://localhost:$https_port/api/ready")" = 503
+  test "$(health)" = '{"status":"ok"}'
+  stack up -d --wait --wait-timeout 60 "$dependency"
+  test "$(curl --fail --silent --show-error --max-time 5 --cacert "$scratch/tls/fullchain.pem" \
+    "https://localhost:$https_port/api/ready")" = '{"status":"ok"}'
+done
+echo 'PASS: readiness detects PostgreSQL/Redis outages and recovery while liveness stays up'
+
+for service in postgres redis api mailpit grafana loki alloy; do
   bindings=$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$(stack ps -q "$service")")
   [[ "$bindings" == '{}' || "$bindings" == 'null' ]]
 done
@@ -98,7 +119,7 @@ stack exec -T api node --input-type=module -e '
   }
 '
 echo 'PASS: internal ports unpublished, non-root runtime, compiled shared, no API sources/dev tools/env'
-for service in postgres redis api nginx mailpit; do
+for service in postgres redis api nginx mailpit grafana loki alloy; do
   logging=$(docker inspect --format '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' "$(stack ps -q "$service")")
   test "$logging" = 'local 10m 3'
 done
@@ -183,10 +204,13 @@ stack up -d --wait --wait-timeout 180
 test "$(stack exec -T postgres psql -U messenger -d messenger -Atc 'SELECT value FROM kan47_probe')" = persisted
 test "$(stack exec -T redis redis-cli GET kan47:probe)" = persisted
 test "$(health)" = '{"status":"ok"}'
+bash deploy/dev/monitoring-smoke.sh "$scratch/tls/fullchain.pem" \
+  "https://localhost:$https_port" "$scratch/grafana-curl.conf" "$monitor_probe" search-only
+echo 'PASS: Grafana credentials and collected Loki logs survive down/up'
 test "$(curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
   "https://localhost:$https_port/mail/api/v1/messages" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).total')" = "$mail_count"
 logs=$(stack logs --no-color)
 [[ "$logs" != *"$password"* ]]
 echo 'PASS: PostgreSQL/Redis/Mailpit data survives down/up; generated password absent from service logs'
 stack ps -a
-echo 'KAN-47/48 smoke test passed'
+echo 'KAN-47/48/50 smoke test passed'

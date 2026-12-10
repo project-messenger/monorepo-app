@@ -36,6 +36,7 @@ EOF
   unset password
 fi
 chmod 600 /etc/messenger-dev/stack.env
+bash "$source_root/deploy/dev/prepare-monitoring.sh"
 if [[ ! -e /etc/messenger-dev/mail.htpasswd ]]; then
   if [[ -n "$mail_auth_source" ]]; then
     install -m 644 "$mail_auth_source" /etc/messenger-dev/mail.htpasswd

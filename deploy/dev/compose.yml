@@ -123,6 +123,73 @@ services:
       postgres:
         condition: service_healthy
 
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    logging: *service-logging
+    command: [-config.file=/etc/loki/config.yml]
+    mem_limit: 768m
+    volumes:
+      - ./monitoring/loki.yml:/etc/loki/config.yml:ro
+      - loki_data:/loki
+    networks: [monitoring]
+
+  alloy:
+    image: grafana/alloy:v1.22.1
+    restart: unless-stopped
+    logging: *service-logging
+    mem_limit: 256m
+    environment:
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-messenger-dev}
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./monitoring/config.alloy:/etc/alloy/config.alloy:ro
+      # Docker's local log driver is read through its API; :ro does not restrict API operations.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data
+    networks: [monitoring]
+    depends_on: [loki]
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    restart: unless-stopped
+    logging: *service-logging
+    mem_limit: 512m
+    environment:
+      GF_SERVER_ROOT_URL: https://${API_DOMAIN:?Set API_DOMAIN}${GRAFANA_PUBLIC_PORT:-}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/datasources.yml:/etc/grafana/provisioning/datasources/loki.yml:ro
+      - type: bind
+        source: ${GRAFANA_ADMIN_PASSWORD_FILE:-/etc/messenger-dev/grafana-admin-password}
+        target: /run/secrets/grafana_admin_password
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [monitoring, edge]
+    depends_on: [loki]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:3000/grafana/api/health]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 12
+
   nginx:
     image: nginx:1.30.8-alpine3.24
     restart: unless-stopped
@@ -166,8 +233,13 @@ networks:
   backend:
     internal: true
   edge:
+  monitoring:
+    internal: true
 
 volumes:
   postgres_data:
   redis_data:
   mailpit_data:
+  loki_data:
+  alloy_data:
+  grafana_data:

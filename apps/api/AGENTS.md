@@ -5,7 +5,7 @@
 
 ## Current state
 
-The app is a NestJS 12 app with `GET /api/health` and sign-in (`src/auth/`, `src/users/`). `src/health/` stays the
+The app is a NestJS 12 app with `GET /api/health`, dependency readiness at `GET /api/ready`, and sign-in (`src/auth/`, `src/users/`). `src/health/` stays the
 reference for a new module. Configuration is set up: `@nestjs/config` reads only the root `.env` and validates it with the Zod schema in
 `src/config/env.schema.ts` — read values via `ConfigService<Env, true>`, never `process.env`; a new variable goes into
 the schema and root `.env.example`. Loading, precedence and dev startup details are documented in

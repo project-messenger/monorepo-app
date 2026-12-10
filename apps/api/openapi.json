@@ -22,6 +22,37 @@
         ]
       }
     },
+    "/api/ready": {
+      "get": {
+        "operationId": "ReadinessController_check",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthStatus"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableStatus"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Readiness"
+        ]
+      }
+    },
     "/api/auth/register": {
       "post": {
         "operationId": "AuthController_register",
@@ -2547,6 +2578,21 @@
             "type": "string",
             "enum": [
               "ok"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "UnavailableStatus": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "unavailable"
             ]
           }
         },

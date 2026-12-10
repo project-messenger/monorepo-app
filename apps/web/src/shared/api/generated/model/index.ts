@@ -42,6 +42,7 @@ export * from "./registerResponse.zod";
 export * from "./resendVerificationCodeRequest.zod";
 export * from "./resetPasswordRequest.zod";
 export * from "./transferOwnershipRequest.zod";
+export * from "./unavailableStatus.zod";
 export * from "./updateMemberRoleRequest.zod";
 export * from "./updateProjectMemberRoleRequest.zod";
 export * from "./updateProjectRequest.zod";

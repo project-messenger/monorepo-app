@@ -14,6 +14,10 @@ upstream messenger_mail {
     zone messenger_mail 64k;
     server mailpit:8025 resolve;
 }
+upstream messenger_grafana {
+    zone messenger_grafana 64k;
+    server grafana:3000 resolve;
+}
 
 # No query strings, cookies, authorization headers or request/response bodies.
 log_format service '$remote_addr $request_method $uri $status $body_bytes_sent $request_time';
@@ -39,6 +43,20 @@ server {
     ssl_certificate /etc/nginx/tls/${TLS_CERT_PATH}/fullchain.pem;
     ssl_certificate_key /etc/nginx/tls/${TLS_CERT_PATH}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+
+    location = /grafana {
+        return 308 /grafana/;
+    }
+    location ^~ /grafana/ {
+        proxy_pass http://messenger_grafana;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 75s;
+    }
 
     location = /mail {
         return 308 /mail/;

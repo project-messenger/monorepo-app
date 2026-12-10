@@ -74,11 +74,15 @@ def main():
         hashed = command("openssl", "passwd", "-apr1", "-stdin", input=password,
                          capture_output=True).stdout.strip()
         (settings / "mail.htpasswd").write_text(f"dev:{hashed}\n")
+        (settings / "grafana-admin-password").write_text(password + "\n")
+        (settings / "grafana-admin-password").chmod(0o644)
         (settings / "stack.env").write_text(
             f"API_IMAGE={base_image}\nAPI_DOMAIN=localhost\nCORS_ORIGIN=http://localhost:3000\n"
             f"POSTGRES_DB=messenger\nPOSTGRES_USER=messenger\nPOSTGRES_PASSWORD={password}\n"
             f"TLS_CERTS_DIR={scratch}/tls\nACME_WEBROOT={scratch}/acme\n"
             f"MAIL_AUTH_FILE={settings}/mail.htpasswd\nHTTP_BIND=127.0.0.1\n"
+            f"GRAFANA_ADMIN_PASSWORD_FILE={settings}/grafana-admin-password\n"
+            f"GRAFANA_PUBLIC_PORT=:{https_port}\n"
             f"HTTP_PORT={http_port}\nHTTPS_PORT={https_port}\n")
         (settings / "stack.env").chmod(0o600)
         original_run = engine.run

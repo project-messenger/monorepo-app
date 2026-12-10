@@ -32,6 +32,7 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0018](./0018-websocket-gateway.md)             | WebSocket-сервер: подключение, конец сессии, Redis  | api, web, shared | принято |
 | [0019](./0019-shared-dev-access-and-mail.md) | Локальный прокси к dev-стенду и общая тестовая почта | web, dev-стенд | предложено |
 | [0020](./0020-shared-dev-deployment.md) | Автоматический деплой проверенного main | dev-стенд, CI | предложено |
+| [0021](./0021-shared-dev-monitoring.md) | Логи dev-стенда и внешний мониторинг | api, dev-стенд | предложено |
 
 ## Когда писать ADR
 
