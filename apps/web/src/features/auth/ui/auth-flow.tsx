@@ -1,0 +1,44 @@
+"use client";
+
+import { useAuthFlow } from "../model/use-auth-flow";
+import type { AuthMode } from "../model/types";
+import { EmailVerification } from "./email-verification";
+import { LoginForm } from "./login-form";
+import { RegisterForm } from "./register-form";
+
+type AuthFlowProps = {
+  mode: AuthMode;
+};
+
+/**
+ * Сценарий входа и регистрации на одной странице: переключает форму и экран
+ * подтверждения почты внутри текущей страницы, URL не меняется.
+ */
+export function AuthFlow(props: AuthFlowProps) {
+  const { mode } = props;
+  const flow = useAuthFlow();
+
+  if (flow.step === "verification") {
+    return (
+      <EmailVerification
+        email={flow.email}
+        password={flow.password}
+        onBack={flow.handleBack}
+        onVerified={flow.handleVerified}
+      />
+    );
+  }
+
+  return mode === "register" ? (
+    <RegisterForm
+      initialValues={flow.initialValues}
+      onAccepted={flow.handleAccepted}
+    />
+  ) : (
+    <LoginForm
+      initialValues={flow.initialValues}
+      onAuthenticated={flow.handleAuthenticated}
+      onEmailNotVerified={flow.handleEmailNotVerified}
+    />
+  );
+}

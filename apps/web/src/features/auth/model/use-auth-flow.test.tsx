@@ -1,0 +1,112 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { sessionQueryKey, type User } from "@/shared/api";
+import { server } from "@/shared/api/mocks/node";
+import { API_URL } from "@/shared/config";
+
+import { useAuthFlow } from "./use-auth-flow";
+
+const workspacesUrl = `${API_URL}/api/workspaces`;
+
+const user: User = {
+  id: "6f1c1c3e-0000-4000-8000-000000000000",
+  email: "you@company.ru",
+  name: "Иван",
+};
+
+const push = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+}));
+
+function setup() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  const { result } = renderHook(() => useAuthFlow(), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+
+  return { queryClient, result };
+}
+
+beforeEach(() => {
+  push.mockClear();
+});
+
+describe("useAuthFlow", () => {
+  it("начинается с формы регистрации", () => {
+    const { result } = setup();
+
+    expect(result.current.step).toBe("form");
+    expect(result.current.email).toBe("");
+    expect(result.current.password).toBe("");
+  });
+
+  it("после onAccepted переходит к подтверждению и запоминает email и пароль", () => {
+    const { result } = setup();
+
+    act(() => result.current.handleAccepted("new@company.ru", "password123"));
+
+    expect(result.current.step).toBe("verification");
+    expect(result.current.email).toBe("new@company.ru");
+    expect(result.current.password).toBe("password123");
+    expect(result.current.initialValues).toEqual({
+      email: "new@company.ru",
+      password: "password123",
+    });
+  });
+
+  it("после handleBack возвращается к форме с сохранёнными значениями", () => {
+    const { result } = setup();
+
+    act(() => result.current.handleAccepted("new@company.ru", "password123"));
+    act(() => result.current.handleBack());
+
+    expect(result.current.step).toBe("form");
+    expect(result.current.initialValues).toEqual({
+      email: "new@company.ru",
+      password: "password123",
+    });
+  });
+
+  it("после handleVerified завершает вход: сессия в кэше и переход на главную", async () => {
+    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+    const { queryClient, result } = setup();
+
+    await act(() => result.current.handleVerified(user));
+
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+    expect(push).toHaveBeenCalledWith("/");
+  });
+
+  it("после onEmailNotVerified переходит к подтверждению", () => {
+    const { result } = setup();
+
+    act(() =>
+      result.current.handleEmailNotVerified("you@company.ru", "password123"),
+    );
+
+    expect(result.current.step).toBe("verification");
+    expect(result.current.email).toBe("you@company.ru");
+    expect(result.current.password).toBe("password123");
+  });
+
+  it("после handleAuthenticated завершает вход без экрана подтверждения", async () => {
+    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+    const { queryClient, result } = setup();
+
+    await act(() => result.current.handleAuthenticated(user));
+
+    expect(result.current.step).toBe("form");
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+    expect(push).toHaveBeenCalledWith("/");
+  });
+});
