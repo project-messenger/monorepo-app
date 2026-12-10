@@ -86,4 +86,40 @@ describe("RegisterForm", () => {
       expect(onAccepted).toHaveBeenCalledWith("new@company.ru", "password123");
     });
   });
+
+  it("при 400 email_taken показывает ошибку поля email", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          { statusCode: 400, errorCode: "email_taken", message: "english" },
+          { status: 400 },
+        ),
+      ),
+    );
+    const onAccepted = vi.fn();
+    setup(<RegisterForm onAccepted={onAccepted} />);
+
+    await user.type(screen.getByLabelText("Имя"), "Иван");
+    await user.type(screen.getByLabelText("Рабочая почта"), "new@company.ru");
+    await user.type(screen.getByLabelText("Пароль"), "password123");
+    await user.type(screen.getByLabelText("Повторите пароль"), "password123");
+    await user.click(screen.getByRole("button", { name: "Создать аккаунт" }));
+
+    expect(await screen.findByText("Этот email уже занят")).toBeInTheDocument();
+    expect(onAccepted).not.toHaveBeenCalled();
+  });
+
+  it("восстанавливает email из initialValues при возврате с подтверждения", () => {
+    setup(
+      <RegisterForm
+        initialValues={{ email: "new@company.ru" }}
+        onAccepted={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText("Рабочая почта")).toHaveValue(
+      "new@company.ru",
+    );
+  });
 });

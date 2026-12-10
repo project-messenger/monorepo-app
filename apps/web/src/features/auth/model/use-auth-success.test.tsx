@@ -45,7 +45,13 @@ describe("useAuthSuccess", () => {
   it("кэширует пользователя и переходит в первое пространство", async () => {
     server.use(
       http.get(workspacesUrl, () =>
-        HttpResponse.json([{ id: "ws-1", name: "Ромашки", role: "member" }]),
+        HttpResponse.json([
+          {
+            id: "6f1c1c3e-1111-4111-8111-111111111111",
+            name: "Ромашки",
+            role: "member",
+          },
+        ]),
       ),
     );
     const { queryClient, result } = setup();
@@ -53,7 +59,9 @@ describe("useAuthSuccess", () => {
     await act(() => result.current.finish(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith("/ws-1/members");
+    expect(push).toHaveBeenCalledWith(
+      "/6f1c1c3e-1111-4111-8111-111111111111/members",
+    );
   });
 
   it("без пространств переходит на главную", async () => {

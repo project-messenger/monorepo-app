@@ -13,9 +13,10 @@ export type AuthFormFieldErrors = Partial<
   Record<"name" | "email" | "password", string>
 >;
 
-// Значения формы для восстановления при возврате с шага подтверждения email.
+// Значения формы для восстановления при возврате с шага подтверждения email:
+// флоу хранит только email и пароль, имя пользователь вводит заново.
 export type AuthFormInitialValues = Partial<
-  Pick<RegisterData, "name" | "email" | "password">
+  Pick<RegisterData, "email" | "password">
 >;
 
 export type AuthFormProps = {

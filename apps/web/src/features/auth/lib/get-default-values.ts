@@ -9,7 +9,7 @@ export function getDefaultValues(
 ): LoginFormValues | RegisterFormValues {
   if (mode === "register") {
     return {
-      name: initialValues?.name ?? "",
+      name: "",
       email: initialValues?.email ?? "",
       password: initialValues?.password ?? "",
       // Повтор пароля не восстанавливаем — его пользователь вводит заново.

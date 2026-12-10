@@ -35,7 +35,8 @@ export function useAuthFlow() {
     setFlow({ step: "verification", email, password });
   }
 
-  // Вход выполнен (200): сессия уже получена, ведём пользователя дальше.
+  // Успешная аутентификация одна для входа (200) и подтверждения кода (200):
+  // одна функция на оба места — onAuthenticated и onVerified.
   function handleAuthenticated(user: User) {
     void finish(user);
   }
@@ -43,11 +44,6 @@ export function useAuthFlow() {
   // 403 email_not_verified: тот же экран ввода кода, что и после регистрации.
   function handleEmailNotVerified(email: string, password: string) {
     setFlow({ step: "verification", email, password });
-  }
-
-  // Код подтверждён (200): вход завершён тем же путём, что и при входе.
-  function handleVerified(user: User) {
-    void finish(user);
   }
 
   // Возврат к форме: email и пароль остаются в state для initialValues.
@@ -68,7 +64,8 @@ export function useAuthFlow() {
     handleAccepted,
     handleAuthenticated,
     handleEmailNotVerified,
-    handleVerified,
+    // Экран подтверждения завершает вход тем же путём, что и сам вход.
+    handleVerified: handleAuthenticated,
     handleBack,
   };
 }

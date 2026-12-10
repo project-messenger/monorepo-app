@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useAuthControllerLogin, type User } from "@/shared/api";
 
@@ -30,8 +30,12 @@ export function useLogin(params: UseLoginParams) {
   const login = useAuthControllerLogin();
   const [error, setError] = useState<string | undefined>();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
+  // Двойной сабмит: Enter в поле даёт implicit submit, disabled кнопки не спасает.
+  const submitInFlight = useRef(false);
 
   async function submit(data: LoginData) {
+    if (submitInFlight.current) return;
+    submitInFlight.current = true;
     setError(undefined);
     setFieldErrors(undefined);
 
@@ -54,6 +58,8 @@ export function useLogin(params: UseLoginParams) {
       const statusMessage = authStatusErrorMessage(caught);
       if (statusMessage) setError(statusMessage);
       return;
+    } finally {
+      submitInFlight.current = false;
     }
 
     params.onAuthenticated(user);
