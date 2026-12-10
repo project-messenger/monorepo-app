@@ -15,7 +15,7 @@ export function useAuthForm(props: AuthFormProps) {
     AuthFormData
   >({
     resolver: createAuthResolver(props.mode),
-    defaultValues: getDefaultValues(props.mode),
+    defaultValues: getDefaultValues(props.mode, props.initialValues),
   });
 
   function submit(data: AuthFormData) {

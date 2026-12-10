@@ -7,7 +7,27 @@ import type {
 
 export type AuthMode = "login" | "register";
 
-export type AuthFormProps =
+// Серверные ошибки полей (400 validation_failed, email_taken) — поверх
+// клиентской zod-валидации, рендерятся рядом с её текстами.
+export type AuthFormFieldErrors = Partial<
+  Record<"name" | "email" | "password", string>
+>;
+
+// Значения формы для восстановления при возврате с шага подтверждения email.
+export type AuthFormInitialValues = Partial<
+  Pick<RegisterData, "name" | "email" | "password">
+>;
+
+export type AuthFormProps = {
+  // Ошибки полей от бэкенда — показываются рядом с zod-ошибками формы.
+  fieldErrors?: AuthFormFieldErrors;
+  // Общий текст ошибки под кнопкой отправки (не привязан к полю).
+  statusError?: string;
+  // Блокировка кнопки отправки, пока идёт мутация входа/регистрации.
+  isPending?: boolean;
+  // Восстановление значений при возврате с экрана ввода кода подтверждения.
+  initialValues?: AuthFormInitialValues;
+} & (
   | {
       mode: "login";
       onSubmit: (data: LoginData) => void;
@@ -15,7 +35,8 @@ export type AuthFormProps =
   | {
       mode: "register";
       onSubmit: (data: RegisterData) => void;
-    };
+    }
+);
 
 export type AuthFormValues = LoginFormValues | RegisterFormValues;
 
