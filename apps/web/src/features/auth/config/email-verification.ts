@@ -2,16 +2,18 @@ export const EMAIL_VERIFICATION_CODE_LENGTH = 6;
 export const EMAIL_VERIFICATION_RESEND_DELAY_SECONDS = 60;
 
 export const emailVerificationCopy = {
-  back: "Назад к форме",
   eyebrow: "Подтверждение аккаунта",
   title: "Подтвердите почту",
   description: (email: string) =>
     `Введите код из письма, отправленного на ${email}.`,
+  changeEmailPrompt: "Неверно указана почта?",
+  changeEmail: "Изменить почту",
   privacyNote:
     "Если аккаунт с этой почтой уже есть, вместо кода придёт письмо для входа.",
   codeLabel: "Код из письма",
   codePlaceholder: "000000",
   codeHint: "Код действует 15 минут. На ввод кода даётся 3 попытки.",
+  codeLengthError: "Код должен содержать ровно 6 цифр.",
   submit: "Подтвердить почту",
   resend: "Отправить код ещё раз",
   resending: "Отправляем…",

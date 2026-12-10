@@ -130,6 +130,23 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     }
   }
 
+  function handleCodePaste(value: string) {
+    const pastedCode = value.replace(/\D/g, "");
+
+    if (pastedCode.length > EMAIL_VERIFICATION_CODE_LENGTH) {
+      setCode("");
+      setFieldError({
+        type: "server",
+        message: emailVerificationCopy.codeLengthError,
+      });
+      setStatusError(undefined);
+      setResendNotice(undefined);
+      return;
+    }
+
+    handleCodeChange(pastedCode);
+  }
+
   async function handleResend() {
     if (secondsUntilResend > 0 || resendCode.isPending) return;
 
@@ -169,6 +186,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     isResending: resendCode.isPending,
     handleSubmit,
     handleCodeChange,
+    handleCodePaste,
     handleResend,
   };
 }
