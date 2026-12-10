@@ -8,12 +8,13 @@ import { Field, FieldGroup } from "@/shared/ui/field";
 import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
-import type { AuthFormProps } from "../model/types";
+import type { AuthFormFieldErrors, AuthFormProps } from "../model/types";
 import { useAuthForm } from "../model/use-auth-form";
 import { PasswordField } from "./password-field";
 import { TextField } from "./text-field";
 
 function AuthForm(props: AuthFormProps) {
+  const { fieldErrors, statusError, isPending } = props;
   const {
     isRegister,
     register,
@@ -22,6 +23,12 @@ function AuthForm(props: AuthFormProps) {
     formState,
     submit,
   } = useAuthForm(props);
+
+  // Серверная ошибка поля важнее zod-ошибки формы: показываем её первой.
+  function serverFieldError(field: keyof NonNullable<AuthFormFieldErrors>) {
+    const message = fieldErrors?.[field];
+    return message ? { type: "server", message } : undefined;
+  }
 
   return (
     <form noValidate onSubmit={handleSubmit(submit)}>
@@ -32,7 +39,9 @@ function AuthForm(props: AuthFormProps) {
             label="Имя"
             autoComplete="name"
             placeholder="Иван Иванов"
-            error={getFieldState("name", formState).error}
+            error={
+              serverFieldError("name") ?? getFieldState("name", formState).error
+            }
             {...register("name")}
           />
         )}
@@ -42,14 +51,19 @@ function AuthForm(props: AuthFormProps) {
           type="email"
           autoComplete="email"
           placeholder="you@company.ru"
-          error={getFieldState("email", formState).error}
+          error={
+            serverFieldError("email") ?? getFieldState("email", formState).error
+          }
           {...register("email")}
         />
         <PasswordField
           id="password"
           label="Пароль"
           autoComplete={isRegister ? "new-password" : "current-password"}
-          error={getFieldState("password", formState).error}
+          error={
+            serverFieldError("password") ??
+            getFieldState("password", formState).error
+          }
           labelAction={
             !isRegister && (
               <Link
@@ -83,10 +97,24 @@ function AuthForm(props: AuthFormProps) {
           </Typography>
         )}
         <Field>
-          <Button type="submit" size="auth" className="justify-start">
+          <Button
+            type="submit"
+            size="auth"
+            className="justify-start"
+            disabled={isPending}
+          >
             {isRegister ? "Создать аккаунт" : "Войти"}
             <ArrowRight data-icon="inline-end" aria-hidden="true" />
           </Button>
+          {statusError && (
+            <Typography
+              variant="body-small"
+              className="text-destructive"
+              role="alert"
+            >
+              {statusError}
+            </Typography>
+          )}
         </Field>
       </FieldGroup>
     </form>
