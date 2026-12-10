@@ -9,6 +9,15 @@ import { server } from "@/shared/api/mocks/node";
 
 import { EmailVerification } from "./email-verification";
 
+const { toastError, toastSuccess } = vi.hoisted(() => ({
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: toastSuccess },
+}));
+
 const verifyEmailUrl = `${API_URL}/api/auth/verify-email`;
 const user = {
   id: "7f1c3a52-9a0e-4b3a-8f53-2a5f2b6f1e10",
@@ -16,7 +25,7 @@ const user = {
   name: "Анна Смирнова",
 };
 
-function renderEmailVerification(onVerified = vi.fn()) {
+function renderEmailVerification(onVerified = vi.fn(), onBack = vi.fn()) {
   const queryClient = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   });
@@ -28,7 +37,7 @@ function renderEmailVerification(onVerified = vi.fn()) {
         <EmailVerification
           email={user.email}
           password="example-password"
-          onBack={vi.fn()}
+          onBack={onBack}
           onVerified={onVerified}
         />
       </QueryClientProvider>,
@@ -37,6 +46,40 @@ function renderEmailVerification(onVerified = vi.fn()) {
 }
 
 describe("EmailVerification", () => {
+  it("shows backend errors in a toast and returns to the form for invalid credentials", async () => {
+    const userEventInstance = userEvent.setup();
+    const onBack = vi.fn();
+    server.use(
+      http.post(verifyEmailUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 401,
+            errorCode: "invalid_credentials",
+            message: "Invalid credentials",
+          },
+          { status: 401 },
+        ),
+      ),
+    );
+
+    renderEmailVerification(vi.fn(), onBack);
+
+    await userEventInstance.click(
+      screen.getByRole("textbox", { name: "Шестизначный код" }),
+    );
+    await userEventInstance.paste("001234");
+    await userEventInstance.click(
+      screen.getByRole("button", { name: "Подтвердить почту" }),
+    );
+
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(toastError).toHaveBeenCalledWith(
+      "Пароль больше не подходит. Вернитесь к форме и попробуйте снова.",
+      { duration: 5000, closeButton: true },
+    );
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
   it("does not submit a pasted code with more than six digits", async () => {
     const userEventInstance = userEvent.setup();
     const onVerified = vi.fn();
@@ -50,7 +93,9 @@ describe("EmailVerification", () => {
 
     renderEmailVerification(onVerified);
 
-    const codeInput = screen.getByRole("textbox", { name: "Код из письма" });
+    const codeInput = screen.getByRole("textbox", {
+      name: "Шестизначный код",
+    });
     const submitButton = screen.getByRole("button", {
       name: "Подтвердить почту",
     });
@@ -80,7 +125,9 @@ describe("EmailVerification", () => {
 
     renderEmailVerification(onVerified);
 
-    const codeInput = screen.getByRole("textbox", { name: "Код из письма" });
+    const codeInput = screen.getByRole("textbox", {
+      name: "Шестизначный код",
+    });
     const submitButton = screen.getByRole("button", {
       name: "Подтвердить почту",
     });
@@ -97,5 +144,9 @@ describe("EmailVerification", () => {
 
     await waitFor(() => expect(onVerified).toHaveBeenCalledWith(user));
     expect(requestCount).toBe(1);
+    expect(toastSuccess).toHaveBeenCalledWith("Почта подтверждена", {
+      duration: 5000,
+      closeButton: true,
+    });
   });
 });

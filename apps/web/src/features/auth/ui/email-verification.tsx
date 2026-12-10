@@ -15,7 +15,7 @@ type EmailVerificationProps = {
 
 function EmailVerification(props: EmailVerificationProps) {
   const { email, password, onBack, onVerified } = props;
-  const state = useEmailVerification({ email, password, onVerified });
+  const state = useEmailVerification({ email, password, onBack, onVerified });
 
   return (
     <div>

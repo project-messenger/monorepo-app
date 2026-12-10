@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { FieldError } from "react-hook-form";
+import { toast } from "sonner";
 
 import {
   ApiError,
@@ -13,6 +14,7 @@ import {
 import {
   EMAIL_VERIFICATION_CODE_LENGTH,
   EMAIL_VERIFICATION_RESEND_DELAY_SECONDS,
+  EMAIL_VERIFICATION_TOAST_OPTIONS,
   emailVerificationCopy,
   formatResendCountdown,
 } from "../config/email-verification";
@@ -20,6 +22,7 @@ import {
 type UseEmailVerificationProps = {
   email: string;
   password: string;
+  onBack: () => void;
   onVerified: (user: User) => void;
 };
 
@@ -40,11 +43,9 @@ function errorCodeFrom(error: unknown): string | undefined {
 }
 
 function useEmailVerification(props: UseEmailVerificationProps) {
-  const { email, password, onVerified } = props;
+  const { email, password, onBack, onVerified } = props;
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<FieldError>();
-  const [statusError, setStatusError] = useState<string>();
-  const [resendNotice, setResendNotice] = useState<string>();
   const [secondsUntilResend, setSecondsUntilResend] = useState(
     EMAIL_VERIFICATION_RESEND_DELAY_SECONDS,
   );
@@ -72,8 +73,6 @@ function useEmailVerification(props: UseEmailVerificationProps) {
 
     verifyInFlight.current = true;
     setFieldError(undefined);
-    setStatusError(undefined);
-    setResendNotice(undefined);
 
     let verifiedUser: User;
 
@@ -86,21 +85,28 @@ function useEmailVerification(props: UseEmailVerificationProps) {
 
       if (errorCode === "invalid_code") {
         setCode("");
-        setFieldError({
-          type: "server",
-          message: emailVerificationCopy.invalidCode,
-        });
+        toast.error(
+          emailVerificationCopy.invalidCode,
+          EMAIL_VERIFICATION_TOAST_OPTIONS,
+        );
       } else if (errorCode === "code_expired") {
         setCode("");
-        setFieldError({
-          type: "server",
-          message: emailVerificationCopy.expiredCode,
-        });
+        toast.error(
+          emailVerificationCopy.expiredCode,
+          EMAIL_VERIFICATION_TOAST_OPTIONS,
+        );
       } else if (errorCode === "invalid_credentials") {
         setCode("");
-        setStatusError(emailVerificationCopy.invalidCredentials);
+        toast.error(
+          emailVerificationCopy.invalidCredentials,
+          EMAIL_VERIFICATION_TOAST_OPTIONS,
+        );
+        onBack();
       } else {
-        setStatusError(emailVerificationCopy.verifyError);
+        toast.error(
+          emailVerificationCopy.verifyError,
+          EMAIL_VERIFICATION_TOAST_OPTIONS,
+        );
       }
 
       return;
@@ -108,6 +114,10 @@ function useEmailVerification(props: UseEmailVerificationProps) {
       verifyInFlight.current = false;
     }
 
+    toast.success(
+      emailVerificationCopy.verified,
+      EMAIL_VERIFICATION_TOAST_OPTIONS,
+    );
     onVerified(verifiedUser);
   }
 
@@ -122,34 +132,34 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     if (nextCode.length > EMAIL_VERIFICATION_CODE_LENGTH) {
       setCode("");
       setFieldError({
-        type: "server",
+        type: "manual",
         message: emailVerificationCopy.codeLengthError,
       });
-      setStatusError(undefined);
-      setResendNotice(undefined);
       return;
     }
 
     setCode(nextCode);
     setFieldError(undefined);
-    setStatusError(undefined);
-    setResendNotice(undefined);
   }
 
   async function handleResend() {
     if (secondsUntilResend > 0 || resendCode.isPending) return;
 
-    setStatusError(undefined);
     setFieldError(undefined);
-    setResendNotice(undefined);
 
     try {
       await resendCode.mutateAsync({ data: { email } });
       setCode("");
       setSecondsUntilResend(EMAIL_VERIFICATION_RESEND_DELAY_SECONDS);
-      setResendNotice(emailVerificationCopy.resendSent);
+      toast.success(
+        emailVerificationCopy.resendSent,
+        EMAIL_VERIFICATION_TOAST_OPTIONS,
+      );
     } catch {
-      setStatusError(emailVerificationCopy.resendError);
+      toast.error(
+        emailVerificationCopy.resendError,
+        EMAIL_VERIFICATION_TOAST_OPTIONS,
+      );
     }
   }
 
@@ -163,8 +173,6 @@ function useEmailVerification(props: UseEmailVerificationProps) {
   return {
     code,
     fieldError,
-    statusError,
-    resendNotice,
     resendLabel,
     isInputDisabled: verifyEmail.isPending || resendCode.isPending,
     isSubmitDisabled:

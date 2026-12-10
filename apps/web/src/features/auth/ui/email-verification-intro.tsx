@@ -22,7 +22,11 @@ function EmailVerificationIntro(props: EmailVerificationIntroProps) {
       </Typography>
       <AuthHeader
         title={emailVerificationCopy.title}
-        description={emailVerificationCopy.description(email)}
+        description={
+          <>
+            {emailVerificationCopy.description} <strong>{email}</strong>.
+          </>
+        }
       />
       <div className="-mt-5 mb-2 flex flex-wrap items-center gap-x-1">
         <Typography variant="body-small" className="text-muted-foreground">

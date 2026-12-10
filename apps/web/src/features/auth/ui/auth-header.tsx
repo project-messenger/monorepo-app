@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Typography } from "@/shared/ui/typography";
 
 function AuthHeader({
@@ -5,7 +7,7 @@ function AuthHeader({
   description,
 }: {
   title: string;
-  description: string;
+  description: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-4 not-last:mb-10">
