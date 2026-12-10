@@ -1,0 +1,106 @@
+import { z } from 'zod';
+
+/**
+ * Machine-readable reasons for an error. The frontend decides by the code what
+ * to show and keeps the user-facing (Russian) texts itself; `message` is for
+ * developers and logs. Nest 12 puts the code in the body as `errorCode`:
+ * `throw new ConflictException('Email is already taken', { errorCode: 'email_taken' })`.
+ * A new code goes here, so it reaches the OpenAPI document and the Orval types.
+ */
+export const ErrorCodeSchema = z
+  .enum([
+    // 400: the body failed validation; details in `errors`.
+    'validation_failed',
+    // 409 on registering by an invitation link (KAN-79): the email has an
+    // account already. Form registration never answers it (ADR-0017).
+    'email_taken',
+    // 401 on login and verify-email: wrong email or password (one code for both).
+    'invalid_credentials',
+    // 403 on login: the password is right, but the email code was never
+    // entered. A new code is on its way (ADR-0017).
+    'email_not_verified',
+    // 400 on verify-email: wrong code, attempts remain.
+    'invalid_code',
+    // 400 on verify-email: no live code (expired or out of attempts); ask for a new one.
+    'code_expired',
+    // 401 from @nestjs/authentication: no live session. No cookie, or one that
+    // is unknown, expired or ended: the package doesn't tell them apart.
+    'missing_credentials',
+    // 409 on invite: the email belongs to a member of the workspace already.
+    'already_member',
+    // 409 on invite: this email already has a pending invitation to the workspace.
+    'invitation_pending',
+    // 409 on leave: the Owner must transfer ownership or delete the workspace first.
+    'owner_cannot_leave',
+    // 403 on accepting by the email link: the invitation is for another email
+    // than the signed-in account's.
+    'invitation_email_mismatch',
+    // 409 on adding a project member: the user is in the project already.
+    'already_project_member',
+    // 400 on reset-password: the link does not work. It is unknown, used,
+    // expired, replaced by a newer one, or the password changed since it was
+    // sent. The package doesn't tell these apart. Ask for a new link.
+    'invalid_reset_token',
+  ])
+  .meta({ id: 'ErrorCode' });
+export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
+
+/**
+ * The body of every error response. It is Nest's own shape, so a plain
+ * `throw new ConflictException(...)` already answers with it, and so do the
+ * errors of `@nestjs/authentication`. `errorCode` is optional: some errors carry
+ * none (403 for an untrusted origin, 5xx); the client
+ * handles those by `statusCode`.
+ */
+export const ErrorResponseSchema = z
+  .object({
+    statusCode: z.number(),
+    message: z.string(),
+    error: z.string().optional(),
+    errorCode: ErrorCodeSchema.optional(),
+  })
+  .meta({ id: 'ErrorResponse' });
+export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;
+
+export const FieldErrorSchema = z
+  .object({
+    /** Dotted path to the field, e.g. `email` or `items.0.name`; `''` for the whole body. */
+    path: z.string(),
+    /**
+     * Why the field is invalid, as Zod names it: `too_small`, `too_big`,
+     * `invalid_format`, `invalid_type`, … `custom` when the validator gave none.
+     */
+    code: z.string(),
+    message: z.string(),
+  })
+  .meta({ id: 'FieldError' });
+export type FieldError = z.infer<typeof FieldErrorSchema>;
+
+/** 400 from the validation pipe: one entry per invalid field, so the client can show it next to the input. */
+export const ValidationErrorResponseSchema = z
+  .object({
+    statusCode: z.literal(400),
+    message: z.string(),
+    error: z.string(),
+    errorCode: z.literal('validation_failed'),
+    errors: z.array(FieldErrorSchema),
+  })
+  .meta({ id: 'ValidationErrorResponse' });
+export type ValidationErrorResponse = z.infer<
+  typeof ValidationErrorResponseSchema
+>;
+
+/**
+ * Any 400 of an endpoint with a body. The validation pipe answers
+ * `ValidationErrorResponse`. A body that is not valid JSON never reaches the
+ * pipe: Nest turns the parser's `SyntaxError` into a plain `BadRequestException`,
+ * so it comes as `ErrorResponse` with no `errorCode` and no `errors`. Our
+ * frontend always sends valid JSON, so that case is a developer error. The client
+ * tells the two apart by `errorCode === 'validation_failed' && 'errors' in response`:
+ * the `errorCode` check alone does not narrow the type, because
+ * `ErrorResponse.errorCode` is any `ErrorCode`, `validation_failed` included.
+ */
+export const BadRequestResponseSchema = z
+  .union([ValidationErrorResponseSchema, ErrorResponseSchema])
+  .meta({ id: 'BadRequestResponse' });
+export type BadRequestResponse = z.infer<typeof BadRequestResponseSchema>;

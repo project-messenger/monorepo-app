@@ -10,8 +10,7 @@ constants. Everything is exported from `src/index.ts`; both apps import `@app/sh
 
 **No HTTP request/response schemas here.** The HTTP contract is owned by the backend (Zod DTOs in `apps/api` →
 `openapi.json` → Orval client in `apps/web`) — see
-[`docs/architecture.md`](../../docs/architecture.md#контракт-фронтенд--бэкенд). `UserSchema` in `src/index.ts` is a
-template example, not a real contract.
+[`docs/architecture.md`](../../docs/architecture.md#контракт-фронтенд--бэкенд).
 
 ## Rules
 
@@ -19,8 +18,10 @@ template example, not a real contract.
   whether the change is backward incompatible.
 - **Only framework-free code:** `zod` and plain TypeScript. No React, Next, Nest, Node-only or browser-only APIs —
   the package runs in the browser and on the server.
-- Naming: schema `XxxSchema`, type `type Xxx = z.infer<typeof XxxSchema>`. Socket events — in `SocketEvents`, value
-  format `<entity>:<action>` (`message:send`).
+- Naming: schema `XxxSchema`, type `type Xxx = z.infer<typeof XxxSchema>`.
+- Socket events are keys of `ClientToServerEvents` and `ServerToClientEvents` in `src/socket-events.ts`, format
+  `<entity>:<action>` (`message:send`). Both apps pass these interfaces to socket.io as generics, so an unknown event
+  or a wrong payload type is a type error on both sides ([ADR-0018](../../docs/adr/0018-websocket-gateway.md)).
 - New schemas go in `src/schemas/<entity>.ts` and are re-exported from `src/index.ts`.
 - Module resolution is `NodeNext`: relative imports end in `.js` (`./schemas/user.js`).
 - Zod 4 API (`z.email()`, `z.uuid()`), not Zod 3 (`z.string().email()`).

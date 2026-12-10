@@ -84,6 +84,8 @@ pnpm dev
 - `pnpm build` — собрать весь проект для проверки.
 - `pnpm typecheck` — проверить TypeScript во всем репозитории.
 - `pnpm lint` — запустить линтер.
+- `pnpm test` — unit-тесты всех пакетов (Vitest), как в CI.
+- `pnpm exec commitlint` — проверить сообщение коммита из stdin (пример — в [workflow](./docs/workflow.md#сообщения-коммитов)).
 - `pnpm verify` — все проверки фронтенда: typecheck + lint + Prettier + тесты.
 - `pnpm test:web` — unit- и компонентные тесты фронтенда (Vitest).
 - `pnpm test:web:e2e` — e2e-тесты фронтенда (Playwright).
@@ -105,8 +107,8 @@ pnpm infra:down     # остановить и удалить контейнер�
 
 API и фронтенд запускаются отдельно через существующие `pnpm dev`, `pnpm dev:api`, `pnpm dev:web`.
 API при старте проверяет подключение к PostgreSQL и без базы не запускается — сначала `pnpm infra:up`. Миграции
-применяет `pnpm --filter api db:migrate`, подробнее — в [README API](./apps/api/README.md#база-данных). Redis-клиент
-подключается отдельной задачей; фронтенд (`pnpm dev:web`) работает и без этих сервисов.
+применяет `pnpm --filter api db:migrate`, подробнее — в [README API](./apps/api/README.md#база-данных). Без Redis
+API тоже не запускается (через него работает WebSocket); фронтенд (`pnpm dev:web`) работает и без этих сервисов.
 
 Сервисы доступны только с компьютера разработчика. Параметры подключения, загрузка `.env` и перезапуск API
 после изменения настроек — в [README API](./apps/api/README.md#переменные-окружения).
@@ -143,8 +145,11 @@ SMTP-порт, никуда не уходят, их видно в браузер
 - веб-интерфейс — http://localhost:8025 (порт — `MAILPIT_UI_PORT`);
 - SMTP для приложения — `127.0.0.1:1025` (порт — `MAILPIT_SMTP_PORT`). Принимает любой логин и пароль без TLS.
 
-Приложение пока писем не отправляет — это отдельная задача. Проверить Mailpit можно тестовым письмом: команда
-выполняет встроенный в образ `sendmail` внутри запущенного контейнера (`-T` нужен, чтобы передать текст через `|`):
+Бэкенд будет отправлять письма сюда же (первые — приглашения, KAN-79): значения `SMTP_*` по умолчанию указывают на
+Mailpit (см. [переменные бэкенда](./apps/api/README.md#переменные-окружения) и [ADR-0015](./docs/adr/0015-email-smtp-nodemailer.md)).
+Если меняете `MAILPIT_SMTP_PORT`, поменяйте и `SMTP_PORT`. Проверить сам Mailpit без бэкенда можно тестовым письмом:
+команда выполняет встроенный в образ `sendmail` внутри запущенного контейнера (`-T` нужен, чтобы передать текст
+через `|`):
 
 ```bash
 printf 'To: test@example.com\nSubject: Test\n\nHello from Mailpit\n' | docker compose exec -T mailpit /mailpit sendmail test@example.com

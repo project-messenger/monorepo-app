@@ -1,0 +1,186 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  NotImplementedException,
+  Param,
+  Patch,
+  Post,
+} from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import { z } from 'zod';
+import {
+  BadRequestResponseSchema,
+  ErrorResponseSchema,
+} from '../common/error.schema.js';
+import {
+  BAD_ID,
+  BAD_REQUEST,
+  CROSS_ORIGIN_REFUSED,
+  NOT_FOUND,
+  UNAUTHORIZED,
+} from '../workspaces/api-descriptions.js';
+import { WorkspaceIdSchema } from '../workspaces/workspaces.schema.js';
+import { PROJECT_NOT_FOUND } from './api-descriptions.js';
+import {
+  CreateProjectRequestSchema,
+  ProjectIdSchema,
+  ProjectSchema,
+  UpdateProjectRequestSchema,
+  type CreateProjectRequest,
+  type Project,
+  type UpdateProjectRequest,
+} from './projects.schema.js';
+
+// KAN-71: only the contract, like the workspace contract (KAN-73, KAN-74).
+// Every endpoint validates its input and answers 501 until the implementation
+// lands. All of them need a session (ADR-0013). Who may do what —
+// docs/permissions.md, "Проекты: создание, видимость, удаление".
+@Controller('workspaces/:id/projects')
+export class ProjectsController {
+  @Get()
+  @ApiOkResponse({
+    standardSchema: z.array(ProjectSchema),
+    description:
+      'The projects the current user sees in this workspace. Owner and Admin see all of them (`role: null` where they are not a member); a Member sees only the projects they are in.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: NOT_FOUND,
+  })
+  findAll(@Param('id', { schema: WorkspaceIdSchema }) _id: string): Project[] {
+    throw new NotImplementedException();
+  }
+
+  @Post()
+  @ApiCreatedResponse({
+    standardSchema: ProjectSchema,
+    description:
+      'The project is created; the current user is its Project Admin (`role: project_admin`), the users from `members` are added with their roles, all in one transaction.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: a user is listed in \`members\` twice, or the current user is in \`members\` (the creator is always Project Admin; this one is checked by the service and comes as \`ErrorResponse\` without \`errorCode\`: a frontend error, the form never offers the creator).`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `The current user is a Member: only the Owner and Admins create projects. Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${NOT_FOUND} Also: a user from \`members\` is not a member of this workspace. Nothing is created then.`,
+  })
+  create(
+    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @Body({ schema: CreateProjectRequestSchema }) _body: CreateProjectRequest,
+  ): Project {
+    throw new NotImplementedException();
+  }
+
+  @Get(':projectId')
+  @ApiOkResponse({
+    standardSchema: ProjectSchema,
+    description:
+      'The project card. Owner and Admin may open any project of the workspace, also one they are not in (`role: null`).',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: PROJECT_NOT_FOUND,
+  })
+  findOne(
+    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+  ): Project {
+    throw new NotImplementedException();
+  }
+
+  @Patch(':projectId')
+  @ApiOkResponse({
+    standardSchema: ProjectSchema,
+    description:
+      'The name and/or description are changed. `description: ""` clears the description.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: neither \`name\` nor \`description\` is given.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `The current user is not a Project Admin of this project: a Developer, or a workspace Owner or Admin who has not joined it. Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: PROJECT_NOT_FOUND,
+  })
+  update(
+    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+    @Body({ schema: UpdateProjectRequestSchema }) _body: UpdateProjectRequest,
+  ): Project {
+    throw new NotImplementedException();
+  }
+
+  @Delete(':projectId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description:
+      'The project is deleted with its members and, later, all its content. Irreversible.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `The current user is a workspace Member: only the workspace Owner and Admins delete projects, also ones they are not in. A Project Admin who is a workspace Member cannot. Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: PROJECT_NOT_FOUND,
+  })
+  remove(
+    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+  ): void {
+    throw new NotImplementedException();
+  }
+}

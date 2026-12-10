@@ -13,6 +13,10 @@ describe('envSchema', () => {
       REDIS_HOST: '127.0.0.1',
       REDIS_PORT: 6379,
       REDIS_DB: 0,
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: 1025,
+      SMTP_SECURE: false,
+      MAIL_FROM: 'Messenger <noreply@messenger.test>',
     });
   });
 
@@ -57,7 +61,7 @@ describe('envSchema', () => {
     });
   });
 
-  it.each(['POSTGRES_PORT', 'REDIS_PORT'])(
+  it.each(['POSTGRES_PORT', 'REDIS_PORT', 'SMTP_PORT'])(
     'rejects invalid %s values',
     (key) => {
       for (const value of ['abc', '', '0', '65536', '30.5']) {
@@ -79,6 +83,10 @@ describe('envSchema', () => {
     'POSTGRES_USER',
     'POSTGRES_PASSWORD',
     'REDIS_HOST',
+    'SMTP_HOST',
+    'SMTP_USER',
+    'SMTP_PASSWORD',
+    'MAIL_FROM',
   ])('rejects an empty %s', (key) => {
     const result = envSchema.safeParse({ [key]: '' });
 
@@ -98,4 +106,36 @@ describe('envSchema', () => {
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.path).toEqual(['CORS_ORIGIN']);
   });
+
+  it.each([
+    ['true', true],
+    ['false', false],
+    ['1', true],
+    ['0', false],
+  ])('reads SMTP_SECURE=%s as %s', (value, expected) => {
+    expect(envSchema.parse({ SMTP_SECURE: value }).SMTP_SECURE).toBe(expected);
+  });
+
+  it('rejects SMTP_SECURE that is not a boolean word', () => {
+    const result = envSchema.safeParse({ SMTP_SECURE: 'maybe' });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(['SMTP_SECURE']);
+  });
+
+  it('accepts an SMTP login with a password', () => {
+    expect(
+      envSchema.parse({ SMTP_USER: 'mailer', SMTP_PASSWORD: 'secret' }),
+    ).toMatchObject({ SMTP_USER: 'mailer', SMTP_PASSWORD: 'secret' });
+  });
+
+  it.each([{ SMTP_USER: 'mailer' }, { SMTP_PASSWORD: 'secret' }])(
+    'rejects only one of SMTP_USER and SMTP_PASSWORD: %o',
+    (env) => {
+      const result = envSchema.safeParse(env);
+
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]?.path).toEqual(['SMTP_PASSWORD']);
+    },
+  );
 });

@@ -10,7 +10,7 @@ import type { OAuthProviderId } from "../config/providers";
  *   GET  {API}/auth/{provider}/callback
  *        → успех: ставит httpOnly-cookie сессии, 302 на {WEB}{returnTo};
  *        → ошибка: 302 на {WEB}/login?error={код} (коды — в OAUTH_ERRORS).
- *   GET  {API}/auth/me      → 200 User (@app/shared) | 401.
+ *   GET  {API}/auth/me      → 200 User (тип от Orval) | 401.
  *   POST {API}/auth/logout  → 2xx, сбрасывает cookie.
  *
  * returnTo бэкенд обязан проверять сам (только относительные пути своего

@@ -36,8 +36,8 @@ flowchart LR
 ```
 
 PostgreSQL подключён к бэкенду через Drizzle ([ADR-0012](./adr/0012-orm-drizzle.md),
-[README API](../apps/api/README.md#база-данных)), таблиц пока нет. Redis и WebSocket ещё не подключены — это план, а
-не текущее состояние.
+[README API](../apps/api/README.md#база-данных)). WebSocket (socket.io) работает через Redis-адаптер, событий в нём пока нет
+([ADR-0018](./adr/0018-websocket-gateway.md)).
 Локальные PostgreSQL и Redis запускаются через Docker Compose; приложения работают на компьютере разработчика.
 Инструкция — в [корневом README](../README.md#локальные-postgresql-и-redis),
 решение и его причины — в [ADR-0010](./adr/0010-local-infrastructure.md).
@@ -57,7 +57,10 @@ PostgreSQL подключён к бэкенду через Drizzle ([ADR-0012](.
 - **WebSocket — `@app/shared`.** Swagger не описывает события socket.io, поэтому их названия и Zod-схемы данных
   лежат в общем пакете и импортируются обеими сторонами.
 - **Все HTTP-пути бэкенда начинаются с `/api`**, версии в пути нет. Бэкенд разрешает CORS только для адреса из
-  `CORS_ORIGIN`.
+  `CORS_ORIGIN`, а `POST` и другие изменяющие запросы с других origin отклоняет с 403 (защита от CSRF,
+  [ADR-0013](./adr/0013-auth-server-session.md)).
+- **Пространство в пути — по `id`:** `/api/workspaces/{id}`, а то, что лежит внутри пространства, — под этим же
+  путём (`/api/workspaces/{id}/...`). Slug у пространства нет.
 
 Swagger UI — `/api/docs` на запущенном бэкенде, а файл `apps/api/openapi.json` пишет команда `pnpm --filter api openapi`
 без запуска сервера; Orval генерирует клиент из этого файла. CI пересоздаёт файл и клиент и падает, если они отличаются
@@ -70,9 +73,11 @@ Swagger UI — `/api/docs` на запущенном бэкенде, а файл
 
 ## Авторизация
 
-Способ входа и хранения сессии **ещё не выбран** — решение будет оформлено ADR. Код входа в
-`apps/web/src/features/auth` (кнопки Google/GitHub, формы) — заготовка из шаблона, а не принятый контракт: не
-стройте под него бэкенд, пока нет ADR. Что нужно решить — [docs/backlog/auth.md](./backlog/auth.md).
+Вход по email и паролю, сессия на сервере в `httpOnly`-cookie (пакет `@nestjs/authentication`), без JWT. Решение,
+контракт эндпоинтов `/api/auth/*` и формат ошибок — [ADR-0013](./adr/0013-auth-server-session.md). Фронтенд ходит
+к API через `apiFetch` с `credentials: 'include'` и не хранит токен сам —
+[«Запросы к бэкенду»](../apps/web/docs/state-and-data.md#запросы-к-бэкенду-хуки-orval). Вход через GitHub — позже,
+отдельной задачей.
 
 ## Переменные окружения
 
@@ -95,5 +100,6 @@ Swagger UI — `/api/docs` на запущенном бэкенде, а файл
 | Фронтенд              | `pnpm --filter web verify`                         |
 | Бэкенд                | `pnpm --filter api lint && pnpm --filter api test` |
 
-CI (`.github/workflows/ci.yml`) пока запускает только typecheck, lint, build и проверку контракта API — тестов и
-Prettier в нём нет. Подробнее — [`apps/web/docs/tooling.md`](../apps/web/docs/tooling.md#ci).
+CI (`.github/workflows/ci.yml`) запускает typecheck, lint, build, проверку контракта API, unit-тесты (`pnpm test`) и
+e2e-тесты бэкенда с PostgreSQL. Prettier и Playwright в нём пока нет. Подробнее —
+[`apps/web/docs/tooling.md`](../apps/web/docs/tooling.md#ci) и [Процесс работы](./workflow.md#текущее-состояние-автоматических-проверок).

@@ -49,15 +49,17 @@ _Prettier_, _ESLint_ и _Steiger_ (FSD).
    Поставили пакет — закоммитьте и lockfile.
 2. `pnpm typecheck`, `pnpm lint`, `pnpm build` — по всей монорепе.
 3. Проверка контракта API: CI пересоздаёт `apps/api/openapi.json` и клиент Orval и падает, если они отличаются от закоммиченных.
+4. `pnpm test` — unit- и компонентные тесты (Vitest) фронтенда и бэкенда.
+5. e2e-тесты бэкенда с PostgreSQL в service container.
 
-Правила команды ([Процесс работы](../../../docs/workflow.md#проверки-на-pr)) требуют, чтобы на каждом PR проходили линтинг, проверка FSD, тесты, проверка типов и сборка. **Тестов (`pnpm test`) и проверки Prettier в CI пока нет** — их нужно добавить ([бэклог](../../../docs/backlog/ci-checks.md)). До этого запускайте `pnpm --filter web verify` локально: он включает и тесты, и Prettier.
+Правила команды ([Процесс работы](../../../docs/workflow.md#проверки-на-pr)) требуют, чтобы на каждом PR проходили линтинг, проверка FSD, тесты, проверка типов и сборка. **Проверки Prettier и e2e (Playwright) в CI пока нет** ([бэклог](../../../docs/backlog/ci-checks.md)). Поэтому запускайте `pnpm --filter web verify` локально: он включает Prettier.
 
 Формат сообщений коммитов и имён веток (ключ задачи Jira, типы коммитов) тоже нигде не проверяется автоматически — он описан в [Процессе работы](../../../docs/workflow.md#сообщения-коммитов).
 
 ## Orval — клиент API из Swagger
 
 Бэкенд описывает эндпоинты через Swagger и записывает схему в файл `apps/api/openapi.json`; Orval читает этот файл и
-генерирует типы и хуки TanStack Query в `src/shared/api/generated`. Запускать бэкенд не нужно.
+генерирует zod-схемы моделей, типы и хуки TanStack Query в `src/shared/api/generated`. Запускать бэкенд не нужно.
 
 ```bash
 pnpm --filter api openapi          # если менялся бэкенд: обновить openapi.json
@@ -65,7 +67,12 @@ pnpm --filter web generate-api
 ```
 
 - Сгенерированный код **не правим руками** — перезапишется. Он исключён из ESLint и Prettier.
-- Пока в API есть только `GET /api/health`. Для эндпоинтов, которых ещё нет, API-функции пишутся вручную, как `fetchSession` (см. [Состояние и данные](./state-and-data.md)).
+- Модели — zod-схемы: `generated/model/*.zod.ts` вместо интерфейсов `*.ts`. Из ограничений OpenAPI (`minLength`,
+  `maxLength`, `pattern`) Orval выводит константы — `registerRequestNameMin`, `registerRequestEmailMax` и т.п. — и
+  сам объект схемы. Тип модели прежний (`export type RegisterRequest = zod.input<...>`), поэтому `import type` из
+  `@/shared/api` не меняется. Константы и схемы — значения, а barrel отдаёт модели только как типы
+  (`export type *`), поэтому их берут из `@/shared/api/generated/model`.
+- Все сгенерированные запросы идут через мутатор `apiFetch` (`src/shared/api/http.ts`, подключён в `override.mutator`): он добавляет `API_URL` и cookie сессии, бросает `ApiError` на не-2xx и возвращает само тело ответа (`override.fetch.includeHttpResponseReturnType: false`). Как пользоваться хуками — [Состояние и данные](./state-and-data.md#запросы-к-бэкенду-хуки-orval).
 - После изменения эндпоинтов перегенерируйте и закоммитьте `openapi.json` и клиент — иначе CI упадёт.
 
 ## Sentry / GlitchTip

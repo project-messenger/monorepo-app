@@ -86,15 +86,15 @@ flowchart TB
 Правила в тексте модель может неправильно понять или пропустить. Поэтому главное продублировано механизмами,
 которые срабатывают независимо от того, кто пишет код — человек или любая модель:
 
-| Механизм                             | Что ловит                                                                                      | Где                                               |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| **pre-commit** (husky + lint-staged) | ESLint и Prettier по изменённым файлам — **пока только `apps/web`**                            | `.husky/pre-commit`, `apps/web/.lintstagedrc.mjs` |
-| **steiger** в `lint`                 | нарушения слоёв FSD и публичного API                                                           | `apps/web/steiger.config.mjs`                     |
-| **TypeScript strict**                | `any`, непроверенные `null`, неверные типы                                                     | `tsconfig.json` пакетов                           |
-| **MSW в строгом режиме**             | тесты фронтенда, которые ходят в сеть                                                          | `apps/web/vitest.setup.ts`                        |
-| **CI**                               | lockfile, typecheck, lint, сборка. Тестов и Prettier в CI пока нет — гоняйте проверки локально | `.github/workflows/ci.yml`                        |
-| **Ruleset `main`**                   | прямые пуши, PR без approve или с красным CI                                                   | настройки GitHub                                  |
-| **CodeRabbit**                       | ИИ-ревью PR по тем же `AGENTS.md`                                                              | `.coderabbit.yaml`                                |
+| Механизм                             | Что ловит                                                                                     | Где                                             |
+| ------------------------------------ | --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **pre-commit** (husky + lint-staged) | по изменённым файлам: ESLint и Prettier в `apps/web`, oxlint и Prettier в `apps/api`          | `.husky/pre-commit`, `apps/*/.lintstagedrc.mjs` |
+| **steiger** в `lint`                 | нарушения слоёв FSD и публичного API                                                          | `apps/web/steiger.config.mjs`                   |
+| **TypeScript strict**                | `any`, непроверенные `null`, неверные типы                                                    | `tsconfig.json` пакетов                         |
+| **MSW в строгом режиме**             | тесты фронтенда, которые ходят в сеть                                                         | `apps/web/vitest.setup.ts`                      |
+| **CI**                               | lockfile, typecheck, lint, сборка, контракт API, unit-тесты, e2e бэкенда. Prettier — локально | `.github/workflows/ci.yml`                      |
+| **Ruleset `main`**                   | прямые пуши, PR без approve или с красным CI                                                  | настройки GitHub                                |
+| **CodeRabbit**                       | ИИ-ревью PR по тем же `AGENTS.md`                                                             | `.coderabbit.yaml`                              |
 
 Нашли повторяющуюся ошибку агентов — сначала подумайте, можно ли поймать её **проверкой** (правило линтера, тест,
 настройка steiger, шаг CI), и только если нельзя — дописывайте правило в `AGENTS.md`.

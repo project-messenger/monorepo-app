@@ -2,4 +2,8 @@
 // next to their domain in src/<domain>/<domain>.table.ts; re-export each
 // table file here, e.g. `export * from '../users/users.table.js';`.
 // A table missing here gets no migration.
-export {};
+export * from '../users/users.table.js';
+export * from '../auth/sessions.table.js';
+export * from '../auth/email-verification-codes.table.js';
+export * from '../auth/email-tokens.table.js';
+export * from '../workspaces/workspaces.table.js';

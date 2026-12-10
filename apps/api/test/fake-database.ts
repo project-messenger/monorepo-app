@@ -1,0 +1,65 @@
+import type { Database } from '../src/database/database.js';
+
+/** One statement a service ran: how it started and every call after that. */
+export interface FakeQuery {
+  /** `select`, `insert`, `update` or `delete`. */
+  kind: string;
+  /** The first argument of each call, by method: `set`, `values`, … */
+  args: Record<string, unknown>;
+}
+
+/**
+ * A stand-in for Drizzle in unit specs of services. Each statement
+ * (`db.select().from().where()…`, `tx.update().set()…`) resolves to the next
+ * answer of `answers`, in the order the service awaits them, and is recorded
+ * in `queries`. `transaction(run)` just runs `run` with the same object.
+ *
+ * What the SQL itself does (WHERE, locks, unique indexes) is not here: e2e
+ * tests in test/ check it against real PostgreSQL. A spec checks what the
+ * service does with the rows it gets, and what it writes.
+ */
+export function fakeDatabase(answers: unknown[][]) {
+  const queries: FakeQuery[] = [];
+
+  function statement(kind: string): object {
+    const query: FakeQuery = { kind, args: {} };
+    queries.push(query);
+    let answer: Promise<unknown[]> | undefined;
+    const chain: object = new Proxy(
+      {},
+      {
+        get(_target, method) {
+          // `await` reads `then`: that is where the statement "runs".
+          if (method === 'then') {
+            answer ??= nextAnswer(kind);
+            return answer.then.bind(answer);
+          }
+          return (first: unknown) => {
+            query.args[String(method)] = first;
+            return chain;
+          };
+        },
+      },
+    );
+    return chain;
+  }
+
+  function nextAnswer(kind: string): Promise<unknown[]> {
+    const next = answers.shift();
+    if (!next) {
+      return Promise.reject(
+        new Error(`fakeDatabase: no answer left for a ${kind}`),
+      );
+    }
+    return Promise.resolve(next);
+  }
+
+  const db = {
+    select: () => statement('select'),
+    insert: () => statement('insert'),
+    update: () => statement('update'),
+    delete: () => statement('delete'),
+    transaction: <T>(run: (tx: typeof db) => Promise<T>) => run(db),
+  };
+  return { db: db as unknown as Database, queries };
+}

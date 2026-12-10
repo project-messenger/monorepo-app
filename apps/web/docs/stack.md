@@ -110,6 +110,7 @@
 | Дополнительные границы и ошибки | `border-subtle`, `destructive-background`                                                                                                                                                                   | Тонкие разделители, фон ошибки в `Alert`                               |
 | Поверхности                     | `surface`, `surface-foreground`, `surface-context`, `surface-trust`, `surface-info`, `surface-pinned`, `surface-attachment`, `surface-linked`, `surface-pull-request`, `surface-report`, `surface-schedule` | Фоны блоков и карточек по смыслу (`MetricCard`, вложения, PR, отчёты)  |
 | Инверсные                       | `inverse-surface`, `inverse-foreground`, `inverse-muted-foreground`                                                                                                                                         | Тёмные блоки на светлой теме                                           |
+| Панель авторизации              | `auth-story`, `auth-story-foreground`, `auth-story-muted-foreground`, `auth-story-card`, `auth-story-accent`                                                                                                | Фон, текст, карточка и акцент `AuthStory`, независимо от сайдбара      |
 | Поля ввода                      | `input-background`, `input-search`, `input-placeholder`, `input-project-placeholder`, `input-auth-border`, `input-editor-border`, `input-assistant-border`                                                  | Фоны, плейсхолдеры и границы `Input`, `Search`, редактора и ассистента |
 | Статусы сообщений               | `success-background`, `warning-foreground`, `warning-background`, `warning-heading`, `warning-body`, `warning-action-background`, `info-foreground`, `info-background`                                      | Варианты `Alert`, приоритет `TaskCard`                                 |
 | Статусы задач                   | `status-todo`, `status-in-progress`, `status-review`, `status-review-foreground`, `status-done`                                                                                                             | `Badge` и `StatusSelect`                                               |
@@ -126,32 +127,47 @@
 Здесь важнее всего понять, **что куда класть**, — этому посвящён отдельный документ
 [Состояние и данные](./state-and-data.md). Кратко:
 
-| Библиотека                                   | Что это и зачем                                                                                                                                                           | Где                                                        | Статус                                           |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------ |
-| **TanStack Query** (`@tanstack/react-query`) | Кэш **серверных данных**: загрузка, повторные запросы, инвалидация, оптимистичные обновления. Всё, что пришло с бэкенда, живёт здесь                                      | провайдер — `src/_app/api/query-provider.tsx`              | Работает                                         |
-| **TanStack Query Devtools**                  | Панель в углу экрана в dev-режиме: видно все запросы и кэш. В production не попадает                                                                                      | там же                                                     | Работает                                         |
-| **Orval** (dev)                              | Генерирует из Swagger бэкенда типы и готовые хуки TanStack Query: `useGetMessages()` вместо ручного `fetch`                                                               | конфиг `orval.config.ts`, код → `src/shared/api/generated` | Готово к использованию (ждёт Swagger на бэкенде) |
-| **zod**                                      | Схемы данных: валидация форм и проверка ответов бэкенда                                                                                                                   | `features/*/model`, `@app/shared`                          | Работает                                         |
-| **@app/shared**                              | Наш пакет из `packages/shared`: события WebSocket и их zod-схемы. `UserSchema` — пример, HTTP-схемы даёт Orval                                                            | `packages/shared/src`                                      | Работает                                         |
-| **socket.io-client**                         | Realtime-соединение с бэкендом: новые сообщения, «печатает…», онлайн-статусы, изменения на доске                                                                          | —                                                          | Готово к использованию                           |
-| **Zustand**                                  | Состояние **интерфейса**, которое нужно нескольким компонентам: открытый тред, черновики, статус WebSocket                                                                | `features/*/model`, `entities/*/model`                     | Готово к использованию                           |
-| **nuqs**                                     | Состояние **в адресной строке**: фильтры поиска и доски (`?assignee=me&priority=high`). Ссылкой можно поделиться, переживает перезагрузку. Адаптер уже в корневом лейауте | —                                                          | Готово к использованию                           |
+| Библиотека                                   | Что это и зачем                                                                                                                                                           | Где                                                        | Статус                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------- |
+| **TanStack Query** (`@tanstack/react-query`) | Кэш **серверных данных**: загрузка, повторные запросы, инвалидация, оптимистичные обновления. Всё, что пришло с бэкенда, живёт здесь                                      | провайдер — `src/_app/api/query-provider.tsx`              | Работает               |
+| **TanStack Query Devtools**                  | Панель в углу экрана в dev-режиме: видно все запросы и кэш. В production не попадает                                                                                      | там же                                                     | Работает               |
+| **Orval** (dev)                              | Генерирует из Swagger бэкенда типы и готовые хуки TanStack Query: `useGetMessages()` вместо ручного `fetch`                                                               | конфиг `orval.config.ts`, код → `src/shared/api/generated` | Работает               |
+| **zod**                                      | Схемы данных: валидация форм и проверка ответов бэкенда                                                                                                                   | `features/*/model`, `@app/shared`                          | Работает               |
+| **@app/shared**                              | Наш пакет из `packages/shared`: события WebSocket и их zod-схемы. HTTP-схемы даёт Orval                                                                                   | `packages/shared/src`                                      | Работает               |
+| **socket.io-client**                         | Realtime-соединение с бэкендом: новые сообщения, «печатает…», онлайн-статусы, изменения на доске                                                                          | —                                                          | Готово к использованию |
+| **Zustand**                                  | Состояние **интерфейса**, которое нужно нескольким компонентам: открытый тред, черновики, статус WebSocket                                                                | `features/*/model`, `entities/*/model`                     | Готово к использованию |
+| **nuqs**                                     | Состояние **в адресной строке**: фильтры поиска и доски (`?assignee=me&priority=high`). Ссылкой можно поделиться, переживает перезагрузку. Адаптер уже в корневом лейауте | —                                                          | Готово к использованию |
 
 ---
 
 ## 4. Формы
 
-| Библиотека              | Что это и зачем                                                   | Где                                     | Статус   |
-| ----------------------- | ----------------------------------------------------------------- | --------------------------------------- | -------- |
-| **react-hook-form**     | Состояние формы без лишних ререндеров: значения, ошибки, отправка | `features/auth/ui/*-form.tsx` — образец | Работает |
-| **@hookform/resolvers** | Мост: отдаёт валидацию формы zod-схеме (`zodResolver(schema)`)    | там же                                  | Работает |
+| Библиотека              | Что это и зачем                                                   | Где                                              | Статус   |
+| ----------------------- | ----------------------------------------------------------------- | ------------------------------------------------ | -------- |
+| **react-hook-form**     | Состояние формы без лишних ререндеров: значения, ошибки, отправка | `features/auth/model/use-auth-form.ts` — образец | Работает |
+| **@hookform/resolvers** | Мост: отдаёт валидацию формы zod-схеме (`zodResolver(schema)`)    | `model/schemas.ts` фичи                          | Работает |
 
 Как устроена форма (образец — `features/auth`):
 
-1. Схема в `model/schemas.ts`: правила полей и тексты ошибок на русском.
-2. В компоненте `useForm({ resolver: zodResolver(schema), defaultValues })`.
-3. Обычные инпуты — `{...register("email")}`; компоненты Base UI (чекбокс, селект) — через `<Controller>`.
-4. Ошибки — `<FieldError errors={[errors.email]} />` из `shared/ui/field`.
+1. Схема в `model/schemas.ts`: правила полей и тексты ошибок на русском. Проверки лимитов и форматов берите из
+   сгенерированной модели (`.pipe(Model.shape.<поле>)`), а тексты для них — в `model/error-messages.ts`.
+   Схемы, резолверы (`loginResolver`, `registerResolver`) и функция `createAuthResolver(mode)` экспортируются
+   из модели с общей настройкой текстов ошибок (см. [state-and-data](./state-and-data.md#модели-zod-схемы)).
+2. Логика общей формы вынесена в хук `useAuthForm` (`model/use-auth-form.ts`).
+   Хук инициализирует `useForm({ resolver: createAuthResolver(props.mode), defaultValues: getDefaultValues(props.mode) })`
+   и обрабатывает отправку валидных данных в зависимости от режима формы.
+   Начальные значения определяются в `lib/get-default-values.ts`.
+   Общие типы формы находятся в `model/types.ts`.
+   Компонент `AuthForm` использует хук для получения состояния и методов формы и отвечает за отображение интерфейса.
+3. Обычные инпуты — `{...register("email")}`; компоненты Base UI (чекбокс, селект) — через `<Controller>`. В `AuthForm` используются
+   переиспользуемые компоненты `TextField` и `PasswordField`.
+4. Ошибки получаем через `getFieldState("email", formState).error` и передаём
+   в компоненты полей. `TextField` и `PasswordField` отображают ошибки с помощью
+   `FieldError` из `shared/ui/field` и связывают их с полями через `aria-describedby`,
+   сохраняя `aria-invalid`.
+
+Компонент формы подчиняется общим соглашениям по коду: принимает объект `props`, а поля деструктурирует в первой
+строке тела (см. [соглашения по коду компонентов](./architecture.md#соглашения-по-коду-компонентов)).
 
 ---
 
