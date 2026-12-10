@@ -4,6 +4,7 @@ import type { RegisterRequest } from "@/shared/api";
 import {
   LoginRequest as LoginRequestSchema,
   RegisterRequest as RegisterRequestSchema,
+  VerifyEmailRequest as VerifyEmailRequestSchema,
 } from "@/shared/api/generated/model";
 import { authErrorMessage } from "./error-messages";
 import type { AuthMode } from "./types";
@@ -71,6 +72,22 @@ export type RegisterData = z.output<typeof registerSchema>;
 export const registerResolver = zodResolver(registerSchema, {
   error: authErrorMessage,
 });
+
+// Reuse the generated API contract for the code field instead of repeating
+// its format constraint in the verification flow.
+export const emailVerificationSchema = VerifyEmailRequestSchema.extend({
+  code: z.string().pipe(VerifyEmailRequestSchema.shape.code),
+});
+
+export const emailVerificationCodeSchema = emailVerificationSchema.shape.code;
+
+export const emailVerificationFormSchema = emailVerificationSchema.pick({
+  code: true,
+});
+
+export type EmailVerificationFormValues = z.input<
+  typeof emailVerificationFormSchema
+>;
 
 export function createAuthResolver(mode: AuthMode) {
   const schema = mode === "register" ? registerSchema : loginSchema;

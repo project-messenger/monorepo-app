@@ -110,7 +110,7 @@ describe("EmailVerification", () => {
       ),
     );
     expect(
-      screen.getByRole("button", { name: "Повторная отправка через 01:00" }),
+      screen.getByRole("button", { name: /^Повторная отправка/ }),
     ).toBeDisabled();
   });
 

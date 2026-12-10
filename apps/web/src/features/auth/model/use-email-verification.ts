@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { FieldError } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
 import {
@@ -12,12 +13,16 @@ import {
 } from "@/shared/api";
 
 import {
-  EMAIL_VERIFICATION_CODE_LENGTH,
   EMAIL_VERIFICATION_RESEND_DELAY_SECONDS,
   EMAIL_VERIFICATION_TOAST_OPTIONS,
   emailVerificationCopy,
   formatResendCountdown,
 } from "../config/email-verification";
+import {
+  emailVerificationCodeSchema,
+  emailVerificationFormSchema,
+  type EmailVerificationFormValues,
+} from "./schemas";
 
 type UseEmailVerificationProps = {
   email: string;
@@ -42,10 +47,31 @@ function errorCodeFrom(error: unknown): string | undefined {
   return undefined;
 }
 
+function hasCompleteCodePrefix(value: string): boolean {
+  for (let end = 1; end < value.length; end += 1) {
+    if (emailVerificationCodeSchema.safeParse(value.slice(0, end)).success) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function useEmailVerification(props: UseEmailVerificationProps) {
   const { email, password, onBack, onVerified } = props;
-  const [code, setCode] = useState("");
-  const [fieldError, setFieldError] = useState<FieldError>();
+  const {
+    register,
+    handleSubmit,
+    setValue,
+    setError,
+    clearErrors,
+    control,
+    formState: { errors },
+  } = useForm<EmailVerificationFormValues>({
+    resolver: zodResolver(emailVerificationFormSchema),
+    defaultValues: { code: "" },
+  });
+  const code = useWatch({ control, name: "code", defaultValue: "" });
   const [now, setNow] = useState(() => Date.now());
   const [resendAvailableAt, setResendAvailableAt] = useState(
     () => Date.now() + EMAIL_VERIFICATION_RESEND_DELAY_SECONDS * 1000,
@@ -74,14 +100,14 @@ function useEmailVerification(props: UseEmailVerificationProps) {
 
   async function submitCode(value: string) {
     if (
-      value.length !== EMAIL_VERIFICATION_CODE_LENGTH ||
+      !emailVerificationCodeSchema.safeParse(value).success ||
       verifyInFlight.current
     ) {
       return;
     }
 
     verifyInFlight.current = true;
-    setFieldError(undefined);
+    clearErrors("code");
 
     let verifiedUser: User;
 
@@ -93,19 +119,19 @@ function useEmailVerification(props: UseEmailVerificationProps) {
       const errorCode = errorCodeFrom(error);
 
       if (errorCode === "invalid_code") {
-        setCode("");
+        setValue("code", "");
         toast.error(
           emailVerificationCopy.invalidCode,
           EMAIL_VERIFICATION_TOAST_OPTIONS,
         );
       } else if (errorCode === "code_expired") {
-        setCode("");
+        setValue("code", "");
         toast.error(
           emailVerificationCopy.expiredCode,
           EMAIL_VERIFICATION_TOAST_OPTIONS,
         );
       } else if (errorCode === "invalid_credentials") {
-        setCode("");
+        setValue("code", "");
         toast.error(
           emailVerificationCopy.invalidCredentials,
           EMAIL_VERIFICATION_TOAST_OPTIONS,
@@ -130,35 +156,41 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     onVerified(verifiedUser);
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void submitCode(code);
+    void handleSubmit((values) => submitCode(values.code))(event);
   }
 
   function handleCodeChange(value: string) {
     const nextCode = value.replace(/\D/g, "");
 
-    if (nextCode.length > EMAIL_VERIFICATION_CODE_LENGTH) {
-      setCode("");
-      setFieldError({
+    if (hasCompleteCodePrefix(nextCode)) {
+      setValue("code", "");
+      setError("code", {
         type: "manual",
         message: emailVerificationCopy.codeLengthError,
       });
       return;
     }
 
-    setCode(nextCode);
-    setFieldError(undefined);
+    setValue("code", nextCode, { shouldDirty: true });
+    clearErrors("code");
   }
 
   async function handleResend() {
-    if (secondsUntilResend > 0 || resendCode.isPending) return;
+    if (
+      secondsUntilResend > 0 ||
+      resendCode.isPending ||
+      verifyInFlight.current
+    ) {
+      return;
+    }
 
-    setFieldError(undefined);
+    clearErrors("code");
 
     try {
       await resendCode.mutateAsync({ data: { email } });
-      setCode("");
+      setValue("code", "");
       const currentTime = Date.now();
       setNow(currentTime);
       setResendAvailableAt(
@@ -185,16 +217,18 @@ function useEmailVerification(props: UseEmailVerificationProps) {
 
   return {
     code,
-    fieldError,
+    fieldError: errors.code,
+    codeField: register("code"),
     resendLabel,
     isInputDisabled: verifyEmail.isPending || resendCode.isPending,
     isSubmitDisabled:
-      code.length !== EMAIL_VERIFICATION_CODE_LENGTH ||
+      !emailVerificationCodeSchema.safeParse(code).success ||
       verifyEmail.isPending ||
       resendCode.isPending,
-    isResendDisabled: secondsUntilResend > 0 || resendCode.isPending,
+    isResendDisabled:
+      secondsUntilResend > 0 || resendCode.isPending || verifyEmail.isPending,
     isResending: resendCode.isPending,
-    handleSubmit,
+    handleSubmit: handleFormSubmit,
     handleCodeChange,
     handleResend,
   };

@@ -4,10 +4,7 @@ import { Button } from "@/shared/ui/button";
 import { Field, FieldGroup } from "@/shared/ui/field";
 import { Typography } from "@/shared/ui/typography";
 
-import {
-  EMAIL_VERIFICATION_CODE_LENGTH,
-  emailVerificationCopy,
-} from "../config/email-verification";
+import { emailVerificationCopy } from "../config/email-verification";
 import type { useEmailVerification } from "../model/use-email-verification";
 import { EmailVerificationNextStep } from "./email-verification-next-step";
 import { TextField } from "./text-field";
@@ -31,8 +28,7 @@ function EmailVerificationForm(props: EmailVerificationFormProps) {
             autoComplete="one-time-code"
             autoFocus
             placeholder={emailVerificationCopy.codePlaceholder}
-            maxLength={EMAIL_VERIFICATION_CODE_LENGTH}
-            value={state.code}
+            {...state.codeField}
             error={state.fieldError}
             disabled={state.isInputDisabled}
             className="tracking-widest"
