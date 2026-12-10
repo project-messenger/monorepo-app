@@ -117,23 +117,9 @@ function useEmailVerification(props: UseEmailVerificationProps) {
   }
 
   function handleCodeChange(value: string) {
-    const nextCode = value
-      .replace(/\D/g, "")
-      .slice(0, EMAIL_VERIFICATION_CODE_LENGTH);
-    setCode(nextCode);
-    setFieldError(undefined);
-    setStatusError(undefined);
-    setResendNotice(undefined);
+    const nextCode = value.replace(/\D/g, "");
 
-    if (nextCode.length === EMAIL_VERIFICATION_CODE_LENGTH) {
-      void submitCode(nextCode);
-    }
-  }
-
-  function handleCodePaste(value: string) {
-    const pastedCode = value.replace(/\D/g, "");
-
-    if (pastedCode.length > EMAIL_VERIFICATION_CODE_LENGTH) {
+    if (nextCode.length > EMAIL_VERIFICATION_CODE_LENGTH) {
       setCode("");
       setFieldError({
         type: "server",
@@ -144,7 +130,10 @@ function useEmailVerification(props: UseEmailVerificationProps) {
       return;
     }
 
-    handleCodeChange(pastedCode);
+    setCode(nextCode);
+    setFieldError(undefined);
+    setStatusError(undefined);
+    setResendNotice(undefined);
   }
 
   async function handleResend() {
@@ -186,7 +175,6 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     isResending: resendCode.isPending,
     handleSubmit,
     handleCodeChange,
-    handleCodePaste,
     handleResend,
   };
 }
