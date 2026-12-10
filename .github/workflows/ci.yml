@@ -89,6 +89,12 @@ jobs:
       - name: 4. Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify dev deployment safety
+        run: |
+          python3 -B -m unittest discover -s deploy/dev -p 'test_*.py' -v
+          bash -n deploy/dev/install-deploy.sh
+          bash -n deploy/dev/reconcile.sh
+
       - name: 5. Check TypeScript types
         run: pnpm typecheck
 
@@ -123,3 +129,10 @@ jobs:
 
       - name: 11. Run API e2e tests
         run: pnpm --filter api test:e2e
+
+      - name: Verify dev deployment lifecycle
+        env:
+          KAN49_TEST_IMAGE: messenger-api:kan49-test
+        run: |
+          docker build -f apps/api/Dockerfile -t "$KAN49_TEST_IMAGE" .
+          python3 -B deploy/dev/integration-test.py
