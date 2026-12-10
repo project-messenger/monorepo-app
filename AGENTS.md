@@ -40,6 +40,10 @@ Run everything from the monorepo root (the folder with `pnpm-workspace.yaml`):
 | Backend tests                           | `pnpm --filter api test` (e2e: `pnpm --filter api test:e2e`) |
 | Add a package (only after confirmation) | `pnpm --filter <web\|api\|@app/shared> add <package>`        |
 
+The local frontend uses the shared dev API by default through its Next.js proxy (`http://localhost:3000`).
+Preserve the existing local PostgreSQL/Redis setup (`pnpm infra:*`) and local API startup as an optional mode:
+set `API_PROXY_TARGET=http://localhost:3001` to use the local API. Keep both modes documented and working.
+
 ## When a task is considered complete
 
 1. Checks of **every package you touched** passed — see "Done" in the package's `AGENTS.md`. **Attach the output to

@@ -3,6 +3,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["API_PROXY_TARGET"],
       "outputs": [".next/**", "dist/**"]
     },
     "lint": {},
@@ -11,6 +12,11 @@
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "web#dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["API_PROXY_TARGET"]
     },
     "api#dev": {
       "cache": false,

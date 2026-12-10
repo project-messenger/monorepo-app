@@ -24,7 +24,7 @@ cleanup() {
   exit "$result"
 }
 
-mkdir "$scratch/tls"
+mkdir "$scratch/tls" "$scratch/acme"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -keyout "$scratch/tls/privkey.pem" -out "$scratch/tls/fullchain.pem" \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost >/dev/null 2>&1
@@ -39,13 +39,26 @@ TLS_CERTS_DIR=$scratch/tls
 HTTP_BIND=127.0.0.1
 HTTP_PORT=$http_port
 HTTPS_PORT=$https_port
+ACME_WEBROOT=$scratch/acme
+MAIL_AUTH_FILE=$scratch/mail.htpasswd
 EOF
 chmod 600 "$scratch/stack.env"
+mail_hash=$(printf '%s' "$password" | openssl passwd -apr1 -stdin)
+printf 'dev:%s\n' "$mail_hash" > "$scratch/mail.htpasswd"
+printf 'user = "dev:%s"\n' "$password" > "$scratch/mail-curl.conf"
+chmod 600 "$scratch/mail-curl.conf"
 trap cleanup EXIT
 
 stack config --quiet
+printf acme-ok > "$scratch/acme/probe"
+mkdir -p "$scratch/acme/.well-known/acme-challenge"
+mv "$scratch/acme/probe" "$scratch/acme/.well-known/acme-challenge/probe"
+stack up -d --wait --wait-timeout 180 postgres redis
+stack run --rm migrate
+stack run --rm migrate
 stack up -d --wait --wait-timeout 180
 stack exec -T nginx nginx -t
+stack exec -T api node --input-type=module - < deploy/dev/verify-api.mjs
 
 health() {
   curl --fail --silent --show-error --cacert "$scratch/tls/fullchain.pem" \
@@ -59,9 +72,14 @@ headers=$(curl --fail --silent --show-error --cacert "$scratch/tls/fullchain.pem
 headers=$(curl --silent --show-error -D - -o /dev/null "http://localhost:$http_port/api/health")
 [[ "$headers" == *'308 Permanent Redirect'* ]]
 [[ "$headers" == *'Location: https://localhost/api/health'* ]]
-echo 'PASS: HTTPS with certificate verification, API health, CORS and HTTP redirect'
+test "$(curl --fail --silent http://localhost:$http_port/.well-known/acme-challenge/probe)" = acme-ok
+echo 'PASS: HTTPS with certificate verification, API health, CORS, HTTP redirect and ACME webroot'
+test "$(curl --silent --cacert "$scratch/tls/fullchain.pem" -o /dev/null -w '%{http_code}' "https://localhost:$https_port/mail/")" = 401
+curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
+  "https://localhost:$https_port/mail/api/v1/info" > /dev/null
+echo 'PASS: shared Mailpit over HTTPS requires authentication'
 
-for service in postgres redis api; do
+for service in postgres redis api mailpit; do
   bindings=$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$(stack ps -q "$service")")
   [[ "$bindings" == '{}' || "$bindings" == 'null' ]]
 done
@@ -71,8 +89,7 @@ stack exec -T api node --input-type=module -e '
   import { createRequire } from "node:module";
   const require = createRequire(import.meta.url);
   const shared = require("@app/shared");
-  assert.equal(shared.SocketEvents.MESSAGE_SEND, "message:send");
-  assert.equal(shared.UserSchema.safeParse({}).success, false);
+  assert.equal(shared.SocketConnectErrorSchema.safeParse("unauthorized").success, true);
   assert.notEqual(process.getuid(), 0);
   assert.equal(fs.existsSync("src"), false);
   assert.equal(fs.existsSync(".env"), false);
@@ -81,8 +98,13 @@ stack exec -T api node --input-type=module -e '
   }
 '
 echo 'PASS: internal ports unpublished, non-root runtime, compiled shared, no API sources/dev tools/env'
+for service in postgres redis api nginx mailpit; do
+  logging=$(docker inspect --format '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' "$(stack ps -q "$service")")
+  test "$logging" = 'local 10m 3'
+done
+echo 'PASS: bounded Docker logs for every service (10 MB x 3)'
 
-# A transport fixture checks the proxy without adding Socket.IO to the real API.
+# A transport fixture checks polling independently: the real API uses WebSocket only.
 stack exec -d api node --input-type=module -e '
   import http from "node:http";
   import { createHash } from "node:crypto";
@@ -153,13 +175,18 @@ done
 test "$response" = '{"status":"ok"}'
 echo 'PASS: Nginx reaches the recreated API without restarting Nginx'
 
+mail_count=$(curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
+  "https://localhost:$https_port/mail/api/v1/messages" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).total')
+test "$mail_count" -gt 0
 stack down
 stack up -d --wait --wait-timeout 180
 test "$(stack exec -T postgres psql -U messenger -d messenger -Atc 'SELECT value FROM kan47_probe')" = persisted
 test "$(stack exec -T redis redis-cli GET kan47:probe)" = persisted
 test "$(health)" = '{"status":"ok"}'
+test "$(curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
+  "https://localhost:$https_port/mail/api/v1/messages" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).total')" = "$mail_count"
 logs=$(stack logs --no-color)
 [[ "$logs" != *"$password"* ]]
-echo 'PASS: PostgreSQL/Redis data survives down/up; generated password absent from service logs'
+echo 'PASS: PostgreSQL/Redis/Mailpit data survives down/up; generated password absent from service logs'
 stack ps -a
-echo 'KAN-47 smoke test passed'
+echo 'KAN-47/48 smoke test passed'

@@ -1,4 +1,4 @@
-# The official image substitutes only API_DOMAIN; Nginx variables remain intact.
+# The official image substitutes API_DOMAIN and TLS_CERT_PATH; Nginx variables remain intact.
 map $http_upgrade $connection_upgrade {
     default upgrade;
     '' close;
@@ -10,6 +10,10 @@ upstream messenger_api {
     zone messenger_api 64k;
     server api:3001 resolve;
 }
+upstream messenger_mail {
+    zone messenger_mail 64k;
+    server mailpit:8025 resolve;
+}
 
 # No query strings, cookies, authorization headers or request/response bodies.
 log_format service '$remote_addr $request_method $uri $status $body_bytes_sent $request_time';
@@ -20,15 +24,36 @@ server_tokens off;
 server {
     listen 80;
     server_name ${API_DOMAIN};
-    return 308 https://${API_DOMAIN}$request_uri;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+        default_type text/plain;
+    }
+    location / {
+        return 308 https://${API_DOMAIN}$request_uri;
+    }
 }
 
 server {
     listen 443 ssl;
     server_name ${API_DOMAIN};
-    ssl_certificate /etc/nginx/tls/fullchain.pem;
-    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    ssl_certificate /etc/nginx/tls/${TLS_CERT_PATH}/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/${TLS_CERT_PATH}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+
+    location = /mail {
+        return 308 /mail/;
+    }
+    location ^~ /mail/ {
+        auth_basic "Shared dev mail";
+        auth_basic_user_file /etc/nginx/mail.htpasswd;
+        proxy_pass http://messenger_mail;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Authorization "";
+        proxy_read_timeout 75s;
+    }
 
     location / {
         # No URI suffix: preserve /api/* and the Socket.IO path, including polling.
