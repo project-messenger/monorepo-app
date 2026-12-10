@@ -1,8 +1,10 @@
 "use client";
 
+import { type User } from "@/shared/api";
 import { FieldGroup, FieldSeparator } from "@/shared/ui/field";
 
-import type { LoginData } from "../model/schemas";
+import type { AuthFormInitialValues } from "../model/types";
+import { useLogin } from "../model/use-login";
 import { AuthForm } from "./auth-form";
 import { AuthHeader } from "./auth-header";
 import { OAuthButtons } from "./oauth-buttons";
@@ -10,11 +12,24 @@ import { Typography } from "@/shared/ui/typography";
 import { Link } from "@/shared/ui/link";
 import { ArrowRight } from "lucide-react";
 
-function LoginForm() {
-  // TODO: подключить бэкенд авторизации
-  function onSubmit(data: LoginData) {
-    void data;
-  }
+type LoginFormProps = {
+  /** Значения для восстановления при возврате с экрана подтверждения. */
+  initialValues?: AuthFormInitialValues;
+  /** Успешный вход: пользователь и cookie сессии уже получены. */
+  onAuthenticated: (user: User) => void;
+  /** 403 email_not_verified: показываем шаг ввода кода. */
+  onEmailNotVerified: (email: string, password: string) => void;
+};
+
+export function LoginForm({
+  initialValues,
+  onAuthenticated,
+  onEmailNotVerified,
+}: LoginFormProps) {
+  const { submit, error, fieldErrors, isPending } = useLogin({
+    onAuthenticated,
+    onEmailNotVerified,
+  });
 
   return (
     <>
@@ -37,7 +52,14 @@ function LoginForm() {
       />
 
       <FieldGroup>
-        <AuthForm mode="login" onSubmit={onSubmit} />
+        <AuthForm
+          mode="login"
+          onSubmit={submit}
+          statusError={error}
+          fieldErrors={fieldErrors}
+          isPending={isPending}
+          initialValues={initialValues}
+        />
         <FieldSeparator>или</FieldSeparator>
         <OAuthButtons intent="login" />
         <div className="flex min-h-24 flex-col gap-2.25 rounded-lg bg-surface-linked px-4 py-3.5">
@@ -65,5 +87,3 @@ function LoginForm() {
     </>
   );
 }
-
-export { LoginForm };
