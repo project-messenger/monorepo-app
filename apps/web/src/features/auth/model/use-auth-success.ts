@@ -8,7 +8,7 @@ import {
   sessionQueryKey,
   type User,
 } from "@/shared/api";
-import { ROUTES } from "@/shared/config/routes";
+import { ROUTES } from "@/shared/config";
 
 /**
  * Единая точка «вход выполнен» для логина и подтверждения почты: не дублируем
