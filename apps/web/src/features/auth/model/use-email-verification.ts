@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { FieldError } from "react-hook-form";
 
 import {
-  ApiError,
   useAuthControllerResendCode,
   useAuthControllerVerifyEmail,
   type User,
@@ -16,28 +15,13 @@ import {
   emailVerificationCopy,
   formatResendCountdown,
 } from "../config/email-verification";
+import { authErrorCodeOf } from "./auth-api-errors";
 
 type UseEmailVerificationProps = {
   email: string;
   password: string;
   onVerified: (user: User) => void;
 };
-
-function errorCodeFrom(error: unknown): string | undefined {
-  if (
-    !(error instanceof ApiError) ||
-    typeof error.body !== "object" ||
-    !error.body
-  ) {
-    return undefined;
-  }
-
-  if ("errorCode" in error.body && typeof error.body.errorCode === "string") {
-    return error.body.errorCode;
-  }
-
-  return undefined;
-}
 
 function useEmailVerification(props: UseEmailVerificationProps) {
   const { email, password, onVerified } = props;
@@ -82,7 +66,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
         data: { email, password, code: value },
       });
     } catch (error) {
-      const errorCode = errorCodeFrom(error);
+      const errorCode = authErrorCodeOf(error);
 
       if (errorCode === "invalid_code") {
         setCode("");
