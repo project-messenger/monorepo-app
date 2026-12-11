@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 
+import { mswLoader } from "../../../.storybook/msw-loader";
 import { EmailVerification } from "@/features/auth";
 import { Toaster } from "@/shared/ui/sonner";
 
@@ -44,4 +45,4 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = {};
+export const Default: Story = { loaders: [mswLoader] };
