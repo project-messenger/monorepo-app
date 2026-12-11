@@ -30,6 +30,8 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0016](./0016-soft-delete-account.md)           | Удаление аккаунта — мягкое                          | api, web         | принято |
 | [0017](./0017-email-verification-code.md)       | Подтверждение почты кодом: сессия только после кода | api, web         | принято |
 | [0018](./0018-websocket-gateway.md)             | WebSocket-сервер: подключение, конец сессии, Redis  | api, web, shared | принято |
+| [0019](./0019-direct-messages.md)               | Личные переписки: одна таблица, доступ, порядок     | api, web, shared | принято |
+| [0020](./0020-check-then-act-races.md)          | Гонки «проверка → действие»: что закрываем          | api              | принято |
 
 ## Когда писать ADR
 

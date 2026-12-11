@@ -16,7 +16,8 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 через Drizzle (см. [«База данных»](#база-данных)). Для писем есть `MailService` из
 [`src/mail/`](./src/mail/), SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)); пока его никто не вызывает. WebSocket — socket.io на том же порту, путь
 `/socket.io`, только транспорт `websocket`; между инстансами — через Redis ([`src/realtime/`](./src/realtime/),
-[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Без Redis API не запускается, как и без PostgreSQL. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
+[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Личные переписки участников пространства — HTTP и события
+`message:*` ([`src/conversations/`](./src/conversations/), [ADR-0019](../../docs/adr/0019-direct-messages.md)). Без Redis API не запускается, как и без PostgreSQL. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
 
 ## Переменные окружения
 
