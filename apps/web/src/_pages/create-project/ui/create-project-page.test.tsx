@@ -8,6 +8,7 @@ import { server } from "@/shared/api/mocks/node";
 import { type WorkspaceMember, sessionQueryKey } from "@/shared/api";
 import { API_URL, ROUTES } from "@/shared/config";
 
+import { MEMBERS_RETRY_LABEL } from "../model/create-project-form";
 import { CREATE_PROJECT_SUCCESS_MESSAGE } from "../model/use-create-project-form";
 import { CreateProjectPage } from "./create-project-page";
 
@@ -48,7 +49,7 @@ const colleague = {
 };
 
 function mockApi(
-  role: "owner" | "member" = "owner",
+  role: "owner" | "admin" | "member" = "owner",
   members: WorkspaceMember[] = [],
 ) {
   server.use(
@@ -232,6 +233,119 @@ describe("CreateProjectPage", () => {
     const body = postedBody as { name?: string } | null;
     expect(body).toMatchObject({ name: projectName });
     expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
+  });
+
+  it("создаёт проект с выбранным участником и его ролью", async () => {
+    let postedBody: unknown;
+    mockApi("owner", [creator, colleague]);
+    server.use(
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects`,
+        async ({ request }) => {
+          postedBody = await request.json();
+
+          return HttpResponse.json(
+            {
+              id: projectId,
+              name: projectName,
+              description: "",
+              role: "project_admin",
+            },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(
+      await screen.findByLabelText("Название проекта"),
+      projectName,
+    );
+    await user.click(await screen.findByRole("button", { name: "+ Добавить" }));
+    await screen.findByText(colleague.name);
+
+    const memberCheckbox = screen.getByRole("checkbox", {
+      name: new RegExp(colleague.name),
+    });
+    await user.click(memberCheckbox);
+
+    await user.click(
+      screen.getByRole("combobox", {
+        name: `Роль участника ${colleague.name}`,
+      }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: "Администратор проекта" }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /^Добавить/ }));
+
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
+    );
+    const body = postedBody as { members?: unknown };
+    expect(body.members).toEqual([
+      { userId: colleague.userId, role: "project_admin" },
+    ]);
+  });
+
+  it("разрешает создание администратору пространства", async () => {
+    mockApi("admin");
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () =>
+        HttpResponse.json(
+          {
+            id: projectId,
+            name: projectName,
+            description: "",
+            role: "project_admin",
+          },
+          { status: 201 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(
+      await screen.findByLabelText("Название проекта"),
+      projectName,
+    );
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
+    );
+  });
+
+  it("блокирует «Отмену», пока проект создаётся", async () => {
+    mockApi();
+    server.use(
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects`,
+        () => new Promise(() => {}),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(
+      await screen.findByLabelText("Название проекта"),
+      projectName,
+    );
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Отмена" })).toBeDisabled(),
+    );
   });
 
   it("показывает ошибку прав, если сервер ответил 403", async () => {
@@ -423,5 +537,38 @@ describe("CreateProjectPage", () => {
     const describedBy = nameInput.getAttribute("aria-describedby");
     expect(describedBy).not.toBeNull();
     expect(nameInput).toHaveAccessibleDescription("Введите название проекта");
+  });
+
+  it("повторяет загрузку участников и сохраняет введённые данные", async () => {
+    mockApi("owner");
+    server.use(
+      http.get(`${API_URL}/api/workspaces/${workspaceId}/members`, () =>
+        HttpResponse.json({ message: "error" }, { status: 500 }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(
+      await screen.findByLabelText("Название проекта"),
+      projectName,
+    );
+    await user.click(await screen.findByRole("button", { name: "+ Добавить" }));
+
+    const dialog = await screen.findByRole("dialog");
+    const retryButton = await within(dialog).findByRole("button", {
+      name: MEMBERS_RETRY_LABEL,
+    });
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/${workspaceId}/members`, () =>
+        HttpResponse.json([creator, colleague]),
+      ),
+    );
+    await user.click(retryButton);
+
+    await within(dialog).findByText(colleague.name);
+    expect(screen.getByLabelText("Название проекта")).toHaveValue(projectName);
   });
 });

@@ -114,28 +114,19 @@ describe("WorkspaceSidebar", () => {
   });
 
   it("ведёт «Создать проект» на страницу создания в текущем пространстве", async () => {
-    const otherId = "6f1c1c3e-0000-4000-8000-000000000002";
-
     mockApi();
-    const { unmount } = renderSidebar(orbitalId);
-    const firstLink = await screen.findByRole("link", {
-      name: "Создать проект",
-    });
-    expect(firstLink).toHaveAttribute(
-      "href",
-      ROUTES.workspaceNewProject(orbitalId),
-    );
-    unmount();
+    renderSidebar(orbitalId);
+    const link = await screen.findByRole("link", { name: "Создать проект" });
+    expect(link).toHaveAttribute("href", ROUTES.workspaceNewProject(orbitalId));
+  });
 
+  it("скрывает создание проекта от участника пространства", async () => {
     mockApi();
-    renderSidebar(otherId);
-    const secondLink = await screen.findByRole("link", {
-      name: "Создать проект",
-    });
-    expect(secondLink).toHaveAttribute(
-      "href",
-      ROUTES.workspaceNewProject(otherId),
-    );
+    renderSidebar(studioId);
+    await screen.findByRole("button", { name: /Studio/ });
+    expect(
+      screen.queryByRole("link", { name: "Создать проект" }),
+    ).not.toBeInTheDocument();
   });
 
   it("не помечает ссылку на участников текущей на другой странице", async () => {
