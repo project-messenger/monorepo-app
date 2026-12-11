@@ -7,3 +7,4 @@ export * from '../auth/sessions.table.js';
 export * from '../auth/email-verification-codes.table.js';
 export * from '../auth/email-tokens.table.js';
 export * from '../workspaces/workspaces.table.js';
+export * from '../projects/projects.table.js';
