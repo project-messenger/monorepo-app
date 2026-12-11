@@ -11,6 +11,8 @@ const pool = new pg.Pool({
   user: env.POSTGRES_USER,
   password: env.POSTGRES_PASSWORD,
   connectionTimeoutMillis: 5000,
+  lock_timeout: 10_000,
+  statement_timeout: 120_000,
 });
 try {
   await migrate(drizzle({ client: pool }), { migrationsFolder: '/app/migrations' });

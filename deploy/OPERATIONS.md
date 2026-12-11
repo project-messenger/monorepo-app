@@ -105,8 +105,10 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
    sudoedit /etc/messenger-dev/deploy.json
    ```
 
-   Укажите в JSON `"healthUrl": "https://95.182.102.76/api/health"`, затем выполните
+   Укажите в JSON `"healthUrl": "https://95.182.102.76/api/ready"`, затем выполните
    `sudo bash deploy/dev/install-deploy.sh`. Установщик проверяет конфигурацию, Node.js и sudoers.
+   На существующем VDS замените `/api/health` на `/api/ready` через `sudoedit` до переустановки:
+   команда отклоняет URL без проверки зависимостей.
 2. На VDS выполните `sudo -H docker login ghcr.io -u GHCR_USERNAME` (подставьте владельца токена) и введите отдельный PAT classic
    с `read:packages` и доступом к приватному пакету организации. Учётные данные root:
    `/root/.docker` — `700`, `config.json` — `600`; Docker хранит токен без шифрования.
@@ -121,17 +123,28 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
 Существующие SHA-теги не пересобираются; не удаляйте нужные для отката образы.
 
 Порядок доставки: `flock` → проверка SHA/образа/файлов → PostgreSQL/Redis → миграции → Compose →
-`nginx -t`/reload → внешний HTTPS и совпадение образа API. Watermark запрещает старые версии даже после
+`nginx -t`/reload → внешний HTTPS `/api/ready` и совпадение образа API. Watermark запрещает старые версии даже после
 ошибки миграции. Неудачный health не запускает автоматический откат. SSH повторяется до пяти раз;
 после недоступности VDS доставку восстанавливает очередная сверка. Расписание Actions может задерживаться
 или отключаться GitHub при неактивности репозитория.
+Если SHA и digest совпадают с последним успешным деплоем, команда проверяет состояние всех постоянных
+сервисов Compose, внешний readiness и фактический образ API.
+При успехе миграции, Compose up и reload Nginx пропускаются (`UNCHANGED_SHA`);
+при отказе выполняется обычное применение для восстановления стенда.
+Мигратор ограничивает ожидание блокировки SQL десятью секундами, каждый SQL-запрос — 120 секундами
+(серверные `lock_timeout` и `statement_timeout`, только для его соединений). Отказ завершает контейнер
+с ошибкой, новая версия API не запускается; после устранения причины повторите доставку.
+Долгую миграцию сначала проверьте отдельно и согласуйте изменение лимита; таймаут не откатывает
+уже применённые предыдущими деплоями миграции.
 
 ### Первое включение после merge KAN-46
 
 До merge и успешного CI main **сохранить паузу**. После них:
 
 1. Переустановить доверенную команду из проверенного main через `install-deploy.sh`.
-2. Убедиться, что подготовлены секреты и конфигурация, затем административно снять паузу:
+2. Убедиться, что подготовлены секреты и конфигурация с `/api/ready`, и сохранить
+   [комплект восстановления ручной версии](#восстановление-первой-ручной-версии).
+   Только после успешного сохранения административно снять паузу:
 
    ```sh
    sudo rm /etc/messenger-dev/deploy-paused
@@ -184,7 +197,69 @@ sudo rm /etc/messenger-dev/deploy-paused
 sudo /usr/local/sbin/messenger-dev-deploy
 ```
 
-Первая ручная установка не имеет метаданных автоматического отката; прежний checkout сохранён в `stack-kan48`.
+### Восстановление первой ручной версии
+
+До первого автодеплоя `rollback SHA` недоступен: у ручной установки `a70c8d0` нет `<SHA>.json`.
+`stack-kan48` появляется только после успешного применения и активации, поэтому при отказе финальной
+проверки первого обновления его может ещё не быть. До снятия паузы сохраните конфигурацию,
+окружение и **фактический** образ работающего API. На VDS под `admin`:
+
+```sh
+sudo env -i PATH=/usr/bin:/bin HOME=/root flock --exclusive --close /var/lib/messenger-dev/deploy.lock bash <<'SH'
+set -euo pipefail
+test -f /etc/messenger-dev/deploy-paused
+test ! -e /var/lib/messenger-dev/current.json
+backup=/var/lib/messenger-dev/manual-recovery
+test ! -e "$backup"
+install -d -m 700 "$backup"
+cp -aL /opt/messenger-dev/stack "$backup/stack"
+container=$(docker compose --env-file /etc/messenger-dev/stack.env -f /opt/messenger-dev/stack/deploy/dev/compose.yml ps -q api)
+image=$(docker inspect --format '{{.Image}}' "$container")
+printf '%s\n' "$image" > "$backup/image.id"
+sed '/^API_IMAGE=/d' /etc/messenger-dev/stack.env > "$backup/stack.env"
+printf 'API_IMAGE=%s\n' "$image" >> "$backup/stack.env"
+chmod 600 "$backup/stack.env"
+docker image save -o "$backup/api-image.tar" "$image"
+docker compose --env-file "$backup/stack.env" -f "$backup/stack/deploy/dev/compose.yml" config --quiet
+curl --fail --silent --show-error --max-time 15 https://95.182.102.76/api/ready
+touch "$backup/complete"
+SH
+```
+
+Снимок готов только при наличии `manual-recovery/complete`. При ошибке сохранения не снимайте паузу;
+устраните причину и перенесите неполный каталог в сторону перед повтором. В снимке есть секреты:
+оставьте каталог root-only. Это комплект возврата приложения, **не резервная копия БД**.
+До первого включения проверьте совместимость ручного API с миграциями первого main; если они несовместимы,
+нужен отдельный план восстановления БД, включать автодеплой по этой инструкции нельзя.
+
+Если первый автодеплой заменил контейнеры, но завершился ошибкой, поставьте паузу и верните снимок:
+
+```sh
+sudo touch /etc/messenger-dev/deploy-paused
+sudo env -i PATH=/usr/bin:/bin HOME=/root flock --exclusive --close /var/lib/messenger-dev/deploy.lock bash <<'SH'
+set -euo pipefail
+test ! -e /var/lib/messenger-dev/current.json
+backup=/var/lib/messenger-dev/manual-recovery
+test -f "$backup/complete"
+docker image load -i "$backup/api-image.tar"
+docker compose --env-file "$backup/stack.env" -f "$backup/stack/deploy/dev/compose.yml" up -d --wait --wait-timeout 180
+docker compose --env-file "$backup/stack.env" -f "$backup/stack/deploy/dev/compose.yml" up -d --no-deps --force-recreate --wait --wait-timeout 180 nginx
+curl --fail --silent --show-error --max-time 15 https://95.182.102.76/api/ready
+cp -p "$backup/stack.env" /etc/messenger-dev/stack.env.next
+ln -s "$backup/stack" /opt/messenger-dev/stack.next
+if test -d /opt/messenger-dev/stack && ! test -L /opt/messenger-dev/stack; then
+  mv /opt/messenger-dev/stack /opt/messenger-dev/stack-kan48
+fi
+node -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' /opt/messenger-dev/stack.next /opt/messenger-dev/stack
+mv /etc/messenger-dev/stack.env.next /etc/messenger-dev/stack.env
+SH
+```
+
+Мигратор и откат схемы здесь не запускаются, volumes сохраняются, пауза остаётся. Перед восстановлением
+убедитесь, что `messenger-dev-migrate` уже завершился, как описано в диагностике.
+Проверьте `/api/ready`, фактический ID API против `manual-recovery/image.id` и сохранность тестовых данных.
+`attempt.json` и watermark сохраняют сведения о неудачной новой версии; метаданные успешного автодеплоя
+для ручной версии не создаются. Если `current.json` уже есть, используйте обычный административный откат.
 
 ### Данные и сертификаты
 

@@ -56,7 +56,7 @@ try {
     localImages.set(`${IMAGE}:${sha}`, image); digestImages.set(`${IMAGE}@${id}`, image);
   }
   for (const directory of [settings, state, base, join(scratch, 'tls'), join(scratch, 'acme')]) fs.mkdirSync(directory);
-  configureHealth(`https://localhost:${httpsPort}/api/health`);
+  configureHealth(`https://localhost:${httpsPort}/api/ready`);
   const password = randomBytes(24).toString('hex');
   command(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-keyout', join(scratch, 'tls/privkey.pem'), '-out', join(scratch, 'tls/fullchain.pem'),
@@ -83,9 +83,22 @@ try {
     if (options?.env) options = { ...options, env: { ...options.env, API_IMAGE: digestImages.get(options.env.API_IMAGE ?? '') ?? options.env.API_IMAGE } };
     return run(args, options);
   };
-  let selected = first;
+  let selected = first, failReadiness = false;
+  const realRun = engine.run;
+  engine.run = (args, options) => {
+    if (args[0] === 'curl' && failReadiness) {
+      failReadiness = false;
+      stack(['stop', 'redis']);
+      assert.equal(command(['curl', '--fail', '--silent', '--show-error', '--cacert', join(scratch, 'tls/fullchain.pem'),
+        `https://localhost:${httpsPort}/api/health`]), '{"status":"ok"}');
+    }
+    return realRun(args, options);
+  };
   engine.select = async () => selected;
-  await engine.deploy(); current(first);
+  const manual = join(base, 'stack');
+  fs.mkdirSync(manual);
+  git('--work-tree', manual, 'restore', `--source=${first}`, '--worktree', '--', 'deploy/dev', 'apps/api/migrations');
+  engine.apply(manual, baseImage, `https://localhost:${httpsPort}/api/ready`);
   stack(['exec', '-T', 'postgres', 'psql', '-U', 'messenger', '-d', 'messenger', '-v', 'ON_ERROR_STOP=1',
     '-c', "CREATE TABLE kan49_probe (value text); INSERT INTO kan49_probe VALUES ('persisted')"]);
   stack(['exec', '-T', 'redis', 'redis-cli', 'SET', 'kan49:probe', 'persisted']);
@@ -93,10 +106,44 @@ try {
   const mailCount = () => stack(['exec', '-T', 'api', 'node', '-e',
     "fetch('http://mailpit:8025/mail/api/v1/messages').then(r=>r.json()).then(j=>console.log(j.total))"]);
   const before = mailCount(); assert(Number(before) > 0);
+  // Execute the documented recovery commands with only host paths/TLS changed for this fixture.
+  const operations = fs.readFileSync(join(ROOT, 'deploy/OPERATIONS.md'), 'utf8');
+  const section = operations.split('### Восстановление первой ручной версии\n')[1].split('### Данные и сертификаты')[0];
+  const recovery = [...section.matchAll(/bash <<'SH'\n([\s\S]*?)\nSH/g)].map(match => match[1]
+    .replaceAll('/var/lib/messenger-dev', state).replaceAll('/etc/messenger-dev', settings)
+    .replaceAll('/opt/messenger-dev', base)
+    .replaceAll('https://95.182.102.76/api/ready', `--cacert ${scratch}/tls/fullchain.pem https://localhost:${httpsPort}/api/ready`));
+  assert.equal(recovery.length, 2);
+  write(join(settings, 'deploy-paused'), '');
+  command(['bash', '-c', recovery[0]]);
+  fs.unlinkSync(join(settings, 'deploy-paused'));
+  failReadiness = true;
+  await assert.rejects(engine.deploy());
+  assert(!fs.existsSync(join(state, 'current.json')));
+  assert(!fs.existsSync(join(base, 'stack-kan48')));
+  await assert.rejects(engine.deploy(first));
+  write(join(settings, 'deploy-paused'), '');
+  command(['bash', '-c', recovery[1]]);
+  const restored = command(['docker', 'inspect', '--format', '{{.Image}}', stack(['ps', '-q', 'api'])]);
+  assert.equal(restored, fs.readFileSync(join(state, 'manual-recovery/image.id'), 'utf8').trim());
+  assert(fs.existsSync(join(settings, 'deploy-paused')));
+  assert(!fs.existsSync(join(state, 'current.json')));
+  assert.equal(stack(['exec', '-T', 'postgres', 'psql', '-U', 'messenger', '-d', 'messenger', '-Atc', 'SELECT value FROM kan49_probe']), 'persisted');
+  assert.equal(stack(['exec', '-T', 'redis', 'redis-cli', 'GET', 'kan49:probe']), 'persisted');
+  assert.equal(mailCount(), before);
+  console.log('PASS: documented recovery restores the manual image/configuration and data after the first deployment fails readiness');
+  fs.unlinkSync(join(settings, 'deploy-paused'));
+  await engine.deploy(); current(first);
+  const observed: string[][] = [], observeRun = engine.run;
+  engine.run = (args, options) => { observed.push(args); return observeRun(args, options); };
+  try { await engine.deploy(); current(first); }
+  finally { engine.run = observeRun; }
+  assert(!observed.some(args => args[0] === 'docker' && args.includes('compose') &&
+    (args.includes('run') || args.includes('up') || args.includes('reload'))));
+  console.log('PASS: healthy same-revision reconciliation verifies readiness/image without migration or nginx reload');
   selected = second;
-  configureHealth(`https://localhost:${httpsPort}/missing-health`);
-  try { await assert.rejects(engine.deploy()); }
-  finally { configureHealth(`https://localhost:${httpsPort}/api/health`); }
+  failReadiness = true;
+  await assert.rejects(engine.deploy());
   current(first);
   assert.deepEqual(readJson(join(state, 'attempt.json')), { sha: second, image: [...digestImages].find(([, v]) => v === localImages.get(`${IMAGE}:${second}`))?.[0], status: 'failed' });
   assert.equal(fs.readFileSync(join(state, 'watermark'), 'utf8').trim(), second);
@@ -117,6 +164,41 @@ try {
   assert.equal(stack(['exec', '-T', 'redis', 'redis-cli', 'GET', 'kan49:probe']), 'persisted');
   assert.equal(mailCount(), before); assert(!stack(['logs', '--no-color']).includes(password));
   console.log('PASS: reconciliation after complete stack stop preserves PostgreSQL, Redis and mail; password absent from logs');
+  stack(['stop', 'redis']);
+  await engine.deploy(); current(second);
+  assert.equal(stack(['exec', '-T', 'redis', 'redis-cli', 'GET', 'kan49:probe']), 'persisted');
+  console.log('PASS: same-revision reconciliation repairs failed readiness instead of skipping recovery');
+  stack(['stop', 'alloy']);
+  await engine.deploy(); current(second);
+  assert.equal(stack(['ps', '--status', 'running', '--services', 'alloy']), 'alloy');
+  console.log('PASS: same-revision reconciliation also repairs a stopped monitoring service');
+  const migrations = join(scratch, 'timeout-migrations');
+  fs.cpSync(join(source, 'apps/api/migrations'), migrations, { recursive: true });
+  const pending = join(migrations, '20300101000000_kan49_timeout'); fs.mkdirSync(pending);
+  const migrate = () => engine.compose(join(base, 'releases', second),
+    [...digestImages].find(([, value]) => value === localImages.get(`${IMAGE}:${second}`))![0],
+    ['run', '--rm', '--name', engine.migrationContainer, '-v', `${migrations}:/app/migrations:ro`, 'migrate']);
+  const sql = (text: string) => stack(['exec', '-T', 'postgres', 'psql', '-U', 'messenger', '-d', 'messenger', '-Atc', text]);
+  const postgres = stack(['ps', '-q', 'postgres']);
+  command(['docker', 'exec', '-d', '-e', 'PGAPPNAME=kan49-lock', postgres, 'psql', '-U', 'messenger', '-d', 'messenger',
+    '-c', 'BEGIN; LOCK TABLE kan49_probe IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(60); COMMIT']);
+  try {
+    const deadline = Date.now() + 5000;
+    while (sql("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'kan49-lock' AND wait_event = 'PgSleep'") !== '1') {
+      assert(Date.now() < deadline, 'lock fixture did not start');
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    write(join(pending, 'migration.sql'), 'ALTER TABLE kan49_probe ADD COLUMN timeout_probe text;');
+    const start = Date.now(); assert.throws(migrate);
+    assert(Date.now() - start < 30_000, 'lock wait exceeded the migration limit');
+  } finally { sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'kan49-lock'"); }
+  write(join(pending, 'migration.sql'), 'ALTER TABLE kan49_probe ADD COLUMN timeout_probe text;\n--> statement-breakpoint\nSELECT pg_sleep(121);');
+  const start = Date.now(); assert.throws(migrate);
+  assert(Date.now() - start < 150_000, 'SQL execution exceeded the migration limit');
+  assert.equal(sql("SELECT count(*) FROM information_schema.columns WHERE table_name = 'kan49_probe' AND column_name = 'timeout_probe'"), '0');
+  write(join(pending, 'migration.sql'), 'SELECT 1;'); migrate();
+  assert(!command(['docker', 'ps', '-a', '--format', '{{.Names}}']).split('\n').includes(engine.migrationContainer));
+  console.log('PASS: real lock/statement timeouts roll back SQL, remove the migrator and permit a successful retry');
   const beforeImage = stack(['ps', '-q', 'api']); selected = failed;
   await assert.rejects(engine.deploy());
   assert.equal(stack(['ps', '-q', 'api']), beforeImage); current(second);

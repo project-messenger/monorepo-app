@@ -28,6 +28,7 @@ export function readDeploymentConfig(settings: string, ownerUid = 0): { healthUr
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || url.search || url.hash) {
     throw new Error('Health URL must use HTTPS without credentials, query or fragment');
   }
+  if (url.pathname !== '/api/ready') throw new Error('Deployment health URL must use /api/ready');
   return { healthUrl: url.href };
 }
 
@@ -123,6 +124,14 @@ export class Deployment {
     // Mounted templates can change without changing Compose container definitions.
     this.compose(release, image, ['exec', '-T', 'nginx', 'nginx', '-t']);
     this.compose(release, image, ['exec', '-T', 'nginx', 'nginx', '-s', 'reload']);
+    this.verify(release, image, healthUrl);
+  }
+
+  verify(release: string, image: string, healthUrl: string): void {
+    const services = this.compose(release, image, ['config', '--services'], { capture: true }).split('\n').filter(name => name !== 'migrate');
+    const states = this.compose(release, image, ['ps', '--all', '--format', '{{.Service}} {{.State}} {{.Health}}'], { capture: true });
+    const healthy = new Set(states.split('\n').filter(line => /^\S+ running(?: healthy)?\s*$/.test(line)).map(line => line.split(' ')[0]));
+    if (services.some(service => !healthy.has(service))) throw new Error('Deployment services are not running and healthy');
     const health = this.run(['curl', '--fail', '--silent', '--show-error', '--max-time', '15',
       '--retry', '5', '--retry-delay', '3', '--retry-all-errors', healthUrl], { capture: true });
     if (!isDeepStrictEqual(JSON.parse(health), { status: 'ok' })) throw new Error('External API health failed');
@@ -214,10 +223,22 @@ export class Deployment {
     }
     const release = join(this.base, 'releases', sha);
     atomicJson(attempt, { sha, image, status: 'running' });
-    try { this.apply(release, image, healthUrl); this.activate(release, image); }
+    let unchanged = false;
+    const current = join(this.state, 'current.json');
+    if (!rollback && fs.existsSync(current) &&
+        isDeepStrictEqual(readJson(current), { sha, image, status: 'healthy' })) {
+      // Metadata alone cannot prove that containers are still running and ready.
+      try { this.verify(release, image, healthUrl); unchanged = true; }
+      catch { /* Reapply the selected version to recover an unhealthy or stopped stack. */ }
+    }
+    try {
+      if (!unchanged) this.apply(release, image, healthUrl);
+      this.activate(release, image);
+    }
     catch (error) { atomicJson(attempt, { sha, image, status: 'failed' }); throw error; }
     const metadata = { sha, image, status: 'healthy' };
     for (const file of [`${sha}.json`, 'current.json', 'attempt.json']) atomicJson(join(this.state, file), metadata);
+    if (unchanged) console.log(`UNCHANGED_SHA=${sha}`);
     console.log(`DEPLOYED_SHA=${sha}`);
   }
 }

@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { atomicJson, Deployment, IMAGE, latestVerified, locked, readDeploymentConfig, readJson, REPOSITORY, run, validateTree } from './deploy.mts';
 
 const SHA = 'a'.repeat(40), OTHER = 'b'.repeat(40), image = `${IMAGE}@sha256:${'c'.repeat(64)}`;
-const healthUrl = 'https://configured.example.test/probe/live';
+const healthUrl = 'https://configured.example.test/api/ready';
+const healthyCompose = (_release: string, _image: string, args: string[]) =>
+  args.includes('--services') ? 'api\ngrafana\nmigrate' : args.includes('--all') ? 'api running healthy\ngrafana running healthy' : 'container';
 const ciRun = (sha = SHA, number = 10, changes = {}) => ({
   head_sha: sha, run_number: number, head_branch: 'main', event: 'push', conclusion: 'success',
   head_repository: { full_name: REPOSITORY }, ...changes,
@@ -108,7 +110,7 @@ await describe('host deployment', async () => {
     assert(!calls.some(args => args.at(-1) === '180'));
   });
   await it('verifies external health and running image', () => {
-    engine.compose = () => 'container';
+    engine.compose = healthyCompose;
     engine.run = args => {
       if (args[0] === 'curl') { assert.equal(args.at(-1), healthUrl); return '{"status":"ok"}'; }
       return 'sha256:expected';
@@ -126,6 +128,59 @@ await describe('host deployment', async () => {
     await engine.deploy(SHA);
     assert(fs.existsSync(join(engine.settings, 'deploy-paused')));
     assert.deepEqual(applied, [release, image, healthUrl]);
+  });
+  await it('reconciles a healthy current version without migrating or reloading nginx', async t => {
+    const output = t.mock.method(console, 'log', () => {});
+    atomicJson(join(engine.state, 'current.json'), { sha: SHA, image, status: 'healthy' });
+    const checks: string[][] = [];
+    engine.compose = (...args) => { checks.push(args[2]); return healthyCompose(args[0], args[1], args[2]); };
+    const original = engine.run;
+    engine.run = args => {
+      if (args[0] === 'curl') { assert.equal(args.at(-1), healthUrl); return '{"status":"ok"}'; }
+      if (args.includes('{{.Image}}') || args.includes('{{.Id}}')) return 'sha256:expected';
+      return original(args);
+    };
+    await engine.deploy();
+    assert(!checks.some(args => args.includes('up') || args.includes('run') || args.includes('reload')));
+    assert(checks.some(args => args.includes('--all')));
+    assert.deepEqual(state('attempt.json'), { sha: SHA, image, status: 'healthy' });
+    assert.deepEqual(output.mock.calls.map(call => call.arguments[0]), [`UNCHANGED_SHA=${SHA}`, `DEPLOYED_SHA=${SHA}`]);
+  });
+  for (const failure of ['readiness', 'image', 'stopped', 'monitoring']) {
+    await it(`reapplies the same revision when the current stack fails verification (${failure})`, async () => {
+      atomicJson(join(engine.state, 'current.json'), { sha: SHA, image, status: 'healthy' });
+      engine.compose = (...args) => {
+        if (failure === 'stopped') throw new Error('stack stopped');
+        if (failure === 'monitoring' && args[2].includes('--all')) return 'api running healthy\ngrafana exited';
+        return healthyCompose(args[0], args[1], args[2]);
+      };
+      const original = engine.run;
+      engine.run = args => {
+        if (args[0] === 'curl') {
+          if (failure === 'readiness') throw new Error('503 unavailable');
+          return '{"status":"ok"}';
+        }
+        if (args.includes('{{.Image}}')) return 'wrong';
+        if (args.includes('{{.Id}}')) return 'expected';
+        return original(args);
+      };
+      let applications = 0;
+      engine.apply = () => { applications++; };
+      await engine.deploy();
+      assert.equal(applications, 1);
+    });
+  }
+  await it('never records a healthy deployment after readiness fails', async () => {
+    atomicJson(join(engine.state, 'current.json'), { sha: OTHER, image, status: 'healthy' });
+    engine.compose = healthyCompose;
+    const original = engine.run;
+    engine.run = args => {
+      if (args[0] === 'curl') { assert.equal(args.at(-1), healthUrl); throw new Error('503 unavailable'); }
+      return original(args);
+    };
+    await assert.rejects(engine.deploy(), /503 unavailable/);
+    assert.deepEqual(state('current.json'), { sha: OTHER, image, status: 'healthy' });
+    assert.deepEqual(state('attempt.json'), { sha: SHA, image, status: 'failed' });
   });
   await it('rejects unprivileged calls, invalid rollback and mismatched image metadata', async () => {
     engine.uid = () => 1000;
@@ -161,6 +216,7 @@ await describe('host deployment', async () => {
       'http://example.test/health', 'file:///etc/passwd', 'https://user:password@example.test/health',
       'https://example.test/health?token=secret', 'https://example.test/health#fragment',
       ' https://example.test/health', 'https://example.test/health\n', '--config=/tmp/attacker',
+      'https://example.test/api/health', 'https://example.test/api/docs',
     ].map(healthUrl => ({ healthUrl }))]) {
       fs.writeFileSync(join(engine.settings, 'deploy.json'), JSON.stringify(config));
       await assert.rejects(engine.deploy());
