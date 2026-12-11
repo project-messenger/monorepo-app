@@ -1,6 +1,8 @@
 "use client";
 
+import type { ChangeEvent } from "react";
 import { ArrowRight } from "lucide-react";
+import type { UseFormRegisterReturn } from "react-hook-form";
 
 import { registerRequestPasswordMin } from "@/shared/api/generated/model";
 import { Button } from "@/shared/ui/button";
@@ -14,7 +16,7 @@ import { PasswordField } from "./password-field";
 import { TextField } from "./text-field";
 
 type AuthFormComponentProps = AuthFormProps & {
-  // Сбрасывает устаревшую ошибку статуса при правке email или пароля.
+  // Сбрасывает устаревшую ошибку статуса при правке любого поля формы.
   onFieldChange?: () => void;
 };
 
@@ -29,8 +31,21 @@ function AuthForm(props: AuthFormComponentProps) {
     submit,
   } = useAuthForm(props);
 
+  const nameRegistration = register("name");
   const emailRegistration = register("email");
   const passwordRegistration = register("password");
+  const confirmRegistration = register("confirm");
+
+  // Правка любого поля сбрасывает устаревшую ошибку статуса.
+  function fieldProps(registration: UseFormRegisterReturn) {
+    return {
+      ...registration,
+      onChange: (event: ChangeEvent<HTMLInputElement>) => {
+        void registration.onChange(event);
+        onFieldChange?.();
+      },
+    };
+  }
 
   // Серверная ошибка поля важнее zod-ошибки формы: показываем её первой.
   function serverFieldError(field: keyof NonNullable<AuthFormFieldErrors>) {
@@ -50,7 +65,7 @@ function AuthForm(props: AuthFormComponentProps) {
             error={
               serverFieldError("name") ?? getFieldState("name", formState).error
             }
-            {...register("name")}
+            {...fieldProps(nameRegistration)}
           />
         )}
         <TextField
@@ -62,11 +77,7 @@ function AuthForm(props: AuthFormComponentProps) {
           error={
             serverFieldError("email") ?? getFieldState("email", formState).error
           }
-          {...emailRegistration}
-          onChange={(event) => {
-            void emailRegistration.onChange(event);
-            onFieldChange?.();
-          }}
+          {...fieldProps(emailRegistration)}
         />
         <PasswordField
           id="password"
@@ -91,11 +102,7 @@ function AuthForm(props: AuthFormComponentProps) {
           description={
             isRegister && `Минимум ${registerRequestPasswordMin} символов`
           }
-          {...passwordRegistration}
-          onChange={(event) => {
-            void passwordRegistration.onChange(event);
-            onFieldChange?.();
-          }}
+          {...fieldProps(passwordRegistration)}
         />
         {isRegister && (
           <PasswordField
@@ -103,7 +110,7 @@ function AuthForm(props: AuthFormComponentProps) {
             label="Повторите пароль"
             autoComplete="new-password"
             error={getFieldState("confirm", formState).error}
-            {...register("confirm")}
+            {...fieldProps(confirmRegistration)}
           />
         )}
         {isRegister && (
