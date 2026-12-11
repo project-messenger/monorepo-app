@@ -31,6 +31,8 @@ type UseCreateProjectAccessResult = {
   sessionError: unknown;
   /** Повторный запрос сессии: нужен, пока пользователь не получен. */
   refetchSession: () => void;
+  /** Повторный запрос списка участников после ошибки. */
+  refetchMembers: () => void;
 };
 
 /**
@@ -73,6 +75,9 @@ function useCreateProjectAccess(
     sessionError: session.data === undefined ? session.error : null,
     refetchSession: () => {
       void session.refetch();
+    },
+    refetchMembers: () => {
+      void membersQuery.refetch();
     },
   };
 }

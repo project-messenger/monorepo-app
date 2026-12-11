@@ -34,7 +34,8 @@ type ProjectMembersPickerProps = {
   isUserUnknown?: boolean;
   /** Повторить загрузку сессии. */
   onRetrySession?: () => void;
-  /** Ошибка проверки поля `members` (например, лимит), показывается при отправке. */
+  /** Повторить загрузку участников после ошибки. */
+  onRetryMembers: () => void;
   /** Сообщение проверки поля `members`. */
   error?: { message?: string };
 };
@@ -49,6 +50,7 @@ function ProjectMembersPicker(props: ProjectMembersPickerProps) {
     membersError,
     isUserUnknown,
     onRetrySession,
+    onRetryMembers,
     error,
   } = props;
   const { selected, removeMember, commitMembers } = useProjectMembers({
@@ -180,6 +182,7 @@ function ProjectMembersPicker(props: ProjectMembersPickerProps) {
         draft={draft}
         onDraftChange={setDraft}
         onConfirm={confirmDialog}
+        onRetryMembers={onRetryMembers}
       />
       <FieldError errors={[error]} />
     </Field>

@@ -38,6 +38,7 @@ function CreateProjectAccess(props: CreateProjectAccessProps) {
     membersError,
     sessionError,
     refetchSession,
+    refetchMembers,
   } = useCreateProjectAccess(workspaceId);
 
   // Права известны только по полученной роли: ошибка загрузки пространства — не «нет прав».
@@ -85,6 +86,7 @@ function CreateProjectAccess(props: CreateProjectAccessProps) {
           canCreate={canCreate}
           isUserUnknown={isUserUnknown}
           onRetrySession={refetchSession}
+          onRetryMembers={refetchMembers}
           members={members}
           membersLoading={isMembersLoading || isSessionLoading}
           membersError={hasMembersError}

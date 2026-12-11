@@ -21,6 +21,8 @@ type CreateProjectFormProps = {
   canCreate: boolean;
   isUserUnknown: boolean;
   onRetrySession: () => void;
+  /** Повторить загрузку участников после ошибки. */
+  onRetryMembers: () => void;
   members: WorkspaceMember[];
   membersLoading?: boolean;
   membersError?: boolean;
@@ -32,6 +34,7 @@ function CreateProjectForm(props: CreateProjectFormProps) {
     canCreate,
     isUserUnknown,
     onRetrySession,
+    onRetryMembers,
     members,
     membersLoading,
     membersError,
@@ -67,6 +70,7 @@ function CreateProjectForm(props: CreateProjectFormProps) {
             membersError={membersError}
             isUserUnknown={isUserUnknown}
             onRetrySession={onRetrySession}
+            onRetryMembers={onRetryMembers}
             error={membersErrorField}
           />
           <div className="flex items-center gap-6 pt-4">
@@ -81,6 +85,7 @@ function CreateProjectForm(props: CreateProjectFormProps) {
               variant="link"
               size="default"
               onClick={onCancel}
+              disabled={isPending}
             >
               {CANCEL_PROJECT_LABEL}
             </Button>

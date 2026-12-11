@@ -32,6 +32,17 @@ function sectionActionHref(
   return undefined;
 }
 
+// Действие в заголовке секции показываем только тем, кому оно доступно.
+function visibleActionHref(
+  section: SidebarNavSection,
+  workspaceId: string,
+  canCreate: boolean,
+): string | undefined {
+  if (!canCreate) return undefined;
+  if (section.action === undefined) return undefined;
+  return sectionActionHref(section.action, workspaceId);
+}
+
 // Разделы без бэкенда: пункты на месте, но отключены (docs/backlog/workspace-ui.md).
 function NavItemRow(props: NavItemRowProps) {
   const { item, nested } = props;
@@ -126,18 +137,18 @@ function NavSectionLabel(props: NavSectionLabelProps) {
 
 type SidebarNavProps = {
   workspaceId: string;
+  /** Текущий пользователь может создавать проекты в пространстве. */
+  canCreate: boolean;
 };
 
 /** Дерево разделов сайдбара из `config/nav-sections.ts`. */
 function SidebarNav(props: SidebarNavProps) {
-  const { workspaceId } = props;
+  const { workspaceId, canCreate } = props;
 
   return (
     <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
       {SIDEBAR_NAV_SECTIONS.map((section) => {
-        const actionHref = section.action
-          ? sectionActionHref(section.action, workspaceId)
-          : undefined;
+        const actionHref = visibleActionHref(section, workspaceId, canCreate);
 
         return (
           <div key={section.id} className="flex flex-col">

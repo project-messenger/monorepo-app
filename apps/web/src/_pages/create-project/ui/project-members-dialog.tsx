@@ -23,6 +23,7 @@ import {
   MEMBERS_DIALOG_LOADING,
   MEMBERS_DIALOG_TITLE,
   MEMBERS_LIMIT_REACHED_HINT,
+  MEMBERS_RETRY_LABEL,
 } from "../model/create-project-form";
 import { DEFAULT_PROJECT_ROLE } from "../model/project-roles";
 import {
@@ -42,6 +43,8 @@ type ProjectMembersDialogProps = {
   draft: SelectedProjectMember[];
   onDraftChange: (next: SelectedProjectMember[]) => void;
   onConfirm: () => void;
+  /** Повторить загрузку участников после ошибки. */
+  onRetryMembers: () => void;
 };
 
 /** Диалог выбора участников проекта: чекбоксы и роль для каждого, по подтверждению список уходит в форму. */
@@ -55,6 +58,7 @@ function ProjectMembersDialog(props: ProjectMembersDialogProps) {
     draft,
     onDraftChange,
     onConfirm,
+    onRetryMembers,
   } = props;
   const selectedById = new Map(draft.map((item) => [item.userId, item]));
   const confirmLabel =
@@ -104,13 +108,23 @@ function ProjectMembersDialog(props: ProjectMembersDialogProps) {
             </Typography>
           )}
           {isError && (
-            <Typography
-              as="p"
-              variant="body-small"
-              className="text-destructive"
-            >
-              {MEMBERS_DIALOG_ERROR}
-            </Typography>
+            <>
+              <Typography
+                as="p"
+                variant="body-small"
+                className="text-destructive"
+              >
+                {MEMBERS_DIALOG_ERROR}
+              </Typography>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={onRetryMembers}
+              >
+                {MEMBERS_RETRY_LABEL}
+              </Button>
+            </>
           )}
           {isLimitReached && (
             <Typography

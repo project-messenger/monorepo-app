@@ -3,6 +3,7 @@
 import { cn } from "@/shared/lib/utils";
 import { Logo } from "@/shared/ui/logo";
 
+import { canCreateProject } from "../model/sidebar-access";
 import { useWorkspaceSidebarData } from "../model/use-workspace-sidebar-data";
 
 import { SidebarFooter } from "./sidebar-footer";
@@ -28,6 +29,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
     currentWorkspace,
     otherWorkspaceName,
   } = useWorkspaceSidebarData(workspaceId);
+  const canCreate = canCreateProject(currentWorkspace?.role);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 bg-sidebar p-3">
@@ -41,7 +43,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <SidebarNav workspaceId={workspaceId} />
+        <SidebarNav workspaceId={workspaceId} canCreate={canCreate} />
       </div>
 
       <SidebarFooter
