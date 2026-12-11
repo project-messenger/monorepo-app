@@ -8,7 +8,7 @@ import {
   registerRequestPasswordMax,
   registerRequestPasswordMin,
 } from "@/shared/api/generated/model";
-import { loginSchema, registerSchema } from "./schemas";
+import { loginSchema, registerSchema, verifyEmailCodeSchema } from "./schemas";
 
 type Issue = {
   code: string;
@@ -210,5 +210,24 @@ describe("registerSchema", () => {
       code: "too_big",
       maximum: registerRequestPasswordMax,
     });
+  });
+});
+
+describe("verifyEmailCodeSchema", () => {
+  it("принимает шестизначный код", () => {
+    expect(verifyEmailCodeSchema.safeParse("123456").success).toBe(true);
+  });
+
+  it("отклоняет код короче шести цифр", () => {
+    expect(verifyEmailCodeSchema.safeParse("12345").success).toBe(false);
+  });
+
+  it("отклоняет код длиннее шести цифр", () => {
+    expect(verifyEmailCodeSchema.safeParse("1234567").success).toBe(false);
+  });
+
+  it("отклоняет нецифровые символы", () => {
+    expect(verifyEmailCodeSchema.safeParse("12345a").success).toBe(false);
+    expect(verifyEmailCodeSchema.safeParse("abcdef").success).toBe(false);
   });
 });

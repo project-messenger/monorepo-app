@@ -10,6 +10,7 @@ import {
   authStatusErrorMessage,
 } from "./auth-api-errors";
 import type { LoginData } from "./schemas";
+import type { AuthFormFieldName } from "./types";
 
 type UseLoginParams = {
   onAuthenticated: (user: User) => void;
@@ -65,8 +66,24 @@ export function useLogin(params: UseLoginParams) {
     params.onAuthenticated(user);
   }
 
-  function clearError() {
+  // Правка поля сбрасывает серверную ошибку этого поля; "confirm" не имеет
+  // записи в fieldErrors, а без аргумента очищаются все ошибки (старый вызов).
+  function clearError(field?: AuthFormFieldName) {
     setError(undefined);
+
+    if (field === undefined) {
+      setFieldErrors(undefined);
+      return;
+    }
+
+    if (field === "confirm") return;
+
+    setFieldErrors((prev) => {
+      if (!prev || !(field in prev)) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return Object.keys(next).length > 0 ? next : undefined;
+    });
   }
 
   return {

@@ -10,14 +10,18 @@ import { Field, FieldGroup } from "@/shared/ui/field";
 import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
-import type { AuthFormFieldErrors, AuthFormProps } from "../model/types";
+import type {
+  AuthFormFieldErrors,
+  AuthFormFieldName,
+  AuthFormProps,
+} from "../model/types";
 import { useAuthForm } from "../model/use-auth-form";
 import { PasswordField } from "./password-field";
 import { TextField } from "./text-field";
 
 type AuthFormComponentProps = AuthFormProps & {
-  // Сбрасывает устаревшую ошибку статуса при правке любого поля формы.
-  onFieldChange?: () => void;
+  // Сбрасывает устаревшие серверные ошибки (статуса и изменённого поля) при правке поля.
+  onFieldChange?: (field: AuthFormFieldName) => void;
 };
 
 function AuthForm(props: AuthFormComponentProps) {
@@ -36,13 +40,17 @@ function AuthForm(props: AuthFormComponentProps) {
   const passwordRegistration = register("password");
   const confirmRegistration = register("confirm");
 
-  // Правка любого поля сбрасывает устаревшую ошибку статуса.
-  function fieldProps(registration: UseFormRegisterReturn) {
+  // Правка поля сбрасывает устаревшие серверные ошибки; имя поля передаётся,
+  // чтобы очистить ошибку конкретного поля.
+  function fieldProps(
+    registration: UseFormRegisterReturn,
+    field: AuthFormFieldName,
+  ) {
     return {
       ...registration,
       onChange: (event: ChangeEvent<HTMLInputElement>) => {
         void registration.onChange(event);
-        onFieldChange?.();
+        onFieldChange?.(field);
       },
     };
   }
@@ -65,7 +73,7 @@ function AuthForm(props: AuthFormComponentProps) {
             error={
               serverFieldError("name") ?? getFieldState("name", formState).error
             }
-            {...fieldProps(nameRegistration)}
+            {...fieldProps(nameRegistration, "name")}
           />
         )}
         <TextField
@@ -77,7 +85,7 @@ function AuthForm(props: AuthFormComponentProps) {
           error={
             serverFieldError("email") ?? getFieldState("email", formState).error
           }
-          {...fieldProps(emailRegistration)}
+          {...fieldProps(emailRegistration, "email")}
         />
         <PasswordField
           id="password"
@@ -102,7 +110,7 @@ function AuthForm(props: AuthFormComponentProps) {
           description={
             isRegister && `Минимум ${registerRequestPasswordMin} символов`
           }
-          {...fieldProps(passwordRegistration)}
+          {...fieldProps(passwordRegistration, "password")}
         />
         {isRegister && (
           <PasswordField
@@ -110,7 +118,7 @@ function AuthForm(props: AuthFormComponentProps) {
             label="Повторите пароль"
             autoComplete="new-password"
             error={getFieldState("confirm", formState).error}
-            {...fieldProps(confirmRegistration)}
+            {...fieldProps(confirmRegistration, "confirm")}
           />
         )}
         {isRegister && (

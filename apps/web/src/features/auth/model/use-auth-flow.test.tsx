@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey, type User } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
+import { EMAIL_VERIFICATION_RESEND_DELAY_SECONDS } from "../config/email-verification";
 import { useAuthFlow } from "./use-auth-flow";
 
 const workspacesUrl = `${API_URL}/api/workspaces`;
@@ -39,8 +40,30 @@ function setup() {
   return { queryClient, result };
 }
 
+const realSetTimeout = globalThis.setTimeout;
+
+// Доводит countdown повторной отправки до нуля: хук тикает по одну секунду,
+// и между тиками React должен отрендериться — даём ему реальный macrotask,
+// иначе fake timers остановятся на первом тике.
+async function reachResendReady() {
+  for (
+    let second = 0;
+    second < EMAIL_VERIFICATION_RESEND_DELAY_SECONDS;
+    second += 1
+  ) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    });
+  }
+}
+
 beforeEach(() => {
   push.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("useAuthFlow", () => {
@@ -160,9 +183,17 @@ describe("useAuthFlow", () => {
       }),
     );
 
+    vi.useFakeTimers();
     const { result } = setup();
 
     act(() => result.current.handleAccepted("new@company.ru", "password123"));
+    // Новая попытка начинается с 60-секундного countdown повторной отправки:
+    // без этого handleResend заблокирован и isResending останется false.
+    await reachResendReady();
+    // Дальше идём по сети на реальных таймерах: поддельные таймеры мешают
+    // fetch и уведомлениям React Query, а countdown уже на нуле.
+    vi.useRealTimers();
+
     act(() => {
       void result.current.verification.handleResend();
     });
@@ -184,6 +215,24 @@ describe("useAuthFlow", () => {
     act(() => result.current.handleBack());
 
     expect(result.current.step).toBe("form");
+  });
+
+  it("при 401 invalid_credentials проверка кода возвращает к форме", async () => {
+    server.use(
+      http.post(verifyEmailUrl, () =>
+        HttpResponse.json(
+          { statusCode: 401, errorCode: "invalid_credentials", message: "x" },
+          { status: 401 },
+        ),
+      ),
+    );
+
+    const { result } = setup();
+
+    act(() => result.current.handleAccepted("new@company.ru", "password123"));
+    act(() => result.current.verification.handleCodeChange("123456"));
+
+    await waitFor(() => expect(result.current.step).toBe("form"));
   });
 
   it("после handleVerified завершает вход: сессия в кэше и переход на главную", async () => {

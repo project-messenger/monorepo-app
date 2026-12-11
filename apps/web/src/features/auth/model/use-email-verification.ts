@@ -16,16 +16,25 @@ import {
   formatResendCountdown,
 } from "../config/email-verification";
 import { authErrorCodeOf } from "./auth-api-errors";
+import { verifyEmailCodeSchema } from "./schemas";
 
 type UseEmailVerificationProps = {
   email: string;
   password: string;
   onVerified: (user: User) => void;
+  // Вызывается при 401 invalid_credentials, чтобы сценарий мог вернуться к форме.
+  onInvalidCredentials?: () => void;
   attempt?: number;
 };
 
 function useEmailVerification(props: UseEmailVerificationProps) {
-  const { email, password, onVerified, attempt = 0 } = props;
+  const {
+    email,
+    password,
+    onVerified,
+    onInvalidCredentials,
+    attempt = 0,
+  } = props;
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<FieldError>();
   const [statusError, setStatusError] = useState<string>();
@@ -52,7 +61,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     setFieldError(undefined);
     setStatusError(undefined);
     setResendNotice(undefined);
-    setSecondsUntilResend(0);
+    setSecondsUntilResend(EMAIL_VERIFICATION_RESEND_DELAY_SECONDS);
   }
 
   useEffect(() => {
@@ -65,11 +74,14 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     return () => window.clearTimeout(timerId);
   }, [secondsUntilResend]);
 
+  // EMAIL_VERIFICATION_CODE_LENGTH — только маска ввода (slice/maxLength),
+  // валидность — сгенерированная схема.
+  function isCodeValid(value: string) {
+    return verifyEmailCodeSchema.safeParse(value).success;
+  }
+
   async function submitCode(value: string) {
-    if (
-      value.length !== EMAIL_VERIFICATION_CODE_LENGTH ||
-      verifyInFlight.current
-    ) {
+    if (!isCodeValid(value) || verifyInFlight.current) {
       return;
     }
 
@@ -105,6 +117,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
       } else if (errorCode === "invalid_credentials") {
         setCode("");
         setStatusError(emailVerificationCopy.invalidCredentials);
+        onInvalidCredentials?.();
       } else {
         setStatusError(emailVerificationCopy.verifyError);
       }
@@ -195,9 +208,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     resendLabel,
     isInputDisabled: verifyEmail.isPending || resendCode.isPending,
     isSubmitDisabled:
-      code.length !== EMAIL_VERIFICATION_CODE_LENGTH ||
-      verifyEmail.isPending ||
-      resendCode.isPending,
+      !isCodeValid(code) || verifyEmail.isPending || resendCode.isPending,
     isResendDisabled:
       secondsUntilResend > 0 || resendCode.isPending || verifyEmail.isPending,
     isResending: resendCode.isPending,

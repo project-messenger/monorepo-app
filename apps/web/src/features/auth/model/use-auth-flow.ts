@@ -47,10 +47,17 @@ export function useAuthFlow() {
     void finish(user);
   }
 
+  // 401 invalid_credentials: мутация уже отклонена, поэтому возвращаемся к
+  // форме напрямую, в обход guard'а handleBack.
+  function handleInvalidCredentials() {
+    setFlow((state) => ({ ...state, step: "form" }));
+  }
+
   const verification = useEmailVerification({
     email: flow.email,
     password: flow.password,
     onVerified: handleAuthenticated,
+    onInvalidCredentials: handleInvalidCredentials,
     attempt,
   });
 

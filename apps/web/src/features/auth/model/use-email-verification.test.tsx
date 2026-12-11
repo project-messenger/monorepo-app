@@ -22,18 +22,22 @@ const user: User = {
   name: "Иван",
 };
 
-function setup() {
+function setup(
+  extraProps: { attempt?: number; onInvalidCredentials?: () => void } = {},
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const onVerified = vi.fn();
 
-  const { result } = renderHook(
-    () =>
+  const { result, rerender } = renderHook(
+    ({ attempt }: { attempt?: number }) =>
       useEmailVerification({
         email: user.email,
         password: "password123",
         onVerified,
+        ...extraProps,
+        attempt,
       }),
     {
       wrapper: ({ children }) => (
@@ -41,10 +45,11 @@ function setup() {
           {children}
         </QueryClientProvider>
       ),
+      initialProps: { attempt: extraProps.attempt },
     },
   );
 
-  return { onVerified, result };
+  return { onVerified, result, rerender };
 }
 
 const realSetTimeout = globalThis.setTimeout;
@@ -146,6 +151,26 @@ describe("useEmailVerification", () => {
     expect(onVerified).not.toHaveBeenCalled();
   });
 
+  it("при invalid_credentials зовёт onInvalidCredentials", async () => {
+    server.use(
+      http.post(verifyUrl, () =>
+        HttpResponse.json(
+          { statusCode: 401, errorCode: "invalid_credentials", message: "x" },
+          { status: 401 },
+        ),
+      ),
+    );
+    const onInvalidCredentials = vi.fn();
+    const { onVerified, result } = setup({ onInvalidCredentials });
+
+    await act(async () => {
+      result.current.handleCodeChange("123456");
+    });
+
+    expect(onInvalidCredentials).toHaveBeenCalledTimes(1);
+    expect(onVerified).not.toHaveBeenCalled();
+  });
+
   it("при сетевой ошибке показывает общий текст подтверждения", async () => {
     server.use(http.post(verifyUrl, () => HttpResponse.error()));
     const { onVerified, result } = setup();
@@ -198,6 +223,21 @@ describe("useEmailVerification", () => {
       emailVerificationCopy.resendCountdown("01:00"),
     );
     expect(result.current.code).toBe("");
+  });
+
+  it("при новой попытке подтверждает сброс countdown повторной отправки", async () => {
+    vi.useFakeTimers();
+    const { result, rerender } = setup();
+    await reachResendReady();
+
+    expect(result.current.isResendDisabled).toBe(false);
+
+    rerender({ attempt: 1 });
+
+    expect(result.current.isResendDisabled).toBe(true);
+    expect(result.current.resendLabel).toBe(
+      emailVerificationCopy.resendCountdown("01:00"),
+    );
   });
 
   it("при ошибке повторной отправки показывает ошибку запроса", async () => {
