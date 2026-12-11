@@ -168,7 +168,7 @@ export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
 - **Проверки полей не переписывайте — берите их из контракта.** Схему формы (`features/*/model/schemas.ts`)
   собирайте через `extend` от сгенерированной модели, а лимиты и форматы подключайте `.pipe(Model.shape.<поле>)`:
   проверка остаётся одна — из `generated/model/*.zod.ts`. В схеме формы только то, чего в контракте нет: `trim`,
-  проверка на пустоту, `confirm`, `terms`:
+  проверка на пустоту, `confirm`:
 
 ```ts
 import { z } from "zod";
@@ -187,7 +187,6 @@ const registerFields = RegisterRequestSchema.extend({
     .min(1, { error: "Введите пароль" })
     .pipe(RegisterRequestSchema.shape.password),
   confirm: z.string().min(1, { error: "Повторите пароль" }),
-  terms: z.boolean().refine(Boolean, { error: "Нужно принять условия" }),
 });
 
 // при `when` сверяем пароли, как только оба поля сами по себе валидны
@@ -199,7 +198,7 @@ export const registerSchema = registerFields
     path: ["confirm"],
     when: (payload) => passwordPair.safeParse(payload.value).success,
   })
-  // confirm и terms нужны только форме — на бэкенд уходит тело RegisterRequest.
+  // confirm нужен только форме — на бэкенд уходит тело RegisterRequest.
   // Поля перечислены явно: новое поле формы не уйдёт в запрос по ошибке.
   .transform(({ name, email, password }): RegisterRequest => ({
     name,
@@ -208,28 +207,34 @@ export const registerSchema = registerFields
   }));
 ```
 
-Полный код — `features/auth/model/schemas.ts`. Схема логина устроена так же и отбрасывает `remember`:
-в `LoginRequest` его нет.
+Полный код — `features/auth/model/schemas.ts`. Схема логина также основана на контракте API
+и не содержит дополнительных полей формы.
 
 - **Тексты ошибок контракта задаёт резолвер, а не схема.** У проверки из контракта нет русского текста, а если
   писать его в схеме, придётся снова объявить `.min(...)` — то есть вернуть копию правила. Поэтому перевод живёт
-  в `features/*/model/error-messages.ts`, а резолвер собирается там же, где схема: `features/*/model/schemas.ts`
-  экспортирует `loginResolver` / `registerResolver` (`zodResolver(schema, { error: authErrorMessage })`).
-  Форма подключает готовый резолвер и не может забыть про тексты. Функция получает ошибку zod и возвращает текст,
+  в `features/*/model/error-messages.ts`, а резолвер собирается там же, где схема: `features/*/model/schemas.ts`.
+  В фиче `auth` экспортируются `loginResolver`, `registerResolver` и функция `createAuthResolver(mode)`,
+  которая выбирает схему в зависимости от режима входа или регистрации.
+  Хук `useAuthForm` (`features/auth/model/use-auth-form.ts`) подключает резолвер через `createAuthResolver(props.mode)`.
+  Начальные значения формы определяет функция `getDefaultValues(mode)` из `features/auth/lib/get-default-values.ts`.
+  Хук подключает их через `defaultValues: getDefaultValues(props.mode)`.
+  Компонент `AuthForm` получает состояние и методы формы из `useAuthForm`.
+  Настройка текстов ошибок остаётся в модели (`zodResolver(schema, { error: authErrorMessage })`).
+  Функция `authErrorMessage` получает ошибку zod и возвращает текст,
   а числа берёт из неё же (`issue.minimum`, `issue.maximum`) — при смене контракта устаревать нечему.
   Незнакомые поля и проверки она не трогает: там работают сообщения из схемы.
 - **Граница простая** — куда писать текст ошибки:
 
-  | Что не так с полем                                                             | Где текст                 |
-  | ------------------------------------------------------------------------------ | ------------------------- |
-  | лимит или формат из контракта (`too_small`, `too_big`, `invalid_format`)       | `model/error-messages.ts` |
-  | правило, которого в контракте нет: пустое поле, «пароли не совпадают», `terms` | `model/schemas.ts`        |
+  | Что не так с полем                                                       | Где текст                 |
+  | ------------------------------------------------------------------------ | ------------------------- |
+  | лимит или формат из контракта (`too_small`, `too_big`, `invalid_format`) | `model/error-messages.ts` |
+  | правило, которого в контракте нет: пустое поле, «пароли не совпадают»    | `model/schemas.ts`        |
 
   Проверку не переобъявляйте ради текста: сообщение в `error-messages.ts` — единственное место, где живёт
   формулировка для контрактной ошибки, и она общая для всех форм фичи.
 
 - **Чего в контракте нет** и что остаётся во фронтенде: правила, которых нет в API («пароли
-  совпадают»), лишние для бэкенда поля (`confirm`, `terms`, `remember`) и преобразования вроде
+  совпадают»), лишнее для бэкенда поле `confirm` и преобразования вроде
   `trim`/`toLowerCase` — email бэкенд нормализует сам. Тексты ошибок контракта — в `error-messages.ts`,
   сообщения полей формы — в схеме. Лишние поля перед отправкой отбрасывайте `.transform` в схеме формы, как
   в примере выше, — тогда `onSubmit` получает ровно `RegisterRequest`.
@@ -311,5 +316,4 @@ const [assignee, setAssignee] = useQueryState("assignee", parseAsString);
   CI ([docs/architecture.md](../../../docs/architecture.md#контракт-фронтенд--бэкенд)). Ответы бэкенда во время
   работы не проверяем — ни хуки Orval, ни свой код вроде `useSession`: схемы есть, но рантайм-валидацию ответов
   по-прежнему не делаем, а в монорепе типы и CI уже ловят расхождение (решено с фронтендом 2026-11-29).
-- В `@app/shared` остаются только события WebSocket. Правила, нужные только интерфейсу (повтор пароля, «запомнить
-  меня»), — во фронтенде.
+- В `@app/shared` остаются только события WebSocket. Правила, нужные только интерфейсу (повтор пароля), — во фронтенде.

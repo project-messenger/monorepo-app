@@ -12,7 +12,7 @@ describe("LoginForm", () => {
     render(<LoginForm />);
 
     expect(
-      screen.getByRole("textbox", { name: "Рабочий email" }),
+      screen.getByRole("textbox", { name: "Рабочая почта" }),
     ).toHaveAttribute("type", "email");
   });
 });

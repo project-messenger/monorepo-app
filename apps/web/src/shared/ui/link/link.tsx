@@ -11,6 +11,10 @@ const linkVariants = cva(
       variant: {
         muted: "",
         inline: "text-body underline-offset-4 hover:underline",
+        // Вариант для ссылок на тёмном сайдбаре (футер сайдбара пространства) —
+        // базовые цвета muted/foreground на нём не читаются.
+        sidebar:
+          "text-body text-sidebar-primary hover:text-sidebar-primary hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring",
       },
     },
     defaultVariants: { variant: "muted" },

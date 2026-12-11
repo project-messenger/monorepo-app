@@ -20,7 +20,7 @@ const meta = {
   argTypes: {
     variant: {
       control: "select",
-      options: ["default", "app", "settings"],
+      options: ["default", "app", "settings", "inline"],
     },
   },
   render: (args) => (
@@ -46,3 +46,4 @@ export const Default: Story = {};
 export const App: Story = { args: { variant: "app" } };
 export const Settings: Story = { args: { variant: "settings" } };
 export const Disabled: Story = { args: { variant: "app", disabled: true } };
+export const Inline: Story = { args: { variant: "inline" } };

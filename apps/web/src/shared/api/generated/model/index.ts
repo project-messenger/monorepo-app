@@ -7,9 +7,11 @@
 
 export * from "./addProjectMemberRequest.zod.ts";
 export * from "./assignableWorkspaceRole.zod.ts";
+export * from "./authControllerForgotPasswordBody.zod.ts";
 export * from "./authControllerLoginBody.zod.ts";
 export * from "./authControllerRegisterBody.zod.ts";
 export * from "./authControllerResendCodeBody.zod.ts";
+export * from "./authControllerResetPasswordBody.zod.ts";
 export * from "./authControllerVerifyEmailBody.zod.ts";
 export * from "./badRequestResponse.zod.ts";
 export * from "./conversationsControllerFindMessagesParams.zod.ts";
@@ -22,6 +24,7 @@ export * from "./directMessageUser.zod.ts";
 export * from "./errorCode.zod.ts";
 export * from "./errorResponse.zod.ts";
 export * from "./fieldError.zod.ts";
+export * from "./forgotPasswordRequest.zod.ts";
 export * from "./healthStatus.zod.ts";
 export * from "./incomingInvitation.zod.ts";
 export * from "./invitationEmailStatus.zod.ts";
@@ -44,6 +47,7 @@ export * from "./registerByInvitationRequest.zod.ts";
 export * from "./registerRequest.zod.ts";
 export * from "./registerResponse.zod.ts";
 export * from "./resendVerificationCodeRequest.zod.ts";
+export * from "./resetPasswordRequest.zod.ts";
 export * from "./transferOwnershipRequest.zod.ts";
 export * from "./updateMemberRoleRequest.zod.ts";
 export * from "./updateProjectMemberRoleRequest.zod.ts";

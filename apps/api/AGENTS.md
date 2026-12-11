@@ -31,9 +31,11 @@ role change, removal, leave, ownership transfer (KAN-79) — are implemented. Wh
 (`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
 (accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
 decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
-Projects (`src/projects/`): only the contract so far (KAN-71) — every endpoint validates its input and answers 501.
-The implementation must also extend `MembersService.remove()` and `leave()`: a user who leaves a workspace leaves all
-its projects in the same transaction (docs/permissions.md).
+Projects (`src/projects/`): projects and their members (contract KAN-71, implementation KAN-93). Who may do what is in
+`project-permissions.ts`; `findProjectAccess()` (`project-access.ts`) reads the project with the caller's roles and
+answers 404 to whoever may not see it; changes start with `lockMembership()` like the workspace ones.
+`project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a workspace
+takes the user out of its projects without code in `MembersService`.
 Direct messages (KAN-96, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md)): one
 `conversations` table with `kind`, `conversation_members`, `messages`. Read or write a conversation only after
 `findAccessibleConversation()` (`conversation-access.ts`): the user is in the conversation **and** still in its
@@ -73,6 +75,10 @@ Workflow for people — [README.md](./README.md#база-данных).
   signs in only a user whose `users.email_verified_at` is set. Codes go through `VerificationCodeService` (its limits
   are checked in SQL, with the database's `now()`); store only their hash and never log a code.
   `test/email-verification.e2e-spec.ts` reads codes from Mailpit (`test/mailpit.ts`).
+- Password reset (KAN-89): the package's `PasswordResetService` runs it (`POST /auth/forgot-password`,
+  `POST /auth/reset-password`); our side is `PasswordResetAccountHandler` (lookup, the email with its 60 s limit,
+  the password update, which also verifies the email) and `DrizzleEmailTokenStore` (`email_tokens`, only the token's
+  hash). The package registers both by their constructors, like the session store.
 - Passwords: the package's `PasswordHasher` only. Never return the hash or put a password, code, token or cookie in a
   log; `test/auth-flow.e2e-spec.ts` checks the logs.
 - The cookie name comes from `sessionCookieName()` (`src/auth/session-cookie.ts`); e2e tests run with the dev origin,
