@@ -23,6 +23,11 @@ for attempt in 1 2 3 4 5; do
     test -n "$sha"
     echo "sha=$sha" >> "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
     exit 0
+  else
+    pipeline_status=("${PIPESTATUS[@]}")
+    # Retry SSH transport errors, not a failed deployment command or local output.
+    test "${pipeline_status[1]}" = 0 || exit "${pipeline_status[1]}"
+    test "${pipeline_status[0]}" = 255 || exit "${pipeline_status[0]}"
   fi
   if [ "$attempt" -lt 5 ]; then sleep 30; fi
 done
