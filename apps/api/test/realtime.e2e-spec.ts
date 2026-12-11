@@ -6,7 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
-import type { App } from 'supertest/types.js';
+import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
 import { sessions } from './../src/auth/sessions.table.js';
@@ -33,7 +33,7 @@ describe('WebSocket (e2e, PostgreSQL, Redis)', () => {
   const createdUserIds: string[] = [];
 
   interface Instance {
-    app: INestApplication<App>;
+    app: INestApplication<Server>;
     port: number;
     sessions: SessionService;
   }
@@ -43,7 +43,7 @@ describe('WebSocket (e2e, PostgreSQL, Redis)', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    const app = moduleRef.createNestApplication<INestApplication<App>>();
+    const app = moduleRef.createNestApplication<INestApplication<Server>>();
     setupApp(app);
     await connectWebSockets(app);
     await app.listen(0, '127.0.0.1');

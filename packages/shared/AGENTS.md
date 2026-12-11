@@ -23,7 +23,9 @@ constants. Everything is exported from `src/index.ts`; both apps import `@app/sh
   `<entity>:<action>` (`message:send`). Both apps pass these interfaces to socket.io as generics, so an unknown event
   or a wrong payload type is a type error on both sides ([ADR-0018](../../docs/adr/0018-websocket-gateway.md)).
 - New schemas go in `src/schemas/<entity>.ts` and are re-exported from `src/index.ts`.
-- Module resolution is `NodeNext`: relative imports end in `.js` (`./schemas/user.js`).
+- Relative imports end in `.ts` (`./schemas/user.ts`): the built backend loads these sources with Node.js type
+  stripping, which doesn't map `.js` to `.ts`. So only erasable TypeScript (`erasableSyntaxOnly`): no `enum`,
+  no `namespace`, no constructor parameter properties — see [`docs/architecture.md`](../../docs/architecture.md).
 - Zod 4 API (`z.email()`, `z.uuid()`), not Zod 3 (`z.string().email()`).
 
 ## Done (shared)

@@ -1,0 +1,108 @@
+import {
+  SendMessagePayloadSchema,
+  SeqSchema,
+  SyncMessagesPayloadSchema,
+} from '@app/shared';
+import { MessageHistoryQuerySchema } from './conversations.schema.js';
+
+// The payload schemas of the socket events live in @app/shared, which has no
+// test runner: they are checked here, where the gateway uses them.
+const conversationId = '2B0C9F3E-6A52-4A8E-9A43-2C1B0F8F7D11';
+const clientId = '8c7e5a1d-3f2b-4c6d-9e8f-1a2b3c4d5e6f';
+
+describe('SeqSchema', () => {
+  it.each(['0', '1', '9223372036854775807'])('takes %s', (value) => {
+    expect(SeqSchema.safeParse(value).success).toBe(true);
+  });
+
+  it.each([
+    ['a negative number', '-1'],
+    ['a leading zero', '01'],
+    ['a fraction', '1.5'],
+    ['a number', 1],
+    ['more than a bigint', '9223372036854775808'],
+    ['20 digits', '10000000000000000000'],
+  ])('refuses %s', (_, value) => {
+    expect(SeqSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('SendMessagePayloadSchema', () => {
+  it('trims the text and lower-cases the ids', () => {
+    expect(
+      SendMessagePayloadSchema.parse({
+        conversationId,
+        clientId,
+        text: ' Hi ',
+      }),
+    ).toEqual({
+      conversationId: conversationId.toLowerCase(),
+      clientId,
+      text: 'Hi',
+    });
+  });
+
+  it.each([
+    ['spaces only', '   '],
+    ['more than 4000 characters', 'a'.repeat(4001)],
+    ['a NUL character', 'a\u0000b'],
+  ])('refuses a text of %s', (_, text) => {
+    expect(
+      SendMessagePayloadSchema.safeParse({ conversationId, clientId, text })
+        .success,
+    ).toBe(false);
+  });
+
+  it('takes a text of exactly 4000 characters', () => {
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId,
+        text: 'a'.repeat(4000),
+      }).success,
+    ).toBe(true);
+  });
+
+  it('refuses a clientId that is not a UUID', () => {
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId: 'tmp-1',
+        text: 'Hi',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('SyncMessagesPayloadSchema', () => {
+  it('takes null to sync from the start', () => {
+    expect(
+      SyncMessagesPayloadSchema.parse({ conversationId, afterChangeSeq: null }),
+    ).toEqual({
+      conversationId: conversationId.toLowerCase(),
+      afterChangeSeq: null,
+    });
+  });
+
+  it('requires afterChangeSeq: a missing one is a client bug', () => {
+    expect(
+      SyncMessagesPayloadSchema.safeParse({ conversationId }).success,
+    ).toBe(false);
+  });
+});
+
+describe('MessageHistoryQuerySchema', () => {
+  it('gives 50 messages by default', () => {
+    expect(MessageHistoryQuerySchema.parse({})).toEqual({ limit: 50 });
+  });
+
+  it('reads the limit from the query string', () => {
+    expect(
+      MessageHistoryQuerySchema.parse({ limit: '100', beforeSeq: '7' }),
+    ).toEqual({ limit: 100, beforeSeq: '7' });
+  });
+
+  it.each(['0', '101', '1.5', 'ten'])('refuses the limit %s', (limit) => {
+    expect(MessageHistoryQuerySchema.safeParse({ limit }).success).toBe(false);
+  });
+});

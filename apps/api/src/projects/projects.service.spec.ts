@@ -1,0 +1,273 @@
+import { HttpException } from '@nestjs/common';
+import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
+import type { ProjectRole } from './projects.schema.js';
+import { ProjectsService } from './projects.service.js';
+
+// The database is fake (test/fake-database.ts): what the queries find and lock
+// is checked against real PostgreSQL in test/projects.e2e-spec.ts. Here — the
+// answer the service picks from the rows it gets, and what it writes.
+describe('ProjectsService', () => {
+  const me = 'user-me';
+  const other = 'user-other';
+  const workspace = { id: 'ws-1', name: 'Dev team' };
+  const project = { id: 'pr-1', name: 'Site', description: '' };
+  // The answers of lockMembership(): the workspace row, then the caller's role.
+  const signedInAs = (role: WorkspaceRole) => [[workspace], [{ role }]];
+  // The answer of findProjectAccess(): the project with the caller's roles.
+  const access = (
+    workspaceRole: WorkspaceRole,
+    projectRole: ProjectRole | null,
+  ) => [{ ...project, workspaceRole, projectRole }];
+
+  let queries: FakeQuery[];
+  function service(answers: unknown[][]) {
+    const fake = fakeDatabase(answers);
+    queries = fake.queries;
+    return new ProjectsService(fake.db);
+  }
+  const writes = () => queries.filter((query) => query.kind !== 'select');
+
+  async function errorOf(promise: Promise<unknown>) {
+    const error: unknown = await promise.then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    if (!(error instanceof HttpException)) throw new Error('No HttpException');
+    return { status: error.getStatus(), body: error.getResponse() };
+  }
+
+  describe('findAll', () => {
+    it('answers 404 to a non-member of the workspace', async () => {
+      const projects = service([[]]);
+
+      expect(await errorOf(projects.findAll(me, workspace.id))).toMatchObject({
+        status: 404,
+      });
+    });
+
+    it('gives a Member only their projects: an inner join', async () => {
+      const projects = service([[{ role: 'member' }], []]);
+
+      await projects.findAll(me, workspace.id);
+
+      expect(queries[1].args).toHaveProperty('innerJoin');
+      expect(queries[1].args).not.toHaveProperty('leftJoin');
+    });
+
+    it.each(['owner', 'admin'] as const)(
+      'gives the %s every project: a left join',
+      async (role) => {
+        const rows = [{ ...project, role: null }];
+        const projects = service([[{ role }], rows]);
+
+        expect(await projects.findAll(me, workspace.id)).toEqual(rows);
+        expect(queries[1].args).toHaveProperty('leftJoin');
+      },
+    );
+  });
+
+  describe('create', () => {
+    const created = [project];
+
+    it('makes the creator Project Admin and adds the members', async () => {
+      const projects = service([
+        ...signedInAs('admin'),
+        [{ userId: other }],
+        created,
+        [],
+      ]);
+
+      const result = await projects.create(me, workspace.id, {
+        name: 'Site',
+        members: [{ userId: other, role: 'developer' }],
+      });
+
+      expect(result).toEqual({ ...project, role: 'project_admin' });
+      expect(writes().map((query) => query.args.values)).toEqual([
+        { workspaceId: workspace.id, name: 'Site', description: '' },
+        [
+          {
+            projectId: project.id,
+            workspaceId: workspace.id,
+            userId: me,
+            role: 'project_admin',
+          },
+          {
+            projectId: project.id,
+            workspaceId: workspace.id,
+            userId: other,
+            role: 'developer',
+          },
+        ],
+      ]);
+    });
+
+    it('does not look the members up when there are none', async () => {
+      const projects = service([...signedInAs('owner'), created, []]);
+
+      await projects.create(me, workspace.id, { name: 'Site' });
+
+      expect(queries.map((query) => query.kind)).toEqual([
+        'select',
+        'select',
+        'insert',
+        'insert',
+      ]);
+    });
+
+    it('answers 403 to a Member', async () => {
+      const projects = service(signedInAs('member'));
+
+      expect(
+        await errorOf(projects.create(me, workspace.id, { name: 'Site' })),
+      ).toMatchObject({ status: 403 });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 404 when a user from members is not in the workspace', async () => {
+      const projects = service([...signedInAs('owner'), []]);
+
+      const error = await errorOf(
+        projects.create(me, workspace.id, {
+          name: 'Site',
+          members: [{ userId: other, role: 'developer' }],
+        }),
+      );
+
+      expect(error.status).toBe(404);
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 400 when the creator is in members, after the role check', async () => {
+      const projects = service(signedInAs('owner'));
+
+      const error = await errorOf(
+        projects.create(me, workspace.id, {
+          name: 'Site',
+          members: [{ userId: me, role: 'developer' }],
+        }),
+      );
+
+      expect(error.status).toBe(400);
+      expect(queries).toHaveLength(2);
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 404, not 400, to a stranger who lists themselves', async () => {
+      const projects = service([[workspace], []]);
+
+      expect(
+        await errorOf(
+          projects.create(me, workspace.id, {
+            name: 'Site',
+            members: [{ userId: me, role: 'developer' }],
+          }),
+        ),
+      ).toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('findOne', () => {
+    it('gives the caller’s project role, null when not in it', async () => {
+      const projects = service([access('owner', null)]);
+
+      expect(await projects.findOne(me, workspace.id, project.id)).toEqual({
+        ...project,
+        role: null,
+      });
+    });
+
+    it('answers 404 to a Member who is not in the project', async () => {
+      const projects = service([access('member', null)]);
+
+      expect(
+        await errorOf(projects.findOne(me, workspace.id, project.id)),
+      ).toMatchObject({ status: 404 });
+    });
+
+    it('answers 404 when there is no such project', async () => {
+      const projects = service([[]]);
+
+      expect(
+        await errorOf(projects.findOne(me, workspace.id, project.id)),
+      ).toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('update', () => {
+    it('changes only the given fields and updatedAt', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [{ ...project, description: 'New' }],
+      ]);
+
+      const result = await projects.update(me, workspace.id, project.id, {
+        description: 'New',
+      });
+
+      expect(result).toEqual({
+        ...project,
+        description: 'New',
+        role: 'project_admin',
+      });
+      const [update] = writes();
+      expect(update.args.set).toEqual({
+        description: 'New',
+        updatedAt: expect.any(Date),
+      });
+    });
+
+    it.each([
+      ['a Developer', 'member', 'developer'],
+      ['an Owner who has not joined', 'owner', null],
+    ] as const)('answers 403 to %s', async (_, ws, pr) => {
+      const projects = service([...signedInAs(ws), access(ws, pr)]);
+
+      expect(
+        await errorOf(
+          projects.update(me, workspace.id, project.id, { name: 'X' }),
+        ),
+      ).toMatchObject({ status: 403 });
+      expect(writes()).toEqual([]);
+    });
+  });
+
+  describe('remove', () => {
+    it('lets an Admin who is not in the project delete it', async () => {
+      const projects = service([
+        ...signedInAs('admin'),
+        access('admin', null),
+        [],
+      ]);
+
+      await projects.remove(me, workspace.id, project.id);
+
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+    });
+
+    it('answers 403 to a Project Admin who is a workspace Member', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+      ]);
+
+      expect(
+        await errorOf(projects.remove(me, workspace.id, project.id)),
+      ).toMatchObject({ status: 403 });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 404, not 403, to a Member who is not in the project', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', null),
+      ]);
+
+      expect(
+        await errorOf(projects.remove(me, workspace.id, project.id)),
+      ).toMatchObject({ status: 404 });
+    });
+  });
+});

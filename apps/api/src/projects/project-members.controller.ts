@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Param,
   Patch,
   Post,
@@ -20,11 +19,13 @@ import {
   ApiOkResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { CurrentUser } from '@nestjs/authentication';
 import { z } from 'zod';
 import {
   BadRequestResponseSchema,
   ErrorResponseSchema,
 } from '../common/error.schema.js';
+import type { PublicUser } from '../users/users.service.js';
 import { UserIdSchema } from '../workspaces/members.schema.js';
 import {
   BAD_ID,
@@ -34,6 +35,7 @@ import {
 } from '../workspaces/api-descriptions.js';
 import { WorkspaceIdSchema } from '../workspaces/workspaces.schema.js';
 import { PROJECT_NOT_FOUND } from './api-descriptions.js';
+import { ProjectMembersService } from './project-members.service.js';
 import {
   AddProjectMemberRequestSchema,
   ProjectIdSchema,
@@ -49,11 +51,12 @@ const NOT_PROJECT_ADMIN =
 
 const MEMBER_NOT_FOUND = `${PROJECT_NOT_FOUND} Also: the user in the path is not a member of this project.`;
 
-// KAN-71: only the contract, like ProjectsController. Every endpoint validates
-// its input and answers 501 until the implementation lands. Who may do what —
-// docs/permissions.md, sections 2 and 3.
+// Contract KAN-71, implementation KAN-93 (ProjectMembersService). Who may do
+// what — docs/permissions.md, sections 2 and 3.
 @Controller('workspaces/:id/projects/:projectId/members')
 export class ProjectMembersController {
+  constructor(private readonly members: ProjectMembersService) {}
+
   @Get()
   @ApiOkResponse({
     standardSchema: z.array(ProjectMemberSchema),
@@ -78,10 +81,11 @@ export class ProjectMembersController {
     description: PROJECT_NOT_FOUND,
   })
   findAll(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
-  ): ProjectMember[] {
-    throw new NotImplementedException();
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+  ): Promise<ProjectMember[]> {
+    return this.members.findAll(user.id, id, projectId);
   }
 
   @Post()
@@ -112,12 +116,13 @@ export class ProjectMembersController {
       'The user is in the project already: `errorCode: already_project_member`. To change their role, use `PATCH …/members/{userId}`.',
   })
   add(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
     @Body({ schema: AddProjectMemberRequestSchema })
-    _body: AddProjectMemberRequest,
-  ): ProjectMember {
-    throw new NotImplementedException();
+    body: AddProjectMemberRequest,
+  ): Promise<ProjectMember> {
+    return this.members.add(user.id, id, projectId, body.userId, body.role);
   }
 
   @Patch(':userId')
@@ -143,13 +148,14 @@ export class ProjectMembersController {
     description: MEMBER_NOT_FOUND,
   })
   updateRole(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
-    @Param('userId', { schema: UserIdSchema }) _userId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('userId', { schema: UserIdSchema }) userId: string,
     @Body({ schema: UpdateProjectMemberRoleRequestSchema })
-    _body: UpdateProjectMemberRoleRequest,
-  ): ProjectMember {
-    throw new NotImplementedException();
+    body: UpdateProjectMemberRoleRequest,
+  ): Promise<ProjectMember> {
+    return this.members.updateRole(user.id, id, projectId, userId, body.role);
   }
 
   @Delete(':userId')
@@ -175,10 +181,11 @@ export class ProjectMembersController {
     description: MEMBER_NOT_FOUND,
   })
   remove(
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
-    @Param('userId', { schema: UserIdSchema }) _userId: string,
-  ): void {
-    throw new NotImplementedException();
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('userId', { schema: UserIdSchema }) userId: string,
+  ): Promise<void> {
+    return this.members.remove(user.id, id, projectId, userId);
   }
 }

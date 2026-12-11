@@ -28,8 +28,8 @@ import type {
   UpdateProjectRequest,
 } from "../model";
 
-import { apiFetch } from "../../http";
-import type { ErrorType } from "../../http";
+import { apiFetch } from "../../http.ts";
+import type { ErrorType } from "../../http.ts";
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
