@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { User } from "@/shared/api";
 
 import { useAuthSuccess } from "./use-auth-success";
+import { useEmailVerification } from "./use-email-verification";
 import type { AuthFormInitialValues } from "./types";
 
 type AuthFlowState = {
@@ -41,13 +42,21 @@ export function useAuthFlow() {
     void finish(user);
   }
 
+  const verification = useEmailVerification({
+    email: flow.email,
+    password: flow.password,
+    onVerified: handleAuthenticated,
+  });
+
   // 403 email_not_verified: тот же экран ввода кода, что и после регистрации.
   function handleEmailNotVerified(email: string, password: string) {
     setFlow({ step: "verification", email, password });
   }
 
   // Возврат к форме: email и пароль остаются в state для initialValues.
+  // Во время отправки кода возврат заблокирован.
   function handleBack() {
+    if (verification.isVerifying) return;
     setFlow((state) => ({ ...state, step: "form" }));
   }
 
@@ -61,6 +70,8 @@ export function useAuthFlow() {
     email: flow.email,
     password: flow.password,
     initialValues,
+    verification,
+    isVerifying: verification.isVerifying,
     handleAccepted,
     handleAuthenticated,
     handleEmailNotVerified,

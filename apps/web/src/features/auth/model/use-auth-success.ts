@@ -15,13 +15,19 @@ import { ROUTES } from "@/shared/config";
  * обновление кэша сессии и переход в двух формах. Пишем пользователя в кэш
  * сессии (apps/web/docs/state-and-data.md), загружаем список пространств и
  * ведём в первое — либо на главную, если пространств нет. Если список не
- * загрузился, всё равно уходим с экрана входа: пользователь вошёл.
+ * загрузился, всё равно уходим с экрана входа: пользователь вошёл. Перед
+ * записью отменяем активные запросы и чистим кэш, чтобы следующий
+ * пользователь на этом устройстве не увидел чужие данные.
  */
 export function useAuthSuccess() {
   const queryClient = useQueryClient();
   const router = useRouter();
 
   async function finish(user: User) {
+    await queryClient.cancelQueries();
+    queryClient.removeQueries({
+      predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
+    });
     queryClient.setQueryData(sessionQueryKey, user);
 
     try {

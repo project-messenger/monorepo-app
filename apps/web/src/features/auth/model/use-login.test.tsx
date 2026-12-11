@@ -147,4 +147,22 @@ describe("useLogin", () => {
     expect(onAuthenticated).not.toHaveBeenCalled();
     expect(onEmailNotVerified).not.toHaveBeenCalled();
   });
+
+  it("clearError сбрасывает ошибку статуса", async () => {
+    server.use(
+      http.post(loginUrl, () =>
+        HttpResponse.json({ message: "server error" }, { status: 500 }),
+      ),
+    );
+    const { onAuthenticated, onEmailNotVerified, result } = setup();
+
+    await act(() => result.current.submit(loginData));
+    expect(result.current.error).toBeDefined();
+
+    act(() => result.current.clearError());
+
+    expect(result.current.error).toBeUndefined();
+    expect(onAuthenticated).not.toHaveBeenCalled();
+    expect(onEmailNotVerified).not.toHaveBeenCalled();
+  });
 });

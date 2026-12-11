@@ -19,7 +19,9 @@ type RegisterFormProps = {
 };
 
 export function RegisterForm({ initialValues, onAccepted }: RegisterFormProps) {
-  const { submit, error, fieldErrors, isPending } = useRegister({ onAccepted });
+  const { submit, clearError, error, fieldErrors, isPending } = useRegister({
+    onAccepted,
+  });
 
   return (
     <>
@@ -45,6 +47,7 @@ export function RegisterForm({ initialValues, onAccepted }: RegisterFormProps) {
         <AuthForm
           mode="register"
           onSubmit={submit}
+          onFieldChange={clearError}
           statusError={error}
           fieldErrors={fieldErrors}
           isPending={isPending}

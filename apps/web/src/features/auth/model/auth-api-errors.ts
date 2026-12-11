@@ -30,12 +30,19 @@ type ServerFieldError = {
   path?: unknown;
   code?: unknown;
   message?: unknown;
+  minimum?: unknown;
+  maximum?: unknown;
 };
 
 /** Код ошибки из тела ответа бэкенда (`errorCode`), если тело — объект. */
 export function authErrorCodeOf(error: unknown): string | undefined {
   return errorCodeOf(error);
 }
+
+// Общий текст статусной ошибки: код или поля не распознаны, но пользователь
+// должен увидеть, что запрос не прошёл.
+const genericStatusErrorMessage =
+  "Не удалось выполнить запрос, попробуйте ещё раз";
 
 /**
  * Текст статусной ошибки под кнопкой отправки. `undefined` — ошибка не про
@@ -50,15 +57,20 @@ export function authStatusErrorMessage(error: unknown): string | undefined {
     case "missing_credentials":
       return "Неверный email или пароль";
     case "email_not_verified":
-    case "validation_failed":
       return undefined;
+    case "validation_failed":
+      // Если authServerFieldErrors не распознала поля — общий текст,
+      // а не пустота под кнопкой отправки.
+      return authServerFieldErrors(error)
+        ? undefined
+        : genericStatusErrorMessage;
     default:
       break;
   }
 
   if (error.status >= 500) return "Ошибка сервера, попробуйте позже";
 
-  return "Не удалось выполнить запрос, попробуйте ещё раз";
+  return genericStatusErrorMessage;
 }
 
 /**
@@ -84,6 +96,13 @@ export function authServerFieldErrors(
     const item = (raw ?? {}) as ServerFieldError;
     const field = String(item.path ?? "");
     if (!authFields.includes(field as AuthField)) continue;
+
+    // Ошибки длины без числа в ответе не переводим: текст получился бы
+    // с «undefined». Пропускаем проверку — покажется общий текст ошибки.
+    if (item.code === "too_small" || item.code === "too_big") {
+      const limit = item.code === "too_small" ? item.minimum : item.maximum;
+      if (typeof limit !== "number" || !Number.isFinite(limit)) continue;
+    }
 
     const message = authErrorMessage({
       ...item,

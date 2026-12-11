@@ -132,7 +132,8 @@ function useEmailVerification(props: UseEmailVerificationProps) {
   }
 
   async function handleResend() {
-    if (secondsUntilResend > 0 || resendCode.isPending) return;
+    if (secondsUntilResend > 0 || resendCode.isPending || verifyEmail.isPending)
+      return;
 
     setStatusError(undefined);
     setFieldError(undefined);
@@ -166,8 +167,10 @@ function useEmailVerification(props: UseEmailVerificationProps) {
       code.length !== EMAIL_VERIFICATION_CODE_LENGTH ||
       verifyEmail.isPending ||
       resendCode.isPending,
-    isResendDisabled: secondsUntilResend > 0 || resendCode.isPending,
+    isResendDisabled:
+      secondsUntilResend > 0 || resendCode.isPending || verifyEmail.isPending,
     isResending: resendCode.isPending,
+    isVerifying: verifyEmail.isPending,
     handleSubmit,
     handleCodeChange,
     handleCodePaste,

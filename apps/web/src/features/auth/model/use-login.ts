@@ -65,8 +65,13 @@ export function useLogin(params: UseLoginParams) {
     params.onAuthenticated(user);
   }
 
+  function clearError() {
+    setError(undefined);
+  }
+
   return {
     submit,
+    clearError,
     error,
     fieldErrors,
     isPending: login.isPending,

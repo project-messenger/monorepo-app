@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 
 describe("useAuthSuccess", () => {
-  it("кэширует пользователя и переходит в первое пространство", async () => {
+  it("чистит кэш прошлого пользователя и переходит в первое пространство", async () => {
     server.use(
       http.get(workspacesUrl, () =>
         HttpResponse.json([
@@ -55,10 +55,17 @@ describe("useAuthSuccess", () => {
       ),
     );
     const { queryClient, result } = setup();
+    // Данные прошлого пользователя: сессия и не-сессия.
+    queryClient.setQueryData(sessionQueryKey, { ...user, name: "Старый" });
+    queryClient.setQueryData(["chats"], [{ id: 1, title: "Старый чат" }]);
+    const cancelQueries = vi.spyOn(queryClient, "cancelQueries");
 
     await act(() => result.current.finish(user));
 
+    expect(cancelQueries).toHaveBeenCalled();
+    // Сессия перезаписана новым пользователем, чужие запросы удалены.
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+    expect(queryClient.getQueryData(["chats"])).toBeUndefined();
     expect(push).toHaveBeenCalledWith(
       "/6f1c1c3e-1111-4111-8111-111111111111/members",
     );

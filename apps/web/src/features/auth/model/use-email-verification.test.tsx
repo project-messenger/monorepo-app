@@ -214,4 +214,63 @@ describe("useEmailVerification", () => {
     expect(result.current.statusError).toBe(emailVerificationCopy.resendError);
     expect(result.current.resendNotice).toBeUndefined();
   });
+
+  it("пока идёт проверка кода, повторная отправка заблокирована, а после её завершения снова доступна", async () => {
+    vi.useFakeTimers();
+    let releaseVerification: () => void = () => {};
+    const verificationGate = new Promise<void>((resolve) => {
+      releaseVerification = resolve;
+    });
+    let requested = false;
+
+    server.use(
+      http.post(verifyUrl, async () => {
+        await verificationGate;
+        return HttpResponse.json(user);
+      }),
+      http.post(resendUrl, () => {
+        requested = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const { onVerified, result } = setup();
+    await reachResendReady();
+    // Дальше идём по сети: поддельные таймеры мешают fetch и уведомлениям
+    // React Query, а countdown уже на нуле и новый таймер не ставит.
+    vi.useRealTimers();
+
+    await act(async () => {
+      result.current.handleCodeChange("123456");
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    });
+
+    expect(result.current.isVerifying).toBe(true);
+    expect(result.current.isResendDisabled).toBe(true);
+
+    await act(async () => {
+      await result.current.handleResend();
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    });
+
+    expect(requested).toBe(false);
+    expect(result.current.resendNotice).toBeUndefined();
+
+    await act(async () => {
+      releaseVerification();
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    });
+
+    expect(onVerified).toHaveBeenCalledWith(user);
+    expect(result.current.isResendDisabled).toBe(false);
+
+    await act(async () => {
+      await result.current.handleResend();
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    });
+
+    expect(requested).toBe(true);
+    expect(result.current.resendNotice).toBe(emailVerificationCopy.resendSent);
+  });
 });

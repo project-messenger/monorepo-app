@@ -1,11 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +12,7 @@ import {
   EMAIL_VERIFICATION_RESEND_DELAY_SECONDS,
   emailVerificationCopy,
 } from "../config/email-verification";
+import { useEmailVerification } from "../model/use-email-verification";
 import { EmailVerification } from "./email-verification";
 
 const verifyUrl = `${API_URL}/api/auth/verify-email`;
@@ -53,6 +48,20 @@ async function reachResendReady() {
   }
 }
 
+function VerificationHarness(props: {
+  onVerified: (user: User) => void;
+  onBack: () => void;
+}) {
+  const { onVerified, onBack } = props;
+  const state = useEmailVerification({
+    email: user.email,
+    password: "password123",
+    onVerified,
+  });
+
+  return <EmailVerification email={user.email} state={state} onBack={onBack} />;
+}
+
 function setup(onVerified: (user: User) => void, onBack: () => void) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -60,12 +69,7 @@ function setup(onVerified: (user: User) => void, onBack: () => void) {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <EmailVerification
-        email={user.email}
-        password="password123"
-        onBack={onBack}
-        onVerified={onVerified}
-      />
+      <VerificationHarness onVerified={onVerified} onBack={onBack} />
     </QueryClientProvider>,
   );
 }
@@ -145,7 +149,12 @@ describe("EmailVerification", () => {
   });
 
   it("кнопка повторной отправки перезапускает countdown и показывает уведомление", async () => {
-    vi.useFakeTimers();
+    // shouldAdvanceTime: без него RTL-обёртка user-event ждёт реальный
+    // macrotask, который под fake timers не приходит, и клик зависает.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({
+      advanceTimers: vi.advanceTimersByTime,
+    });
     server.use(
       http.post(resendUrl, () => new HttpResponse(null, { status: 204 })),
     );
@@ -164,10 +173,10 @@ describe("EmailVerification", () => {
     });
     expect(resendButton).toBeEnabled();
 
-    // Клик через fireEvent: userEvent под fake timers ждёт внутренний
-    // setTimeout, который здесь никто не двигает.
+    // Ответ на повторную отправку приходит по реальному I/O: внутри act
+    // даём ему macrotask, чтобы уведомление успело отрендериться.
     await act(async () => {
-      fireEvent.click(resendButton);
+      await user.click(resendButton);
       await new Promise((resolve) => realSetTimeout(resolve, 0));
     });
 

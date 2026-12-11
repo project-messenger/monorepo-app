@@ -14,7 +14,7 @@ type AuthFlowProps = {
  * Сценарий входа и регистрации на одной странице: переключает форму и экран
  * подтверждения почты внутри текущей страницы, URL не меняется.
  */
-export function AuthFlow(props: AuthFlowProps) {
+function AuthFlow(props: AuthFlowProps) {
   const { mode } = props;
   const flow = useAuthFlow();
 
@@ -22,9 +22,8 @@ export function AuthFlow(props: AuthFlowProps) {
     return (
       <EmailVerification
         email={flow.email}
-        password={flow.password}
+        state={flow.verification}
         onBack={flow.handleBack}
-        onVerified={flow.handleVerified}
       />
     );
   }
@@ -42,3 +41,5 @@ export function AuthFlow(props: AuthFlowProps) {
     />
   );
 }
+
+export { AuthFlow };

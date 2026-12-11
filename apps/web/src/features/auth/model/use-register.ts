@@ -54,8 +54,13 @@ export function useRegister(params: UseRegisterParams) {
     params.onAccepted(data.email, data.password);
   }
 
+  function clearError() {
+    setError(undefined);
+  }
+
   return {
     submit,
+    clearError,
     error,
     fieldErrors,
     isPending: register.isPending,

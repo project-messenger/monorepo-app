@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,7 @@ import { API_URL } from "@/shared/config";
 import { useAuthFlow } from "./use-auth-flow";
 
 const workspacesUrl = `${API_URL}/api/workspaces`;
+const verifyEmailUrl = `${API_URL}/api/auth/verify-email`;
 
 const user: User = {
   id: "6f1c1c3e-0000-4000-8000-000000000000",
@@ -77,6 +78,42 @@ describe("useAuthFlow", () => {
     });
   });
 
+  it("во время проверки кода handleBack не возвращает к форме, а после проверки работает", async () => {
+    let resolveVerification: (() => void) | undefined;
+    const verificationFinished = new Promise<void>((resolve) => {
+      resolveVerification = resolve;
+    });
+
+    server.use(
+      http.post(verifyEmailUrl, async () => {
+        await verificationFinished;
+        return HttpResponse.json(
+          { message: "Internal server error" },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const { result } = setup();
+
+    act(() => result.current.handleAccepted("new@company.ru", "password123"));
+    act(() => result.current.verification.handleCodeChange("123456"));
+
+    await waitFor(() => expect(result.current.isVerifying).toBe(true));
+
+    act(() => result.current.handleBack());
+
+    expect(result.current.step).toBe("verification");
+
+    resolveVerification?.();
+
+    await waitFor(() => expect(result.current.isVerifying).toBe(false));
+
+    act(() => result.current.handleBack());
+
+    expect(result.current.step).toBe("form");
+  });
+
   it("после handleVerified завершает вход: сессия в кэше и переход на главную", async () => {
     server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
     const { queryClient, result } = setup();
@@ -84,7 +121,7 @@ describe("useAuthFlow", () => {
     await act(() => result.current.handleVerified(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith("/");
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
   });
 
   it("после onEmailNotVerified переходит к подтверждению", () => {
@@ -107,6 +144,6 @@ describe("useAuthFlow", () => {
 
     expect(result.current.step).toBe("form");
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith("/");
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
   });
 });

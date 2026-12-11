@@ -7,10 +7,11 @@ import { AuthHeader } from "./auth-header";
 type EmailVerificationIntroProps = {
   email: string;
   onBack: () => void;
+  isBackDisabled: boolean;
 };
 
 function EmailVerificationIntro(props: EmailVerificationIntroProps) {
-  const { email, onBack } = props;
+  const { email, onBack, isBackDisabled } = props;
 
   return (
     <>
@@ -33,6 +34,7 @@ function EmailVerificationIntro(props: EmailVerificationIntroProps) {
           variant="link"
           size="sm"
           className="h-auto px-0 py-0"
+          disabled={isBackDisabled}
           onClick={onBack}
         >
           {emailVerificationCopy.changeEmail}

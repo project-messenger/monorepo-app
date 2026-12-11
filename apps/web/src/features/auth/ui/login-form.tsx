@@ -26,7 +26,7 @@ export function LoginForm({
   onAuthenticated,
   onEmailNotVerified,
 }: LoginFormProps) {
-  const { submit, error, fieldErrors, isPending } = useLogin({
+  const { submit, clearError, error, fieldErrors, isPending } = useLogin({
     onAuthenticated,
     onEmailNotVerified,
   });
@@ -55,6 +55,7 @@ export function LoginForm({
         <AuthForm
           mode="login"
           onSubmit={submit}
+          onFieldChange={clearError}
           statusError={error}
           fieldErrors={fieldErrors}
           isPending={isPending}

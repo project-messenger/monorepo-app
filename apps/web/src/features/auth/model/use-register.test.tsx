@@ -110,4 +110,21 @@ describe("useRegister", () => {
     expect(result.current.fieldErrors).toBeUndefined();
     expect(onAccepted).not.toHaveBeenCalled();
   });
+
+  it("clearError сбрасывает ошибку статуса", async () => {
+    server.use(
+      http.post(registerUrl, () =>
+        HttpResponse.json({ message: "server error" }, { status: 500 }),
+      ),
+    );
+    const { onAccepted, result } = setup();
+
+    await act(() => result.current.submit(registerData));
+    expect(result.current.error).toBeDefined();
+
+    act(() => result.current.clearError());
+
+    expect(result.current.error).toBeUndefined();
+    expect(onAccepted).not.toHaveBeenCalled();
+  });
 });

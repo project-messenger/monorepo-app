@@ -13,8 +13,13 @@ import { useAuthForm } from "../model/use-auth-form";
 import { PasswordField } from "./password-field";
 import { TextField } from "./text-field";
 
-function AuthForm(props: AuthFormProps) {
-  const { fieldErrors, statusError, isPending } = props;
+type AuthFormComponentProps = AuthFormProps & {
+  // Сбрасывает устаревшую ошибку статуса при правке email или пароля.
+  onFieldChange?: () => void;
+};
+
+function AuthForm(props: AuthFormComponentProps) {
+  const { fieldErrors, statusError, isPending, onFieldChange } = props;
   const {
     isRegister,
     register,
@@ -23,6 +28,9 @@ function AuthForm(props: AuthFormProps) {
     formState,
     submit,
   } = useAuthForm(props);
+
+  const emailRegistration = register("email");
+  const passwordRegistration = register("password");
 
   // Серверная ошибка поля важнее zod-ошибки формы: показываем её первой.
   function serverFieldError(field: keyof NonNullable<AuthFormFieldErrors>) {
@@ -54,7 +62,11 @@ function AuthForm(props: AuthFormProps) {
           error={
             serverFieldError("email") ?? getFieldState("email", formState).error
           }
-          {...register("email")}
+          {...emailRegistration}
+          onChange={(event) => {
+            void emailRegistration.onChange(event);
+            onFieldChange?.();
+          }}
         />
         <PasswordField
           id="password"
@@ -79,7 +91,11 @@ function AuthForm(props: AuthFormProps) {
           description={
             isRegister && `Минимум ${registerRequestPasswordMin} символов`
           }
-          {...register("password")}
+          {...passwordRegistration}
+          onChange={(event) => {
+            void passwordRegistration.onChange(event);
+            onFieldChange?.();
+          }}
         />
         {isRegister && (
           <PasswordField

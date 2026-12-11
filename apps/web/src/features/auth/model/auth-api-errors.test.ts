@@ -51,12 +51,12 @@ describe("authStatusErrorMessage", () => {
     ).toBeUndefined();
   });
 
-  it("оставляет validation_failed без статусного текста", () => {
+  it("показывает общий текст при нераспознанных ошибках validation_failed", () => {
     expect(
       authStatusErrorMessage(
         apiError(400, { errorCode: "validation_failed", errors: [] }),
       ),
-    ).toBeUndefined();
+    ).toBe("Не удалось выполнить запрос, попробуйте ещё раз");
   });
 
   it("называет ошибку сервера при статусе 500 и выше", () => {
@@ -113,6 +113,19 @@ describe("authServerFieldErrors", () => {
       name: "Имя: минимум 2 симв.",
       password: "Пароль: неверный формат",
     });
+  });
+
+  it("не показывает undefined для ошибки длины без числа", () => {
+    const fieldErrors = authServerFieldErrors(
+      apiError(400, {
+        errorCode: "validation_failed",
+        errors: [
+          { path: "name", code: "too_big", message: "english" },
+          { path: "password", code: "too_small", message: "english" },
+        ],
+      }),
+    );
+    expect(fieldErrors).toBeUndefined();
   });
 
   it("отбрасывает поля вне name/email/password", () => {
