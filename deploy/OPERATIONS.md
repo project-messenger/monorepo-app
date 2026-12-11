@@ -1,0 +1,279 @@
+# Эксплуатация dev-стенда
+
+Для администратора VDS. Подключение разработчиков и текущий статус — в [README](./README.md).
+Действия на сервере выполняются через `ssh slack-dev` пользователем `admin` с sudo;
+команды сборки и проверок — из корня локального репозитория.
+
+## Файлы и доступ
+
+| Путь на VDS | Назначение |
+| --- | --- |
+| `/opt/messenger-dev/stack` | Текущая конфигурация; ссылка на `releases/<SHA>` |
+| `/etc/messenger-dev/stack.env` | Окружение Compose, включая пароль БД; root, `600` |
+| `/etc/messenger-dev/deploy.json` | HTTPS `healthUrl` для деплоя; root, `600` |
+| `/etc/messenger-dev/deploy-paused` | Запрет автоматического деплоя |
+| `/var/lib/messenger-dev/` | `current.json`, `attempt.json`, watermark и история успешных версий |
+| `/usr/local/lib/messenger-dev/deploy.mts` | Доверенная команда; обновляется администратором из проверенного main |
+
+Секреты находятся вне Git и образов. Каталог `/etc/messenger-dev` — root, `700`;
+`deploy.json` не может быть symlink. Дополнительные секреты API — в `api.env` из
+[шаблона окружения](./dev/.env.example). Не печатайте `docker compose config` без `--quiet`: там пароль БД.
+Переменные терминала имеют приоритет над env-файлом.
+
+Публичные порты — SSH, HTTP и HTTPS (22/80/443). API, БД, Redis и мониторинг не публикуют свои порты.
+`deploy` не входит в группы Docker/sudo и может вызвать только
+`sudo -n /usr/local/sbin/messenger-dev-deploy` без аргументов. Ключ CI отдельный, с `restrict`;
+проверка host keys обязательна, административный ключ в Actions не используется.
+
+## Первый запуск на подготовленном VDS
+
+Текущий хост: `95.182.102.76`, Ubuntu, `linux/amd64`, 2 CPU / 4 ГБ RAM / 40 ГБ диска.
+Нужны Docker/Compose с поддержкой `up --wait --wait-timeout`, Git, `flock`, curl, OpenSSL,
+Certbot и **Node.js 24 LTS ≥ 24.12 по `/usr/bin/node` на хосте**. Node.js в API-образе его не заменяет.
+
+### Сертификат
+
+На новом хосте сначала настройте HTTP-сервер для ACME webroot `/var/lib/messenger-dev/acme`.
+Затем выпустите сертификат (email владельца вводится в терминале):
+
+```sh
+sudo certbot certonly --webroot -w /var/lib/messenger-dev/acme \
+  --ip-address 95.182.102.76 --preferred-profile shortlived --cert-name slack-dev-ip
+```
+
+Compose монтирует весь `/etc/letsencrypt`, чтобы ссылки `live/` → `archive/` работали:
+`TLS_CERTS_DIR=/etc/letsencrypt`, `TLS_CERT_PATH=live/slack-dev-ip`.
+
+### Первая доставка образа без registry
+
+На локальном компьютере из чистого checkout (Bash; платформа указана и для ARM-компьютера):
+
+```bash
+set -euo pipefail
+git status --short
+revision=$(git rev-parse HEAD)
+image="messenger-api:$revision"
+archive="/tmp/messenger-api-$revision.tar.gz"
+docker buildx build --platform linux/amd64 --load -f apps/api/Dockerfile \
+  --label "org.opencontainers.image.revision=$revision" -t "$image" .
+docker image save "$image" | gzip > "$archive"
+shasum -a 256 "$archive"
+scp "$archive" slack-dev:
+ssh slack-dev "sha256sum messenger-api-$revision.tar.gz"
+```
+
+Сравните SHA-256. При совпадении загрузите образ на VDS:
+
+```bash
+ssh -t slack-dev "sudo docker image load -i messenger-api-$revision.tar.gz"
+ssh -t slack-dev "sudo docker image inspect '$image' --format '{{.Os}}/{{.Architecture}} user={{.Config.User}}'"
+```
+
+Ожидается `linux/amd64 user=node`. Доставьте также `deploy/dev/` и `apps/api/migrations/`
+из того же коммита с сохранением относительных путей, без локальных env-файлов.
+
+### Bootstrap и секреты
+
+Из доставленного checkout на VDS (замените `COMMIT_SHA` полным SHA загруженного образа):
+
+```sh
+sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev-deploy.pub
+```
+
+[Bootstrap](./dev/bootstrap.sh) создаёт окружение с паролем PostgreSQL, секрет Grafana и htpasswd Mailpit,
+применяет миграции, запускает стек и проверяет API/почту/Socket.IO.
+Публичный ключ deploy — необязательный второй аргумент; готовый htpasswd — необязательный третий.
+Без готового htpasswd логин Mailpit — `dev`, пароль хранится в `/etc/messenger-dev/mail-access`.
+Пароль Grafana — в `/etc/messenger-dev/grafana-admin-password`, логин — `admin`.
+Пароли читать только через sudo в терминале и передавать вне Git/чата.
+
+При повторном bootstrap секреты сохраняются; `API_IMAGE` в существующем `stack.env` обновляйте явно.
+Для конфигурации с мониторингом на существующем VDS заранее выполните
+`sudo bash deploy/dev/prepare-monitoring.sh`: файл пароля Grafana должен принадлежать `472:472`, права `400`.
+Изменение этого файла после первого входа не меняет пароль в БД Grafana.
+Для команды создаются отдельные учётные записи Viewer; anonymous и самостоятельная регистрация выключены.
+Автодеплой загруженные setup-скрипты не исполняет.
+
+## Настройка автоматической доставки
+
+1. Из проверенного checkout main доставьте `deploy.mts`, `deploy.example.json` и `install-deploy.sh`.
+   При первой установке подготовьте конфигурацию; на действующем VDS сохраните существующий файл:
+
+   ```sh
+   sudo install -d -o root -g root -m 700 /etc/messenger-dev
+   sudo install -o root -g root -m 600 deploy/dev/deploy.example.json /etc/messenger-dev/deploy.json
+   sudoedit /etc/messenger-dev/deploy.json
+   ```
+
+   Укажите в JSON `"healthUrl": "https://95.182.102.76/api/health"`, затем выполните
+   `sudo bash deploy/dev/install-deploy.sh`. Установщик проверяет конфигурацию, Node.js и sudoers.
+2. На VDS выполните `sudo -H docker login ghcr.io -u GHCR_USERNAME` (подставьте владельца токена) и введите отдельный PAT classic
+   с `read:packages` и доступом к приватному пакету организации. Учётные данные root:
+   `/root/.docker` — `700`, `config.json` — `600`; Docker хранит токен без шифрования.
+3. В GitHub Actions задайте Secrets `DEV_SSH_KEY` и `DEV_SSH_KNOWN_HOSTS` (заранее проверенные ключи хоста),
+   Repository variable `DEV_SSH_HOST=95.182.102.76`. SSH-пользователь `deploy` и удалённая команда фиксированы.
+4. Пакет `ghcr.io/project-messenger/monorepo-app-api` должен быть **Private**, связан с репозиторием,
+   Actions должен иметь право публикации. Публикация использует `GITHUB_TOKEN`.
+
+[Workflow](../.github/workflows/deploy-dev.yml) запускается после успешного push-CI main,
+раз в 15 минут и вручную с main. PR не запускает деплой. Выбирается последний успешный push-CI
+по `run_number`; образ получает SHA-тег и фиксируется по digest с проверкой revision label.
+Существующие SHA-теги не пересобираются; не удаляйте нужные для отката образы.
+
+Порядок доставки: `flock` → проверка SHA/образа/файлов → PostgreSQL/Redis → миграции → Compose →
+`nginx -t`/reload → внешний HTTPS и совпадение образа API. Watermark запрещает старые версии даже после
+ошибки миграции. Неудачный health не запускает автоматический откат. SSH повторяется до пяти раз;
+после недоступности VDS доставку восстанавливает очередная сверка. Расписание Actions может задерживаться
+или отключаться GitHub при неактивности репозитория.
+
+### Первое включение после merge KAN-46
+
+До merge и успешного CI main **сохранить паузу**. После них:
+
+1. Переустановить доверенную команду из проверенного main через `install-deploy.sh`.
+2. Убедиться, что подготовлены секреты и конфигурация, затем административно снять паузу:
+
+   ```sh
+   sudo rm /etc/messenger-dev/deploy-paused
+   ```
+
+3. Запустить workflow `Deploy shared dev` с main и проверить настоящую цепочку Actions → GHCR → VDS.
+   Ручной вызов команды на VDS сам по себе не подтверждает доставку из Actions.
+
+## Диагностика
+
+На VDS:
+
+```sh
+sudo cat /var/lib/messenger-dev/current.json
+sudo cat /var/lib/messenger-dev/attempt.json
+sudo cat /var/lib/messenger-dev/watermark
+sudo docker compose --env-file /etc/messenger-dev/stack.env -f /opt/messenger-dev/stack/deploy/dev/compose.yml ps -a
+sudo docker compose --env-file /etc/messenger-dev/stack.env -f /opt/messenger-dev/stack/deploy/dev/compose.yml logs --tail 100 api nginx
+```
+
+`curl --fail https://95.182.102.76/api/ready` проверяет внешний HTTPS и зависимости API.
+Healthcheck Nginx проверяет только внутренний HTTP endpoint; `healthy` не доказывает доступность HTTPS.
+
+`current.json` — последний подтверждённый деплой; `attempt.json` — последняя попытка, включая отказ подготовки
+до получения digest. После неудачного обновления контейнеры уже могут использовать новую версию —
+сверяйте `docker inspect`. До первого автоматического деплоя файлов может не быть.
+Одна внешняя команда ограничена 10 минутами; после обрыва Docker-клиента `messenger-dev-migrate`
+может продолжить работу. Проверьте его завершение перед повтором, не удаляйте работающий migrator.
+
+При 503 от `/api/ready` проверьте PostgreSQL/Redis и логи в Grafana. При недоступности всего VDS
+смотрите Grafana Cloud и консоль хостинга. После восстановления: `uptime`, `free -h`, `df -h`,
+`sudo journalctl -k -b`, `sudo journalctl -u docker --since '30 minutes ago'`.
+Журнал ОС Alloy не собирает. При проблемах доставки проверьте доступ/срок PAT, Secrets, host keys и сеть;
+повторы не исправляют ошибку миграции или неверные секреты.
+
+### Административный откат
+
+Выберите ранее успешно развёрнутый SHA из `/var/lib/messenger-dev/<SHA>.json` и проверьте совместимость
+старого API с уже применённой схемой. Выполните, заменив `COMMIT_SHA`:
+
+```sh
+sudo env -i PATH=/usr/bin:/bin HOME=/root /usr/bin/node /usr/local/lib/messenger-dev/deploy.mts rollback COMMIT_SHA
+```
+
+Команда ставит автодеплой на паузу и возвращает сохранённые конфигурацию и digest.
+Миграции назад не применяются, volumes не удаляются. После исправления вернуть актуальную версию можно так:
+
+```sh
+sudo rm /etc/messenger-dev/deploy-paused
+sudo /usr/local/sbin/messenger-dev-deploy
+```
+
+Первая ручная установка не имеет метаданных автоматического отката; прежний checkout сохранён в `stack-kan48`.
+
+### Данные и сертификаты
+
+Обычный `down` и пересоздание контейнеров сохраняют volumes. **Не применяйте `down --volumes` на VDS.**
+Смена пароля в `stack.env` не меняет пароль уже созданной БД. Резервные копии — отдельная задача;
+контролируйте место через `df -h` и `docker system df`, не очищайте volumes для освобождения места.
+Releases/образы автоматически не удаляются. `unhealthy` сам по себе не перезапускает контейнер.
+
+Продление сертификата обслуживает `snap.certbot.renew.timer`;
+[hook](./dev/renew-nginx.sh) проверяет и перезагружает текущий Nginx:
+
+```sh
+sudo certbot renew --cert-name slack-dev-ip --dry-run --run-deploy-hooks
+systemctl list-timers snap.certbot.renew.timer
+```
+
+## Логи и внешние уведомления
+
+Сервисы и версии — в [Compose](./dev/compose.yml), переменные — в [шаблоне](./dev/.env.example),
+настройки — в [monitoring/](./dev/monitoring). Alloy собирает только свой Compose-проект,
+метки — `service` и `environment="dev"`. Docker-логи: `local`, 10 МБ × 3.
+Alloy — доверенный контейнер с Docker socket; bind mount `:ro` не ограничивает методы Docker API.
+Логи приложений не передаются в Grafana Cloud.
+
+Loki: хранение `168h` с Compactor, ограничение поиска `168h`; физическое удаление chunks асинхронно
+(по умолчанию дополнительная задержка 2 часа). Семь дней не ограничивают объём диска.
+Для проверки коллегой запросите уникальный путь `/KAN50-probe-<дата-время>` и найдите 404:
+`{service="nginx"} |= "KAN50-probe-<дата-время>"`. Не используйте в нём секреты.
+В целевой конфигурации Nginx маскирует токены приглашений и исключает query string из access log;
+error log для маршрутов приглашений выключен. Другие error logs могут содержать исходный URI.
+Статус доставки этой конфигурации — в [README](./README.md#текущий-статус).
+
+[Grafana Cloud check](https://lavendermantel2130.grafana.net/a/grafana-synthetic-monitoring-app/checks/102922/dashboard):
+
+| Параметр | Значение |
+| --- | --- |
+| Проверка | HTTP GET `https://95.182.102.76/api/ready`, TLS включён, строго 200 |
+| Тело ответа | `"status"\s*:\s*"ok"` |
+| Запуск | Две публичные точки, каждые 180 с, timeout 5 с |
+| Порог отказа | Failed Checks: 3 из 6 за 10 минут |
+| Уведомления | Email участнику Cloud-организации; resolved включены |
+| Группировка | `environment`, `service`, без `probe`; wait 30 с, interval 5 мин, repeat 24 ч |
+
+Notification policy: `namespace=synthetic_monitoring`, `environment=dev`; в старых tenants метка может
+называться `label_environment` — сверяйте фактические labels. Получатель — почта регистрации владельца;
+тестовое письмо получено. Cloud-проверка включена, обе регулярные пробы были успешны.
+Проверяйте лимиты Cloud-плана; платные опции не включаются автоматически.
+Полное отключение VDS проверяется только в согласованное окно с доступом к консоли хостинга для включения.
+Отдельной внешней проверки WebSocket нет; HTTP readiness не доказывает его работоспособность.
+
+Наблюдение удаления логов начато `2026-12-11T00:18:46Z`; до истечения семи дней и задержки Compactor
+фактическое удаление не подтверждено. Протокол ручной установки на VDS:
+`/home/admin/kan50-a70c8d0/acceptance.log`, `acceptance.json`; root-метаданные —
+`/var/lib/messenger-dev/manual-installation.json`. Оставшаяся приёмка перечислена в README.
+
+## Локальные проверки перед изменением инфраструктуры
+
+Нужны Node.js 24 ≥ 24.12, pnpm, Docker, Bash, curl и OpenSSL. Соберите тестовый образ из корня:
+
+```sh
+docker build -f apps/api/Dockerfile -t messenger-api:kan47 .
+```
+
+На Linux выполните:
+
+```sh
+pnpm verify:deploy
+```
+
+`verify:deploy` проверяет типы, lint и unit-тесты; настоящая блокировка требует Linux с `flock`.
+На macOS вместо `verify:deploy` выполните:
+
+```sh
+pnpm typecheck:deploy && pnpm lint:deploy
+docker run --rm --entrypoint node -v "$PWD:/workspace:ro" -w /workspace \
+  messenger-api:kan47 --test deploy/dev/deploy.test.mts deploy/dev/reconcile.test.mts
+```
+
+Затем на обеих системах выполните Docker-сценарии:
+
+```sh
+bash deploy/dev/smoke-test.sh
+# Requires a built API image and Docker; uses a separate temporary project.
+KAN49_TEST_IMAGE=messenger-api:kan47 node deploy/dev/integration-test.mts
+```
+
+Smoke и integration используют временные проекты, тестовые секреты и сертификаты,
+удаляют только свои volumes/образы. Они проверяют миграции, HTTP/WebSocket, мониторинг, сбои,
+откат и сохранность данных; GitHub API и GHCR в integration заменены fixtures.
+Unit-тесты и оба Docker-сценария запускаются в CI; результаты прогонов — в PR.
+Реальная доставка Actions/GHCR, внешние письма об отказе/восстановлении, поиск ошибки коллегой
+и физическое удаление старых логов требуют отдельной приёмки.
