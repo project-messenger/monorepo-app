@@ -7,6 +7,42 @@
 Команды выполняются из корня монорепозитория. Нужны Docker с Compose и существующие сертификаты.
 Локальная инфраструктура по-прежнему запускается через `pnpm infra:up`; это отдельный Compose-проект.
 
+## Статус приёмки KAN-46 на 11 декабря 2026 года
+
+Общий стенд установлен и работает. KAN-46 ещё не завершена: готовность реализации и ручная установка
+не заменяют проверку автоматической доставки и оставшуюся эксплуатационную приёмку.
+
+| Часть | Состояние | Что требуется для завершения |
+| --- | --- | --- |
+| KAN-47/48 | Образ, VDS, HTTPS, данные и доступ локального фронтенда проверены; ручная приёмка принята пользователем | Ревью общего PR |
+| KAN-49 | Реализация проверена изолированно; автодеплой намеренно на паузе | После merge и успешного CI main — Actions → приватный GHCR → VDS, восстановление доставки, повтор старого запуска и административный откат |
+| KAN-50 | Grafana/Loki/Alloy установлены; внешняя проверка включена, обе регулярные пробы успешны | Viewer-доступ и поиск ошибки коллегой, реальные уведомления об отказе/восстановлении и их группировка, фактическое удаление старых логов |
+
+Пользователь подтвердил 11 декабря: Viewer-доступ и проверка коллегой выполняются после создания PR
+и завершения проверок; полное отключение VDS требует отдельного согласованного окна.
+Проверка retention возможна после 18 декабря с учётом задержки Compactor.
+До merge и успешного CI main файл `/etc/messenger-dev/deploy-paused` сохраняется.
+
+Ревью агентом всей ветки относительно `origin/main` (`4cfc185`) 11 декабря не выявило существенных
+дефектов кода. Перед подготовкой PR повторно выполнены проверки:
+
+```text
+pnpm typecheck / pnpm lint / pnpm build: exit 0 (Turborepo cache)
+web verify: 53 files passed, 283 tests passed; typecheck, lint, Prettier passed
+api unit: 31 files passed, 247 tests passed
+api e2e: 15 files passed, 259 tests passed; isolated PostgreSQL/Redis/Mailpit; db:check passed
+deployment: typecheck/lint exit 0; Linux node:test 24 passed, 0 failed, 0 skipped
+Docker smoke: KAN-47/48/50 smoke test passed; KAN-49: 7 PASS
+OpenAPI + Orval: regenerated, no diff
+actionlint 1.7.12 (without ShellCheck), bash -n, git diff --check: exit 0
+VDS HTTPS: /api/ready 200; unauthenticated Grafana and Mailpit 401
+```
+
+Steiger потребовал повтор вне sandbox из-за `EMFILE`. Временное e2e-окружение агент сначала задал
+с неверными SMTP-параметрами; после их исправления весь прогон прошёл без изменений кода.
+Временные Docker-проекты и их volumes удалены. Браузерную приёмку в этом повторе не выполняли;
+CI, CodeRabbit и ревью команды выполняются в PR. Эксплуатационные проверки из таблицы остаются открытыми.
+
 ## Образ API
 
 ```sh
@@ -345,7 +381,8 @@ ssh -i ~/.ssh/slack-dev-deploy deploy@95.182.102.76 'sudo -n -l; test ! -r /etc/
 повторная установка администратором после ревью, отдельно от автодеплоя.
 При переходе с Python сначала установить Node.js, подготовить `deploy.json` и переустановить доверенную команду; существующие
 releases, метаданные, watermark и файл блокировки сохраняются. Python для деплоя больше не требуется;
-системный Python не удалять. На VDS этот переход ещё не выполнен.
+системный Python не удалять. На текущем VDS переход выполнен 2026-12-11: Node.js `24.22.3`
+установлен в `/usr/bin/node` из соответствующего `linux/amd64` API-образа, доверенная команда переустановлена.
 Рабочий checkout KAN-48 при первой успешной доставке сохраняется в `stack-kan48`;
 `stack` становится ссылкой на `/opt/messenger-dev/releases/<SHA>`, Certbot hook продолжает работать.
 
@@ -440,7 +477,8 @@ symlink, отсутствие/ошибки JSON, а также DNS/IPv4 SSH-хо
   чужой владелец файла/каталога отклоняется; процесс UID 65534 не может изменить/заменить конфигурацию
   или запустить привилегированный деплой. Все три проверки — `PASS`.
 - `actionlint 1.7.12` (без ShellCheck), `bash -n` и `git diff --check` — exit 0.
-- GitHub variable и серверный файл не создавались; VDS и реальная цепочка Actions → GHCR → VDS не проверялись.
+- На этом этапе GitHub variable и серверный файл ещё не создавались; VDS и реальная цепочка Actions → GHCR → VDS не проверялись.
+  Последующая установка описана в [приёмке VDS 11 декабря](#установка-на-vds-2026-12-11).
 
 Проверено агентом 2026-12-11 после переноса на TypeScript:
 
@@ -451,7 +489,7 @@ symlink, отсутствие/ошибки JSON, а также DNS/IPv4 SSH-хо
 - `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` — exit 0; API — 247 тестов, web — 283.
   Первый lint получил `EMFILE` в sandbox; повтор вне sandbox прошёл без изменений настроек.
 - `actionlint 1.7.12` (без ShellCheck), `bash -n` и `git diff --check` — exit 0.
-- VDS, Actions/GHCR и API e2e в рамках переноса не проверялись; серверная команда ещё не переустановлена.
+- VDS, Actions/GHCR и API e2e в рамках этого этапа переноса не проверялись; серверная команда тогда ещё не была переустановлена.
 
 Проверено агентом 2026-12-10 для прежней Python-реализации KAN-49 (история проверок):
 
@@ -507,7 +545,7 @@ symlink, отсутствие/ошибки JSON, а также DNS/IPv4 SSH-хо
 - Локальный smoke-тест сохраняет также письма Mailpit после `down/up`.
 
 Ручная приёмка принята по указанию пользователя от 2026-12-10; дополнительных прогонов агентом это не означает.
-Образ API на стенде соответствует исходному коммиту `24f94bb43cb6237f8d59fb184ba5668703888d0f`;
+На этапе KAN-48 образ API на стенде соответствовал исходному коммиту `24f94bb43cb6237f8d59fb184ba5668703888d0f`;
 исходники API в KAN-48 не менялись. Единая доставка образа и конфигурации по SHA вводится в KAN-49.
 
 ## Следующие подзадачи
@@ -611,7 +649,13 @@ Group by — `environment`, `service`, без `probe`, чтобы точки п�
 [per-check alerts](https://grafana.com/docs/grafana-cloud/observe-and-act/testing/synthetic-monitoring/configure-alerts/configure-per-check-alerts/),
 [группировка уведомлений](https://grafana.com/docs/grafana/latest/alerting/fundamentals/notifications/group-alert-notifications/).
 
-Пользователь подтвердил создание проверки и сохранение группировки; проверка выключена до установки нового API.
+Пользователь подтвердил создание проверки и сохранение группировки. После установки нового API на VDS
+2026-12-11 агент включил существующую проверку `messenger-dev-ready` (ID `102922`): две точки,
+интервал 180 с. Результаты доступны в [Grafana Cloud](https://lavendermantel2130.grafana.net/a/grafana-synthetic-monitoring-app/checks/102922/dashboard).
+При первом запуске Cloud вернул HTTP 200, но проверка тела упала из-за лишнего пробела в конце regexp.
+Агент убрал пробел; предварительный Test с правильным выражением успешно выполнен из NorthCalifornia
+и Frankfurt; затем обе регулярные пробы завершились успешно. Первоначальные ошибки regexp не являются
+проверкой полного отключения VDS.
 Отдельную внешнюю проверку Socket.IO пока отложили: HTTP readiness не проверяет WebSocket через Nginx.
 Проверки авторизованного Socket.IO уже есть в `verify-api.mjs` и e2e, но постоянно снаружи не выполняются.
 
@@ -642,7 +686,41 @@ Group by — `environment`, `service`, без `probe`, чтобы точки п�
 проверка сохранности логов и поиск тестовой ошибки коллегой. Полное выключение требует возможности включить
 сервер из панели хостинга: SSH после выключения недоступен. Семидневное фактическое удаление логов требует
 длительного наблюдения; локальный тест проверяет конфигурацию retention и сохранение данных при перезапуске.
-KAN-50 остаётся открытой до настройки и приёмки работающей внешней проверки.
+KAN-50 остаётся открытой до проверки коллегой, приёмки реальных уведомлений и группировки,
+а также фактического удаления логов по сроку хранения.
+
+### Установка на VDS 2026-12-11
+
+Агент собрал `linux/amd64` API-образ из коммита `a70c8d0dbf3a4f7d11297f25bb89e4a57ee23016`;
+образ и `deploy/dev/` с миграциями доставлены по SSH с совпавшими SHA-256. Секреты окружения
+и существующие данные сохранены. На сервере проверены архитектура, `user=node`, revision label и ID образа.
+Конфигурация находится в `/opt/messenger-dev/releases/<SHA>`, `stack` указывает на этот релиз;
+прежний каталог сохранён как `stack-kan48`. В GitHub задана variable `DEV_SSH_HOST`.
+Grafana-пароль создан только на VDS, в Git/чат не передавался; `deploy.json` принадлежит root, права `600`.
+
+Вывод административной приёмки:
+
+```text
+PASS: pinned API, migrations, matching configuration, HTTPS and /api/ready
+PASS: Grafana is available over HTTPS and requires authentication
+PASS: Nginx Docker log reaches Alloy, Loki and authenticated Grafana search
+PASS: registration, SMTP delivery to Mailpit and email verification
+PASS: HTTP/CORS/CSRF, two independent authenticated clients, real Socket.IO and logout disconnect
+PASS: internal ports are unpublished and bounded Docker logging is preserved
+PASS: PostgreSQL/Redis data, Grafana authentication and collected Loki logs survive stack restart
+```
+
+Независимые HTTPS-запросы подтвердили `/api/ready` → `200 {"status":"ok"}` и
+`/grafana/api/user` без авторизации → `401`. Временные PostgreSQL/Redis-пробы удалены.
+Протокол на VDS: `/home/admin/kan50-a70c8d0/acceptance.log` и `acceptance.json` (права `600`, без секретов);
+root-копия метаданных — `/var/lib/messenger-dev/manual-installation.json`.
+
+Это ручная доставка рабочего коммита, а не приёмка Actions → GHCR → VDS. До merge и успешного CI main
+оставлен root-файл `/etc/messenger-dev/deploy-paused`, чтобы старый main не заменил вручную установленную версию.
+После merge администратор снимает паузу по инструкции отката выше, затем проверяется настоящая цепочка доставки.
+Согласованное полное отключение VDS, письма об отказе/восстановлении, группировка и поиск ошибки коллегой
+пока не выполнены. Наблюдение retention начато `2026-12-11T00:18:46Z`;
+проверка фактического удаления возможна после 18 декабря с учётом асинхронного Compactor.
 
 Проверено агентом 2026-12-10 до установки на VDS:
 
@@ -656,6 +734,6 @@ KAN-50 остаётся открытой до настройки и приёмк
   наблюдателей (`EMFILE`); повторы вне sandbox прошли без изменений кода.
 
 Пользователь подтвердил получение тестового email и сохранение группировки в Grafana Cloud.
-На этом этапе не проверены установка KAN-50 на VDS, успешный Cloud check нового `/api/ready`,
+На этапе 2026-12-10 не были проверены установка KAN-50 на VDS, успешный Cloud check нового `/api/ready`,
 уведомления о настоящем сбое и восстановлении, полное отключение VDS, поиск ошибки коллегой
 и фактическое удаление данных после 7 дней.
