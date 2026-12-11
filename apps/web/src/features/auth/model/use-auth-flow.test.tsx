@@ -11,6 +11,7 @@ import { useAuthFlow } from "./use-auth-flow";
 
 const workspacesUrl = `${API_URL}/api/workspaces`;
 const verifyEmailUrl = `${API_URL}/api/auth/verify-email`;
+const resendEmailUrl = `${API_URL}/api/auth/verify-email/resend`;
 
 const user: User = {
   id: "6f1c1c3e-0000-4000-8000-000000000000",
@@ -108,6 +109,77 @@ describe("useAuthFlow", () => {
     resolveVerification?.();
 
     await waitFor(() => expect(result.current.isVerifying).toBe(false));
+
+    act(() => result.current.handleBack());
+
+    expect(result.current.step).toBe("form");
+  });
+
+  it("после ошибки проверки новая попытка с другим email начинается с чистого состояния", async () => {
+    server.use(
+      http.post(verifyEmailUrl, () =>
+        HttpResponse.json(
+          { message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    const { result } = setup();
+
+    act(() => result.current.handleAccepted("new@company.ru", "password123"));
+    act(() => result.current.verification.handleCodeChange("123456"));
+
+    await waitFor(() =>
+      expect(result.current.verification.statusError).toBeDefined(),
+    );
+
+    act(() => result.current.handleBack());
+    act(() =>
+      result.current.handleEmailNotVerified(
+        "another@company.ru",
+        "password123",
+      ),
+    );
+
+    expect(result.current.email).toBe("another@company.ru");
+    expect(result.current.verification.statusError).toBeUndefined();
+    expect(result.current.verification.code).toBe("");
+  });
+
+  it("во время повторной отправки кода handleBack не возвращает к форме, а после отправки работает", async () => {
+    let resolveResend: (() => void) | undefined;
+    const resendFinished = new Promise<void>((resolve) => {
+      resolveResend = resolve;
+    });
+
+    server.use(
+      http.post(resendEmailUrl, async () => {
+        await resendFinished;
+        return HttpResponse.json({});
+      }),
+    );
+
+    const { result } = setup();
+
+    act(() => result.current.handleAccepted("new@company.ru", "password123"));
+    act(() => {
+      void result.current.verification.handleResend();
+    });
+
+    await waitFor(() =>
+      expect(result.current.verification.isResending).toBe(true),
+    );
+
+    act(() => result.current.handleBack());
+
+    expect(result.current.step).toBe("verification");
+
+    resolveResend?.();
+
+    await waitFor(() =>
+      expect(result.current.verification.isResending).toBe(false),
+    );
 
     act(() => result.current.handleBack());
 

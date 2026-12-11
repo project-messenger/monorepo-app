@@ -30,9 +30,14 @@ const initialFlowState: AuthFlowState = {
 export function useAuthFlow() {
   const { finish } = useAuthSuccess();
   const [flow, setFlow] = useState<AuthFlowState>(initialFlowState);
+  // Каждый новый вход на экран подтверждения (регистрация или 403) увеличивает
+  // счётчик: по нему хак проверки сбрасывает старое состояние и отбрасывает
+  // ответы запросов прошлой попытки.
+  const [attempt, setAttempt] = useState(0);
 
   // Регистрация принята (202): письмо отправлено, показываем ввод кода.
   function handleAccepted(email: string, password: string) {
+    setAttempt((value) => value + 1);
     setFlow({ step: "verification", email, password });
   }
 
@@ -46,17 +51,19 @@ export function useAuthFlow() {
     email: flow.email,
     password: flow.password,
     onVerified: handleAuthenticated,
+    attempt,
   });
 
   // 403 email_not_verified: тот же экран ввода кода, что и после регистрации.
   function handleEmailNotVerified(email: string, password: string) {
+    setAttempt((value) => value + 1);
     setFlow({ step: "verification", email, password });
   }
 
   // Возврат к форме: email и пароль остаются в state для initialValues.
-  // Во время отправки кода возврат заблокирован.
+  // Во время отправки кода или повторной отправки возврат заблокирован.
   function handleBack() {
-    if (verification.isVerifying) return;
+    if (verification.isVerifying || verification.isResending) return;
     setFlow((state) => ({ ...state, step: "form" }));
   }
 

@@ -15,13 +15,14 @@ type EmailVerificationProps = {
 
 function EmailVerification(props: EmailVerificationProps) {
   const { email, state, onBack } = props;
+  const isBackDisabled = state.isVerifying || state.isResending;
 
   return (
     <div>
       <EmailVerificationIntro
         email={email}
         onBack={onBack}
-        isBackDisabled={state.isVerifying}
+        isBackDisabled={isBackDisabled}
       />
       <EmailVerificationForm state={state} />
     </div>

@@ -21,10 +21,11 @@ type UseEmailVerificationProps = {
   email: string;
   password: string;
   onVerified: (user: User) => void;
+  attempt?: number;
 };
 
 function useEmailVerification(props: UseEmailVerificationProps) {
-  const { email, password, onVerified } = props;
+  const { email, password, onVerified, attempt = 0 } = props;
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<FieldError>();
   const [statusError, setStatusError] = useState<string>();
@@ -35,6 +36,24 @@ function useEmailVerification(props: UseEmailVerificationProps) {
   const verifyEmail = useAuthControllerVerifyEmail();
   const resendCode = useAuthControllerResendCode();
   const verifyInFlight = useRef(false);
+  // Текущая попытка для асинхронных запросов: синхронизируется после рендера.
+  const attemptRef = useRef(attempt);
+  useEffect(() => {
+    attemptRef.current = attempt;
+  }, [attempt]);
+
+  // Новая попытка подтверждения: сбрасываем состояние прошлой попытки прямо
+  // во время рендера, чтобы не показывать устаревшие данные и не отставать
+  // от запросов, отправленных до смены попытки.
+  const [lastAttempt, setLastAttempt] = useState(attempt);
+  if (lastAttempt !== attempt) {
+    setLastAttempt(attempt);
+    setCode("");
+    setFieldError(undefined);
+    setStatusError(undefined);
+    setResendNotice(undefined);
+    setSecondsUntilResend(0);
+  }
 
   useEffect(() => {
     if (secondsUntilResend === 0) return;
@@ -59,6 +78,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     setStatusError(undefined);
     setResendNotice(undefined);
 
+    const requestAttempt = attempt;
     let verifiedUser: User;
 
     try {
@@ -66,6 +86,8 @@ function useEmailVerification(props: UseEmailVerificationProps) {
         data: { email, password, code: value },
       });
     } catch (error) {
+      if (attemptRef.current !== requestAttempt) return;
+
       const errorCode = authErrorCodeOf(error);
 
       if (errorCode === "invalid_code") {
@@ -89,8 +111,13 @@ function useEmailVerification(props: UseEmailVerificationProps) {
 
       return;
     } finally {
+      // Сбрасываем всегда: попытка могла смениться, но флаг держит только
+      // текущий запрос, и блокировка не должна остаться навсегда.
       verifyInFlight.current = false;
     }
+
+    // Ответ пришёл уже для другой попытки — состояние и onVerified не трогаем.
+    if (attemptRef.current !== requestAttempt) return;
 
     onVerified(verifiedUser);
   }
@@ -139,12 +166,16 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     setFieldError(undefined);
     setResendNotice(undefined);
 
+    const requestAttempt = attempt;
+
     try {
       await resendCode.mutateAsync({ data: { email } });
+      if (attemptRef.current !== requestAttempt) return;
       setCode("");
       setSecondsUntilResend(EMAIL_VERIFICATION_RESEND_DELAY_SECONDS);
       setResendNotice(emailVerificationCopy.resendSent);
     } catch {
+      if (attemptRef.current !== requestAttempt) return;
       setStatusError(emailVerificationCopy.resendError);
     }
   }
