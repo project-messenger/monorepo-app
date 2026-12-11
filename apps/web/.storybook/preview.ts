@@ -11,7 +11,7 @@ let workerStartPromise: ReturnType<typeof worker.start> | undefined;
 const preview: Preview = {
   loaders: [
     async () => {
-      workerStartPromise ??= worker.start({ onUnhandledRequest: "bypass" });
+      workerStartPromise ??= worker.start({ onUnhandledFrame: "bypass" });
       await workerStartPromise;
       return {};
     },

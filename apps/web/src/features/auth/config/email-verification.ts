@@ -21,8 +21,7 @@ export const emailVerificationCopy = {
   resend: "Отправить код ещё раз",
   resending: "Отправляем…",
   resendCountdown: (time: string) => `Повторная отправка через ${time}`,
-  resendSent:
-    "Если для этого адреса доступно подтверждение, мы отправили новое письмо.",
+  resendSent: "Запрос на повторную отправку принят. Введите код из письма.",
   deliveryHint: "Не видите письмо? Проверьте папку «Спам».",
   nextStepTitle: "Ещё один шаг — и вы с командой",
   nextStepDescription:

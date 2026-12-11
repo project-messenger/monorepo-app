@@ -19,7 +19,11 @@ function EmailVerification(props: EmailVerificationProps) {
 
   return (
     <div>
-      <EmailVerificationIntro email={email} onBack={onBack} />
+      <EmailVerificationIntro
+        email={email}
+        onBack={onBack}
+        isDisabled={state.isInputDisabled}
+      />
       <EmailVerificationForm state={state} />
     </div>
   );

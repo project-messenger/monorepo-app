@@ -161,6 +161,42 @@ describe("EmailVerification", () => {
     expect(onBack).toHaveBeenCalledOnce();
   });
 
+  it("disables changing the email while verification is pending", async () => {
+    const userEventInstance = userEvent.setup();
+    const onVerified = vi.fn();
+    const onBack = vi.fn();
+    let releaseVerify: (() => void) | undefined;
+    server.use(
+      http.post(
+        verifyEmailUrl,
+        () =>
+          new Promise<Response>((resolve) => {
+            releaseVerify = () => resolve(HttpResponse.json(user));
+          }),
+      ),
+    );
+
+    renderEmailVerification(onVerified, onBack);
+
+    await userEventInstance.click(
+      screen.getByRole("textbox", { name: "Шестизначный код" }),
+    );
+    await userEventInstance.paste("001234");
+    await userEventInstance.click(
+      screen.getByRole("button", { name: "Подтвердить почту" }),
+    );
+
+    const changeEmailButton = screen.getByRole("button", {
+      name: "Изменить почту",
+    });
+    await waitFor(() => expect(changeEmailButton).toBeDisabled());
+    await userEventInstance.click(changeEmailButton);
+    expect(onBack).not.toHaveBeenCalled();
+
+    releaseVerify?.();
+    await waitFor(() => expect(onVerified).toHaveBeenCalledWith(user));
+  });
+
   it("does not submit a pasted code with more than six digits", async () => {
     const userEventInstance = userEvent.setup();
     const onVerified = vi.fn();
@@ -197,9 +233,11 @@ describe("EmailVerification", () => {
     const userEventInstance = userEvent.setup();
     const onVerified = vi.fn();
     let requestCount = 0;
+    let verifyRequestBody: unknown;
     server.use(
-      http.post(verifyEmailUrl, () => {
+      http.post(verifyEmailUrl, async ({ request }) => {
         requestCount += 1;
+        verifyRequestBody = await request.json();
         return HttpResponse.json(user);
       }),
     );
@@ -225,6 +263,11 @@ describe("EmailVerification", () => {
 
     await waitFor(() => expect(onVerified).toHaveBeenCalledWith(user));
     expect(requestCount).toBe(1);
+    expect(verifyRequestBody).toEqual({
+      email: user.email,
+      password: "example-password",
+      code: "001234",
+    });
     expect(toastSuccess).toHaveBeenCalledWith("Почта подтверждена", {
       duration: 5000,
       closeButton: true,
@@ -236,6 +279,16 @@ describe("EmailVerification", () => {
     const userEventInstance = userEvent.setup({
       advanceTimers: vi.advanceTimersByTime,
     });
+    let resendRequestBody: unknown;
+    server.use(
+      http.post(
+        `${API_URL}/api/auth/verify-email/resend`,
+        async ({ request }) => {
+          resendRequestBody = await request.json();
+          return new HttpResponse(null, { status: 204 });
+        },
+      ),
+    );
     renderEmailVerification();
 
     const resendButton = screen.getByRole("button", {
@@ -253,10 +306,11 @@ describe("EmailVerification", () => {
 
     await vi.waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(
-        "Если для этого адреса доступно подтверждение, мы отправили новое письмо.",
+        "Запрос на повторную отправку принят. Введите код из письма.",
         { duration: 5000, closeButton: true },
       ),
     );
+    expect(resendRequestBody).toEqual({ email: user.email });
     expect(resendButton).toBeDisabled();
     expect(resendButton).toHaveTextContent("Повторная отправка через 01:00");
   });
