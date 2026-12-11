@@ -43,6 +43,11 @@ const MEMBERS_REMOVE_LABEL = "Убрать";
 const membersRemoveLabel = (name: string) => `Убрать участника ${name}`;
 const MEMBERS_LIMIT_REACHED_HINT = `Нельзя добавить больше ${createProjectRequestMembersMax} участников`;
 
+// Пока не определён текущий пользователь, создателя нельзя исключить из выбора.
+const MEMBERS_USER_UNKNOWN_HINT =
+  "Не удалось определить пользователя — выбрать участников пока нельзя.";
+const MEMBERS_RETRY_LABEL = "Повторить";
+
 // Пустые значения формы: описание и участники необязательны.
 const defaultProjectValues: CreateProjectFormValues = {
   name: "",
@@ -68,4 +73,6 @@ export {
   MEMBERS_REMOVE_LABEL,
   membersRemoveLabel,
   MEMBERS_LIMIT_REACHED_HINT,
+  MEMBERS_USER_UNKNOWN_HINT,
+  MEMBERS_RETRY_LABEL,
 };

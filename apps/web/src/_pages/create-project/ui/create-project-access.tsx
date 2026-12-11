@@ -28,18 +28,22 @@ function CreateProjectAccess(props: CreateProjectAccessProps) {
   const { workspaceId } = props;
 
   const {
+    currentUserRole,
+    currentUserId,
     canCreate,
     members,
     isMembersLoading,
-    isWorkspaceLoading,
     isSessionLoading,
     workspaceError,
     membersError,
     sessionError,
+    refetchSession,
   } = useCreateProjectAccess(workspaceId);
 
-  const isAccessKnown = !isWorkspaceLoading && !isSessionLoading;
+  // Права известны только по полученной роли: ошибка загрузки пространства — не «нет прав».
+  const isAccessKnown = currentUserRole !== undefined;
   const isWithoutAccess = isAccessKnown && !canCreate;
+  const isUserUnknown = !isSessionLoading && currentUserId === undefined;
 
   const isWorkspaceError = workspaceError !== null;
   const hasMembersError = membersError !== null;
@@ -78,8 +82,11 @@ function CreateProjectAccess(props: CreateProjectAccessProps) {
       <div className="grid h-full gap-6">
         <CreateProjectForm
           workspaceId={workspaceId}
+          canCreate={canCreate}
+          isUserUnknown={isUserUnknown}
+          onRetrySession={refetchSession}
           members={members}
-          membersLoading={isMembersLoading}
+          membersLoading={isMembersLoading || isSessionLoading}
           membersError={hasMembersError}
         />
       </div>

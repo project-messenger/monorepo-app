@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
+import { type WorkspaceMember, sessionQueryKey } from "@/shared/api";
 import { API_URL, ROUTES } from "@/shared/config";
 
 import { CREATE_PROJECT_SUCCESS_MESSAGE } from "../model/use-create-project-form";
@@ -29,13 +30,32 @@ vi.mock("sonner", () => ({
 const workspaceId = "6f1c1c3e-0000-4000-8000-000000000001";
 const projectId = "6f1c1c3e-0000-4000-8000-000000000003";
 const projectName = "Запуск орбиты";
+const creatorId = "6f1c1c3e-0000-4000-8000-000000000002";
+const creatorName = "Анна Смирнова";
+const creator = {
+  userId: creatorId,
+  name: creatorName,
+  email: "anna@orbital.team",
+  role: "owner" as const,
+  joinedAt: "2026-01-01T00:00:00Z",
+};
+const colleague = {
+  userId: "6f1c1c3e-0000-4000-8000-000000000004",
+  name: "Пётр Орлов",
+  email: "petr@orbital.team",
+  role: "member" as const,
+  joinedAt: "2026-01-02T00:00:00Z",
+};
 
-function mockApi(role: "owner" | "member" = "owner") {
+function mockApi(
+  role: "owner" | "member" = "owner",
+  members: WorkspaceMember[] = [],
+) {
   server.use(
     http.get(`${API_URL}/api/auth/me`, () =>
       HttpResponse.json({
-        id: "6f1c1c3e-0000-4000-8000-000000000002",
-        name: "Анна Смирнова",
+        id: creatorId,
+        name: creatorName,
         email: "anna@orbital.team",
       }),
     ),
@@ -43,7 +63,7 @@ function mockApi(role: "owner" | "member" = "owner") {
       HttpResponse.json({ id: workspaceId, name: "Orbital", role }),
     ),
     http.get(`${API_URL}/api/workspaces/${workspaceId}/members`, () =>
-      HttpResponse.json([]),
+      HttpResponse.json(members),
     ),
   );
 }
@@ -53,11 +73,23 @@ function renderPage() {
     defaultOptions: { queries: { retry: false } },
   });
 
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <CreateProjectPage workspaceId={workspaceId} />
     </QueryClientProvider>,
   );
+
+  return { ...view, queryClient };
+}
+
+// Кнопка отправки появляется сразу, но включается только после загрузки прав.
+async function findSubmitButton() {
+  const button = await screen.findByRole("button", {
+    name: /Создать проект/,
+  });
+  await waitFor(() => expect(button).toBeEnabled());
+
+  return button;
 }
 
 beforeEach(() => {
@@ -101,7 +133,25 @@ describe("CreateProjectPage", () => {
   });
 
   it("не даёт отправить форму участнику пространства и сообщает toast", async () => {
+    let posted = false;
     mockApi("member");
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () => {
+        posted = true;
+
+        return HttpResponse.json(
+          {
+            id: projectId,
+            name: projectName,
+            description: "",
+            role: "project_admin",
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
     renderPage();
 
     await waitFor(() =>
@@ -112,6 +162,12 @@ describe("CreateProjectPage", () => {
     expect(
       await screen.findByRole("button", { name: /Создать проект/ }),
     ).toBeInTheDocument();
+    const submitButton = await screen.findByRole("button", {
+      name: /Создать проект/,
+    });
+    await waitFor(() => expect(submitButton).toBeDisabled());
+    await user.click(submitButton);
+    expect(posted).toBe(false);
   });
 
   it("не отправляет форму с пустым названием", async () => {
@@ -131,9 +187,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(
-      await screen.findByRole("button", { name: /Создать проект/ }),
-    );
+    await user.click(await findSubmitButton());
 
     expect(
       await screen.findByText("Введите название проекта"),
@@ -170,7 +224,7 @@ describe("CreateProjectPage", () => {
       await screen.findByLabelText("Название проекта"),
       projectName,
     );
-    await user.click(screen.getByRole("button", { name: /Создать проект/ }));
+    await user.click(await findSubmitButton());
 
     await waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
@@ -198,7 +252,7 @@ describe("CreateProjectPage", () => {
       await screen.findByLabelText("Название проекта"),
       projectName,
     );
-    await user.click(screen.getByRole("button", { name: /Создать проект/ }));
+    await user.click(await findSubmitButton());
 
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(
@@ -229,6 +283,14 @@ describe("CreateProjectPage", () => {
         "Не удалось загрузить пространство: Ошибка сервера, попробуйте позже",
       ),
     );
+    // Роль неизвестна, поэтому это не «нет прав».
+    expect(toastError).not.toHaveBeenCalledWith(
+      "Создавать проекты могут владелец и администратор пространства",
+    );
+    const submitButton = await screen.findByRole("button", {
+      name: /Создать проект/,
+    });
+    await waitFor(() => expect(submitButton).toBeDisabled());
   });
 
   it("показывает форму и сообщает toast, если сессия не загрузилась", async () => {
@@ -254,13 +316,15 @@ describe("CreateProjectPage", () => {
     );
   });
 
-  it("сохраняет форму, если фоновое обновление сессии упало", async () => {
+  it("сохраняет введённые данные, если фоновое обновление сессии упало", async () => {
     mockApi();
-    renderPage();
+    const { queryClient } = renderPage();
+    const user = userEvent.setup();
 
-    expect(
+    await user.type(
       await screen.findByLabelText("Название проекта"),
-    ).toBeInTheDocument();
+      projectName,
+    );
 
     server.use(
       http.get(`${API_URL}/api/auth/me`, () =>
@@ -270,10 +334,56 @@ describe("CreateProjectPage", () => {
         ),
       ),
     );
-    await screen.findByLabelText("Название проекта");
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: sessionQueryKey });
+    });
+
+    expect(screen.getByLabelText("Название проекта")).toHaveValue(projectName);
+    expect(toastError).not.toHaveBeenCalledWith(
+      "Не удалось определить пользователя: Ошибка сервера, попробуйте позже",
+    );
+  });
+
+  // Создателя нельзя исключить, пока пользователь не определён.
+  it("не даёт выбрать участников, пока пользователь не определён, и повторяет загрузку сессии", async () => {
+    mockApi("owner", [creator, colleague]);
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal Server Error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderPage();
+    const user = userEvent.setup();
+
+    const addButton = await screen.findByRole("button", {
+      name: "+ Добавить",
+    });
+    await waitFor(() => expect(addButton).toBeDisabled());
     expect(
-      screen.queryByText("Не удалось определить пользователя"),
-    ).not.toBeInTheDocument();
+      screen.getByText(
+        "Не удалось определить пользователя — выбрать участников пока нельзя.",
+      ),
+    ).toBeInTheDocument();
+
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json({
+          id: creatorId,
+          name: creatorName,
+          email: "anna@orbital.team",
+        }),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+
+    await waitFor(() => expect(addButton).toBeEnabled());
+    await user.click(addButton);
+
+    expect(await screen.findByText(colleague.name)).toBeInTheDocument();
+    expect(screen.queryByText(creatorName)).not.toBeInTheDocument();
   });
 
   it("показывает текст о недоступном создании, если сервер ответил 501", async () => {
@@ -293,7 +403,7 @@ describe("CreateProjectPage", () => {
       await screen.findByLabelText("Название проекта"),
       projectName,
     );
-    await user.click(screen.getByRole("button", { name: /Создать проект/ }));
+    await user.click(await findSubmitButton());
 
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(
@@ -307,9 +417,7 @@ describe("CreateProjectPage", () => {
     renderPage();
     const user = userEvent.setup();
 
-    await user.click(
-      await screen.findByRole("button", { name: /Создать проект/ }),
-    );
+    await user.click(await findSubmitButton());
 
     const nameInput = await screen.findByLabelText("Название проекта");
     const describedBy = nameInput.getAttribute("aria-describedby");

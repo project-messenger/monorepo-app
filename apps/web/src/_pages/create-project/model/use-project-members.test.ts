@@ -134,12 +134,12 @@ describe("selectableMembers", () => {
     expect(result).toEqual([bob]);
   });
 
-  it("оставляет всех, когда текущий пользователь не определён", () => {
+  it("возвращает пустой список, когда текущий пользователь не определён", () => {
     const members = [alice, bob];
 
     const result = selectableMembers(members, undefined);
 
-    expect(result).toEqual([alice, bob]);
+    expect(result).toEqual([]);
   });
 });
 

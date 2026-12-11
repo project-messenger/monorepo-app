@@ -15,9 +15,12 @@ import { useCreateProject } from "./use-create-project";
 // Текст toast об успехе — зона ответственности этого хука.
 const CREATE_PROJECT_SUCCESS_MESSAGE = "Проект создан";
 
-function useCreateProjectForm(workspaceId: string) {
+// Пока права на создание неизвестны или отсутствуют, `canSubmit` равно `false`.
+function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
   const router = useRouter();
   const { createProject, isPending } = useCreateProject(workspaceId);
+
+  const canSubmit = canCreate && !isPending;
 
   const form = useForm<CreateProjectFormValues, unknown, CreateProjectData>({
     resolver: createProjectResolver,
@@ -39,6 +42,7 @@ function useCreateProjectForm(workspaceId: string) {
   }
 
   return {
+    canSubmit,
     form,
     onSubmit: form.handleSubmit(onSubmit),
     onCancel,

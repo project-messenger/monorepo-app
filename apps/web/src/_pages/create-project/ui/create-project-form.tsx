@@ -18,15 +18,26 @@ import { ProjectNameField } from "./project-name-field";
 
 type CreateProjectFormProps = {
   workspaceId: string;
+  canCreate: boolean;
+  isUserUnknown: boolean;
+  onRetrySession: () => void;
   members: WorkspaceMember[];
   membersLoading?: boolean;
   membersError?: boolean;
 };
 
 function CreateProjectForm(props: CreateProjectFormProps) {
-  const { workspaceId, members, membersLoading, membersError } = props;
-  const { form, onSubmit, onCancel, isPending } =
-    useCreateProjectForm(workspaceId);
+  const {
+    workspaceId,
+    canCreate,
+    isUserUnknown,
+    onRetrySession,
+    members,
+    membersLoading,
+    membersError,
+  } = props;
+  const { form, onSubmit, onCancel, canSubmit, isPending } =
+    useCreateProjectForm(workspaceId, canCreate);
 
   const nameRegister = form.register("name");
   const descriptionRegister = form.register("description");
@@ -54,10 +65,12 @@ function CreateProjectForm(props: CreateProjectFormProps) {
             }
             isLoading={membersLoading}
             membersError={membersError}
+            isUserUnknown={isUserUnknown}
+            onRetrySession={onRetrySession}
             error={membersErrorField}
           />
           <div className="flex items-center gap-6 pt-4">
-            <Button type="submit" size="app-lg" disabled={isPending}>
+            <Button type="submit" size="app-lg" disabled={!canSubmit}>
               {isPending ? SUBMIT_PROJECT_PENDING_LABEL : SUBMIT_PROJECT_LABEL}
               {showSubmitIcon && (
                 <ArrowRight data-icon="inline-end" aria-hidden="true" />

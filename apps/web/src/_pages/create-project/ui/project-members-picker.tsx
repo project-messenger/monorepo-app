@@ -10,6 +10,8 @@ import {
   MEMBERS_DIALOG_LOADING,
   MEMBERS_EMPTY_HINT,
   MEMBERS_REMOVE_LABEL,
+  MEMBERS_RETRY_LABEL,
+  MEMBERS_USER_UNKNOWN_HINT,
   PROJECT_MEMBERS_ADD_LABEL,
   PROJECT_MEMBERS_LABEL,
   membersRemoveLabel,
@@ -28,6 +30,10 @@ type ProjectMembersPickerProps = {
   onChange: (next: SelectedProjectMember[]) => void;
   isLoading?: boolean;
   membersError?: boolean;
+  /** Текущий пользователь не определён: создателя нельзя исключить из выбора, выбирать нельзя. */
+  isUserUnknown?: boolean;
+  /** Повторить загрузку сессии. */
+  onRetrySession?: () => void;
   /** Ошибка проверки поля `members` (например, лимит), показывается при отправке. */
   /** Сообщение проверки поля `members`. */
   error?: { message?: string };
@@ -41,6 +47,8 @@ function ProjectMembersPicker(props: ProjectMembersPickerProps) {
     onChange,
     isLoading = false,
     membersError,
+    isUserUnknown,
+    onRetrySession,
     error,
   } = props;
   const { selected, removeMember, commitMembers } = useProjectMembers({
@@ -65,6 +73,7 @@ function ProjectMembersPicker(props: ProjectMembersPickerProps) {
 
   const isMembersError = membersError === true;
   const showLoadingLine = isLoading && !isMembersError;
+  const isAddDisabled = isLoading || isUserUnknown === true;
 
   return (
     <Field aria-labelledby="project-members-label">
@@ -121,10 +130,29 @@ function ProjectMembersPicker(props: ProjectMembersPickerProps) {
         size="app-field"
         className="w-full justify-start"
         onClick={openDialog}
-        disabled={isLoading}
+        disabled={isAddDisabled}
       >
         {PROJECT_MEMBERS_ADD_LABEL}
       </Button>
+      {isUserUnknown && (
+        <>
+          <Typography
+            as="p"
+            variant="body-small"
+            className="text-muted-foreground"
+          >
+            {MEMBERS_USER_UNKNOWN_HINT}
+          </Typography>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            onClick={onRetrySession}
+          >
+            {MEMBERS_RETRY_LABEL}
+          </Button>
+        </>
+      )}
       {showLoadingLine && (
         <Typography
           as="p"

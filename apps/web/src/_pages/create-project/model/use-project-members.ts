@@ -58,10 +58,15 @@ function removeSelectedMember(
 }
 
 // Создатель проекта не выбирает сам себя, поэтому скрываем его из списка выбора.
+// Пока пользователь не определён, исключить создателя нельзя — выбор недоступен.
 function selectableMembers(
   members: WorkspaceMember[],
   currentUserId: string | undefined,
 ): WorkspaceMember[] {
+  if (currentUserId === undefined) {
+    return [];
+  }
+
   return members.filter((member) => member.userId !== currentUserId);
 }
 
