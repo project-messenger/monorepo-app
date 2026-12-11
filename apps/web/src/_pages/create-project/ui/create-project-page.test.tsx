@@ -363,7 +363,7 @@ describe("CreateProjectPage", () => {
     });
     await waitFor(() => expect(addButton).toBeDisabled());
     expect(
-      screen.getByText(
+      await screen.findByText(
         "Не удалось определить пользователя — выбрать участников пока нельзя.",
       ),
     ).toBeInTheDocument();
