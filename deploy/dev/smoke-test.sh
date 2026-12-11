@@ -75,7 +75,8 @@ test "$(health)" = '{"status":"ok"}'
 headers=$(curl --fail --silent --show-error --cacert "$scratch/tls/fullchain.pem" \
   -H 'Origin: http://localhost:3000' -D - -o /dev/null \
   "https://localhost:$https_port/api/health")
-[[ "$headers" == *'access-control-allow-origin: http://localhost:3000'* ]]
+# HTTP header names are case-insensitive; require the exact allowed origin.
+printf '%s\n' "$headers" | grep -Eiq '^access-control-allow-origin: http://localhost:3000[[:space:]]*$'
 headers=$(curl --silent --show-error -D - -o /dev/null "http://localhost:$http_port/api/health")
 [[ "$headers" == *'308 Permanent Redirect'* ]]
 [[ "$headers" == *'Location: https://localhost/api/health'* ]]
