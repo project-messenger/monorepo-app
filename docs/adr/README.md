@@ -30,10 +30,10 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0016](./0016-soft-delete-account.md)           | Удаление аккаунта — мягкое                          | api, web         | принято |
 | [0017](./0017-email-verification-code.md)       | Подтверждение почты кодом: сессия только после кода | api, web         | принято |
 | [0018](./0018-websocket-gateway.md)             | WebSocket-сервер: подключение, конец сессии, Redis  | api, web, shared | принято |
-| [0019](./0019-shared-dev-access-and-mail.md) | Локальный прокси к dev-стенду и общая тестовая почта | web, dev-стенд | предложено |
-| [0020](./0020-shared-dev-deployment.md) | Автоматический деплой проверенного main | dev-стенд, CI | предложено |
-| [0021](./0021-shared-dev-monitoring.md) | Логи dev-стенда и внешний мониторинг | api, dev-стенд | предложено |
-| [0022](./0022-shared-dev-environment.md) | Общий dev-стенд: отдельный Compose и Nginx | весь проект | предложено |
+| [0019](./0019-shared-dev-access-and-mail.md) | Локальный прокси к dev-стенду и общая тестовая почта | web, dev-стенд | принято |
+| [0020](./0020-shared-dev-deployment.md) | Автоматический деплой проверенного main | dev-стенд, CI | принято |
+| [0021](./0021-shared-dev-monitoring.md) | Логи dev-стенда и внешний мониторинг | api, dev-стенд | принято |
+| [0022](./0022-shared-dev-environment.md) | Общий dev-стенд: отдельный Compose и Nginx | весь проект | принято |
 
 ## Когда писать ADR
 
