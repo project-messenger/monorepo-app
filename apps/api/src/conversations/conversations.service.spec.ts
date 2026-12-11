@@ -1,0 +1,320 @@
+import { HttpException, Logger } from '@nestjs/common';
+import { DrizzleQueryError } from 'drizzle-orm';
+import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { RealtimeRooms } from '../realtime/realtime-rooms.js';
+import { ConversationsService } from './conversations.service.js';
+
+// The database is fake (test/fake-database.ts): what the queries find, the
+// unique index of the pair and the rooms of real sockets are checked in
+// test/direct-messages.e2e-spec.ts. Here — what the service does with the rows.
+describe('ConversationsService', () => {
+  // `a…` < `b…`: the order of the pair in the table.
+  const me = 'b0000000-0000-4000-8000-000000000000';
+  const other = 'a0000000-0000-4000-8000-000000000000';
+  const workspaceId = 'ws-1';
+  const createdAt = new Date('2026-12-01T10:00:00Z');
+  const conversation = {
+    id: 'c-1',
+    workspaceId,
+    kind: 'dm',
+    dmUserA: other,
+    dmUserB: me,
+    lastSeq: '0',
+    lastMessageAt: null,
+    createdAt,
+  };
+
+  const rooms = { join: vi.fn(), leave: vi.fn() };
+  let queries: FakeQuery[];
+  function service(answers: unknown[][]) {
+    const fake = fakeDatabase(answers);
+    queries = fake.queries;
+    return new ConversationsService(fake.db, rooms as unknown as RealtimeRooms);
+  }
+  const writes = () => queries.filter((query) => query.kind !== 'select');
+
+  async function statusOf(promise: Promise<unknown>) {
+    const error: unknown = await promise.then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    if (!(error instanceof HttpException)) throw new Error('No HttpException');
+    return error.getStatus();
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  describe('openDirectMessage', () => {
+    const people = [
+      { id: me, name: 'Me' },
+      { id: other, name: 'Ann' },
+    ];
+    // The membership read once more after the join: both are still in.
+    const stillIn = [{ userId: me }, { userId: other }];
+
+    it('answers 400 with the field when the other person is the caller', async () => {
+      const conversations = service([]);
+
+      const error: unknown = await conversations
+        .openDirectMessage(me, workspaceId, me)
+        .catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        statusCode: 400,
+        errorCode: 'validation_failed',
+        errors: [{ path: 'userId' }],
+      });
+      expect(queries).toEqual([]);
+    });
+
+    it('answers 404 when the caller is not a member of the workspace', async () => {
+      const conversations = service([[people[1]]]);
+
+      expect(
+        await statusOf(conversations.openDirectMessage(me, workspaceId, other)),
+      ).toBe(404);
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 404 when the other person is not a member', async () => {
+      const conversations = service([[people[0]]]);
+
+      expect(
+        await statusOf(conversations.openDirectMessage(me, workspaceId, other)),
+      ).toBe(404);
+      expect(writes()).toEqual([]);
+    });
+
+    it('creates the conversation with the pair in order and both members', async () => {
+      const conversations = service([people, [conversation], [], stillIn]);
+
+      const result = await conversations.openDirectMessage(
+        me,
+        workspaceId,
+        other,
+      );
+
+      expect(writes().map((query) => query.args.values)).toEqual([
+        { workspaceId, kind: 'dm', dmUserA: other, dmUserB: me },
+        [
+          { conversationId: 'c-1', userId: other },
+          { conversationId: 'c-1', userId: me },
+        ],
+      ]);
+      expect(result).toEqual({
+        id: 'c-1',
+        workspaceId,
+        otherUser: { id: other, name: 'Ann', isMember: true },
+        lastChangeSeq: '0',
+        lastMessageAt: null,
+        createdAt: '2026-12-01T10:00:00.000Z',
+      });
+    });
+
+    it('returns the existing conversation without adding members', async () => {
+      const existing = {
+        ...conversation,
+        lastSeq: '7',
+        lastMessageAt: new Date('2026-12-01T11:00:00Z'),
+      };
+      const conversations = service([people, [], [existing], stillIn]);
+
+      const result = await conversations.openDirectMessage(
+        me,
+        workspaceId,
+        other,
+      );
+
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(result).toMatchObject({
+        id: 'c-1',
+        lastChangeSeq: '7',
+        lastMessageAt: '2026-12-01T11:00:00.000Z',
+      });
+    });
+
+    it('answers 404 and moves no sockets when the existing row is gone', async () => {
+      // The INSERT hit the row, then a cascade deleted it before the SELECT.
+      const conversations = service([people, [], []]);
+
+      expect(
+        await statusOf(conversations.openDirectMessage(me, workspaceId, other)),
+      ).toBe(404);
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('puts the sockets of both people into its room after the commit', async () => {
+      const conversations = service([people, [], [conversation], stillIn]);
+
+      await conversations.openDirectMessage(me, workspaceId, other);
+
+      expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:c-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('takes out again the one removed between the check and the join', async () => {
+      const conversations = service([
+        people,
+        [],
+        [conversation],
+        [{ userId: me }],
+      ]);
+
+      await conversations.openDirectMessage(me, workspaceId, other);
+
+      expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledOnce();
+      expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:c-1']);
+    });
+
+    it('moves no sockets when the transaction fails', async () => {
+      // No answer for the INSERT: the fake database rejects it.
+      const conversations = service([people]);
+
+      await expect(
+        conversations.openDirectMessage(me, workspaceId, other),
+      ).rejects.toThrow();
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findDirectMessages', () => {
+    it('answers 404 to a non-member', async () => {
+      const conversations = service([[]]);
+
+      expect(
+        await statusOf(conversations.findDirectMessages(me, workspaceId)),
+      ).toBe(404);
+    });
+
+    it('marks the other person who has left the workspace', async () => {
+      const row = {
+        id: 'c-1',
+        workspaceId,
+        lastSeq: '3',
+        lastMessageAt: new Date('2026-12-01T11:00:00Z'),
+        createdAt,
+        otherId: other,
+        otherName: 'Ann',
+      };
+      const conversations = service([
+        [{ userId: me }],
+        [
+          { ...row, otherMembership: other },
+          { ...row, id: 'c-2', otherMembership: null, lastMessageAt: null },
+        ],
+      ]);
+
+      const list = await conversations.findDirectMessages(me, workspaceId);
+
+      expect(list.map((dm) => [dm.id, dm.otherUser.isMember])).toEqual([
+        ['c-1', true],
+        ['c-2', false],
+      ]);
+      expect(list[0]).toEqual({
+        id: 'c-1',
+        workspaceId,
+        otherUser: { id: other, name: 'Ann', isMember: true },
+        lastChangeSeq: '3',
+        lastMessageAt: '2026-12-01T11:00:00.000Z',
+        createdAt: '2026-12-01T10:00:00.000Z',
+      });
+    });
+  });
+
+  describe('accessibleIds', () => {
+    it('gives the ids of the rows', async () => {
+      const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }]]);
+
+      expect(await conversations.accessibleIds(me)).toEqual(['c-1', 'c-2']);
+    });
+  });
+
+  describe('joinWorkspaceRooms', () => {
+    it('puts the user’s sockets into the rooms of the workspace’s conversations', async () => {
+      const conversations = service([[{ id: 'c-1' }], [{ userId: me }]]);
+
+      await conversations.joinWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('takes them out again when the user was removed meanwhile', async () => {
+      const conversations = service([[{ id: 'c-1' }], []]);
+
+      await conversations.joinWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+    });
+
+    it('does nothing without conversations', async () => {
+      const conversations = service([[]]);
+
+      await conversations.joinWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(queries).toHaveLength(1);
+    });
+
+    it('logs a failed query and does not reject', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        select: () => {
+          throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+        },
+      });
+      const failing = new ConversationsService(
+        fake.db,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(
+        failing.joinWorkspaceRooms(me, workspaceId),
+      ).resolves.toBeUndefined();
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
+      expect(String(error.mock.calls[0][0])).not.toContain(me);
+    });
+  });
+
+  describe('leaveWorkspaceRooms', () => {
+    it('takes the user’s sockets out of the rooms of the workspace’s conversations', async () => {
+      const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }]]);
+
+      await conversations.leaveWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1', 'chat:c-2']);
+    });
+
+    it('logs a failed query without its parameters and does not reject', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        select: () => {
+          throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+        },
+      });
+      const failing = new ConversationsService(
+        fake.db,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(
+        failing.leaveWorkspaceRooms(me, workspaceId),
+      ).resolves.toBeUndefined();
+      expect(rooms.leave).not.toHaveBeenCalled();
+      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
+      expect(String(error.mock.calls[0][0])).not.toContain(me);
+    });
+  });
+});
