@@ -59,6 +59,8 @@ compose config --quiet
 compose up -d --wait --wait-timeout 180 postgres redis
 compose run --rm migrate
 compose up -d --wait --wait-timeout 180
+# Re-run the image's template rendering when only a mounted template changed.
+compose up -d --no-deps --force-recreate --wait --wait-timeout 60 nginx
 compose exec -T nginx nginx -t
 install -m 755 "$target/deploy/dev/renew-nginx.sh" /etc/letsencrypt/renewal-hooks/deploy/slack-dev-nginx
 if [[ -n "$deploy_public_key" ]]; then

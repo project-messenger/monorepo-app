@@ -177,7 +177,9 @@ docker run --rm --network "${project}_edge" \
       socket.destroy();
     });
   '
-stack exec -T nginx sh -c "sed -i 's/api:3002/api:3001/' /etc/nginx/conf.d/default.conf && nginx -s reload"
+stack up -d --no-deps --force-recreate --wait --wait-timeout 60 nginx
+test "$(health)" = '{"status":"ok"}'
+echo 'PASS: Nginx recreation renders the mounted template again, replacing the transport fixture'
 echo 'PASS: polling path/query preserved and WebSocket upgrade forwarded (transport fixture)'
 
 stack exec -T postgres psql -U messenger -d messenger -v ON_ERROR_STOP=1 \
@@ -213,5 +215,39 @@ test "$(curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scrat
 logs=$(stack logs --no-color)
 [[ "$logs" != *"$password"* ]]
 echo 'PASS: PostgreSQL/Redis/Mailpit data survives down/up; generated password absent from service logs'
+
+# Invitation URLs contain a secret in the path. Exercise both access and upstream error logging.
+log_token=$(openssl rand -hex 24)
+test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' \
+  "http://localhost:$http_port/api/invitations/by-token/$log_token?probe=$log_token")" = 308
+for path in api/invitations/by-token API/Invitations/By-Token; do
+  test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+    -o /dev/null -w '%{http_code}' "https://localhost:$https_port/$path/$log_token?probe=$log_token")" = 404
+done
+logs=$(stack logs --no-color)
+if [[ "$logs" == *"$log_token"* ]]; then
+  echo 'Invitation token leaked into access logs.' >&2
+  printf '%s\n' "$logs" | grep -F "$log_token" | sed "s/$log_token/[redacted-probe]/g" >&2
+  exit 1
+fi
+# A closed port on the running API produces a deterministic connection-refused error.
+stack exec -T nginx sh -c "sed -i 's/api:3001/api:3999/' /etc/nginx/conf.d/default.conf && nginx -s reload"
+for attempt in {1..15}; do
+  status=$(curl --silent --show-error --max-time 5 --cacert "$scratch/tls/fullchain.pem" \
+    -o /dev/null -w '%{http_code}' "https://localhost:$https_port/API/Invitations/By-Token/$log_token?probe=$log_token")
+  [[ "$status" == 502 ]] && break
+  sleep 1
+done
+test "$status" = 502
+stack exec -T nginx sh -c "sed -i 's/api:3999/api:3001/' /etc/nginx/conf.d/default.conf && nginx -s reload"
+logs=$(stack logs --no-color)
+if [[ "$logs" == *"$log_token"* ]]; then
+  echo 'Invitation token leaked into service logs.' >&2
+  printf '%s\n' "$logs" | grep -F "$log_token" | sed "s/$log_token/[redacted-probe]/g" >&2
+  exit 1
+fi
+[[ "$logs" == *'/api/invitations/by-token/[redacted] 404'* ]]
+[[ "$logs" == *'/api/invitations/by-token/[redacted] 502'* ]]
+echo 'PASS: invitation tokens and query strings stay out of logs for 404 and upstream 502 responses'
 stack ps -a
 echo 'KAN-47/48/50 smoke test passed'

@@ -33,6 +33,7 @@ const localImages = new Map<string, string>(), digestImages = new Map<string, st
 const stack = (args: string[], options: RunOptions = {}) => command(['docker', 'compose', '--env-file', join(settings, 'stack.env'),
   '-f', join(base, 'stack/deploy/dev/compose.yml'), ...args], { ...options, env: { ...process.env, API_IMAGE: localImages.get(`${IMAGE}:${first}`) } });
 const current = (sha: string) => assert.deepEqual(readJson(join(state, 'current.json')), { sha, image: [...digestImages].find(([, v]) => v === localImages.get(`${IMAGE}:${sha}`))?.[0], status: 'healthy' });
+let cleanupFailed = false;
 
 try {
   fs.cpSync(join(ROOT, 'deploy/dev'), join(source, 'deploy/dev'), { recursive: true });
@@ -122,15 +123,20 @@ try {
   assert.deepEqual(readJson(join(state, 'attempt.json')), { sha: failed, image: [...digestImages].find(([, v]) => v === localImages.get(`${IMAGE}:${failed}`))?.[0], status: 'failed' });
   console.log('PASS: real migration failure preserves running API and records failed attempt');
 } finally {
-  try {
-    if (fs.existsSync(join(settings, 'stack.env'))) {
+  const cleanup = (step: string, action: () => void) => {
+    try { action(); }
+    catch { cleanupFailed = true; console.error(`Cleanup failed: ${step}`); }
+  };
+  if (fs.existsSync(join(settings, 'stack.env'))) {
+    cleanup('temporary Compose project', () => {
       command(['docker', 'compose', '--env-file', join(settings, 'stack.env'), '-f',
         join(fs.existsSync(join(base, 'stack')) ? base + '/stack' : source, 'deploy/dev/compose.yml'), 'down', '--volumes', '--remove-orphans']);
-    }
-  } finally {
-    for (const image of images) command(['docker', 'image', 'rm', image]);
-    fs.rmSync(scratch, { recursive: true, force: true });
-    if (previousProject === undefined) delete process.env.COMPOSE_PROJECT_NAME;
-    else process.env.COMPOSE_PROJECT_NAME = previousProject;
+    });
   }
+  for (const image of images) cleanup(`fixture image ${image}`, () => command(['docker', 'image', 'rm', image]));
+  cleanup('temporary files', () => fs.rmSync(scratch, { recursive: true, force: true }));
+  if (previousProject === undefined) delete process.env.COMPOSE_PROJECT_NAME;
+  else process.env.COMPOSE_PROJECT_NAME = previousProject;
 }
+// Reached only when the scenario succeeded; never replace its original exception.
+if (cleanupFailed) throw new Error('Integration test cleanup failed');

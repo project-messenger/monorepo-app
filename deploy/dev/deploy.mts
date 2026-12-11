@@ -133,19 +133,32 @@ export class Deployment {
   }
 
   activate(release: string, image: string): void {
-    // Preserve the KAN-48 checkout for diagnostics on the first transition.
-    const stack = join(this.base, 'stack');
-    if (fs.existsSync(stack) && !fs.lstatSync(stack).isSymbolicLink()) fs.renameSync(stack, join(this.base, 'stack-kan48'));
-    const link = join(this.base, 'stack.next');
-    fs.rmSync(link, { force: true });
-    fs.symlinkSync(release, link);
-    fs.renameSync(link, stack);
     // Keep manual Compose commands and the existing Certbot hook on this image.
     const envFile = join(this.settings, 'stack.env');
     const lines = fs.readFileSync(envFile, 'utf8').trimEnd().split('\n').filter(line => !line.startsWith('API_IMAGE='));
     fs.writeFileSync(`${envFile}.next`, lines.join('\n') + `\nAPI_IMAGE=${image}\n`, { mode: 0o600 });
     fs.chmodSync(`${envFile}.next`, 0o600);
-    fs.renameSync(`${envFile}.next`, envFile);
+    // Preserve the KAN-48 checkout for diagnostics on the first transition.
+    const stack = join(this.base, 'stack');
+    const legacyRelease = join(this.base, 'stack-kan48');
+    const legacy = fs.existsSync(stack) && !fs.lstatSync(stack).isSymbolicLink();
+    const previousRelease = fs.existsSync(stack) ? legacy ? legacyRelease : fs.readlinkSync(stack) : undefined;
+    const link = join(this.base, 'stack.next');
+    fs.rmSync(link, { force: true });
+    fs.symlinkSync(release, link);
+    if (legacy) fs.renameSync(stack, legacyRelease);
+    try {
+      fs.renameSync(link, stack);
+      fs.renameSync(`${envFile}.next`, envFile);
+    } catch (error) {
+      // Restore the old configuration/image pair if publication fails.
+      if (previousRelease !== undefined) {
+        fs.rmSync(link, { force: true });
+        fs.symlinkSync(previousRelease, link);
+        fs.renameSync(link, stack);
+      } else fs.rmSync(stack, { force: true });
+      throw error;
+    }
   }
 
   async deploy(rollback?: string): Promise<void> {
@@ -153,6 +166,7 @@ export class Deployment {
     const { healthUrl } = this.config();
     fs.mkdirSync(this.state, { recursive: true });
     if (!rollback && fs.existsSync(join(this.settings, 'deploy-paused'))) throw new Error('Automatic deployment paused by administrator');
+    const attempt = join(this.state, 'attempt.json');
     let sha: string, image: string;
     if (rollback !== undefined) {
       if (!SHA.test(rollback)) throw new Error('Invalid rollback revision');
@@ -164,34 +178,41 @@ export class Deployment {
     } else {
       sha = await this.select();
       if (!SHA.test(sha)) throw new Error('Invalid CI revision');
-      const mirror = join(this.base, 'repository.git');
-      if (!fs.existsSync(mirror)) this.run(['git', 'init', '--bare', mirror]);
-      this.run(['git', '--git-dir', mirror, 'fetch', '--no-tags', `https://github.com/${REPOSITORY}.git`, '+refs/heads/main:refs/heads/main']);
-      this.run(['git', '--git-dir', mirror, 'merge-base', '--is-ancestor', sha, 'main']);
-      // Keep the highest attempted version even if health/migrations fail.
-      const watermark = join(this.state, 'watermark');
-      if (fs.existsSync(watermark)) this.run(['git', '--git-dir', mirror, 'merge-base', '--is-ancestor', fs.readFileSync(watermark, 'utf8').trim(), sha]);
-      const tag = `${IMAGE}:${sha}`;
-      this.run(['docker', 'pull', tag]);
-      const revision = this.run(['docker', 'image', 'inspect', '--format', '{{index .Config.Labels "org.opencontainers.image.revision"}}', tag], { capture: true });
-      if (revision !== sha) throw new Error('Image revision label does not match CI');
-      const digests: unknown = JSON.parse(this.run(['docker', 'image', 'inspect', '--format', '{{json .RepoDigests}}', tag], { capture: true }));
-      const digest = Array.isArray(digests) && digests.find((d: unknown): d is string => typeof d === 'string' && DIGEST.test(d));
-      if (!digest) throw new Error('Image digest missing');
-      image = digest;
-      const releases = join(this.base, 'releases'), release = join(releases, sha);
-      fs.mkdirSync(releases, { recursive: true });
-      if (!fs.existsSync(release)) {
-        const directory = fs.mkdtempSync(join(releases, '.release-'));
-        try {
-          validateTree(this.run(['git', '--git-dir', mirror, 'ls-tree', '-rz', sha, '--', 'deploy/dev', 'apps/api/migrations'], { capture: true }));
-          this.run(['git', '--git-dir', mirror, '--work-tree', directory, 'restore', `--source=${sha}`, '--worktree', '--', 'deploy/dev', 'apps/api/migrations']);
-          fs.renameSync(directory, release);
-        } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+      atomicJson(attempt, { sha, status: 'preparing' });
+      try {
+        const mirror = join(this.base, 'repository.git');
+        if (!fs.existsSync(mirror)) this.run(['git', 'init', '--bare', mirror]);
+        this.run(['git', '--git-dir', mirror, 'fetch', '--no-tags', `https://github.com/${REPOSITORY}.git`, '+refs/heads/main:refs/heads/main']);
+        this.run(['git', '--git-dir', mirror, 'merge-base', '--is-ancestor', sha, 'main']);
+        // Keep the highest attempted version even if health/migrations fail.
+        const watermark = join(this.state, 'watermark');
+        if (fs.existsSync(watermark)) this.run(['git', '--git-dir', mirror, 'merge-base', '--is-ancestor', fs.readFileSync(watermark, 'utf8').trim(), sha]);
+        const tag = `${IMAGE}:${sha}`;
+        this.run(['docker', 'pull', tag]);
+        const revision = this.run(['docker', 'image', 'inspect', '--format', '{{index .Config.Labels "org.opencontainers.image.revision"}}', tag], { capture: true });
+        if (revision !== sha) throw new Error('Image revision label does not match CI');
+        const digests: unknown = JSON.parse(this.run(['docker', 'image', 'inspect', '--format', '{{json .RepoDigests}}', tag], { capture: true }));
+        const digest = Array.isArray(digests) && digests.find((d: unknown): d is string => typeof d === 'string' && DIGEST.test(d));
+        if (!digest) throw new Error('Image digest missing');
+        image = digest;
+        const releases = join(this.base, 'releases'), release = join(releases, sha);
+        fs.mkdirSync(releases, { recursive: true });
+        if (!fs.existsSync(release)) {
+          const directory = fs.mkdtempSync(join(releases, '.release-'));
+          try {
+            validateTree(this.run(['git', '--git-dir', mirror, 'ls-tree', '-rz', sha, '--', 'deploy/dev', 'apps/api/migrations'], { capture: true }));
+            this.run(['git', '--git-dir', mirror, '--work-tree', directory, 'restore', `--source=${sha}`, '--worktree', '--', 'deploy/dev', 'apps/api/migrations']);
+            fs.renameSync(directory, release);
+          } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+        }
+        fs.writeFileSync(`${watermark}.next`, sha + '\n');
+        fs.renameSync(`${watermark}.next`, watermark);
+      } catch (error) {
+        atomicJson(attempt, { sha, status: 'failed', phase: 'preparation' });
+        throw error;
       }
-      fs.writeFileSync(watermark, sha + '\n');
     }
-    const release = join(this.base, 'releases', sha), attempt = join(this.state, 'attempt.json');
+    const release = join(this.base, 'releases', sha);
     atomicJson(attempt, { sha, image, status: 'running' });
     try { this.apply(release, image, healthUrl); this.activate(release, image); }
     catch (error) { atomicJson(attempt, { sha, image, status: 'failed' }); throw error; }

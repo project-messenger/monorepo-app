@@ -44,7 +44,7 @@ PostgreSQL подключён к бэкенду через Drizzle ([ADR-0012](.
 
 Общий dev-стенд имеет отдельную конфигурацию в `deploy/dev/`: готовый образ API, PostgreSQL, Redis и Nginx.
 Секреты и TLS-ключи передаются с сервера, данные сохраняются в volumes. Структура и выбор proxy —
-[ADR-0013](./adr/0013-shared-dev-environment.md), запуск и ограничения — [инструкция](../deploy/README.md).
+[ADR-0022](./adr/0022-shared-dev-environment.md), запуск и ограничения — [инструкция](../deploy/README.md).
 
 ## Контракт фронтенд ↔ бэкенд
 

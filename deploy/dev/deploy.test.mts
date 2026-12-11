@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -90,8 +91,10 @@ await describe('host deployment', async () => {
   });
   await it('paused deployment does not contact services', async () => {
     fs.writeFileSync(join(engine.settings, 'deploy-paused'), '');
-    engine.select = () => assert.fail('must not select');
+    let selections = 0;
+    engine.select = async () => { selections++; return SHA; };
     await assert.rejects(engine.deploy());
+    assert.equal(selections, 0);
     assert.deepEqual(commands, []);
   });
   await it('migration failure never starts new API', () => {
@@ -152,7 +155,8 @@ await describe('host deployment', async () => {
     }
   });
   await it('rejects malformed health configuration before contacting services', async () => {
-    engine.select = () => assert.fail('must not select');
+    let selections = 0;
+    engine.select = async () => { selections++; return SHA; };
     for (const config of [{}, { healthUrl, extra: true }, { healthUrl: 1 }, ...[
       'http://example.test/health', 'file:///etc/passwd', 'https://user:password@example.test/health',
       'https://example.test/health?token=secret', 'https://example.test/health#fragment',
@@ -163,6 +167,7 @@ await describe('host deployment', async () => {
     }
     fs.writeFileSync(join(engine.settings, 'deploy.json'), '{invalid JSON');
     await assert.rejects(engine.deploy());
+    assert.equal(selections, 0);
     assert.deepEqual(commands, []);
   });
   await it('rejects missing, writable, foreign-owned or symlinked configuration', async () => {
@@ -185,6 +190,63 @@ await describe('host deployment', async () => {
     await assert.rejects(engine.deploy());
     assert.deepEqual(commands, []);
   });
+
+  await it('records a failed preparation when the selected image is not available', async () => {
+    atomicJson(join(engine.state, 'current.json'), { sha: OTHER });
+    const original = engine.run;
+    engine.run = args => {
+      if (args[0] === 'docker' && args[1] === 'pull') throw new Error('registry unavailable');
+      return original(args);
+    };
+    await assert.rejects(engine.deploy());
+    assert.deepEqual(state('attempt.json'), { sha: SHA, status: 'failed', phase: 'preparation' });
+    assert.deepEqual(state('current.json'), { sha: OTHER });
+    assert(!fs.existsSync(join(engine.state, 'watermark')));
+  });
+
+  await it('preserves the previous watermark if writing its replacement fails', async () => {
+    const watermark = join(engine.state, 'watermark');
+    fs.writeFileSync(watermark, OTHER + '\n');
+    fs.mkdirSync(`${watermark}.next`);
+    let applied = false;
+    engine.apply = () => { applied = true; };
+    await assert.rejects(engine.deploy());
+    assert.equal(fs.readFileSync(watermark, 'utf8'), OTHER + '\n');
+    assert.equal(applied, false);
+    assert.deepEqual(state('attempt.json'), { sha: SHA, status: 'failed', phase: 'preparation' });
+  });
+
+  await it('does not switch the release when preparation of stack.env fails', async () => {
+    const previous = join(engine.base, 'releases', OTHER), stack = join(engine.base, 'stack');
+    fs.mkdirSync(previous); fs.symlinkSync(previous, stack);
+    const envFile = join(engine.settings, 'stack.env'), contents = fs.readFileSync(envFile, 'utf8');
+    fs.mkdirSync(`${envFile}.next`);
+    engine.apply = () => {};
+    await assert.rejects(engine.deploy());
+    assert.equal(fs.realpathSync(stack), previous);
+    assert.equal(fs.readFileSync(envFile, 'utf8'), contents);
+  });
+
+  for (const legacy of [false, true]) {
+    await it(`restores the previous release/image pair after a failed environment publication (legacy=${legacy})`, () => {
+      const stack = join(engine.base, 'stack'), previous = join(engine.base, 'releases', OTHER);
+      if (legacy) fs.mkdirSync(stack);
+      else { fs.mkdirSync(previous); fs.symlinkSync(previous, stack); }
+      const envFile = join(engine.settings, 'stack.env'), contents = fs.readFileSync(envFile, 'utf8');
+      const mutableFs = createRequire(import.meta.url)('node:fs') as typeof import('node:fs');
+      const rename = mutableFs.renameSync;
+      try {
+        mutableFs.renameSync = (from, to) => {
+          if (to === envFile) throw new Error('fixture environment publication failure');
+          rename(from, to);
+        };
+        syncBuiltinESMExports();
+        assert.throws(() => engine.activate(release, image), /fixture environment publication failure/);
+        assert.equal(fs.realpathSync(stack), legacy ? join(engine.base, 'stack-kan48') : previous);
+        assert.equal(fs.readFileSync(envFile, 'utf8'), contents);
+      } finally { mutableFs.renameSync = rename; syncBuiltinESMExports(); }
+    });
+  }
 });
 
 await it('release tree rejects symlinks, submodules and escaping paths', () => {

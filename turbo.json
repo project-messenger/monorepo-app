@@ -4,6 +4,7 @@
     "build": {
       "dependsOn": ["^build"],
       "env": ["API_PROXY_TARGET"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "dist/**"]
     },
     "lint": {},
