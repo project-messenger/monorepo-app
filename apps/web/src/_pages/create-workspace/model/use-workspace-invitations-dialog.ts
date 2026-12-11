@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import type { IncomingInvitation } from "@/shared/api";
 import {
+  ApiError,
   getInvitationsControllerFindMineQueryKey,
   getWorkspacesControllerFindMineQueryKey,
   useInvitationsControllerAccept,
@@ -34,6 +35,23 @@ function useWorkspaceInvitationsDialog({
     );
 
     return queryClient.invalidateQueries({ queryKey });
+  }
+
+  function handleInvitationError(
+    error: unknown,
+    invitationId: string,
+    fallbackMessage: string,
+  ) {
+    if (error instanceof ApiError && error.status === 404) {
+      void refreshInvitations(invitationId);
+      void queryClient.invalidateQueries({
+        queryKey: getWorkspacesControllerFindMineQueryKey(),
+      });
+      toast.error("Приглашение больше не действует.");
+      return;
+    }
+
+    toast.error(fallbackMessage);
   }
 
   const acceptInvitation = useInvitationsControllerAccept({
@@ -67,8 +85,12 @@ function useWorkspaceInvitationsDialog({
       });
       toast.success(`Вы присоединились к пространству «${workspace.name}»`);
       if (invitations.length === 1) onOpenChange(false);
-    } catch {
-      toast.error("Не удалось принять приглашение. Попробуйте ещё раз.");
+    } catch (error) {
+      handleInvitationError(
+        error,
+        invitation.id,
+        "Не удалось принять приглашение. Попробуйте ещё раз.",
+      );
     }
   }
 
@@ -82,8 +104,12 @@ function useWorkspaceInvitationsDialog({
       await declineInvitation.mutateAsync({ invitationId: invitation.id });
       toast.success(`Приглашение в «${invitation.workspace.name}» отклонено`);
       if (invitations.length === 1) onOpenChange(false);
-    } catch {
-      toast.error("Не удалось отклонить приглашение. Попробуйте ещё раз.");
+    } catch (error) {
+      handleInvitationError(
+        error,
+        invitation.id,
+        "Не удалось отклонить приглашение. Попробуйте ещё раз.",
+      );
     }
   }
 

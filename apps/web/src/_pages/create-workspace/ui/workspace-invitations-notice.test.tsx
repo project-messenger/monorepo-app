@@ -148,6 +148,76 @@ async function expectProcessedInvitationRemovedWhenRefreshFails({
   expect(invitationsRequestCount).toBe(2);
 }
 
+async function expectStaleInvitationRemoved({
+  action,
+  buttonName,
+}: {
+  action: "accept" | "decline";
+  buttonName: "Принять" | "Отклонить";
+}) {
+  let invitationsRequestCount = 0;
+  server.use(
+    http.get(invitationsUrl, () => {
+      invitationsRequestCount += 1;
+
+      return HttpResponse.json(
+        invitationsRequestCount === 1
+          ? [invitation, otherInvitation]
+          : [otherInvitation],
+      );
+    }),
+    http.post(`${API_URL}/api/invitations/${invitation.id}/${action}`, () =>
+      HttpResponse.json(
+        { statusCode: 404, message: "Invitation not found" },
+        { status: 404 },
+      ),
+    ),
+  );
+  const user = userEvent.setup();
+  const queryClient = renderNoticeFromApi();
+  const workspacesQueryKey = getWorkspacesControllerFindMineQueryKey();
+  queryClient.setQueryData(workspacesQueryKey, []);
+
+  await user.click(
+    await screen.findByRole("button", {
+      name: /Вас пригласили в 2 пространства.*Посмотреть приглашения/,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
+  const staleInvitation = within(dialog)
+    .getByRole("heading", { name: invitation.workspace.name })
+    .closest("li");
+
+  if (!staleInvitation) {
+    throw new Error("Не найдена карточка устаревшего приглашения");
+  }
+
+  await user.click(
+    within(staleInvitation).getByRole("button", { name: buttonName }),
+  );
+
+  await waitFor(() => {
+    expect(
+      within(dialog).queryByRole("heading", {
+        name: invitation.workspace.name,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("heading", {
+        name: otherInvitation.workspace.name,
+      }),
+    ).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledWith(
+      "Приглашение больше не действует.",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(queryClient.getQueryState(workspacesQueryKey)?.isInvalidated).toBe(
+      true,
+    );
+  });
+  expect(invitationsRequestCount).toBe(2);
+}
+
 describe("WorkspaceInvitationsNotice", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -379,6 +449,20 @@ describe("WorkspaceInvitationsNotice", () => {
       buttonName: "Отклонить",
       successMessage: "Приглашение в «Orbital» отклонено",
       response: () => new HttpResponse(null, { status: 204 }),
+    });
+  });
+
+  it("убирает принятое в другой вкладке приглашение и обновляет список пространств при 404", async () => {
+    await expectStaleInvitationRemoved({
+      action: "accept",
+      buttonName: "Принять",
+    });
+  });
+
+  it("убирает отозванное в другой вкладке приглашение при 404", async () => {
+    await expectStaleInvitationRemoved({
+      action: "decline",
+      buttonName: "Отклонить",
     });
   });
 
