@@ -97,10 +97,10 @@ PostgreSQL, Redis и Mailpit работают в локальном Docker; API 
 
 Первичная установка, секреты, включение доставки, диагностика, откат и локальные проверки —
 [OPERATIONS.md](./OPERATIONS.md). Обоснование решений — ADR
-[0019](../docs/adr/0019-shared-dev-access-and-mail.md),
-[0020](../docs/adr/0020-shared-dev-deployment.md),
-[0021](../docs/adr/0021-shared-dev-monitoring.md),
-[0022](../docs/adr/0022-shared-dev-environment.md).
+[0021](../docs/adr/0021-shared-dev-access-and-mail.md),
+[0022](../docs/adr/0022-shared-dev-deployment.md),
+[0023](../docs/adr/0023-shared-dev-monitoring.md),
+[0024](../docs/adr/0024-shared-dev-environment.md).
 
 <a id="статус-приёмки-kan-46-на-11-декабря-2026-года"></a>
 

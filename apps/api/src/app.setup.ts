@@ -5,9 +5,13 @@ import {
   SwaggerModule,
   type OpenAPIObject,
 } from '@nestjs/swagger';
+import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createValidationPipe } from './common/validation.js';
 import type { Env } from './config/env.schema.js';
-import { RedisIoAdapter } from './realtime/redis-io.adapter.js';
+import {
+  IO_ADAPTER_OPTIONS,
+  RedisIoAdapter,
+} from './realtime/redis-io.adapter.js';
 
 /**
  * App-wide settings that live outside AppModule. Shared by main.ts and e2e tests,
@@ -48,6 +52,11 @@ export function setupApp(app: INestApplication): void {
   SwaggerModule.setup('docs', app, () => createOpenApiDocument(app), {
     useGlobalPrefix: true,
   });
+
+  // socket.io without Redis (OpenAPI generator, most e2e tests); main.ts
+  // replaces it with the Redis one (`connectWebSockets()`). Set here so both
+  // handle a socket's events in the same order (IO_ADAPTER_OPTIONS).
+  app.useWebSocketAdapter(new IoAdapter(app, IO_ADAPTER_OPTIONS));
 
   // Runs onModuleDestroy/onApplicationShutdown on SIGTERM, e.g. when Docker stops
   // the container, so connections can close cleanly.

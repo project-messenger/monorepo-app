@@ -20,7 +20,14 @@ monorepo-app/
 - **pnpm workspaces** связывают пакеты: `"@app/shared": "workspace:^"` — ссылка на папку, а не пакет из npm.
   Изменили `packages/shared` — оба приложения видят изменения сразу.
 - **Turborepo** запускает задачи (`dev`, `build`, `lint`, `typecheck`) во всех пакетах и кэширует результат.
-- `@app/shared` отдаёт исходники TypeScript без сборки; во фронтенде он указан в `transpilePackages`.
+- `@app/shared` отдаёт исходники TypeScript без сборки. Фронтенд собирает их сам (`transpilePackages`), а собранный
+  бэкенд (`node dist/main.js`) загружает их напрямую: Node.js отбрасывает типы
+  ([type stripping](https://nodejs.org/api/typescript.html#type-stripping)). Поэтому внутри `@app/shared` относительные
+  импорты заканчиваются на `.ts`, а в `tsconfig` приложений включены `rewriteRelativeImportExtensions` (api) и
+  `allowImportingTsExtensions` (web). Решено в KAN-96 ([ADR-0019](./adr/0019-direct-messages.md)). Node.js не
+  отбрасывает типы в файлах внутри `node_modules`, поэтому [Dockerfile бэкенда](../apps/api/Dockerfile)
+  собирает `@app/shared` через `tsc` только внутри образа перед `pnpm deploy`. В workspace пакет остаётся исходниками
+  TypeScript без отдельного шага сборки.
 
 ## Как всё связано
 
@@ -36,15 +43,16 @@ flowchart LR
 ```
 
 PostgreSQL подключён к бэкенду через Drizzle ([ADR-0012](./adr/0012-orm-drizzle.md),
-[README API](../apps/api/README.md#база-данных)). WebSocket (socket.io) работает через Redis-адаптер, событий в нём пока нет
-([ADR-0018](./adr/0018-websocket-gateway.md)).
+[README API](../apps/api/README.md#база-данных)). WebSocket (socket.io) работает через Redis-адаптер
+([ADR-0018](./adr/0018-websocket-gateway.md)); события личных переписок — `message:send`, `message:sync`,
+`message:new` ([ADR-0019](./adr/0019-direct-messages.md)).
 Локальные PostgreSQL и Redis запускаются через Docker Compose; приложения работают на компьютере разработчика.
 Инструкция — в [корневом README](../README.md#локальные-postgresql-и-redis),
 решение и его причины — в [ADR-0010](./adr/0010-local-infrastructure.md).
 
 Общий dev-стенд имеет отдельную конфигурацию в `deploy/dev/`: готовый образ API, PostgreSQL, Redis и Nginx.
 Секреты и TLS-ключи передаются с сервера, данные сохраняются в volumes. Структура и выбор proxy —
-[ADR-0022](./adr/0022-shared-dev-environment.md), запуск и ограничения — [инструкция](../deploy/README.md).
+[ADR-0024](./adr/0024-shared-dev-environment.md), запуск и ограничения — [инструкция](../deploy/README.md).
 
 ## Контракт фронтенд ↔ бэкенд
 

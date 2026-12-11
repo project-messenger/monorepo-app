@@ -18,7 +18,7 @@
 
 Правила для ИИ-агентов — в [`AGENTS.md`](../AGENTS.md) в корне и в `AGENTS.md` каждого пакета.
 
-Общий dev-стенд: [сборка и запуск](../deploy/README.md), [решение по структуре и Nginx](./adr/0022-shared-dev-environment.md).
+Общий dev-стенд: [сборка и запуск](../deploy/README.md), [решение по структуре и Nginx](./adr/0024-shared-dev-environment.md).
 
 ## Где что писать
 
