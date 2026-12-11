@@ -91,7 +91,7 @@ jobs:
 
       - name: Verify dev deployment safety
         run: |
-          python3 -B -m unittest discover -s deploy/dev -p 'test_*.py' -v
+          pnpm verify:deploy
           bash -n deploy/dev/install-deploy.sh
           bash -n deploy/dev/reconcile.sh
           bash -n deploy/dev/prepare-monitoring.sh
@@ -138,4 +138,4 @@ jobs:
         run: |
           docker build -f apps/api/Dockerfile -t "$KAN49_TEST_IMAGE" .
           KAN47_TEST_IMAGE="$KAN49_TEST_IMAGE" bash deploy/dev/smoke-test.sh
-          python3 -B deploy/dev/integration-test.py
+          node deploy/dev/integration-test.mts

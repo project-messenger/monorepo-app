@@ -283,18 +283,51 @@ Actions собирает API `linux/amd64`, публикует
 Блокировка на сервере продолжает защищать стек и после потери SSH; watermark не допускает старую версию.
 Короткий перерыв API при пересоздании допустим; zero-downtime здесь не реализован.
 
+### Конфигурация адресов
+
+| Параметр | Где задаётся | Значение |
+| --- | --- | --- |
+| SSH-хост VDS | Repository variable `DEV_SSH_HOST` в GitHub Actions | IPv4 или DNS-имя без пользователя, протокола и порта; для текущего VDS — `95.182.102.76` |
+| URL проверки деплоя | `healthUrl` в `/etc/messenger-dev/deploy.json` на VDS | Полный HTTPS URL, например `https://95.182.102.76/api/health` |
+
+Actions передаёт `DEV_SSH_HOST` в `reconcile.sh` как `DEPLOY_HOST`. Учётная запись `deploy`, удалённая
+sudo-команда без аргументов и `StrictHostKeyChecking=yes` фиксированы. При смене VDS администратор
+также обновляет предварительно проверенные ключи в `DEV_SSH_KNOWN_HOSTS`. Пустой хост, SSH-опции,
+подмена пользователя и shell-синтаксис отклоняются до создания временных файлов и подключения.
+
+Шаблон серверного файла — [`dev/deploy.example.json`](./dev/deploy.example.json); домен в нём нужно заменить.
+Файл должен быть обычным, принадлежать root и иметь права `600` (допустимы `400`); каталог
+`/etc/messenger-dev` — принадлежать root и не разрешать запись группе/остальным (при настройке — `700`).
+Symlink для файла или каталога запрещён. URL должен использовать HTTPS без credentials, query и fragment.
+Файл читается заново при каждом деплое и откате из фиксированного пути; отсутствующая или неверная
+конфигурация останавливает запуск до обращений к GitHub/Docker. Значение по умолчанию отсутствует.
+Переменные окружения, аргументы SSH-пользователя и файлы из checkout URL не переопределяют.
+
 ### Однократная настройка
 
 Выполняет администратор после ревью файлов; секреты вводятся в терминале, без чата и Git.
 
-1. Доставить `deploy/dev/deploy.py` и `install-deploy.sh` в каталог admin и выполнить
-   `sudo bash /путь/install-deploy.sh`. Установщик ставит root-owned Python-скрипт и wrapper вне checkout,
-   проверяет sudoers через `visudo`. Python 3.12+, Git, Docker/Compose и curl уже есть на VDS.
+1. Подготовить на **хосте VDS** Node.js 24 LTS (не ниже 24.12) по `/usr/bin/node`, Git, `flock`
+   (util-linux), Docker/Compose и curl. Node.js внутри API-контейнера не заменяет интерпретатор на хосте.
+   Доставить `deploy/dev/deploy.mts`, `deploy.example.json` и `install-deploy.sh` в каталог admin.
+   При первой настройке создать серверную конфигурацию (при повторной сохранить существующий файл):
+
+   ```sh
+   sudo install -d -o root -g root -m 700 /etc/messenger-dev
+   sudo install -o root -g root -m 600 /путь/deploy.example.json /etc/messenger-dev/deploy.json
+   sudoedit /etc/messenger-dev/deploy.json
+   ```
+
+   Указать настоящий `healthUrl`, затем выполнить `sudo bash /путь/install-deploy.sh`.
+   Установщик проверяет Node.js, наличие Git/`flock` и доверенную конфигурацию, ставит
+   root-owned TypeScript-скрипт и wrapper вне checkout, проверяет sudoers через `visudo`.
+   Скрипт использует только встроенные модули Node.js; сборка, pnpm и npm-пакеты на VDS не нужны.
 2. Войти на VDS и выполнить `sudo docker login ghcr.io -u <владелец-токена>`.
    Ввести отдельный PAT classic с `read:packages`, имеющий доступ к приватному пакету организации
    (при необходимости одобрение/SSO). Токен хранится только в root Docker config. Не использовать admin SSH-ключ в CI.
 3. В GitHub Actions Secrets репозитория задать `DEV_SSH_KEY` — отдельный существующий ключ
-   `~/.ssh/slack-dev-deploy`, и `DEV_SSH_KNOWN_HOSTS` — предварительно проверенные ключи хоста `95.182.102.76`.
+   `~/.ssh/slack-dev-deploy`, и `DEV_SSH_KNOWN_HOSTS` — предварительно проверенные ключи выбранного хоста.
+   В Repository variables задать `DEV_SSH_HOST` (см. таблицу выше); workflow не принимает адрес через inputs.
    Не использовать `StrictHostKeyChecking=no` и непроверенный `ssh-keyscan` во время workflow.
 4. Первый опубликованный пакет GHCR оставить **Private**, проверить связь с этим репозиторием и права Actions
    на публикацию. GHCR впервые создаёт пакет приватным; запрет организации на создание пакета потребует её администратора.
@@ -304,12 +337,15 @@ Actions собирает API `linux/amd64`, публикует
 Проверка прав (без запуска деплоя):
 
 ```sh
-ssh -i ~/.ssh/slack-dev-deploy deploy@95.182.102.76 'sudo -n -l; test ! -r /etc/messenger-dev/stack.env; test ! -w /usr/local/lib/messenger-dev/deploy.py; test ! -w /opt/messenger-dev/stack'
+ssh -i ~/.ssh/slack-dev-deploy deploy@95.182.102.76 'sudo -n -l; test ! -r /etc/messenger-dev/stack.env; test ! -w /usr/local/lib/messenger-dev/deploy.mts; test ! -w /opt/messenger-dev/stack'
 ```
 
 `deploy` не входит в docker/sudo-группы; sudo разрешает ровно wrapper без аргументов.
-Он не принимает путь, образ, SHA или shell от вызывающего. Обновление самого доверенного скрипта —
+Он не принимает путь, URL, образ, SHA или shell от вызывающего. Обновление самого доверенного скрипта —
 повторная установка администратором после ревью, отдельно от автодеплоя.
+При переходе с Python сначала установить Node.js, подготовить `deploy.json` и переустановить доверенную команду; существующие
+releases, метаданные, watermark и файл блокировки сохраняются. Python для деплоя больше не требуется;
+системный Python не удалять. На VDS этот переход ещё не выполнен.
 Рабочий checkout KAN-48 при первой успешной доставке сохраняется в `stack-kan48`;
 `stack` становится ссылкой на `/opt/messenger-dev/releases/<SHA>`, Certbot hook продолжает работать.
 
@@ -339,7 +375,7 @@ sudo docker compose --env-file /etc/messenger-dev/stack.env -f /opt/messenger-de
 Затем выбрать **ранее успешно развёрнутый** SHA из `/var/lib/messenger-dev/<SHA>.json`:
 
 ```sh
-sudo env -i PATH=/usr/bin:/bin HOME=/root python3 /usr/local/lib/messenger-dev/deploy.py rollback <полный-SHA>
+sudo env -i PATH=/usr/bin:/bin HOME=/root /usr/bin/node /usr/local/lib/messenger-dev/deploy.mts rollback <полный-SHA>
 ```
 
 Команда создаёт `/etc/messenger-dev/deploy-paused`, применяет сохранённые конфигурацию и digest и проверяет результат.
@@ -359,11 +395,22 @@ sudo /usr/local/sbin/messenger-dev-deploy
 ### Проверки KAN-49
 
 ```sh
-python3 -B -m unittest discover -s deploy/dev -p 'test_*.py' -v
+pnpm verify:deploy
 bash -n deploy/dev/install-deploy.sh
 bash -n deploy/dev/reconcile.sh
 # Requires a built API image and Docker; uses a separate temporary project.
-KAN49_TEST_IMAGE=messenger-api:kan47 python3 -B deploy/dev/integration-test.py
+KAN49_TEST_IMAGE=messenger-api:kan47 node deploy/dev/integration-test.mts
+```
+
+Нужен Node.js 24 LTS (не ниже 24.12). `verify:deploy` проверяет типы (`tsc`), код (`oxlint`)
+существующими инструментами пакета API и запускает встроенный `node:test`. Новых npm-зависимостей нет.
+Тест настоящей блокировки требует Linux с `flock`. На macOS выполнить типы и линтер локально,
+а unit-тесты — в Linux-контейнере уже собранного API-образа:
+
+```sh
+pnpm typecheck:deploy && pnpm lint:deploy
+docker run --rm --entrypoint node -v "$PWD:/workspace:ro" -w /workspace \
+  messenger-api:kan47 --test deploy/dev/deploy.test.mts deploy/dev/reconcile.test.mts
 ```
 
 Обе проверки включены в Monorepo CI; CI предварительно собирает образ API для интеграционного теста.
@@ -374,12 +421,39 @@ Unit-тесты проверяют выбор SHA и отказы через п�
 GitHub API и доставка GHCR в нём заменены локальными fixtures; общий VDS не затрагивается.
 Тест сам удаляет свой временный проект, volumes и fixture-образы. Порты по умолчанию — 18090/18453;
 можно переопределить `KAN49_TEST_HTTP_PORT` и `KAN49_TEST_HTTPS_PORT`.
+Во всех CLI-вызовах деплоя и отката системный `flock` удерживает блокировку до завершения worker.
+Конфигурация и миграции извлекаются через Git после проверки дерева: разрешены только обычные файлы
+в двух заданных каталогах, symlinks и submodules отклоняются. Загруженные скрипты не исполняются.
+Проверки конфигурации покрывают HTTPS URL из файла, попытки подмены окружением, права/владельца,
+symlink, отсутствие/ошибки JSON, а также DNS/IPv4 SSH-хост и отклонение инъекций. Интеграционный
+тест записывает URL в отдельный fixture-файл и меняет его для сценария отказа HTTPS.
 Для приёмки после merge необходимы успешный Actions-деплой,
 повтор старого запуска без возврата версии, временный запрет SSH/отключение VDS и автоматическое
 восстановление актуальной версии без нового коммита, сохранность данных и административный откат.
 Полное отключение VDS для проверки внешних уведомлений относится к KAN-50.
 
-Проверено агентом 2026-12-10 для KAN-49:
+Проверено агентом 2026-12-11 после выноса адресов в конфигурацию:
+
+- Типы и oxlint — exit 0; `node:test` в Linux-контейнере — 24 passed, 0 failed, 0 skipped.
+- Семь Docker-сценариев KAN-49 с URL из fixture-файла — `PASS`, exit 0.
+- Отдельная проверка в Linux-контейнере: root читает фиксированный файл вопреки подставленному окружению;
+  чужой владелец файла/каталога отклоняется; процесс UID 65534 не может изменить/заменить конфигурацию
+  или запустить привилегированный деплой. Все три проверки — `PASS`.
+- `actionlint 1.7.12` (без ShellCheck), `bash -n` и `git diff --check` — exit 0.
+- GitHub variable и серверный файл не создавались; VDS и реальная цепочка Actions → GHCR → VDS не проверялись.
+
+Проверено агентом 2026-12-11 после переноса на TypeScript:
+
+- Типы и oxlint — exit 0; `node:test` в Linux-контейнере — 19 passed, 0 failed, 0 skipped.
+  Сохранены прежние сценарии, добавлены проверки дерева релиза, аргументов wrapper и входных данных.
+- Все семь Docker-сценариев KAN-49 — `PASS`; KAN-47/48/50 smoke — exit 0, включая мониторинг и readiness.
+  Использован существующий API-образ `messenger-api:kan50-test`; код приложения не менялся.
+- `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` — exit 0; API — 247 тестов, web — 283.
+  Первый lint получил `EMFILE` в sandbox; повтор вне sandbox прошёл без изменений настроек.
+- `actionlint 1.7.12` (без ShellCheck), `bash -n` и `git diff --check` — exit 0.
+- VDS, Actions/GHCR и API e2e в рамках переноса не проверялись; серверная команда ещё не переустановлена.
+
+Проверено агентом 2026-12-10 для прежней Python-реализации KAN-49 (история проверок):
 
 - 15 тестов — `Ran 15 tests ... OK` локально и на Python 3.12.3 VDS, включая конкурентные вызовы с настоящим flock,
   повторы SSH после временного отказа, завершение после пяти отказов, отсутствие ложного подтверждения SHA

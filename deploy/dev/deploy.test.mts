@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { atomicJson, Deployment, IMAGE, latestVerified, locked, readDeploymentConfig, readJson, REPOSITORY, run, validateTree } from './deploy.mts';
+
+const SHA = 'a'.repeat(40), OTHER = 'b'.repeat(40), image = `${IMAGE}@sha256:${'c'.repeat(64)}`;
+const healthUrl = 'https://configured.example.test/probe/live';
+const ciRun = (sha = SHA, number = 10, changes = {}) => ({
+  head_sha: sha, run_number: number, head_branch: 'main', event: 'push', conclusion: 'success',
+  head_repository: { full_name: REPOSITORY }, ...changes,
+});
+
+await describe('CI selection', async () => {
+  await it('old rerun cannot replace newer success', async () => {
+    assert.equal(await latestVerified(async () => ({ workflow_runs: [
+      ciRun(OTHER, 2), ciRun(SHA, 10), ciRun(OTHER, 11, { event: 'pull_request' }),
+      ciRun(OTHER, 12, { conclusion: 'failure' }), ciRun(OTHER, 13, { head_repository: { full_name: 'fork/repo' } }),
+    ] })), SHA);
+  });
+  await it('empty and malformed revisions are rejected', async () => {
+    for (const workflow_runs of [[], [ciRun('main; command')]]) {
+      await assert.rejects(latestVerified(async () => ({ workflow_runs })));
+    }
+    for (const response of [null, {}, { workflow_runs: [null] }, { workflow_runs: [ciRun(SHA, NaN)] }]) {
+      await assert.rejects(latestVerified(async () => response));
+    }
+  });
+  await it('paginates', async () => {
+    const batches = [Array.from({ length: 100 }, () => ciRun(OTHER, 2)), [ciRun(SHA, 10)]];
+    assert.equal(await latestVerified(async () => ({ workflow_runs: batches.shift() })), SHA);
+  });
+});
+
+await describe('host deployment', async () => {
+  let engine: Deployment, root: string, release: string, commands: string[][];
+  const state = (file: string) => readJson(join(engine.state, file));
+  beforeEach(() => {
+    root = fs.mkdtempSync(join(tmpdir(), 'kan49-unit-'));
+    engine = new Deployment();
+    [engine.base, engine.state, engine.settings] = ['base', 'state', 'settings'].map(name => join(root, name));
+    release = join(engine.base, 'releases', SHA);
+    for (const directory of [release, engine.state, engine.settings, join(engine.base, 'repository.git')]) {
+      fs.mkdirSync(directory, { recursive: true });
+    }
+    fs.writeFileSync(join(engine.settings, 'stack.env'), 'POSTGRES_PASSWORD=fixture-secret\nAPI_IMAGE=previous\n');
+    fs.writeFileSync(join(engine.settings, 'deploy.json'), JSON.stringify({ healthUrl }), { mode: 0o600 });
+    engine.config = () => readDeploymentConfig(engine.settings, process.getuid?.());
+    engine.uid = () => 0;
+    engine.select = async () => SHA;
+    commands = [];
+    engine.run = args => {
+      commands.push(args);
+      if (args.includes('{{index .Config.Labels "org.opencontainers.image.revision"}}')) return SHA;
+      if (args.includes('{{json .RepoDigests}}')) return JSON.stringify([image]);
+      return '';
+    };
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  await it('records digest and preserves secrets and legacy checkout', async () => {
+    fs.mkdirSync(join(engine.base, 'stack'));
+    let applied: string[] = [];
+    engine.apply = (...args) => { applied = args; };
+    await engine.deploy();
+    assert(fs.statSync(join(engine.base, 'stack-kan48')).isDirectory());
+    assert.equal(fs.realpathSync(join(engine.base, 'stack')), fs.realpathSync(release));
+    assert.deepEqual(state('current.json'), { sha: SHA, image, status: 'healthy' });
+    assert.match(fs.readFileSync(join(engine.settings, 'stack.env'), 'utf8'), /POSTGRES_PASSWORD=fixture-secret/);
+    assert.equal(fs.statSync(join(engine.settings, 'stack.env')).mode & 0o777, 0o600);
+    assert.deepEqual(applied, [release, image, healthUrl]);
+  });
+  await it('failed migration keeps current and blocks older deployment', async () => {
+    atomicJson(join(engine.state, 'current.json'), { sha: 'previous' });
+    engine.apply = () => { throw new Error('migration'); };
+    await assert.rejects(engine.deploy());
+    assert.deepEqual(state('attempt.json'), { sha: SHA, image, status: 'failed' });
+    assert.deepEqual(state('current.json'), { sha: 'previous' });
+    assert.equal(fs.readFileSync(join(engine.state, 'watermark'), 'utf8').trim(), SHA);
+  });
+  await it('rejects older revision before pull', async () => {
+    fs.writeFileSync(join(engine.state, 'watermark'), OTHER);
+    const original = engine.run;
+    engine.run = args => { if (args.includes(OTHER)) throw new Error('stale'); return original(args); };
+    engine.apply = () => assert.fail('must not apply');
+    await assert.rejects(engine.deploy());
+    assert(!commands.some(args => args.includes('pull')));
+  });
+  await it('paused deployment does not contact services', async () => {
+    fs.writeFileSync(join(engine.settings, 'deploy-paused'), '');
+    engine.select = () => assert.fail('must not select');
+    await assert.rejects(engine.deploy());
+    assert.deepEqual(commands, []);
+  });
+  await it('migration failure never starts new API', () => {
+    const calls: string[][] = [];
+    engine.compose = (_release, _image, args) => {
+      calls.push(args);
+      if (args.includes('migrate')) throw new Error('migration failed');
+      return '';
+    };
+    assert.throws(() => engine.apply(release, image, healthUrl));
+    assert(!calls.some(args => args.at(-1) === '180'));
+  });
+  await it('verifies external health and running image', () => {
+    engine.compose = () => 'container';
+    engine.run = args => {
+      if (args[0] === 'curl') { assert.equal(args.at(-1), healthUrl); return '{"status":"ok"}'; }
+      return 'sha256:expected';
+    };
+    engine.apply(release, image, healthUrl);
+    for (const health of ['{"status":"failed"}', '{"status":"ok"}', '{"status":"ok","extra":true}']) {
+      engine.run = args => args[0] === 'curl' ? health : args.includes('{{.Image}}') ? 'wrong' : 'expected';
+      assert.throws(() => engine.apply(release, image, healthUrl));
+    }
+  });
+  await it('rollback pauses reconciliation and uses saved digest', async () => {
+    atomicJson(join(engine.state, `${SHA}.json`), { image });
+    let applied: string[] = [];
+    engine.apply = (...args) => { applied = args; };
+    await engine.deploy(SHA);
+    assert(fs.existsSync(join(engine.settings, 'deploy-paused')));
+    assert.deepEqual(applied, [release, image, healthUrl]);
+  });
+  await it('rejects unprivileged calls, invalid rollback and mismatched image metadata', async () => {
+    engine.uid = () => 1000;
+    await assert.rejects(engine.deploy());
+    engine.uid = () => 0;
+    await assert.rejects(engine.deploy('../escape'));
+    atomicJson(join(engine.state, `${SHA}.json`), { image: 'untrusted:latest' });
+    await assert.rejects(engine.deploy(SHA));
+    engine.run = () => 'wrong revision';
+    await assert.rejects(engine.deploy());
+    assert(!fs.existsSync(join(engine.state, 'watermark')));
+  });
+  await it('uses the trusted health URL despite caller environment overrides', async () => {
+    const keys = ['HEALTH_URL', 'DEPLOY_HEALTH_URL', 'DEPLOY_CONFIG'];
+    const previous = keys.map(key => process.env[key]);
+    try {
+      for (const key of keys) process.env[key] = 'https://attacker.example.test/fake-health';
+      let actual = '';
+      engine.apply = (_release, _image, url) => { actual = url; };
+      await engine.deploy();
+      assert.equal(actual, healthUrl);
+    } finally {
+      keys.forEach((key, index) => {
+        if (previous[index] === undefined) delete process.env[key];
+        else process.env[key] = previous[index];
+      });
+    }
+  });
+  await it('rejects malformed health configuration before contacting services', async () => {
+    engine.select = () => assert.fail('must not select');
+    for (const config of [{}, { healthUrl, extra: true }, { healthUrl: 1 }, ...[
+      'http://example.test/health', 'file:///etc/passwd', 'https://user:password@example.test/health',
+      'https://example.test/health?token=secret', 'https://example.test/health#fragment',
+      ' https://example.test/health', 'https://example.test/health\n', '--config=/tmp/attacker',
+    ].map(healthUrl => ({ healthUrl }))]) {
+      fs.writeFileSync(join(engine.settings, 'deploy.json'), JSON.stringify(config));
+      await assert.rejects(engine.deploy());
+    }
+    fs.writeFileSync(join(engine.settings, 'deploy.json'), '{invalid JSON');
+    await assert.rejects(engine.deploy());
+    assert.deepEqual(commands, []);
+  });
+  await it('rejects missing, writable, foreign-owned or symlinked configuration', async () => {
+    const file = join(engine.settings, 'deploy.json');
+    fs.chmodSync(file, 0o666);
+    await assert.rejects(engine.deploy());
+    fs.chmodSync(file, 0o600);
+    fs.chmodSync(engine.settings, 0o777);
+    await assert.rejects(engine.deploy());
+    fs.chmodSync(engine.settings, 0o700);
+    assert.throws(() => readDeploymentConfig(engine.settings, (process.getuid?.() ?? 0) + 1));
+    fs.renameSync(file, `${file}.real`); fs.symlinkSync(`${file}.real`, file);
+    await assert.rejects(engine.deploy());
+    fs.unlinkSync(file); fs.renameSync(`${file}.real`, file);
+    const real = engine.settings + '.real';
+    fs.renameSync(engine.settings, real); fs.symlinkSync(real, engine.settings);
+    await assert.rejects(engine.deploy());
+    fs.unlinkSync(engine.settings); fs.renameSync(real, engine.settings);
+    fs.unlinkSync(file);
+    await assert.rejects(engine.deploy());
+    assert.deepEqual(commands, []);
+  });
+});
+
+await it('release tree rejects symlinks, submodules and escaping paths', () => {
+  validateTree(`100644 blob ${SHA}\tdeploy/dev/compose.yml\0`);
+  for (const entry of [`120000 blob ${SHA}\tdeploy/dev/link`, `160000 commit ${SHA}\tdeploy/dev/module`,
+    `100644 blob ${SHA}\tdeploy/dev/../../escape`, `100644 blob ${SHA}\tother/file`, '']) {
+    assert.throws(() => validateTree(entry + '\0'));
+  }
+});
+
+await it('concurrent requests hold the host lock through activation and release it after failure', async () => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'kan49-lock-'));
+  try {
+    const worker = join(root, 'worker.mts'), marker = join(root, 'active'), log = join(root, 'log');
+    fs.writeFileSync(worker, `import * as fs from 'node:fs';
+const marker = ${JSON.stringify(marker)}, log = ${JSON.stringify(log)};
+const fd = fs.openSync(marker, 'wx');
+fs.appendFileSync(log, 'start\\n');
+await new Promise(resolve => setTimeout(resolve, 100));
+fs.closeSync(fd); fs.unlinkSync(marker); fs.appendFileSync(log, 'activated\\n');`);
+    await Promise.all([locked([process.execPath, worker], root), locked([process.execPath, worker], root)]);
+    assert.equal(fs.readFileSync(log, 'utf8'), 'start\nactivated\nstart\nactivated\n');
+    await assert.rejects(locked([process.execPath, '-e', 'process.exit(1)'], root));
+    await locked([process.execPath, worker], root);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+await it('subprocesses receive literal arguments and reject failure', () => {
+  const literal = '$(touch should-not-exist); `exit 1`';
+  assert.equal(run([process.execPath, '-e', 'console.log(process.argv[1])', literal], { capture: true }), literal);
+  assert.throws(() => run([process.execPath, '-e', 'process.exit(1)']));
+});
+
+await it('installed wrapper rejects caller arguments before invoking deployment', () => {
+  const script = fs.readFileSync(join(import.meta.dirname, 'install-deploy.sh'), 'utf8');
+  assert.match(script, /env -i PATH=\/usr\/bin:\/bin HOME=\/root \/usr\/bin\/node/);
+  assert.match(script, /deploy ALL=\(root\) NOPASSWD: \/usr\/local\/sbin\/messenger-dev-deploy ""/);
+  const root = fs.mkdtempSync(join(tmpdir(), 'kan49-wrapper-'));
+  try {
+    const wrapper = join(root, 'messenger-dev-deploy');
+    fs.writeFileSync(wrapper, script.split("<<'EOF'\n")[1].split('\nEOF')[0]);
+    const result = spawnSync('sh', [wrapper, 'rollback', SHA], { encoding: 'utf8', timeout: 1000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout + result.stderr, '');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

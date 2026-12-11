@@ -35,12 +35,16 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
       - name: Select latest verified main
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha=$(python3 deploy/dev/deploy.py select)
+          sha=$(node deploy/dev/deploy.mts select)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v5
@@ -80,6 +84,7 @@ jobs:
       - name: Reconcile VDS with retries
         id: remote
         env:
+          DEPLOY_HOST: ${{ vars.DEV_SSH_HOST }}
           DEPLOY_KEY: ${{ secrets.DEV_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEV_SSH_KNOWN_HOSTS }}
         run: bash deploy/dev/reconcile.sh
