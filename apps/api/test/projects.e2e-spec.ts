@@ -466,6 +466,13 @@ describe('Projects (e2e)', () => {
         description: 'The public site',
         role: 'project_admin',
       });
+
+      // Read it back: the PATCH response proves nothing about what was stored.
+      const card = await signedIn(lead).get(projectPath()).expect(200);
+      expect(card.body).toMatchObject({
+        name: 'Website',
+        description: 'The public site',
+      });
     });
 
     it('clears the description with an empty string', async () => {
@@ -475,6 +482,10 @@ describe('Projects (e2e)', () => {
         .expect(200);
 
       expect(response.body).toMatchObject({ name: 'Site', description: '' });
+
+      // Read it back: the PATCH response proves nothing about what was stored.
+      const card = await signedIn(lead).get(projectPath()).expect(200);
+      expect(card.body).toMatchObject({ name: 'Site', description: '' });
     });
 
     it.each([
@@ -518,10 +529,13 @@ describe('Projects (e2e)', () => {
 
   describe('GET …/projects/:projectId/members', () => {
     it('shows every member with their role, oldest first', async () => {
-      // The fixture adds all three in one transaction, at one time. Spread
-      // them in an order that is neither creation nor id order.
-      const joined = [dev, owner, lead];
-      for (const [index, user] of joined.entries()) {
+      // The fixture adds all three in one transaction, at one time. Give the
+      // second id the earliest join date, then the third, then the first: an
+      // order that is neither id ascending nor descending, so a query that
+      // sorts by userId instead of createdAt fails.
+      const byId = [dev, owner, lead].sort((a, b) => a.id.localeCompare(b.id));
+      const oldestFirst = [byId[1], byId[2], byId[0]];
+      for (const [index, user] of oldestFirst.entries()) {
         await db
           .update(projectMembers)
           .set({ createdAt: new Date(Date.UTC(2026, 0, 1 + index)) })
@@ -540,11 +554,12 @@ describe('Projects (e2e)', () => {
           m.userId,
           m.role,
         ]),
-      ).toEqual([
-        [dev.id, 'developer'],
-        [owner.id, 'project_admin'],
-        [lead.id, 'project_admin'],
-      ]);
+      ).toEqual(
+        oldestFirst.map((user) => [
+          user.id,
+          user.id === dev.id ? 'developer' : 'project_admin',
+        ]),
+      );
       expect(response.body[0]).toEqual({
         userId: expect.any(String),
         name: expect.any(String),
