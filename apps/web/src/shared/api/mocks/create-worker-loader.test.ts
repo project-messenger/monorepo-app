@@ -33,6 +33,26 @@ describe("createWorkerLoader", () => {
     expect(secondLoaderFinished).toBe(true);
   });
 
+  it("configures the story after the worker has started", async () => {
+    let resolveStart: (() => void) | undefined;
+    const configureWorker = vi.fn();
+    const workerLoader = createWorkerLoader(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveStart = resolve;
+        }),
+      configureWorker,
+    );
+
+    const loading = workerLoader();
+
+    expect(configureWorker).not.toHaveBeenCalled();
+    resolveStart?.();
+    await loading;
+
+    expect(configureWorker).toHaveBeenCalledOnce();
+  });
+
   it("reports a clear error if the worker fails to start", async () => {
     const workerLoader = createWorkerLoader(() =>
       Promise.reject(new Error("Worker registration failed")),
@@ -41,5 +61,20 @@ describe("createWorkerLoader", () => {
     await expect(workerLoader()).rejects.toThrow(
       "Не удалось запустить MSW для этой истории Storybook.",
     );
+  });
+
+  it("retries starting the worker after a failed attempt", async () => {
+    const startWorker = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("Worker registration failed"))
+      .mockResolvedValueOnce(undefined);
+    const workerLoader = createWorkerLoader(startWorker);
+
+    await expect(workerLoader()).rejects.toThrow(
+      "Не удалось запустить MSW для этой истории Storybook.",
+    );
+    await expect(workerLoader()).resolves.toEqual({});
+
+    expect(startWorker).toHaveBeenCalledTimes(2);
   });
 });

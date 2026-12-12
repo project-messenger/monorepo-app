@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -27,14 +27,13 @@ vi.mock("sonner", () => ({
 
 const verifyUrl = `${API_URL}/api/auth/verify-email`;
 const resendUrl = `${API_URL}/api/auth/verify-email/resend`;
+const TEST_RESEND_DELAY_SECONDS = 1;
 
 const user: User = {
   id: "7f1c3a52-9a0e-4b3a-8f53-2a5f2b6f1e10",
   email: "anna@orbital.team",
   name: "Анна Смирнова",
 };
-
-const realSetTimeout = globalThis.setTimeout;
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -45,8 +44,9 @@ function VerificationHarness(props: {
   onVerified: (user: User) => void;
   onBack: () => void;
   attempt?: number;
+  resendDelaySeconds?: number;
 }) {
-  const { onVerified, onBack, attempt = 0 } = props;
+  const { onVerified, onBack, attempt = 0, resendDelaySeconds } = props;
 
   const state = useEmailVerification({
     email: user.email,
@@ -54,17 +54,17 @@ function VerificationHarness(props: {
     onVerified,
     onInvalidCredentials: onBack,
     attempt,
+    resendDelaySeconds,
   });
 
-  return (
-    <EmailVerification email={user.email} state={state} onBack={onBack} />
-  );
+  return <EmailVerification email={user.email} state={state} onBack={onBack} />;
 }
 
 function renderVerification(
   onVerified = vi.fn(),
   onBack = vi.fn(),
   attempt = 0,
+  resendDelaySeconds?: number,
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
@@ -79,6 +79,7 @@ function renderVerification(
           onVerified={onVerified}
           onBack={onBack}
           attempt={attempt}
+          resendDelaySeconds={resendDelaySeconds}
         />
       </QueryClientProvider>,
     ),
@@ -99,6 +100,9 @@ function VerificationFlowHarness(props: {
     onVerified,
     onInvalidCredentials: onBack,
     attempt,
+    resendDelaySeconds: showVerification
+      ? EMAIL_VERIFICATION_RESEND_DELAY_SECONDS
+      : 0,
   });
 
   if (!showVerification) {
@@ -115,22 +119,7 @@ function VerificationFlowHarness(props: {
     );
   }
 
-  return (
-    <EmailVerification email={user.email} state={state} onBack={onBack} />
-  );
-}
-
-async function reachResendReady() {
-  for (
-    let second = 0;
-    second < EMAIL_VERIFICATION_RESEND_DELAY_SECONDS;
-    second += 1
-  ) {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-      await new Promise<void>((resolve) => realSetTimeout(resolve, 0));
-    });
-  }
+  return <EmailVerification email={user.email} state={state} onBack={onBack} />;
 }
 
 describe("EmailVerification", () => {
@@ -363,40 +352,28 @@ describe("EmailVerification", () => {
       password: "example-password",
       code: "001234",
     });
-    expect(toastSuccess).toHaveBeenCalledWith(
-      emailVerificationCopy.verified,
-      { duration: 5000, closeButton: true },
-    );
+    expect(toastSuccess).toHaveBeenCalledWith(emailVerificationCopy.verified, {
+      duration: 5000,
+      closeButton: true,
+    });
   });
 
   it("resets the resend timer when a new verification attempt begins", async () => {
-    vi.useFakeTimers({
-      toFake: ["Date", "setTimeout", "clearTimeout"],
-    });
-
-    const userEventInstance = userEvent.setup({
-      advanceTimers: vi.advanceTimersByTime,
-    });
     const queryClient = new QueryClient({
       defaultOptions: { mutations: { retry: false } },
     });
 
     render(
       <QueryClientProvider client={queryClient}>
-        <VerificationFlowHarness
-          onVerified={vi.fn()}
-          onBack={vi.fn()}
-        />
+        <VerificationFlowHarness onVerified={vi.fn()} onBack={vi.fn()} />
       </QueryClientProvider>,
     );
 
-    await reachResendReady();
-
-    await userEventInstance.click(
+    await userEvent.click(
       screen.getByRole("button", { name: "Перейти к подтверждению" }),
     );
 
-    const resendButton = await screen.findByRole("button", {
+    const resendButton = screen.getByRole("button", {
       name: /^Повторная отправка/,
     });
 
@@ -461,17 +438,17 @@ describe("EmailVerification", () => {
     );
 
     releaseVerify?.();
-    await waitFor(() => expect(onVerified).not.toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("textbox", {
+          name: emailVerificationCopy.codeLabel,
+        }),
+      ).toBeEnabled(),
+    );
+    expect(onVerified).not.toHaveBeenCalled();
   });
 
   it("resends the code with only the email and restarts the timer", async () => {
-    vi.useFakeTimers({
-      toFake: ["Date", "setTimeout", "clearTimeout"],
-    });
-
-    const userEventInstance = userEvent.setup({
-      advanceTimers: vi.advanceTimersByTime,
-    });
     let resendRequestBody: unknown;
 
     server.use(
@@ -481,19 +458,20 @@ describe("EmailVerification", () => {
       }),
     );
 
-    renderVerification();
+    renderVerification(vi.fn(), vi.fn(), 0, TEST_RESEND_DELAY_SECONDS);
 
-    await reachResendReady();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: emailVerificationCopy.resend }),
+      ).toBeEnabled(),
+    );
 
     const resendButton = screen.getByRole("button", {
       name: emailVerificationCopy.resend,
     });
     expect(resendButton).toBeEnabled();
 
-    await act(async () => {
-      await userEventInstance.click(resendButton);
-      await new Promise<void>((resolve) => realSetTimeout(resolve, 0));
-    });
+    await userEvent.click(resendButton);
 
     await waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(
@@ -504,28 +482,19 @@ describe("EmailVerification", () => {
 
     expect(resendRequestBody).toEqual({ email: user.email });
     expect(resendButton).toBeDisabled();
-    expect(resendButton).toHaveTextContent("01:00");
+    expect(resendButton).toHaveTextContent("00:01");
   });
 
   it("shows a toast if the resend request fails", async () => {
-    vi.useFakeTimers({
-      toFake: ["Date", "setTimeout", "clearTimeout"],
-    });
-
-    const userEventInstance = userEvent.setup({
-      advanceTimers: vi.advanceTimersByTime,
-    });
-
     server.use(
       http.post(resendUrl, () =>
         HttpResponse.json({ message: "Server error" }, { status: 500 }),
       ),
     );
 
-    renderVerification();
-    await reachResendReady();
+    renderVerification(vi.fn(), vi.fn(), 0, 0);
 
-    await userEventInstance.click(
+    await userEvent.click(
       screen.getByRole("button", { name: emailVerificationCopy.resend }),
     );
 
