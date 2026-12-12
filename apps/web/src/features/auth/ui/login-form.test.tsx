@@ -10,7 +10,12 @@ import { API_URL } from "@/shared/config";
 
 import { LoginForm } from "./login-form";
 
+// Имитируем pathname App Router: тест «ходит» на главную и обратно,
+// меняя поле объекта, чтобы useLogin сбросил ошибку сервера в render-фазе.
+const navigation = vi.hoisted(() => ({ pathname: "/login" }));
+
 vi.mock("next/navigation", () => ({
+  usePathname: () => navigation.pathname,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -29,9 +34,12 @@ function setup(ui: ReactNode) {
     defaultOptions: { queries: { retry: false } },
   });
 
-  return render(
-    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
-  );
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
+    ),
+  };
 }
 
 describe("LoginForm", () => {
@@ -139,6 +147,62 @@ describe("LoginForm", () => {
       "Неверный email или пароль",
     );
     expect(onAuthenticated).not.toHaveBeenCalled();
+  });
+
+  it("сбрасывает ошибку сервера при возврате на страницу входа", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(loginUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 401,
+            errorCode: "invalid_credentials",
+            message: "english",
+          },
+          { status: 401 },
+        ),
+      ),
+    );
+    const onAuthenticated = vi.fn();
+    const onEmailNotVerified = vi.fn();
+    const { queryClient, rerender } = setup(
+      <LoginForm
+        onAuthenticated={onAuthenticated}
+        onEmailNotVerified={onEmailNotVerified}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Рабочая почта"), loggedInUser.email);
+    await user.type(screen.getByLabelText("Пароль"), "password123");
+    await user.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Неверный email или пароль",
+    );
+
+    navigation.pathname = "/";
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <LoginForm
+          onAuthenticated={onAuthenticated}
+          onEmailNotVerified={onEmailNotVerified}
+        />
+      </QueryClientProvider>,
+    );
+
+    navigation.pathname = "/login";
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <LoginForm
+          onAuthenticated={onAuthenticated}
+          onEmailNotVerified={onEmailNotVerified}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 
   it("блокирует кнопку входа, пока идёт запрос", async () => {

@@ -1,0 +1,269 @@
+import { StrictMode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { delay, http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AuthGuard } from "./auth-guard";
+import { AuthProvider } from "./auth-provider";
+import { sessionQueryKey } from "@/shared/api";
+import { server } from "@/shared/api/mocks/node";
+import { API_URL, ROUTES } from "@/shared/config";
+
+const meUrl = `${API_URL}/api/auth/me`;
+const workspacesUrl = `${API_URL}/api/workspaces`;
+
+const user = {
+  id: "6f1c1c3e-0000-4000-8000-000000000000",
+  email: "you@company.ru",
+  name: "Иван",
+};
+
+const replace = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace }),
+}));
+
+function setup(
+  mode: "protected" | "guest",
+  options?: {
+    session?: typeof user;
+    strictMode?: boolean;
+    fullHeight?: boolean;
+  },
+) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  if (options?.session) {
+    queryClient.setQueryData(sessionQueryKey, options.session);
+  }
+
+  const tree = (
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <AuthGuard mode={mode} fullHeight={options?.fullHeight}>
+          <p>контент</p>
+        </AuthGuard>
+      </AuthProvider>
+    </QueryClientProvider>
+  );
+
+  return {
+    queryClient,
+    ...render(options?.strictMode ? <StrictMode>{tree}</StrictMode> : tree),
+  };
+}
+
+beforeEach(() => {
+  replace.mockClear();
+});
+
+describe("AuthGuard", () => {
+  it("protected с гостем уводит на вход и не рендерит children", async () => {
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+    setup("protected");
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    expect(screen.queryByText("контент")).not.toBeInTheDocument();
+  });
+
+  it("protected с сессией рендерит children и не переходит", async () => {
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+    setup("protected");
+
+    expect(await screen.findByText("контент")).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("guest без сессии рендерит children и не переходит", async () => {
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+    setup("guest");
+
+    expect(await screen.findByText("контент")).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("guest с сессией и пространствами уводит в первое пространство", async () => {
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+    server.use(
+      http.get(workspacesUrl, () =>
+        HttpResponse.json([
+          {
+            id: "6f1c1c3e-1111-4111-8111-111111111111",
+            name: "Ромашки",
+            role: "member",
+          },
+        ]),
+      ),
+    );
+    setup("guest");
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        ROUTES.workspaceMembers("6f1c1c3e-1111-4111-8111-111111111111"),
+      ),
+    );
+  });
+
+  it("guest с уже решённой сессией до монтирования и StrictMode всё равно уходит в пространство", async () => {
+    // Сессия уже в кэше до монтирования: эффект запускается с готовыми данными.
+    // В StrictMode эффект один раз отменяется и повторяется — переход не должен
+    // потеряться из-за флага redirect.
+    server.use(
+      http.get(workspacesUrl, () =>
+        HttpResponse.json([
+          {
+            id: "6f1c1c3e-1111-4111-8111-111111111111",
+            name: "Ромашки",
+            role: "member",
+          },
+        ]),
+      ),
+    );
+    setup("guest", { session: user, strictMode: true });
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        ROUTES.workspaceMembers("6f1c1c3e-1111-4111-8111-111111111111"),
+      ),
+    );
+  });
+
+  it("guest с сессией без пространств уходит на создание пространства", async () => {
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+    setup("guest");
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
+    );
+  });
+
+  it("guest с ошибкой списка пространств всё равно уходит на создание", async () => {
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+    server.use(http.get(workspacesUrl, () => HttpResponse.error()));
+    setup("guest");
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
+    );
+  });
+
+  it("protected при ошибке сессии показывает ошибку и повторяет по кнопке", async () => {
+    let status = 500;
+    server.use(
+      http.get(meUrl, () =>
+        status === 500
+          ? HttpResponse.json(
+              { statusCode: 500, message: "Internal server error" },
+              { status: 500 },
+            )
+          : HttpResponse.json(user),
+      ),
+    );
+    setup("protected");
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("контент")).not.toBeInTheDocument();
+
+    status = 200;
+    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+
+    expect(await screen.findByText("контент")).toBeInTheDocument();
+  });
+
+  it("фоновая ошибка refetch при загруженной сессии не размонтирует контент", async () => {
+    // Сессия уже в кэше до монтирования: guard рендерит children сразу.
+    // Фоновый refetch падает с 500, но прошлое решение сохраняется (ошибка
+    // показывается только когда данных сессии нет) — контент остаётся.
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    const { queryClient } = setup("protected", { session: user });
+
+    expect(screen.getByText("контент")).toBeInTheDocument();
+
+    await queryClient.refetchQueries({ queryKey: sessionQueryKey });
+
+    expect(screen.getByText("контент")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalledWith(ROUTES.LOGIN);
+  });
+
+  it("guest при ошибке сессии показывает ошибку и не переходит", async () => {
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    setup("guest");
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Повторить" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("контент")).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("protected показывает загрузку, пока сессия проверяется", async () => {
+    server.use(
+      http.get(meUrl, async () => {
+        await delay(50);
+        return HttpResponse.json(user);
+      }),
+    );
+    setup("protected");
+
+    expect(screen.getByRole("status")).toHaveTextContent("Загрузка…");
+    expect(screen.queryByText("контент")).not.toBeInTheDocument();
+
+    expect(await screen.findByText("контент")).toBeInTheDocument();
+  });
+
+  it.each([true, false])(
+    "контейнер загрузки содержит min-h-svh только при fullHeight=%s",
+    async (fullHeight) => {
+      server.use(
+        http.get(meUrl, async () => {
+          await delay(50);
+          return HttpResponse.json(user);
+        }),
+      );
+      setup("protected", { fullHeight });
+
+      const container = screen.getByRole("status").parentElement;
+
+      if (fullHeight) {
+        expect(container).toHaveClass("min-h-svh");
+      } else {
+        expect(container).not.toHaveClass("min-h-svh");
+      }
+    },
+  );
+});

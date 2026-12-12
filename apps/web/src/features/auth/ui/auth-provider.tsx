@@ -1,0 +1,42 @@
+"use client";
+
+import { createContext, useContext, type ReactNode } from "react";
+
+import { useSession } from "@/shared/api";
+
+type AuthContextValue = ReturnType<typeof useSession>;
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+type AuthProviderProps = { children: ReactNode };
+
+/**
+ * Проверяет сессию на верхнем уровне один раз на загрузке приложения: тот же
+ * кэш `sessionQueryKey`, что пишут login/logout, поэтому guard'ы читают
+ * состояние отсюда и не делают лишних запросов. Children всегда рендерятся —
+ * решение о перехвате принимает guard.
+ */
+function AuthProvider(props: AuthProviderProps) {
+  const { children } = props;
+  const session = useSession();
+
+  return (
+    <AuthContext.Provider value={session}>{children}</AuthContext.Provider>
+  );
+}
+
+/**
+ * Доступ к состоянию сессии из `AuthProvider`. Вызывать только внутри
+ * провайдера: иначе это ошибка разработчика, а не «нет сессии».
+ */
+function useAuth() {
+  const context = useContext(AuthContext);
+
+  if (context === null) {
+    throw new Error("useAuth должен использоваться внутри AuthProvider");
+  }
+
+  return context;
+}
+
+export { AuthProvider, useAuth };

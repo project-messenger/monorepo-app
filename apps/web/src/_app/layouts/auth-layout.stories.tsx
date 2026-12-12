@@ -2,22 +2,34 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 
-import { EmailVerification, useEmailVerification } from "@/features/auth";
+import {
+  AuthProvider,
+  EmailVerification,
+  useEmailVerification,
+} from "@/features/auth";
+import { sessionQueryKey } from "@/shared/api";
 
 import { AuthLayout } from "./auth-layout";
 
 const EMAIL = "anna@orbital.team";
 
 function EmailVerificationPreview() {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: { mutations: { retry: false } },
-      }),
-  );
+  const [queryClient] = useState(() => {
+    const client = new QueryClient({
+      defaultOptions: {
+        mutations: { retry: false },
+        queries: { retry: false, staleTime: Infinity },
+      },
+    });
+    // Детерминированная гостевая сессия без реального API: data=null, рефетча нет.
+    client.setQueryData(sessionQueryKey, null);
+    return client;
+  });
   return (
     <QueryClientProvider client={queryClient}>
-      <VerificationStateContent />
+      <AuthProvider>
+        <VerificationStateContent />
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

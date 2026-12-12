@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 
 import { useAuthControllerLogin, type User } from "@/shared/api";
 
@@ -29,6 +30,7 @@ type FieldErrors = NonNullable<ReturnType<typeof authServerFieldErrors>>;
  */
 export function useLogin(params: UseLoginParams) {
   const login = useAuthControllerLogin();
+  const pathname = usePathname();
   const [error, setError] = useState<string | undefined>();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
   // Двойной сабмит: Enter в поле даёт implicit submit, disabled кнопки не спасает.
@@ -68,7 +70,7 @@ export function useLogin(params: UseLoginParams) {
 
   // Правка поля сбрасывает серверную ошибку этого поля; "confirm" не имеет
   // записи в fieldErrors, а без аргумента очищаются все ошибки (старый вызов).
-  function clearError(field?: AuthFormFieldName) {
+  const clearError = useCallback((field?: AuthFormFieldName) => {
     setError(undefined);
 
     if (field === undefined) {
@@ -84,6 +86,16 @@ export function useLogin(params: UseLoginParams) {
       delete next[field];
       return Object.keys(next).length > 0 ? next : undefined;
     });
+  }, []);
+
+  // Экземпляр формы переживает soft-navigation: при возврате на страницу
+  // сбрасываем серверные ошибки прошлой попытки. Сброс выполняется во время
+  // рендера, а не в эффекте: setState внутри эффекта запрещает линт
+  // (react-hooks/set-state-in-effect); тот же приём — в use-email-verification.
+  const [lastPathname, setLastPathname] = useState(pathname);
+  if (lastPathname !== pathname) {
+    setLastPathname(pathname);
+    clearError();
   }
 
   return {

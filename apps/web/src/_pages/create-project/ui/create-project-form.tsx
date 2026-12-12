@@ -5,6 +5,7 @@ import { FormProvider } from "react-hook-form";
 
 import type { WorkspaceMember } from "@/shared/api";
 import { Button } from "@/shared/ui/button";
+import { Spinner } from "@/shared/ui/spinner";
 
 import {
   CANCEL_PROJECT_LABEL,
@@ -75,6 +76,9 @@ function CreateProjectForm(props: CreateProjectFormProps) {
           />
           <div className="flex items-center gap-6 pt-4">
             <Button type="submit" size="app-lg" disabled={!canSubmit}>
+              {isPending && (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              )}
               {isPending ? SUBMIT_PROJECT_PENDING_LABEL : SUBMIT_PROJECT_LABEL}
               {showSubmitIcon && (
                 <ArrowRight data-icon="inline-end" aria-hidden="true" />

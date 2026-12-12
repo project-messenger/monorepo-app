@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
-import { API_URL } from "@/shared/config";
+import { API_URL, ROUTES } from "@/shared/config";
 
 import { useAuthSuccess } from "./use-auth-success";
 
@@ -78,7 +78,7 @@ describe("useAuthSuccess", () => {
     await act(() => result.current.finish(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith("/");
+    expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE);
   });
 
   it("при ошибке списка пространств всё равно уходит с экрана входа", async () => {
@@ -88,6 +88,6 @@ describe("useAuthSuccess", () => {
     await act(() => result.current.finish(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith("/");
+    expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE);
   });
 });

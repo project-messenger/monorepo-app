@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 
 import { Button } from "@/shared/ui/button";
 import { Field, FieldGroup } from "@/shared/ui/field";
+import { Spinner } from "@/shared/ui/spinner";
 import { Typography } from "@/shared/ui/typography";
 
 import {
@@ -18,6 +19,8 @@ type EmailVerificationFormProps = {
 
 function EmailVerificationForm(props: EmailVerificationFormProps) {
   const { state } = props;
+
+  const showSubmitIcon = !state.isVerifying;
 
   return (
     <form noValidate onSubmit={state.handleSubmit}>
@@ -60,8 +63,13 @@ function EmailVerificationForm(props: EmailVerificationFormProps) {
             className="justify-start"
             disabled={state.isSubmitDisabled}
           >
+            {state.isVerifying && (
+              <Spinner data-icon="inline-start" aria-hidden="true" />
+            )}
             {emailVerificationCopy.submit}
-            <ArrowRight data-icon="inline-end" aria-hidden="true" />
+            {showSubmitIcon && (
+              <ArrowRight data-icon="inline-end" aria-hidden="true" />
+            )}
           </Button>
         </Field>
 
@@ -72,6 +80,9 @@ function EmailVerificationForm(props: EmailVerificationFormProps) {
           disabled={state.isResendDisabled}
           onClick={() => void state.handleResend()}
         >
+          {state.isResending && (
+            <Spinner data-icon="inline-start" aria-hidden="true" />
+          )}
           {state.isResending
             ? emailVerificationCopy.resending
             : state.resendLabel}
