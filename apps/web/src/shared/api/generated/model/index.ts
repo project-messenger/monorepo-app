@@ -49,6 +49,7 @@ export * from "./registerResponse.zod.ts";
 export * from "./resendVerificationCodeRequest.zod.ts";
 export * from "./resetPasswordRequest.zod.ts";
 export * from "./transferOwnershipRequest.zod.ts";
+export * from "./unavailableStatus.zod.ts";
 export * from "./updateMemberRoleRequest.zod.ts";
 export * from "./updateProjectMemberRoleRequest.zod.ts";
 export * from "./updateProjectRequest.zod.ts";
