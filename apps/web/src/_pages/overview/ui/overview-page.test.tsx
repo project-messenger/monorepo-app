@@ -294,6 +294,82 @@ describe("OverviewPage", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it.each(["accept", "decline"] as const)(
+    "allows another invitation action after %s while workspaces refresh",
+    async (firstAction) => {
+      const secondInvitation = {
+        ...invitation,
+        id: "second-invitation",
+        workspace: { id: "orbit", name: "Orbit" },
+      };
+      let invitations = [invitation, secondInvitation];
+      let workspaceRequests = 0;
+      let releaseWorkspaces = () => {};
+      let markWorkspaceRefreshStarted = () => {};
+      const workspaceGate = new Promise<void>((resolve) => {
+        releaseWorkspaces = resolve;
+      });
+      const workspaceRefreshStarted = new Promise<void>((resolve) => {
+        markWorkspaceRefreshStarted = resolve;
+      });
+
+      server.use(
+        http.get(`${base}/invitations`, () => HttpResponse.json(invitations)),
+        http.get(`${base}/workspaces`, async () => {
+          workspaceRequests++;
+          if (workspaceRequests === 1) return HttpResponse.json([]);
+          markWorkspaceRefreshStarted();
+          await workspaceGate;
+          return HttpResponse.json([]);
+        }),
+        http.post(`${base}/invitations/:id/:action`, ({ params }) => {
+          invitations = invitations.filter(({ id }) => id !== params.id);
+          if (params.action === "accept") {
+            return HttpResponse.json({
+              id: "studio",
+              name: "Studio",
+              role: "member",
+            });
+          }
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+
+      renderPage();
+      try {
+        await waitFor(() => expect(workspaceRequests).toBe(1));
+        const firstActionButtonName =
+          firstAction === "accept"
+            ? "Принять приглашение в Studio"
+            : "Отклонить приглашение в Studio";
+        await userEvent.click(
+          await screen.findByRole("button", { name: firstActionButtonName }),
+        );
+        await workspaceRefreshStarted;
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("button", { name: firstActionButtonName }),
+          ).not.toBeInTheDocument(),
+        );
+
+        const acceptSecond = screen.getByRole("button", {
+          name: "Принять приглашение в Orbit",
+        });
+        await waitFor(() => expect(acceptSecond).toBeEnabled());
+        await userEvent.click(acceptSecond);
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("button", {
+              name: "Принять приглашение в Orbit",
+            }),
+          ).not.toBeInTheDocument(),
+        );
+      } finally {
+        releaseWorkspaces();
+      }
+    },
+  );
+
   it("keeps the acceptance notice accurate when refreshing workspaces fails", async () => {
     let accepted = false;
     let workspaceRequests = 0;

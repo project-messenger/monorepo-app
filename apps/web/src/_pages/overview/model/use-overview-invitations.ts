@@ -25,14 +25,15 @@ function useOverviewInvitations(enabled: boolean) {
     await client.cancelQueries({
       queryKey: getWorkspacesControllerFindMineQueryKey(),
     });
-    await Promise.all([
-      client.invalidateQueries({
-        queryKey: getInvitationsControllerFindMineQueryKey(),
-      }),
-      client.invalidateQueries({
+    // Keep workspace errors in query state without blocking other invitation actions.
+    void client
+      .invalidateQueries({
         queryKey: getWorkspacesControllerFindMineQueryKey(),
-      }),
-    ]);
+      })
+      .catch(() => undefined);
+    await client.invalidateQueries({
+      queryKey: getInvitationsControllerFindMineQueryKey(),
+    });
   }
 
   function onError(error: unknown) {
