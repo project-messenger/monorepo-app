@@ -1,6 +1,6 @@
-import { AuthStory, workspaceSetupStoryContent } from "@/widgets/auth-story";
-import { ThemeToggle } from "@/features/theme-toggle";
 import { AuthGuard } from "@/features/auth";
+import { ThemeToggle } from "@/features/theme-toggle";
+import { AuthStory, workspaceSetupStoryContent } from "@/widgets/auth-story";
 
 export function CreateWorkspaceLayout({ children }: LayoutProps<"/">) {
   return (

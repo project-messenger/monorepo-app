@@ -8,10 +8,10 @@ const MAILPIT_URL = (
 const MAILPIT_USERNAME = process.env.MAILPIT_USERNAME ?? "";
 const MAILPIT_PASSWORD = process.env.MAILPIT_PASSWORD ?? "";
 
-// Фиксированный пароль тестового аккаунта — константа сценария, не секрет стенда.
-const TEST_PASSWORD = "Kan104-test-pass!";
 const USER_NAME = "Евгений";
+// Аккаунт одноразовый: пароль уникален на прогон вместе с email.
 const RUN_ID = Date.now();
+const TEST_PASSWORD = `Kan104-${RUN_ID}-pass!`;
 const UNIQUE_EMAIL = `kan104-${RUN_ID}@example.test`;
 const WORKSPACE_NAME = `KAN-104 e2e ${RUN_ID}`;
 const MAILPIT_POLL_TIMEOUT_MS = 30_000;
@@ -148,6 +148,16 @@ test.describe("auth guard e2e (KAN-104)", () => {
   });
 
   test.afterAll(async () => {
+    // Пространство удаляется по API в afterAll (DELETE /api/workspaces/:id — hard
+    // delete, только владелец, а владелец — созданный тестом юзер). Аккаунт удалить
+    // нельзя: DELETE-эндпоинта для пользователей в API нет, поэтому уникальный
+    // kan104-<RUN_ID>@example.test остаётся на общем дев-стенде без коллизий.
+    if (workspaceId) {
+      const deleted = await sharedPage.request.delete(
+        `/api/workspaces/${workspaceId}`,
+      );
+      expect(deleted.status(), "DELETE /api/workspaces/:id").toBe(204);
+    }
     await sharedContext?.close();
   });
 

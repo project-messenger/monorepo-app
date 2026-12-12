@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -5,6 +6,7 @@ import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthGuard, AuthProvider } from "@/features/auth";
+import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 
@@ -23,20 +25,28 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
 }));
 
-function setup(mode: "protected" | "guest") {
+function setup(
+  mode: "protected" | "guest",
+  options?: { session?: typeof user; strictMode?: boolean },
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (options?.session) {
+    queryClient.setQueryData(sessionQueryKey, options.session);
+  }
 
-  return render(
+  const tree = (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <AuthGuard mode={mode}>
           <p>контент</p>
         </AuthGuard>
       </AuthProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+
+  return render(options?.strictMode ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
 beforeEach(() => {
@@ -104,6 +114,30 @@ describe("AuthGuard", () => {
     );
   });
 
+  it("guest с уже решённой сессией до монтирования и StrictMode всё равно уходит в пространство", async () => {
+    // Сессия уже в кэше до монтирования: эффект запускается с готовыми данными.
+    // В StrictMode эффект один раз отменяется и повторяется — переход не должен
+    // потеряться из-за флага redirect.
+    server.use(
+      http.get(workspacesUrl, () =>
+        HttpResponse.json([
+          {
+            id: "6f1c1c3e-1111-4111-8111-111111111111",
+            name: "Ромашки",
+            role: "member",
+          },
+        ]),
+      ),
+    );
+    setup("guest", { session: user, strictMode: true });
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        ROUTES.workspaceMembers("6f1c1c3e-1111-4111-8111-111111111111"),
+      ),
+    );
+  });
+
   it("guest с сессией без пространств уходит на создание пространства", async () => {
     server.use(http.get(meUrl, () => HttpResponse.json(user)));
     server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
@@ -145,6 +179,25 @@ describe("AuthGuard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
 
     expect(await screen.findByText("контент")).toBeInTheDocument();
+  });
+
+  it("guest при ошибке сессии показывает ошибку и не переходит", async () => {
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    setup("guest");
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Повторить" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("контент")).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("protected показывает загрузку, пока сессия проверяется", async () => {
