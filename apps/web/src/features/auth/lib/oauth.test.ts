@@ -37,7 +37,7 @@ describe("safeReturnTo", () => {
 describe("buildOAuthUrl", () => {
   it("ведёт на бэкенд с безопасным returnTo", () => {
     const url = new URL(buildOAuthUrl("github", "/chats?id=1"));
-    expect(url.origin + url.pathname).toBe("http://localhost:3001/auth/github");
+    expect(url.origin + url.pathname).toBe("http://localhost:3000/auth/github");
     expect(url.searchParams.get("returnTo")).toBe("/chats?id=1");
   });
 

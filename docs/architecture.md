@@ -25,8 +25,9 @@ monorepo-app/
   ([type stripping](https://nodejs.org/api/typescript.html#type-stripping)). Поэтому внутри `@app/shared` относительные
   импорты заканчиваются на `.ts`, а в `tsconfig` приложений включены `rewriteRelativeImportExtensions` (api) и
   `allowImportingTsExtensions` (web). Решено в KAN-96 ([ADR-0019](./adr/0019-direct-messages.md)). Node.js не
-  отбрасывает типы в файлах внутри `node_modules`, поэтому будущий Dockerfile бэкенда копирует workspace целиком, а не
-  собирает образ через `pnpm deploy`; если это станет неудобно — собрать `@app/shared` через `tsc`.
+  отбрасывает типы в файлах внутри `node_modules`, поэтому [Dockerfile бэкенда](../apps/api/Dockerfile)
+  собирает `@app/shared` через `tsc` только внутри образа перед `pnpm deploy`. В workspace пакет остаётся исходниками
+  TypeScript без отдельного шага сборки.
 
 ## Как всё связано
 
@@ -48,6 +49,10 @@ PostgreSQL подключён к бэкенду через Drizzle ([ADR-0012](.
 Локальные PostgreSQL и Redis запускаются через Docker Compose; приложения работают на компьютере разработчика.
 Инструкция — в [корневом README](../README.md#локальные-postgresql-и-redis),
 решение и его причины — в [ADR-0010](./adr/0010-local-infrastructure.md).
+
+Общий dev-стенд имеет отдельную конфигурацию в `deploy/dev/`: готовый образ API, PostgreSQL, Redis и Nginx.
+Секреты и TLS-ключи передаются с сервера, данные сохраняются в volumes. Структура и выбор proxy —
+[ADR-0024](./adr/0024-shared-dev-environment.md), запуск и ограничения — [инструкция](../deploy/README.md).
 
 ## Контракт фронтенд ↔ бэкенд
 

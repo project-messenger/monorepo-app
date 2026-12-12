@@ -35,10 +35,15 @@ Run everything from the monorepo root (the folder with `pnpm-workspace.yaml`):
 | Dev: everything / frontend / backend    | `pnpm dev` / `pnpm dev:web` / `pnpm dev:api`                 |
 | Local PostgreSQL + Redis               | `pnpm infra:up` / `pnpm infra:down`                          |
 | Infrastructure status / logs           | `pnpm infra:status` / `pnpm infra:logs`                      |
+| Deployment checks (Linux, Node 24 + flock) | `pnpm verify:deploy` (macOS: see `deploy/README.md`)       |
 | Whole repo, same as CI                  | `pnpm typecheck && pnpm lint && pnpm build`                  |
 | Frontend checks                         | `pnpm --filter web verify`                                   |
 | Backend tests                           | `pnpm --filter api test` (e2e: `pnpm --filter api test:e2e`) |
 | Add a package (only after confirmation) | `pnpm --filter <web\|api\|@app/shared> add <package>`        |
+
+The local frontend uses the shared dev API by default through its Next.js proxy (`http://localhost:3000`).
+Preserve the existing local PostgreSQL/Redis setup (`pnpm infra:*`) and local API startup as an optional mode:
+set `API_PROXY_TARGET=http://localhost:3001` to use the local API. Keep both modes documented and working.
 
 ## When a task is considered complete
 

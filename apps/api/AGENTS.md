@@ -5,7 +5,7 @@
 
 ## Current state
 
-The app is a NestJS 12 app with `GET /api/health` and sign-in (`src/auth/`, `src/users/`). `src/health/` stays the
+The app is a NestJS 12 app with `GET /api/health`, dependency readiness at `GET /api/ready`, and sign-in (`src/auth/`, `src/users/`). `src/health/` stays the
 reference for a new module. Configuration is set up: `@nestjs/config` reads only the root `.env` and validates it with the Zod schema in
 `src/config/env.schema.ts` — read values via `ConfigService<Env, true>`, never `process.env`; a new variable goes into
 the schema and root `.env.example`. Loading, precedence and dev startup details are documented in
@@ -106,6 +106,11 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
   moves this instance's sockets directly and the other instances' through the Redis adapter.
 
 ## Commands
+
+Container image: `docker build -f apps/api/Dockerfile -t messenger-api:kan47 .` from the monorepo root.
+Shared dev stack, runtime environment and container smoke test — [`deploy/README.md`](../../deploy/README.md).
+Keep secrets outside the image and repository. The Dockerfile compiles `@app/shared` only inside the build;
+the workspace package remains TypeScript sources.
 
 Run from monorepo root, not from `apps/api`:
 
