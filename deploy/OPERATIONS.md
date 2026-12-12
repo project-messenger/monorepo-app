@@ -357,6 +357,7 @@ pnpm verify:deploy
 
 ```sh
 pnpm typecheck:deploy && pnpm lint:deploy
+node --test deploy/dev/lifecycle-required.test.mts
 docker run --rm --entrypoint node -v "$PWD:/workspace:ro" -w /workspace \
   messenger-api:kan47 --test deploy/dev/deploy.test.mts deploy/dev/reconcile.test.mts
 ```
@@ -372,6 +373,9 @@ KAN49_TEST_IMAGE=messenger-api:kan47 node deploy/dev/integration-test.mts
 Smoke и integration используют временные проекты, тестовые секреты и сертификаты,
 удаляют только свои volumes/образы. Они проверяют миграции, HTTP/WebSocket, мониторинг, сбои,
 откат и сохранность данных; GitHub API и GHCR в integration заменены fixtures.
-Unit-тесты и оба Docker-сценария запускаются в CI; результаты прогонов — в PR.
+Unit-тесты запускаются в CI для каждого PR. Сборка образа и оба Docker-сценария — для PR,
+затрагивающих API, shared, инфраструктуру (включая этот документ), workflow или входы сборки;
+при каждом push в `main` полный цикл обязателен. Точный список путей и поведение фильтра —
+в [правилах CI](../docs/workflow.md#текущее-состояние-автоматических-проверок). Результаты прогонов — в PR.
 Реальная доставка Actions/GHCR, внешние письма об отказе/восстановлении, поиск ошибки коллегой
 и физическое удаление старых логов требуют отдельной приёмки.
