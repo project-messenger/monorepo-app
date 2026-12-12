@@ -142,11 +142,26 @@ jobs:
       - name: 11. Run API e2e tests
         run: pnpm --filter api test:e2e
 
+      - name: Set up Docker Buildx
+        if: steps.deployment-lifecycle.outputs.required == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image for deployment checks
+        if: steps.deployment-lifecycle.outputs.required == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: messenger-api:kan49-test
+          cache-from: type=gha,version=2,scope=messenger-api-linux-amd64
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,version=2,scope=messenger-api-linux-amd64,mode=max' || '' }}
+
       - name: Verify dev deployment lifecycle
         if: steps.deployment-lifecycle.outputs.required == 'true'
         env:
           KAN49_TEST_IMAGE: messenger-api:kan49-test
         run: |
-          docker build -f apps/api/Dockerfile -t "$KAN49_TEST_IMAGE" .
           KAN47_TEST_IMAGE="$KAN49_TEST_IMAGE" bash deploy/dev/smoke-test.sh
           node deploy/dev/integration-test.mts
