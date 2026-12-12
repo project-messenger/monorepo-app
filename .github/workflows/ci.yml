@@ -76,6 +76,9 @@ jobs:
     steps:
       - name: 1. Checkout repository
         uses: actions/checkout@v5
+        with:
+          # Нужна история до merge base: фильтр учитывает весь PR, а не последний коммит.
+          fetch-depth: 0
 
       - name: 2. Setup pnpm
         uses: pnpm/action-setup@v5
@@ -88,6 +91,21 @@ jobs:
 
       - name: 4. Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Verify dev deployment safety
+        run: |
+          pnpm verify:deploy
+          bash -n deploy/dev/install-deploy.sh
+          bash -n deploy/dev/reconcile.sh
+          bash -n deploy/dev/prepare-monitoring.sh
+          bash -n deploy/dev/monitoring-smoke.sh
+
+      - name: Determine whether deployment lifecycle is required
+        id: deployment-lifecycle
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node deploy/dev/lifecycle-required.mts
 
       - name: 5. Check TypeScript types
         run: pnpm typecheck
@@ -123,3 +141,27 @@ jobs:
 
       - name: 11. Run API e2e tests
         run: pnpm --filter api test:e2e
+
+      - name: Set up Docker Buildx
+        if: steps.deployment-lifecycle.outputs.required == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image for deployment checks
+        if: steps.deployment-lifecycle.outputs.required == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: messenger-api:kan49-test
+          cache-from: type=gha,version=2,scope=messenger-api-linux-amd64
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,version=2,scope=messenger-api-linux-amd64,mode=max' || '' }}
+
+      - name: Verify dev deployment lifecycle
+        if: steps.deployment-lifecycle.outputs.required == 'true'
+        env:
+          KAN49_TEST_IMAGE: messenger-api:kan49-test
+        run: |
+          KAN47_TEST_IMAGE="$KAN49_TEST_IMAGE" bash deploy/dev/smoke-test.sh
+          node deploy/dev/integration-test.mts

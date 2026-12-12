@@ -1,7 +1,7 @@
-// Пункты сайдбара по макету «Участники и приглашения». Разделы ниже
-// «Проекты» и «Личные сообщения» пока живут без бэкенда: рисуем их на месте
-// и показываем неактивными, чтобы каркас совпадал с макетом
-// (docs/backlog/workspace-ui.md).
+// Пункты сайдбара по макету «Участники и приглашения». В «Проектах» заголовок
+// уже с рабочей «+» (страница создания проекта), остальные разделы пока живут
+// без бэкенда: рисуем их на месте и показываем неактивными, чтобы каркас
+// совпадал с макетом (docs/backlog/workspace-ui.md).
 
 export type SidebarNavItem = {
   id: string;
@@ -15,10 +15,18 @@ export type SidebarNavItem = {
   children?: SidebarNavItem[];
 };
 
+/** Действие-иконка справа от заголовка секции. */
+export type SidebarSectionAction = {
+  id: "create-project";
+  /** Текст для aria-label иконки. */
+  label: string;
+};
+
 export type SidebarNavSection = {
   id: string;
   /** Заголовок секции; у верхнего блока пунктов его нет. */
   label?: string;
+  action?: SidebarSectionAction;
   items: SidebarNavItem[];
 };
 
@@ -35,6 +43,7 @@ export const SIDEBAR_NAV_SECTIONS: SidebarNavSection[] = [
   {
     id: "projects",
     label: "Проекты",
+    action: { id: "create-project", label: "Создать проект" },
     items: [
       {
         id: "project-web",

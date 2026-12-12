@@ -37,7 +37,7 @@ function EmailVerificationForm(props: EmailVerificationFormProps) {
             }
             onPaste={(event) => {
               event.preventDefault();
-              state.handleCodeChange(event.clipboardData.getData("text"));
+              state.handleCodePaste(event.clipboardData.getData("text"));
             }}
           />
 

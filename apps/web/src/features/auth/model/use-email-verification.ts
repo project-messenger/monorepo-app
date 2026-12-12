@@ -6,7 +6,6 @@ import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
 import {
-  ApiError,
   useAuthControllerResendCode,
   useAuthControllerVerifyEmail,
   type User,
@@ -18,6 +17,7 @@ import {
   emailVerificationCopy,
   formatResendCountdown,
 } from "../config/email-verification";
+import { authErrorCodeOf } from "./auth-api-errors";
 import {
   emailVerificationCodeSchema,
   emailVerificationFormSchema,
@@ -27,25 +27,10 @@ import {
 type UseEmailVerificationProps = {
   email: string;
   password: string;
-  onBack: () => void;
   onVerified: (user: User) => void;
+  onInvalidCredentials?: () => void;
+  attempt?: number;
 };
-
-function errorCodeFrom(error: unknown): string | undefined {
-  if (
-    !(error instanceof ApiError) ||
-    typeof error.body !== "object" ||
-    !error.body
-  ) {
-    return undefined;
-  }
-
-  if ("errorCode" in error.body && typeof error.body.errorCode === "string") {
-    return error.body.errorCode;
-  }
-
-  return undefined;
-}
 
 function hasCompleteCodePrefix(value: string): boolean {
   for (let end = 1; end < value.length; end += 1) {
@@ -58,7 +43,14 @@ function hasCompleteCodePrefix(value: string): boolean {
 }
 
 function useEmailVerification(props: UseEmailVerificationProps) {
-  const { email, password, onBack, onVerified } = props;
+  const {
+    email,
+    password,
+    onVerified,
+    onInvalidCredentials,
+    attempt = 0,
+  } = props;
+
   const {
     register,
     handleSubmit,
@@ -71,32 +63,33 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     resolver: zodResolver(emailVerificationFormSchema),
     defaultValues: { code: "" },
   });
+
   const code = useWatch({ control, name: "code", defaultValue: "" });
-  const [now, setNow] = useState(() => Date.now());
-  const [resendAvailableAt, setResendAvailableAt] = useState(
-    () => Date.now() + EMAIL_VERIFICATION_RESEND_DELAY_SECONDS * 1000,
+  const [secondsUntilResend, setSecondsUntilResend] = useState(
+    EMAIL_VERIFICATION_RESEND_DELAY_SECONDS,
   );
+
   const verifyEmail = useAuthControllerVerifyEmail();
   const resendCode = useAuthControllerResendCode();
   const verifyInFlight = useRef(false);
+  const attemptRef = useRef(attempt);
 
   useEffect(() => {
-    const timerId = window.setInterval(() => {
-      const currentTime = Date.now();
-      setNow(currentTime);
+    attemptRef.current = attempt;
+    setValue("code", "");
+    clearErrors("code");
+    setSecondsUntilResend(EMAIL_VERIFICATION_RESEND_DELAY_SECONDS);
+  }, [attempt, clearErrors, setValue]);
 
-      if (currentTime >= resendAvailableAt) {
-        window.clearInterval(timerId);
-      }
+  useEffect(() => {
+    if (secondsUntilResend === 0) return;
+
+    const timerId = window.setTimeout(() => {
+      setSecondsUntilResend((seconds) => Math.max(0, seconds - 1));
     }, 1000);
 
-    return () => window.clearInterval(timerId);
-  }, [resendAvailableAt]);
-
-  const secondsUntilResend = Math.max(
-    0,
-    Math.ceil((resendAvailableAt - now) / 1000),
-  );
+    return () => window.clearTimeout(timerId);
+  }, [secondsUntilResend]);
 
   async function submitCode(value: string) {
     if (
@@ -109,6 +102,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     verifyInFlight.current = true;
     clearErrors("code");
 
+    const requestAttempt = attemptRef.current;
     let verifiedUser: User;
 
     try {
@@ -116,7 +110,9 @@ function useEmailVerification(props: UseEmailVerificationProps) {
         data: { email, password, code: value },
       });
     } catch (error) {
-      const errorCode = errorCodeFrom(error);
+      if (attemptRef.current !== requestAttempt) return;
+
+      const errorCode = authErrorCodeOf(error);
 
       if (errorCode === "invalid_code") {
         setValue("code", "");
@@ -136,7 +132,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
           emailVerificationCopy.invalidCredentials,
           EMAIL_VERIFICATION_TOAST_OPTIONS,
         );
-        onBack();
+        onInvalidCredentials?.();
       } else {
         toast.error(
           emailVerificationCopy.verifyError,
@@ -148,6 +144,8 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     } finally {
       verifyInFlight.current = false;
     }
+
+    if (attemptRef.current !== requestAttempt) return;
 
     toast.success(
       emailVerificationCopy.verified,
@@ -181,26 +179,29 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     if (
       secondsUntilResend > 0 ||
       resendCode.isPending ||
+      verifyEmail.isPending ||
       verifyInFlight.current
     ) {
       return;
     }
 
     clearErrors("code");
+    const requestAttempt = attemptRef.current;
 
     try {
       await resendCode.mutateAsync({ data: { email } });
+
+      if (attemptRef.current !== requestAttempt) return;
+
       setValue("code", "");
-      const currentTime = Date.now();
-      setNow(currentTime);
-      setResendAvailableAt(
-        currentTime + EMAIL_VERIFICATION_RESEND_DELAY_SECONDS * 1000,
-      );
+      setSecondsUntilResend(EMAIL_VERIFICATION_RESEND_DELAY_SECONDS);
       toast.success(
         emailVerificationCopy.resendSent,
         EMAIL_VERIFICATION_TOAST_OPTIONS,
       );
     } catch {
+      if (attemptRef.current !== requestAttempt) return;
+
       toast.error(
         emailVerificationCopy.resendError,
         EMAIL_VERIFICATION_TOAST_OPTIONS,
@@ -226,10 +227,14 @@ function useEmailVerification(props: UseEmailVerificationProps) {
       verifyEmail.isPending ||
       resendCode.isPending,
     isResendDisabled:
-      secondsUntilResend > 0 || resendCode.isPending || verifyEmail.isPending,
+      secondsUntilResend > 0 ||
+      resendCode.isPending ||
+      verifyEmail.isPending,
     isResending: resendCode.isPending,
+    isVerifying: verifyEmail.isPending,
     handleSubmit: handleFormSubmit,
     handleCodeChange,
+    handleCodePaste: handleCodeChange,
     handleResend,
   };
 }

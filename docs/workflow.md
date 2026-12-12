@@ -287,6 +287,30 @@ echo "feat: KAN-67 add commit message check" | pnpm exec commitlint
 Новый коммит в PR отменяет ещё идущий прогон CI этого PR: проверяется только последний коммит. Прогоны на `main` не
 отменяются.
 
+CI также проверяет типы, линтер и сценарии безопасности деплоя dev-стенда (`pnpm verify:deploy`,
+`deploy/dev/*.test.mts`) и интеграционный цикл обновления/отката на отдельном Docker-проекте
+(`deploy/dev/integration-test.mts`). Деплой и его тесты выполняются на Node.js 24 без дополнительных npm-пакетов.
+Быстрые проверки `verify:deploy` выполняются в каждом PR. Сборка Docker-образа, smoke и полный
+интеграционный цикл запускаются в PR только при изменениях `apps/api/`, `packages/shared/`, `deploy/`
+(включая исполняемые тестом примеры `deploy/OPERATIONS.md`), `.github/workflows/` или входов сборки:
+корневых manifest/lock/workspace-файлов pnpm, `turbo.json`, `tsconfig*.json`, `.npmrc`, `.dockerignore`,
+`.env.example`, `docker-compose*.yml`/`.yaml`, `Dockerfile*` и `apps/web/package.json`.
+Фильтр учитывает весь diff PR от merge base, включая удаления и прежние пути переименованных файлов.
+При каждом push в `main` полный цикл сохраняется перед автоматической доставкой.
+Условие стоит только на тяжёлом шаге внутри обязательного job; сам workflow запускается для каждого PR.
+Образ API для этих проверок собирается через Buildx и загружается в локальный Docker runner.
+CI читает кеш слоёв GitHub Actions (`type=gha`, API v2, scope `messenger-api-linux-amd64`)
+и обновляет его только на `push` в `main`, включая промежуточные стадии (`mode=max`).
+Деплой читает тот же кеш без записи: `workflow_run` по умолчанию не может записывать кеш основной ветки.
+Отсутствие кеша не мешает полной сборке. Кеш слоёв не сохраняет содержимое cache mounts Dockerfile
+и не заменяет скачивание PostgreSQL, Redis и Mailpit из `services:`.
+Ограничения и настройка — [Docker](https://docs.docker.com/build/ci/github-actions/cache/),
+[доступ к кешу GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-access-for-low-trust-workflow-triggers).
+Автоматический деплой общего API после успешного CI main и периодическая сверка описаны
+в [инструкции стенда](../deploy/README.md#автоматический-деплой-kan-49).
+Активация требует установки серверной команды, настройки Secrets и первого успешного прогона после merge.
+Это отдельный workflow dev-стенда; процесс production-релиза ниже остаётся несогласованным.
+
 **Проверка форматирования Prettier и e2e-тесты frontend (Playwright) пока не включены в CI.** Перед PR с изменениями во frontend запускайте локально `pnpm --filter web verify`: он включает Prettier.
 
 Что ещё осталось добавить в CI — [бэклог: проверки в CI](./backlog/ci-checks.md).

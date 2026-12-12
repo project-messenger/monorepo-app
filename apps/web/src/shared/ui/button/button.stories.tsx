@@ -32,6 +32,7 @@ const meta = {
         "lg",
         "app",
         "app-lg",
+        "app-field",
         "landing",
         "landing-cta",
         "auth",

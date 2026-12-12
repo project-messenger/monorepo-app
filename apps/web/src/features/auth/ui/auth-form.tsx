@@ -1,6 +1,8 @@
 "use client";
 
+import type { ChangeEvent } from "react";
 import { ArrowRight } from "lucide-react";
+import type { UseFormRegisterReturn } from "react-hook-form";
 
 import { registerRequestPasswordMin } from "@/shared/api/generated/model";
 import { Button } from "@/shared/ui/button";
@@ -8,12 +10,22 @@ import { Field, FieldGroup } from "@/shared/ui/field";
 import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
-import type { AuthFormProps } from "../model/types";
+import type {
+  AuthFormFieldErrors,
+  AuthFormFieldName,
+  AuthFormProps,
+} from "../model/types";
 import { useAuthForm } from "../model/use-auth-form";
 import { PasswordField } from "./password-field";
 import { TextField } from "./text-field";
 
-function AuthForm(props: AuthFormProps) {
+type AuthFormComponentProps = AuthFormProps & {
+  // Сбрасывает устаревшие серверные ошибки (статуса и изменённого поля) при правке поля.
+  onFieldChange?: (field: AuthFormFieldName) => void;
+};
+
+function AuthForm(props: AuthFormComponentProps) {
+  const { fieldErrors, statusError, isPending, onFieldChange } = props;
   const {
     isRegister,
     register,
@@ -22,6 +34,32 @@ function AuthForm(props: AuthFormProps) {
     formState,
     submit,
   } = useAuthForm(props);
+
+  const nameRegistration = register("name");
+  const emailRegistration = register("email");
+  const passwordRegistration = register("password");
+  const confirmRegistration = register("confirm");
+
+  // Правка поля сбрасывает устаревшие серверные ошибки; имя поля передаётся,
+  // чтобы очистить ошибку конкретного поля.
+  function fieldProps(
+    registration: UseFormRegisterReturn,
+    field: AuthFormFieldName,
+  ) {
+    return {
+      ...registration,
+      onChange: (event: ChangeEvent<HTMLInputElement>) => {
+        void registration.onChange(event);
+        onFieldChange?.(field);
+      },
+    };
+  }
+
+  // Серверная ошибка поля важнее zod-ошибки формы: показываем её первой.
+  function serverFieldError(field: keyof NonNullable<AuthFormFieldErrors>) {
+    const message = fieldErrors?.[field];
+    return message ? { type: "server", message } : undefined;
+  }
 
   return (
     <form noValidate onSubmit={handleSubmit(submit)}>
@@ -32,8 +70,10 @@ function AuthForm(props: AuthFormProps) {
             label="Имя"
             autoComplete="name"
             placeholder="Иван Иванов"
-            error={getFieldState("name", formState).error}
-            {...register("name")}
+            error={
+              serverFieldError("name") ?? getFieldState("name", formState).error
+            }
+            {...fieldProps(nameRegistration, "name")}
           />
         )}
         <TextField
@@ -42,14 +82,19 @@ function AuthForm(props: AuthFormProps) {
           type="email"
           autoComplete="email"
           placeholder="you@company.ru"
-          error={getFieldState("email", formState).error}
-          {...register("email")}
+          error={
+            serverFieldError("email") ?? getFieldState("email", formState).error
+          }
+          {...fieldProps(emailRegistration, "email")}
         />
         <PasswordField
           id="password"
           label="Пароль"
           autoComplete={isRegister ? "new-password" : "current-password"}
-          error={getFieldState("password", formState).error}
+          error={
+            serverFieldError("password") ??
+            getFieldState("password", formState).error
+          }
           labelAction={
             !isRegister && (
               <Link
@@ -65,7 +110,7 @@ function AuthForm(props: AuthFormProps) {
           description={
             isRegister && `Минимум ${registerRequestPasswordMin} символов`
           }
-          {...register("password")}
+          {...fieldProps(passwordRegistration, "password")}
         />
         {isRegister && (
           <PasswordField
@@ -73,7 +118,7 @@ function AuthForm(props: AuthFormProps) {
             label="Повторите пароль"
             autoComplete="new-password"
             error={getFieldState("confirm", formState).error}
-            {...register("confirm")}
+            {...fieldProps(confirmRegistration, "confirm")}
           />
         )}
         {isRegister && (
@@ -83,10 +128,24 @@ function AuthForm(props: AuthFormProps) {
           </Typography>
         )}
         <Field>
-          <Button type="submit" size="auth" className="justify-start">
+          <Button
+            type="submit"
+            size="auth"
+            className="justify-start"
+            disabled={isPending}
+          >
             {isRegister ? "Создать аккаунт" : "Войти"}
             <ArrowRight data-icon="inline-end" aria-hidden="true" />
           </Button>
+          {statusError && (
+            <Typography
+              variant="body-small"
+              className="text-destructive"
+              role="alert"
+            >
+              {statusError}
+            </Typography>
+          )}
         </Field>
       </FieldGroup>
     </form>

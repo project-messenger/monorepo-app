@@ -88,6 +88,9 @@ export const emailVerificationFormSchema = emailVerificationSchema.pick({
 export type EmailVerificationFormValues = z.input<
   typeof emailVerificationFormSchema
 >;
+// Проверка кода из контракта; длина ввода для маски в UI — отдельно
+// (config/email-verification.ts), валидность кода проверяется только этой схемой.
+export const verifyEmailCodeSchema = VerifyEmailRequestSchema.shape.code;
 
 export function createAuthResolver(mode: AuthMode) {
   const schema = mode === "register" ? registerSchema : loginSchema;

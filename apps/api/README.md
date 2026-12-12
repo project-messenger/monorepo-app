@@ -16,7 +16,14 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 через Drizzle (см. [«База данных»](#база-данных)). Для писем есть `MailService` из
 [`src/mail/`](./src/mail/), SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)); пока его никто не вызывает. WebSocket — socket.io на том же порту, путь
 `/socket.io`, только транспорт `websocket`; между инстансами — через Redis ([`src/realtime/`](./src/realtime/),
-[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Без Redis API не запускается, как и без PostgreSQL. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
+[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Личные переписки участников пространства — HTTP и события
+`message:*` ([`src/conversations/`](./src/conversations/), [ADR-0019](../../docs/adr/0019-direct-messages.md)). Без Redis API не запускается, как и без PostgreSQL. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
+
+`GET /api/ready` — отдельная публичная проверка PostgreSQL (`SELECT 1`) и Redis (`PING`). Успех —
+200 `{"status":"ok"}`, отказ или общий таймаут 2 секунды — 503 `{"status":"unavailable"}` без деталей подключения.
+Проверка использует короткие отдельные соединения; одновременные запросы разделяют одну проверку.
+Она не проверяет схему БД, SMTP, работоспособность каждого обработчика или Redis pub/sub адаптера.
+`/api/health` остаётся проверкой HTTP-процесса и отвечает 200 при недоступности зависимостей.
 
 ## Переменные окружения
 
@@ -65,6 +72,9 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 
 Эти же переменные `POSTGRES_*` читают и API, и `drizzle-kit` (см. [«База данных»](#база-данных)). Переменные `REDIS_*`
 читает адаптер socket.io (`connectWebSockets()` в [`src/app.setup.ts`](./src/app.setup.ts)).
+
+Для запуска API в контейнере используйте [Dockerfile](./Dockerfile) с контекстом из корня монорепозитория.
+Сборка и конфигурация общего dev-стенда описаны в [deploy/README.md](../../deploy/README.md).
 
 ## База данных
 

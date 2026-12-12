@@ -7,11 +7,11 @@ import { AuthHeader } from "./auth-header";
 type EmailVerificationIntroProps = {
   email: string;
   onBack: () => void;
-  isDisabled: boolean;
+  isBackDisabled: boolean;
 };
 
 function EmailVerificationIntro(props: EmailVerificationIntroProps) {
-  const { email, onBack, isDisabled } = props;
+  const { email, onBack, isBackDisabled } = props;
 
   return (
     <>
@@ -21,6 +21,7 @@ function EmailVerificationIntro(props: EmailVerificationIntroProps) {
       >
         {emailVerificationCopy.eyebrow}
       </Typography>
+
       <AuthHeader
         title={emailVerificationCopy.title}
         description={
@@ -30,6 +31,7 @@ function EmailVerificationIntro(props: EmailVerificationIntroProps) {
           </>
         }
       />
+
       <div className="-mt-5 mb-2 flex flex-wrap items-center gap-x-1">
         <Typography variant="body-small" className="text-muted-foreground">
           {emailVerificationCopy.changeEmailPrompt}
@@ -39,12 +41,13 @@ function EmailVerificationIntro(props: EmailVerificationIntroProps) {
           variant="link"
           size="sm"
           className="h-auto px-0 py-0"
-          disabled={isDisabled}
+          disabled={isBackDisabled}
           onClick={onBack}
         >
           {emailVerificationCopy.changeEmail}
         </Button>
       </div>
+
       <Typography variant="body-small" className="mb-6 text-muted-foreground">
         {emailVerificationCopy.privacyNote}
       </Typography>

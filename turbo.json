@@ -3,6 +3,8 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["API_PROXY_TARGET"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "dist/**"]
     },
     "lint": {},
@@ -11,6 +13,11 @@
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "web#dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["API_PROXY_TARGET"]
     },
     "api#dev": {
       "cache": false,
