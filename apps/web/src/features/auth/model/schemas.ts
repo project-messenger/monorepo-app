@@ -4,6 +4,7 @@ import type { RegisterRequest } from "@/shared/api";
 import {
   LoginRequest as LoginRequestSchema,
   RegisterRequest as RegisterRequestSchema,
+  VerifyEmailRequest as VerifyEmailRequestSchema,
 } from "@/shared/api/generated/model";
 import { authErrorMessage } from "./error-messages";
 import type { AuthMode } from "./types";
@@ -71,6 +72,10 @@ export type RegisterData = z.output<typeof registerSchema>;
 export const registerResolver = zodResolver(registerSchema, {
   error: authErrorMessage,
 });
+
+// Проверка кода из контракта; длина ввода для маски в UI — отдельно
+// (config/email-verification.ts), валидность кода проверяется только этой схемой.
+export const verifyEmailCodeSchema = VerifyEmailRequestSchema.shape.code;
 
 export function createAuthResolver(mode: AuthMode) {
   const schema = mode === "register" ? registerSchema : loginSchema;
