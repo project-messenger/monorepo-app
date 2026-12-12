@@ -298,6 +298,14 @@ CI также проверяет типы, линтер и сценарии бе
 Фильтр учитывает весь diff PR от merge base, включая удаления и прежние пути переименованных файлов.
 При каждом push в `main` полный цикл сохраняется перед автоматической доставкой.
 Условие стоит только на тяжёлом шаге внутри обязательного job; сам workflow запускается для каждого PR.
+Образ API для этих проверок собирается через Buildx и загружается в локальный Docker runner.
+CI читает кеш слоёв GitHub Actions (`type=gha`, API v2, scope `messenger-api-linux-amd64`)
+и обновляет его только на `push` в `main`, включая промежуточные стадии (`mode=max`).
+Деплой читает тот же кеш без записи: `workflow_run` по умолчанию не может записывать кеш основной ветки.
+Отсутствие кеша не мешает полной сборке. Кеш слоёв не сохраняет содержимое cache mounts Dockerfile
+и не заменяет скачивание PostgreSQL, Redis и Mailpit из `services:`.
+Ограничения и настройка — [Docker](https://docs.docker.com/build/ci/github-actions/cache/),
+[доступ к кешу GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-access-for-low-trust-workflow-triggers).
 Автоматический деплой общего API после успешного CI main и периодическая сверка описаны
 в [инструкции стенда](../deploy/README.md#автоматический-деплой-kan-49).
 Активация требует установки серверной команды, настройки Secrets и первого успешного прогона после merge.
