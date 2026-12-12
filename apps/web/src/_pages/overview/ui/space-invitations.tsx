@@ -40,7 +40,8 @@ function SpaceInvitations(props: SpaceInvitationsProps) {
             Входящие приглашения ({invitations.data.length})
           </Typography>
           <Typography className="mt-2 text-muted-foreground">
-            Выберите команду — создавать новое пространство не обязательно.
+            Примите приглашение, чтобы присоединиться к команде, или отклоните
+            его.
           </Typography>
           <ul className="mt-8 space-y-4">
             {invitations.data.map((invitation) => (

@@ -60,13 +60,13 @@ function OverviewPage() {
             <SpaceInvitations {...invitationState} />
             {showEmptyState && hasWorkspaces && (
               <Typography className="text-muted-foreground">
-                Доступные пространства — в меню «Пространства» слева.
+                Список команд — в меню «Пространства». Переход в пространство
+                пока недоступен.
               </Typography>
             )}
             {showEmptyState && !hasWorkspaces && (
               <Typography className="text-muted-foreground">
-                Пока нет пространств. Начните со своей команды — это займёт
-                всего пару минут.
+                Пока нет пространств. Приглашения команды появятся здесь.
               </Typography>
             )}
           </div>

@@ -54,6 +54,7 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
         const navigation = mobile
           ? page.getByRole("dialog", { name: "Меню обзора" })
           : page.getByRole("complementary");
+        await expect(navigation).toBeVisible();
         const logo = navigation.getByRole("link", { name: "синк /" });
         await logo.focus();
         await expect(logo).toBeFocused();
@@ -77,9 +78,17 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
         });
       }
       if (state === "workspaces") {
-        if (name !== "desktop")
+        const mobile = name !== "desktop";
+        if (mobile)
           await page.getByRole("button", { name: "Открыть меню" }).click();
-        await page.getByRole("button", { name: "Пространства" }).click();
+        const navigation = mobile
+          ? page.getByRole("dialog", { name: "Меню обзора" })
+          : page.getByRole("complementary");
+        await expect(navigation).toBeVisible();
+        const switcher = navigation.getByRole("button", {
+          name: "Пространства",
+        });
+        await switcher.click();
         await expect(
           page.getByRole("menuitem", { name: "Studio" }),
         ).toBeVisible();
@@ -87,7 +96,27 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
           page.getByRole("menuitem", { name: "Studio" }),
         ).toHaveAttribute("aria-disabled", "true");
         await page.keyboard.press("Escape");
-        if (name !== "desktop") await page.keyboard.press("Escape");
+        await expect(page.getByRole("menu")).toHaveCount(0);
+        await expect(switcher).toBeFocused();
+        if (mobile) {
+          // Escape closes the nested menu first, then the mobile sidebar.
+          await expect(navigation).toBeVisible();
+          await page.keyboard.press("Escape");
+          await expect(navigation).toHaveCount(0);
+          const trigger = page.getByRole("button", { name: "Открыть меню" });
+          await expect(trigger).toBeFocused();
+          await trigger.click();
+          await expect(navigation).toBeVisible();
+          await switcher.click();
+          await expect(
+            page.getByRole("menuitem", { name: "Studio" }),
+          ).toBeVisible();
+          await page.keyboard.press("Escape");
+          await expect(page.getByRole("menu")).toHaveCount(0);
+          await page.keyboard.press("Escape");
+          await expect(navigation).toHaveCount(0);
+          await expect(trigger).toBeFocused();
+        }
       }
     }
     mode = "error";
