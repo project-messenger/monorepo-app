@@ -4,17 +4,25 @@ import { Link } from "@/shared/ui/link";
 
 import { FieldGroup, FieldSeparator } from "@/shared/ui/field";
 
-import type { RegisterData } from "../model/schemas";
+import type { AuthFormInitialValues } from "../model/types";
+import { useRegister } from "../model/use-register";
 import { AuthForm } from "./auth-form";
 import { AuthHeader } from "./auth-header";
 import { OAuthButtons } from "./oauth-buttons";
 import { Typography } from "@/shared/ui/typography";
 
-function RegisterForm() {
-  // TODO: подключить бэкенд регистрации
-  function onSubmit(data: RegisterData) {
-    void data;
-  }
+type RegisterFormProps = {
+  /** Значения для восстановления при возврате с экрана подтверждения. */
+  initialValues?: AuthFormInitialValues;
+  /** 202 от бэкенда: письмо отправлено, переходим к вводу кода. */
+  onAccepted: (email: string, password: string) => void;
+};
+
+export function RegisterForm({ initialValues, onAccepted }: RegisterFormProps) {
+  const { submit, clearError, error, fieldErrors, isPending } = useRegister({
+    onAccepted,
+  });
+
   return (
     <>
       <Typography
@@ -36,7 +44,15 @@ function RegisterForm() {
       />
 
       <FieldGroup>
-        <AuthForm mode="register" onSubmit={onSubmit} />
+        <AuthForm
+          mode="register"
+          onSubmit={submit}
+          onFieldChange={clearError}
+          statusError={error}
+          fieldErrors={fieldErrors}
+          isPending={isPending}
+          initialValues={initialValues}
+        />
 
         <FieldSeparator>или</FieldSeparator>
 
@@ -45,5 +61,3 @@ function RegisterForm() {
     </>
   );
 }
-
-export { RegisterForm };

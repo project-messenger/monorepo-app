@@ -10,3 +10,12 @@ export function userRoom(userId: string): string {
 export function sessionRoom(sessionId: string): string {
   return `session:${sessionId}`;
 }
+
+/**
+ * Members of a conversation: `message:new` goes here. Sockets join it on
+ * connection and when a direct conversation is opened, and leave it when the
+ * user leaves the workspace (ADR-0019).
+ */
+export function chatRoom(conversationId: string): string {
+  return `chat:${conversationId}`;
+}

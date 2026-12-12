@@ -37,6 +37,8 @@ const buttonVariants = cva(
         lg: "h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         app: "h-10 gap-2 rounded-md px-4 text-label-button",
         "app-lg": "h-11 gap-2 rounded-md px-4 text-label-button",
+        // Геометрия поля Input variant="app" (h-12, rounded-md, px-3.5, text-body).
+        "app-field": "h-12 gap-2 rounded-md px-3.5 text-body font-normal",
         landing: "h-12 gap-2 rounded-lg px-5 text-label-button",
         "landing-cta":
           "h-12 justify-start gap-2 rounded-lg px-4.5 text-label-button",

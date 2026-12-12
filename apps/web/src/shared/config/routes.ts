@@ -9,4 +9,6 @@ export const ROUTES = {
   CREATE_WORKSPACE: "/create-workspace",
   /** Страница участников пространства: `/:workspaceId/members`. */
   workspaceMembers: (workspaceId: string) => `/${workspaceId}/members`,
+  /** Страница создания проекта: `/:workspaceId/projects/new`. */
+  workspaceNewProject: (workspaceId: string) => `/${workspaceId}/projects/new`,
 } as const;

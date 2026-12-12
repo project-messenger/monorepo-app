@@ -1,8 +1,12 @@
+import type { MockInstance } from 'vitest';
 import { Logger } from '@nestjs/common';
 import type { WsAuthenticator } from '@nestjs/authentication';
 import { SessionEndings } from '../auth/session-endings.js';
 import { SESSION_IDLE_TTL_MS } from '../auth/session-lifetime.js';
 import type { DrizzleSessionStore } from '../auth/session.store.js';
+import type { ConversationsService } from '../conversations/conversations.service.js';
+import type { MessagesService } from '../conversations/messages.service.js';
+import { RealtimeRooms } from './realtime-rooms.js';
 import {
   MAX_TIMER_DELAY_MS,
   RealtimeGateway,
@@ -18,6 +22,11 @@ describe('RealtimeGateway', () => {
   const HOUR = 60 * 60 * 1000;
   const getSession = vi.fn();
   const authenticateConnection = vi.fn();
+  const accessibleIds = vi.fn();
+  const send = vi.fn();
+  const sync = vi.fn();
+  let rooms: RealtimeRooms;
+  let attach: MockInstance<RealtimeRooms['attach']>;
   let endings: SessionEndings;
   let gateway: RealtimeGateway;
   let server: ReturnType<typeof fakeServer>;
@@ -43,15 +52,20 @@ describe('RealtimeGateway', () => {
   }
 
   function fakeSocket() {
+    const emit = vi.fn();
     const socket = {
       id: 'socket-1',
       handshake: { headers: {} },
       data: { userId: 'user-1', sessionId: 'session-1' },
       connected: true,
       join: vi.fn(() => Promise.resolve()),
+      leave: vi.fn(() => Promise.resolve()),
       disconnect: vi.fn(() => {
         socket.connected = false;
       }),
+      /** `socket.to(room).emit()`: everyone in the room except this socket. */
+      to: vi.fn(() => ({ emit })),
+      emit,
     };
     return socket;
   }
@@ -70,11 +84,17 @@ describe('RealtimeGateway', () => {
     vi.resetAllMocks();
     vi.useFakeTimers({ now });
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    accessibleIds.mockResolvedValue([]);
     endings = new SessionEndings();
+    rooms = new RealtimeRooms();
+    attach = vi.spyOn(rooms, 'attach');
     gateway = new RealtimeGateway(
       { authenticateConnection } as unknown as WsAuthenticator,
       { getSession } as unknown as DrizzleSessionStore,
       endings,
+      rooms,
+      { accessibleIds } as unknown as ConversationsService,
+      { send, sync } as unknown as MessagesService,
     );
     server = fakeServer();
     gateway.afterInit(server as unknown as AppServer);
@@ -123,6 +143,10 @@ describe('RealtimeGateway', () => {
     });
   });
 
+  it('gives RealtimeRooms the server', () => {
+    expect(attach).toHaveBeenCalledWith(server);
+  });
+
   describe('connection', () => {
     it('joins the user and session rooms', async () => {
       getSession.mockResolvedValue(sessionEndingIn(HOUR));
@@ -135,6 +159,40 @@ describe('RealtimeGateway', () => {
         'session:session-1',
       ]);
       expect(socket.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('joins the rooms of the conversations the user may see', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      accessibleIds.mockResolvedValue(['c-1', 'c-2']);
+      const socket = fakeSocket();
+
+      await gateway.handleConnection(socket as unknown as AppSocket);
+
+      expect(socket.join).toHaveBeenLastCalledWith(['chat:c-1', 'chat:c-2']);
+      expect(socket.leave).not.toHaveBeenCalled();
+    });
+
+    it('leaves a conversation the user lost while joining', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      accessibleIds
+        .mockResolvedValueOnce(['c-1', 'c-2'])
+        .mockResolvedValueOnce(['c-2']);
+      const socket = fakeSocket();
+
+      await gateway.handleConnection(socket as unknown as AppSocket);
+
+      expect(socket.leave).toHaveBeenCalledWith('chat:c-1');
+      expect(socket.leave).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the socket when its conversations cannot be read', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      accessibleIds.mockRejectedValue(new Error('connection refused'));
+      const socket = fakeSocket();
+
+      await gateway.handleConnection(socket as unknown as AppSocket);
+
+      expect(socket.disconnect).toHaveBeenCalledWith(true);
     });
 
     it('closes the socket when the session ended before it joined the rooms', async () => {
@@ -251,6 +309,157 @@ describe('RealtimeGateway', () => {
       expect(server.disconnectSockets).toHaveBeenCalledWith(true);
       expect(server.local.in).toHaveBeenCalledWith('user:user-1');
       expect(server.disconnectLocalSockets).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe('message:send', () => {
+    const payload = {
+      conversationId: '2b0c9f3e-6a52-4a8e-9a43-2c1b0f8f7d11',
+      clientId: '8c7e5a1d-3f2b-4c6d-9e8f-1a2b3c4d5e6f',
+      text: 'Hello',
+    };
+    const message = {
+      id: '1',
+      ...payload,
+      seq: '1',
+      changeSeq: '1',
+      userId: 'user-1',
+      createdAt: '2026-12-01T12:00:00.000Z',
+    };
+
+    async function connected() {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      const socket = fakeSocket();
+      await gateway.handleConnection(socket as unknown as AppSocket);
+      return socket;
+    }
+
+    it('saves the message, answers the ack and sends it to the others in the room', async () => {
+      const socket = await connected();
+      send.mockResolvedValue({ ok: true, message });
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: true, message });
+      expect(send).toHaveBeenCalledWith('user-1', payload);
+      expect(socket.to).toHaveBeenCalledWith(`chat:${payload.conversationId}`);
+      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+    });
+
+    it('refuses a payload that does not match the schema', async () => {
+      const socket = await connected();
+
+      const ack = await gateway.sendMessage(socket as unknown as AppSocket, {
+        ...payload,
+        text: '   ',
+      });
+
+      expect(ack).toEqual({ ok: false, error: 'invalid_payload' });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing to the room when the service refuses', async () => {
+      const socket = await connected();
+      send.mockResolvedValue({ ok: false, error: 'read_only' });
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: false, error: 'read_only' });
+      expect(socket.emit).not.toHaveBeenCalled();
+    });
+
+    it('answers `unavailable` when the database fails', async () => {
+      const socket = await connected();
+      send.mockRejectedValue(new Error('connection refused'));
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: false, error: 'unavailable' });
+    });
+
+    it('waits until the socket is in the rooms of its conversations', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      send.mockResolvedValue({ ok: true, message });
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const sending = gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(send).not.toHaveBeenCalled();
+
+      answer([payload.conversationId]);
+      await connecting;
+      expect(await sending).toEqual({ ok: true, message });
+    });
+  });
+
+  describe('message:sync', () => {
+    const payload = {
+      conversationId: '2b0c9f3e-6a52-4a8e-9a43-2c1b0f8f7d11',
+      afterChangeSeq: '5',
+    };
+
+    it('answers what the service found', async () => {
+      const socket = fakeSocket();
+      const answer = {
+        ok: true,
+        messages: [],
+        hasMore: false,
+        lastChangeSeq: '5',
+      };
+      sync.mockResolvedValue(answer);
+
+      const ack = await gateway.syncMessages(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual(answer);
+      expect(sync).toHaveBeenCalledWith('user-1', payload);
+    });
+
+    it('refuses a payload that does not match the schema', async () => {
+      const socket = fakeSocket();
+
+      const ack = await gateway.syncMessages(socket as unknown as AppSocket, {
+        ...payload,
+        afterChangeSeq: '-1',
+      });
+
+      expect(ack).toEqual({ ok: false, error: 'invalid_payload' });
+      expect(sync).not.toHaveBeenCalled();
+    });
+
+    it('answers `unavailable` when the database fails', async () => {
+      const socket = fakeSocket();
+      sync.mockRejectedValue(new Error('connection refused'));
+
+      const ack = await gateway.syncMessages(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: false, error: 'unavailable' });
     });
   });
 });

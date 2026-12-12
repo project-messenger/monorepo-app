@@ -49,6 +49,63 @@ beforeEach(() => {
 });
 
 describe("OverviewPage", () => {
+  it("reloads workspaces after accepting while the initial stale response is pending", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let requests = 0;
+    let accepted = false;
+    server.use(
+      http.get(`${base}/workspaces`, async () => {
+        requests++;
+        if (requests === 1) {
+          await gate;
+          return HttpResponse.json([]);
+        }
+        return HttpResponse.json([
+          { id: "studio", name: "Studio", role: "member" },
+        ]);
+      }),
+      http.get(`${base}/invitations`, () =>
+        HttpResponse.json(accepted ? [] : [invitation]),
+      ),
+      http.post(`${base}/invitations/invitation/accept`, () => {
+        accepted = true;
+        return HttpResponse.json({
+          id: "studio",
+          name: "Studio",
+          role: "member",
+        });
+      }),
+    );
+    const client = renderPage();
+    try {
+      await waitFor(() => expect(requests).toBe(1));
+      await userEvent.click(
+        await screen.findByRole("button", {
+          name: "Принять приглашение в Studio",
+        }),
+      );
+      await waitFor(() => expect(requests).toBe(2));
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: /Принять приглашение/ }),
+        ).not.toBeInTheDocument(),
+      );
+      release();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Пространства" }),
+      );
+      expect(
+        await screen.findByRole("menuitem", { name: /Studio/ }),
+      ).toBeVisible();
+    } finally {
+      release();
+      client.clear();
+    }
+  });
+
   it("shows loading until private data arrives", async () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => {

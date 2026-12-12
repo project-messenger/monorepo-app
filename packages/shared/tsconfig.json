@@ -9,6 +9,8 @@
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
     "esModuleInterop": true,
     "skipLibCheck": true
   },

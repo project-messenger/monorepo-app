@@ -21,6 +21,10 @@ function useOverviewInvitations(enabled: boolean) {
   });
 
   async function refresh() {
+    // An initial response may contain the list from before the invitation action.
+    await client.cancelQueries({
+      queryKey: getWorkspacesControllerFindMineQueryKey(),
+    });
     await Promise.all([
       client.invalidateQueries({
         queryKey: getInvitationsControllerFindMineQueryKey(),

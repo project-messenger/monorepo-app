@@ -6,6 +6,7 @@ import { Logo } from "@/shared/ui/logo";
 import NextLink from "next/link";
 import { ROUTES } from "@/shared/config";
 
+import { canCreateProject } from "../model/sidebar-access";
 import { useWorkspaceSidebarData } from "../model/use-workspace-sidebar-data";
 
 import { SidebarFooter } from "./sidebar-footer";
@@ -37,10 +38,12 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
     workspaces,
     isLoading,
     isError,
+    errorMessage,
     currentWorkspace,
     otherWorkspaceName,
     refetch,
   } = useWorkspaceSidebarData(workspaceId, overview);
+  const canCreate = canCreateProject(currentWorkspace?.role);
 
   return (
     <div className={sidebarContentVariants({ mode })}>
@@ -60,11 +63,14 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
         isLoading={isLoading}
         isError={isError}
         navigationDisabled={overview}
-        onRetry={overview ? () => void refetch() : undefined}
+        errorMessage={errorMessage}
+        onRetry={() => void refetch()}
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {!overview && <SidebarNav />}
+        {!overview && workspaceId !== undefined && (
+          <SidebarNav workspaceId={workspaceId} canCreate={canCreate} />
+        )}
       </div>
 
       <SidebarFooter

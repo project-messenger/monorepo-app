@@ -7,9 +7,10 @@ type UseWorkspaceSidebarDataResult = {
   workspaces: Workspace[];
   isLoading: boolean;
   isError: boolean;
+  errorMessage?: string;
   currentWorkspace?: Workspace;
   otherWorkspaceName?: string;
-  refetch: ReturnType<typeof useWorkspacesControllerFindMine>["refetch"];
+  refetch: () => Promise<void>;
 };
 
 /**
@@ -39,11 +40,19 @@ function useWorkspaceSidebarData(
   return {
     userName: session.data?.name,
     workspaces,
-    isLoading: workspacesQuery.isPending,
-    isError: workspacesQuery.isError,
+    isLoading:
+      session.isPending || (!!session.data && workspacesQuery.isPending),
+    isError: session.isError || workspacesQuery.isError,
+    errorMessage: session.isError ? "Не удалось проверить сессию." : undefined,
     currentWorkspace,
     otherWorkspaceName: otherWorkspace?.name,
-    refetch: workspacesQuery.refetch,
+    refetch: async () => {
+      if (session.isError) {
+        await session.refetch();
+      } else if (session.data) {
+        await workspacesQuery.refetch();
+      }
+    },
   };
 }
 

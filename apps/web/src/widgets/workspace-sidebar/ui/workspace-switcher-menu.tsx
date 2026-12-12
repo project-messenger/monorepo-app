@@ -47,6 +47,7 @@ type WorkspaceSwitcherMenuProps = {
   currentWorkspace?: Workspace;
   isLoading?: boolean;
   isError?: boolean;
+  errorMessage?: string;
   className?: string;
   navigationDisabled?: boolean;
   onRetry?: () => void;
@@ -105,6 +106,7 @@ function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
     currentWorkspace,
     isLoading,
     isError,
+    errorMessage,
     className,
     navigationDisabled,
     onRetry,
@@ -143,7 +145,9 @@ function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
             ))
           ) : (
             <SwitcherStatusText role={status === "error" ? "alert" : "status"}>
-              {SWITCHER_STATUS_TEXT[status]}
+              {status === "error" && errorMessage
+                ? errorMessage
+                : SWITCHER_STATUS_TEXT[status]}
             </SwitcherStatusText>
           )}
           {status === "error" && onRetry && (
