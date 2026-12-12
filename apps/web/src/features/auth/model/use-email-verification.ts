@@ -174,6 +174,18 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     const nextCode = value.replace(/\D/g, "");
 
     if (hasCompleteCodePrefix(nextCode)) {
+      setValue("code", code);
+      return;
+    }
+
+    setValue("code", nextCode, { shouldDirty: true });
+    clearErrors("code");
+  }
+
+  function handleCodePaste(value: string) {
+    const nextCode = value.replace(/\D/g, "");
+
+    if (hasCompleteCodePrefix(nextCode)) {
       setValue("code", "");
       setError("code", {
         type: "manual",
@@ -182,8 +194,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
       return;
     }
 
-    setValue("code", nextCode, { shouldDirty: true });
-    clearErrors("code");
+    handleCodeChange(nextCode);
   }
 
   async function handleResend() {
@@ -247,7 +258,7 @@ function useEmailVerification(props: UseEmailVerificationProps) {
     isVerifying: verifyEmail.isPending,
     handleSubmit: handleFormSubmit,
     handleCodeChange,
-    handleCodePaste: handleCodeChange,
+    handleCodePaste,
     handleResend,
   };
 }

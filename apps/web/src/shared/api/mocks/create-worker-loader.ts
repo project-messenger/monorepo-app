@@ -1,19 +1,38 @@
+const workerStartPromises = new WeakMap<
+  () => Promise<unknown>,
+  Promise<unknown>
+>();
+
+function getWorkerStartPromise(startWorker: () => Promise<unknown>) {
+  let startPromise = workerStartPromises.get(startWorker);
+
+  if (!startPromise) {
+    try {
+      startPromise = startWorker();
+    } catch (error) {
+      startPromise = Promise.reject(error);
+    }
+
+    workerStartPromises.set(startWorker, startPromise);
+
+    void startPromise.catch(() => {
+      if (workerStartPromises.get(startWorker) === startPromise) {
+        workerStartPromises.delete(startWorker);
+      }
+    });
+  }
+
+  return startPromise;
+}
+
 export function createWorkerLoader(
   startWorker: () => Promise<unknown>,
   configureWorker?: () => void,
 ) {
-  let workerStartPromise: Promise<unknown> | undefined;
-
   return async function workerLoader() {
-    const startPromise = (workerStartPromise ??= startWorker());
-
     try {
-      await startPromise;
+      await getWorkerStartPromise(startWorker);
     } catch (error) {
-      if (workerStartPromise === startPromise) {
-        workerStartPromise = undefined;
-      }
-
       throw new Error("Не удалось запустить MSW для этой истории Storybook.", {
         cause: error,
       });

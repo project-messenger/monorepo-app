@@ -33,6 +33,27 @@ describe("createWorkerLoader", () => {
     expect(secondLoaderFinished).toBe(true);
   });
 
+  it("shares the worker start across loaders for different stories", async () => {
+    const startWorker = vi.fn().mockResolvedValue(undefined);
+    const configureFirstStory = vi.fn();
+    const configureSecondStory = vi.fn();
+    const firstStoryLoader = createWorkerLoader(
+      startWorker,
+      configureFirstStory,
+    );
+    const secondStoryLoader = createWorkerLoader(
+      startWorker,
+      configureSecondStory,
+    );
+
+    await firstStoryLoader();
+    await secondStoryLoader();
+
+    expect(startWorker).toHaveBeenCalledOnce();
+    expect(configureFirstStory).toHaveBeenCalledOnce();
+    expect(configureSecondStory).toHaveBeenCalledOnce();
+  });
+
   it("configures the story after the worker has started", async () => {
     let resolveStart: (() => void) | undefined;
     const configureWorker = vi.fn();

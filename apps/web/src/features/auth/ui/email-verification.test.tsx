@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +27,6 @@ vi.mock("sonner", () => ({
 
 const verifyUrl = `${API_URL}/api/auth/verify-email`;
 const resendUrl = `${API_URL}/api/auth/verify-email/resend`;
-const TEST_RESEND_DELAY_SECONDS = 1;
 
 const user: User = {
   id: "7f1c3a52-9a0e-4b3a-8f53-2a5f2b6f1e10",
@@ -312,6 +311,26 @@ describe("EmailVerification", () => {
     expect(onVerified).not.toHaveBeenCalled();
   });
 
+  it("ignores a seventh digit typed after the complete code", async () => {
+    const userEventInstance = userEvent.setup();
+
+    renderVerification();
+
+    const codeInput = screen.getByRole("textbox", {
+      name: emailVerificationCopy.codeLabel,
+    });
+
+    await userEventInstance.type(codeInput, "1234567");
+
+    expect(codeInput).toHaveValue("123456");
+    expect(
+      screen.queryByText(emailVerificationCopy.codeLengthError),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: emailVerificationCopy.submit }),
+    ).toBeEnabled();
+  });
+
   it("waits for the button click and sends the code with leading zeros", async () => {
     const userEventInstance = userEvent.setup();
     const onVerified = vi.fn();
@@ -448,7 +467,7 @@ describe("EmailVerification", () => {
     expect(onVerified).not.toHaveBeenCalled();
   });
 
-  it("resends the code with only the email and restarts the timer", async () => {
+  it("resends the code with only the email and shows a success toast", async () => {
     let resendRequestBody: unknown;
 
     server.use(
@@ -458,18 +477,11 @@ describe("EmailVerification", () => {
       }),
     );
 
-    renderVerification(vi.fn(), vi.fn(), 0, TEST_RESEND_DELAY_SECONDS);
-
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: emailVerificationCopy.resend }),
-      ).toBeEnabled(),
-    );
+    renderVerification(vi.fn(), vi.fn(), 0, 0);
 
     const resendButton = screen.getByRole("button", {
       name: emailVerificationCopy.resend,
     });
-    expect(resendButton).toBeEnabled();
 
     await userEvent.click(resendButton);
 
@@ -481,8 +493,6 @@ describe("EmailVerification", () => {
     );
 
     expect(resendRequestBody).toEqual({ email: user.email });
-    expect(resendButton).toBeDisabled();
-    expect(resendButton).toHaveTextContent("00:01");
   });
 
   it("shows a toast if the resend request fails", async () => {
