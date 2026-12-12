@@ -22,18 +22,28 @@ const RETRY_TEXT = "Повторить";
 function AuthGuard({
   children,
   mode,
+  fullHeight = false,
 }: {
   children: ReactNode;
   mode: AuthGuardMode;
+  fullHeight?: boolean;
 }) {
   const session = useAuth();
   const state = useAuthGuard(mode, session);
 
+  // В auth/create-слотах высоту и центровку уже даёт слот лейаута,
+  // min-h-svh там переполняет вьюпорт.
+  const pendingContainerClassName = fullHeight
+    ? "grid min-h-svh place-items-center"
+    : "grid place-items-center";
+
   if (state.kind === "pending") {
     return (
-      <Typography as="p" role="status">
-        {LOADING_TEXT}
-      </Typography>
+      <div className={pendingContainerClassName}>
+        <Typography as="p" role="status">
+          {LOADING_TEXT}
+        </Typography>
+      </div>
     );
   }
   if (state.kind === "error") {

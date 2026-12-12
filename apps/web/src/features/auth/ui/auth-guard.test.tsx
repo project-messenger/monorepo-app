@@ -27,7 +27,11 @@ vi.mock("next/navigation", () => ({
 
 function setup(
   mode: "protected" | "guest",
-  options?: { session?: typeof user; strictMode?: boolean },
+  options?: {
+    session?: typeof user;
+    strictMode?: boolean;
+    fullHeight?: boolean;
+  },
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -39,7 +43,7 @@ function setup(
   const tree = (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <AuthGuard mode={mode}>
+        <AuthGuard mode={mode} fullHeight={options?.fullHeight}>
           <p>контент</p>
         </AuthGuard>
       </AuthProvider>
@@ -214,4 +218,25 @@ describe("AuthGuard", () => {
 
     expect(await screen.findByText("контент")).toBeInTheDocument();
   });
+
+  it.each([true, false])(
+    "контейнер загрузки содержит min-h-svh только при fullHeight=%s",
+    async (fullHeight) => {
+      server.use(
+        http.get(meUrl, async () => {
+          await delay(50);
+          return HttpResponse.json(user);
+        }),
+      );
+      setup("protected", { fullHeight });
+
+      const container = screen.getByRole("status").parentElement;
+
+      if (fullHeight) {
+        expect(container).toHaveClass("min-h-svh");
+      } else {
+        expect(container).not.toHaveClass("min-h-svh");
+      }
+    },
+  );
 });

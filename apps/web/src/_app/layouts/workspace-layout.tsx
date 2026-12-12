@@ -13,7 +13,7 @@ function WorkspaceLayout(props: WorkspaceLayoutProps) {
   const { workspaceId, children } = props;
 
   return (
-    <AuthGuard mode="protected">
+    <AuthGuard mode="protected" fullHeight>
       <div className="flex min-h-svh flex-1 flex-col lg:flex-row">
         <WorkspaceSidebar workspaceId={workspaceId} />
         <SidebarMobile workspaceId={workspaceId} />
