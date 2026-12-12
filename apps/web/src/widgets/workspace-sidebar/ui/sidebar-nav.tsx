@@ -1,12 +1,15 @@
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon } from "lucide-react";
 
+import { ROUTES } from "@/shared/config";
 import { cn } from "@/shared/lib/utils";
+import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
 import {
   SIDEBAR_NAV_SECTIONS,
   type SidebarNavItem,
   type SidebarNavSection,
+  type SidebarSectionAction,
 } from "../config/nav-sections";
 
 type NavItemRowProps = {
@@ -16,7 +19,29 @@ type NavItemRowProps = {
 
 type NavSectionLabelProps = {
   section: SidebarNavSection;
+  actionHref: string | undefined;
 };
+
+// Ссылка для действия-иконки в заголовке секции; `undefined` — действия нет.
+function sectionActionHref(
+  action: SidebarSectionAction,
+  workspaceId: string,
+): string | undefined {
+  if (action.id === "create-project")
+    return ROUTES.workspaceNewProject(workspaceId);
+  return undefined;
+}
+
+// Действие в заголовке секции показываем только тем, кому оно доступно.
+function visibleActionHref(
+  section: SidebarNavSection,
+  workspaceId: string,
+  canCreate: boolean,
+): string | undefined {
+  if (!canCreate) return undefined;
+  if (section.action === undefined) return undefined;
+  return sectionActionHref(section.action, workspaceId);
+}
 
 // Разделы без бэкенда: пункты на месте, но отключены (docs/backlog/workspace-ui.md).
 function NavItemRow(props: NavItemRowProps) {
@@ -78,10 +103,17 @@ function NavItemRow(props: NavItemRowProps) {
 }
 
 function NavSectionLabel(props: NavSectionLabelProps) {
-  const { section } = props;
+  const { section, actionHref } = props;
+  const showsAction = actionHref !== undefined && section.action !== undefined;
+  const actionLabel = section.action ? section.action.label : undefined;
 
   return (
-    <div className="px-2 pt-4 pb-1">
+    <div
+      className={cn(
+        "px-2 pt-4 pb-1",
+        showsAction && "flex items-center justify-between gap-2",
+      )}
+    >
       <Typography
         as="span"
         variant="label-sidebar-section"
@@ -89,22 +121,46 @@ function NavSectionLabel(props: NavSectionLabelProps) {
       >
         {section.label}
       </Typography>
+      {showsAction && (
+        <Link
+          href={actionHref}
+          variant="sidebar"
+          aria-label={actionLabel}
+          className="flex size-6 items-center justify-center rounded-md hover:bg-sidebar-accent"
+        >
+          <PlusIcon aria-hidden className="size-4" />
+        </Link>
+      )}
     </div>
   );
 }
 
+type SidebarNavProps = {
+  workspaceId: string;
+  /** Текущий пользователь может создавать проекты в пространстве. */
+  canCreate: boolean;
+};
+
 /** Дерево разделов сайдбара из `config/nav-sections.ts`. */
-function SidebarNav() {
+function SidebarNav(props: SidebarNavProps) {
+  const { workspaceId, canCreate } = props;
+
   return (
     <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
-      {SIDEBAR_NAV_SECTIONS.map((section) => (
-        <div key={section.id} className="flex flex-col">
-          {section.label ? <NavSectionLabel section={section} /> : null}
-          {section.items.map((item) => (
-            <NavItemRow key={item.id} item={item} />
-          ))}
-        </div>
-      ))}
+      {SIDEBAR_NAV_SECTIONS.map((section) => {
+        const actionHref = visibleActionHref(section, workspaceId, canCreate);
+
+        return (
+          <div key={section.id} className="flex flex-col">
+            {section.label ? (
+              <NavSectionLabel section={section} actionHref={actionHref} />
+            ) : null}
+            {section.items.map((item) => (
+              <NavItemRow key={item.id} item={item} />
+            ))}
+          </div>
+        );
+      })}
     </nav>
   );
 }

@@ -72,6 +72,7 @@ describe("Button", () => {
   it.each([
     ["app", "h-10"],
     ["app-lg", "h-11"],
+    ["app-field", "h-12"],
     ["landing", "h-12"],
     ["auth", "h-[50px]"],
   ] as const)("размер %s задаёт высоту %s", (size, expected) => {
