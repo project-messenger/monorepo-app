@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useForm } from "react-hook-form";
+import { useRouter } from "next/navigation";
 
 import { ApiError } from "@/shared/api";
 import {
@@ -10,6 +11,7 @@ import {
   useInvitationsControllerFindMine,
   useWorkspacesControllerCreate,
 } from "@/shared/api";
+import { ROUTES } from "@/shared/config";
 
 import {
   createWorkspaceResolver,
@@ -19,6 +21,7 @@ import {
 
 function useCreateWorkspaceForm() {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const createWorkspace = useWorkspacesControllerCreate();
   const invitationsQuery = useInvitationsControllerFindMine();
   const {
@@ -40,6 +43,7 @@ function useCreateWorkspaceForm() {
         queryKey: getWorkspacesControllerFindMineQueryKey(),
       });
       toast.success(`Пространство «${workspace.name}» создано`);
+      router.push(ROUTES.workspaceMembers(workspace.id));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         toast.error("Войдите в аккаунт, чтобы создать пространство.");

@@ -18,11 +18,17 @@ const workspaceResponse = {
   role: "owner",
 };
 
+const push = vi.fn();
+
 vi.mock("sonner", () => ({
   toast: {
     error: vi.fn(),
     success: vi.fn(),
   },
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
 }));
 
 import { toast } from "sonner";
@@ -230,6 +236,7 @@ describe("CreateWorkspaceForm", () => {
       expect(toast.success).toHaveBeenCalledWith(
         "Пространство «Orbital» создано",
       );
+      expect(push).toHaveBeenCalledWith(`/${workspaceResponse.id}/members`);
     });
   });
 
@@ -253,6 +260,7 @@ describe("CreateWorkspaceForm", () => {
       expect(toast.error).toHaveBeenCalledWith(
         "Войдите в аккаунт, чтобы создать пространство.",
       );
+      expect(push).not.toHaveBeenCalled();
     });
   });
 
@@ -276,6 +284,7 @@ describe("CreateWorkspaceForm", () => {
       expect(toast.error).toHaveBeenCalledWith(
         "Не удалось создать пространство. Попробуйте ещё раз.",
       );
+      expect(push).not.toHaveBeenCalled();
     });
   });
 });
