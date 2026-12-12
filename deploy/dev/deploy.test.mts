@@ -11,6 +11,12 @@ const SHA = 'a'.repeat(40), OTHER = 'b'.repeat(40), image = `${IMAGE}@sha256:${'
 const healthUrl = 'https://configured.example.test/api/ready';
 const healthyCompose = (_release: string, _image: string, args: string[]) =>
   args.includes('--services') ? 'api\ngrafana\nmigrate' : args.includes('--all') ? 'api running healthy\ngrafana running healthy' : 'container';
+const writeHealthResponse = (args: string[], body = '{"status":"ok"}') => {
+  const output = args.indexOf('--output');
+  assert(output >= 0);
+  fs.writeFileSync(args[output + 1], body);
+  return '';
+};
 const ciRun = (sha = SHA, number = 10, changes = {}) => ({
   head_sha: sha, run_number: number, head_branch: 'main', event: 'push', conclusion: 'success',
   head_repository: { full_name: REPOSITORY }, ...changes,
@@ -45,9 +51,10 @@ await describe('host deployment', async () => {
     engine = new Deployment();
     [engine.base, engine.state, engine.settings] = ['base', 'state', 'settings'].map(name => join(root, name));
     release = join(engine.base, 'releases', SHA);
-    for (const directory of [release, engine.state, engine.settings, join(engine.base, 'repository.git')]) {
+    for (const directory of [release, engine.state, join(engine.base, 'repository.git')]) {
       fs.mkdirSync(directory, { recursive: true });
     }
+    fs.mkdirSync(engine.settings, { recursive: true, mode: 0o700 });
     fs.writeFileSync(join(engine.settings, 'stack.env'), 'POSTGRES_PASSWORD=fixture-secret\nAPI_IMAGE=previous\n');
     fs.writeFileSync(join(engine.settings, 'deploy.json'), JSON.stringify({ healthUrl }), { mode: 0o600 });
     engine.config = () => readDeploymentConfig(engine.settings, process.getuid?.());
@@ -112,15 +119,34 @@ await describe('host deployment', async () => {
   await it('verifies external health and running image', () => {
     engine.compose = healthyCompose;
     engine.run = args => {
-      if (args[0] === 'curl') { assert.equal(args.at(-1), healthUrl); return '{"status":"ok"}'; }
+      if (args[0] === 'curl') { assert.equal(args.at(-1), healthUrl); return writeHealthResponse(args); }
       return 'sha256:expected';
     };
     engine.apply(release, image, healthUrl);
     for (const health of ['{"status":"failed"}', '{"status":"ok"}', '{"status":"ok","extra":true}']) {
-      engine.run = args => args[0] === 'curl' ? health : args.includes('{{.Image}}') ? 'wrong' : 'expected';
+      engine.run = args => args[0] === 'curl' ? writeHealthResponse(args, health) : args.includes('{{.Image}}') ? 'wrong' : 'expected';
       assert.throws(() => engine.apply(release, image, healthUrl));
     }
   });
+  for (const failure of ['transport', 'json', 'status']) {
+    await it(`removes the temporary health response after ${failure} failure`, () => {
+      engine.compose = healthyCompose;
+      let response = '';
+      engine.run = args => {
+        if (args[0] === 'curl') {
+          response = args[args.indexOf('--output') + 1];
+          writeHealthResponse(args, failure === 'status' ? '{"status":"unavailable"}' : '{"sta');
+          if (failure === 'transport') throw new Error('fixture transport failure');
+        }
+        return '';
+      };
+      assert.throws(() => engine.verify(release, image, healthUrl),
+        failure === 'transport' ? /fixture transport failure/ : failure === 'json' ? SyntaxError : /External API health failed/);
+      assert(response);
+      assert(!fs.existsSync(response));
+      assert(!fs.existsSync(join(response, '..')));
+    });
+  }
   await it('rollback pauses reconciliation and uses saved digest', async () => {
     atomicJson(join(engine.state, `${SHA}.json`), { image });
     let applied: string[] = [];
@@ -136,7 +162,7 @@ await describe('host deployment', async () => {
     engine.compose = (...args) => { checks.push(args[2]); return healthyCompose(args[0], args[1], args[2]); };
     const original = engine.run;
     engine.run = args => {
-      if (args[0] === 'curl') { assert.equal(args.at(-1), healthUrl); return '{"status":"ok"}'; }
+      if (args[0] === 'curl') { assert.equal(args.at(-1), healthUrl); return writeHealthResponse(args); }
       if (args.includes('{{.Image}}') || args.includes('{{.Id}}')) return 'sha256:expected';
       return original(args);
     };
@@ -158,7 +184,7 @@ await describe('host deployment', async () => {
       engine.run = args => {
         if (args[0] === 'curl') {
           if (failure === 'readiness') throw new Error('503 unavailable');
-          return '{"status":"ok"}';
+          return writeHealthResponse(args);
         }
         if (args.includes('{{.Image}}')) return 'wrong';
         if (args.includes('{{.Id}}')) return 'expected';

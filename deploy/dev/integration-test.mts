@@ -6,8 +6,10 @@
  * Never imports this module in CI's fast unit-test discovery.
  */
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Deployment, IMAGE, readDeploymentConfig, readJson, REPOSITORY, run } from './deploy.mts';
@@ -55,7 +57,39 @@ try {
     const id = command(['docker', 'image', 'inspect', '--format', '{{.Id}}', image]);
     localImages.set(`${IMAGE}:${sha}`, image); digestImages.set(`${IMAGE}@${id}`, image);
   }
-  for (const directory of [settings, state, base, join(scratch, 'tls'), join(scratch, 'acme')]) fs.mkdirSync(directory);
+  for (const directory of [state, base, join(scratch, 'tls'), join(scratch, 'acme')]) fs.mkdirSync(directory);
+  fs.mkdirSync(settings, { mode: 0o700 });
+  let requests = 0;
+  const server = createServer((_request, response) => {
+    requests++;
+    const body = '{"status":"ok"}';
+    response.writeHead(200, { 'Content-Length': Buffer.byteLength(body), Connection: 'close' });
+    response.end(requests === 1 ? '{"sta' : body);
+  });
+  try {
+    await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+    const address = server.address();
+    assert(address && typeof address === 'object');
+    // The server stays responsive while a child exercises the synchronous deployment command.
+    const worker = `
+import { Deployment, run } from ${JSON.stringify(new URL('./deploy.mts', import.meta.url).href)};
+const engine = new Deployment();
+engine.state = process.argv[1];
+engine.compose = (_release, _image, args) => args.includes('--services') ? 'api' : args.includes('--all') ? 'api running healthy' : 'container';
+engine.run = (args, options) => args[0] === 'curl' ? run(args, options) : 'sha256:expected';
+engine.verify('fixture', 'fixture', process.argv[2]);`;
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', worker, engine.state, `http://127.0.0.1:${address.port}/api/ready`],
+        { stdio: ['ignore', 'ignore', 'pipe'], timeout: 10_000, killSignal: 'SIGKILL' });
+      let errors = '';
+      child.stderr.on('data', (data: Buffer) => { errors += data.toString(); });
+      child.on('error', reject);
+      child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Health worker failed: ${errors}`)));
+    });
+    assert.equal(requests, 2);
+    assert(!fs.readdirSync(engine.state).some(name => name.startsWith('.health-')));
+  } finally { await new Promise<void>(resolve => { server.close(() => resolve()); }); }
+  console.log('PASS: real curl retry replaces a truncated response and removes temporary files');
   configureHealth(`https://localhost:${httpsPort}/api/ready`);
   const password = randomBytes(24).toString('hex');
   command(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',

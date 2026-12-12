@@ -132,9 +132,12 @@ export class Deployment {
     const states = this.compose(release, image, ['ps', '--all', '--format', '{{.Service}} {{.State}} {{.Health}}'], { capture: true });
     const healthy = new Set(states.split('\n').filter(line => /^\S+ running(?: healthy)?\s*$/.test(line)).map(line => line.split(' ')[0]));
     if (services.some(service => !healthy.has(service))) throw new Error('Deployment services are not running and healthy');
-    const health = this.run(['curl', '--fail', '--silent', '--show-error', '--max-time', '15',
-      '--retry', '5', '--retry-delay', '3', '--retry-all-errors', healthUrl], { capture: true });
-    if (!isDeepStrictEqual(JSON.parse(health), { status: 'ok' })) throw new Error('External API health failed');
+    const directory = fs.mkdtempSync(join(this.state, '.health-')), response = join(directory, 'response.json');
+    try {
+      this.run(['curl', '--fail', '--silent', '--show-error', '--max-time', '15',
+        '--retry', '5', '--retry-delay', '3', '--retry-all-errors', '--output', response, healthUrl]);
+      if (!isDeepStrictEqual(readJson(response), { status: 'ok' })) throw new Error('External API health failed');
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
     const container = this.compose(release, image, ['ps', '-q', 'api'], { capture: true });
     const actual = this.run(['docker', 'inspect', '--format', '{{.Image}}', container], { capture: true });
     const expected = this.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image], { capture: true });
