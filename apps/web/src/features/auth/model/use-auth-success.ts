@@ -10,14 +10,16 @@ import {
 } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
+import { getAuthDestination } from "./auth-destination";
+
 /**
  * Единая точка «вход выполнен» для логина и подтверждения почты: не дублируем
  * обновление кэша сессии и переход в двух формах. Пишем пользователя в кэш
  * сессии (apps/web/docs/state-and-data.md), загружаем список пространств и
- * ведём в первое — либо на главную, если пространств нет. Если список не
- * загрузился, всё равно уходим с экрана входа: пользователь вошёл. Перед
- * записью отменяем активные запросы и чистим кэш, чтобы следующий
- * пользователь на этом устройстве не увидел чужие данные.
+ * ведём в первое — либо на экран создания пространства, если пространств нет.
+ * Если список не загрузился, всё равно уходим с экрана входа: пользователь
+ * вошёл. Перед записью отменяем активные запросы и чистим кэш, чтобы
+ * следующий пользователь на этом устройстве не увидел чужие данные.
  */
 export function useAuthSuccess() {
   const queryClient = useQueryClient();
@@ -34,14 +36,9 @@ export function useAuthSuccess() {
       const workspaces = await queryClient.fetchQuery(
         getWorkspacesControllerFindMineQueryOptions(),
       );
-      const firstWorkspace = workspaces[0];
-      router.push(
-        firstWorkspace
-          ? ROUTES.workspaceMembers(firstWorkspace.id)
-          : ROUTES.LANDING,
-      );
+      router.push(getAuthDestination(workspaces));
     } catch {
-      router.push(ROUTES.LANDING);
+      router.push(ROUTES.CREATE_WORKSPACE);
     }
   }
 

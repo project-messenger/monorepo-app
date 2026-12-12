@@ -1,5 +1,6 @@
 import { AuthStory, workspaceSetupStoryContent } from "@/widgets/auth-story";
 import { ThemeToggle } from "@/features/theme-toggle";
+import { AuthGuard } from "@/features/auth";
 
 export function CreateWorkspaceLayout({ children }: LayoutProps<"/">) {
   return (
@@ -9,7 +10,7 @@ export function CreateWorkspaceLayout({ children }: LayoutProps<"/">) {
         <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
           <ThemeToggle />
         </div>
-        {children}
+        <AuthGuard mode="protected">{children}</AuthGuard>
       </main>
     </div>
   );

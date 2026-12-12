@@ -145,6 +145,20 @@ if (error instanceof ApiError && typeof error.body === "object") {
 для этого `useAuthControllerMe` напрямую: у него 401 — ошибка. Выход — `useLogout()` из `@/features/auth`: он ещё
 и чистит кэш прошлого пользователя.
 
+- **`AuthProvider`** (`features/auth/ui/auth-provider.tsx`) монтируется в `root-layout` один раз, внутри
+  `QueryProvider`, и вызывает `useSession()` один раз на загрузке приложения — остальные видят сессию из
+  контекста и не делают лишних запросов. Consumers читают её через `useAuth()`: вне провайдера он бросает
+  ошибку разработчика, а не возвращает «нет сессии».
+- **`AuthGuard`** (`features/auth/ui/auth-guard.tsx`) ограждает страницы по режиму. `protected` — только для
+  вошедших: без сессии уводит на `/login` (используется в `CreateWorkspaceLayout` и `WorkspaceLayout`).
+  `guest` — только для невошедших: с сессией по списку пространств уходит на страницу участников первого,
+  а если пространств нет или запрос упал — на `/create-workspace` (используется в `AuthLayout`). Пока сессия
+  проверяется, children не рендерятся; на ошибке проверки показывается кнопка повтора (`refetch`).
+- **Лендинг `/` намеренно публичный**: он не обёрнут в `AuthGuard`.
+- **Куда вести после входа** — `getAuthDestination` (`features/auth/model/auth-destination.ts`): первое
+  пространство → `/<id>/members`, пространств нет → `/create-workspace`. Тем же правилом `finish()`
+  после логина и регистрации использует и `guest`-guard.
+
 ### Бэкенд поменял API
 
 Бэкендер перегенерирует `openapi.json` и клиент в том же PR (`pnpm --filter api openapi && pnpm --filter web
