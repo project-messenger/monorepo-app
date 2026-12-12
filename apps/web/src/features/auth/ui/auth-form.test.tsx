@@ -4,6 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AuthForm } from "./auth-form";
 
+// Имитируем pathname App Router: тесты «ходят» на главную и обратно,
+// меняя поле объекта, чтобы useAuthForm сбросил состояние валидации.
+const navigation = vi.hoisted(() => ({ pathname: "/login" }));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => navigation.pathname,
+}));
+
 describe("AuthForm", () => {
   it("передаёт корректные данные регистрации в onSubmit", async () => {
     const user = userEvent.setup();
@@ -135,5 +143,32 @@ describe("AuthForm", () => {
         "Продолжая, вы принимаете условия использования и политику конфиденциальности.",
       ),
     ).not.toBeInTheDocument();
+  });
+
+  it("сбрасывает ошибки валидации при возврате на страницу входа", async () => {
+    const user = userEvent.setup();
+
+    const { rerender } = render(<AuthForm mode="login" onSubmit={vi.fn()} />);
+
+    await user.type(screen.getByLabelText("Рабочая почта"), "you@company.ru");
+    await user.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByText("Введите пароль")).toBeInTheDocument();
+
+    navigation.pathname = "/";
+    rerender(<AuthForm mode="login" onSubmit={vi.fn()} />);
+
+    navigation.pathname = "/login";
+    rerender(<AuthForm mode="login" onSubmit={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.queryByText("Введите пароль")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Пароль")).not.toHaveAccessibleDescription(
+        "Введите пароль",
+      );
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue(
+        "you@company.ru",
+      );
+    });
   });
 });

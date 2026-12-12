@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AuthFlow } from "./auth-flow";
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/login",
   useRouter: () => ({ push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
