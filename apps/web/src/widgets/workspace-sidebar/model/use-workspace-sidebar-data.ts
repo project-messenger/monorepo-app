@@ -7,8 +7,10 @@ type UseWorkspaceSidebarDataResult = {
   workspaces: Workspace[];
   isLoading: boolean;
   isError: boolean;
+  errorMessage?: string;
   currentWorkspace?: Workspace;
   otherWorkspaceName?: string;
+  refetch: () => Promise<void>;
 };
 
 /**
@@ -16,10 +18,16 @@ type UseWorkspaceSidebarDataResult = {
  * текущее пространство выбирается по `workspaceId`.
  */
 function useWorkspaceSidebarData(
-  workspaceId: string,
+  workspaceId: string | undefined,
+  overview = false,
 ): UseWorkspaceSidebarDataResult {
   const session = useSession();
-  const workspacesQuery = useWorkspacesControllerFindMine();
+  const workspacesQuery = useWorkspacesControllerFindMine({
+    query: {
+      enabled: !!session.data,
+      ...(overview && { retry: false, refetchOnMount: false }),
+    },
+  });
 
   const workspaces = workspacesQuery.data ?? [];
   const currentWorkspace = workspaces.find(
@@ -32,10 +40,19 @@ function useWorkspaceSidebarData(
   return {
     userName: session.data?.name,
     workspaces,
-    isLoading: workspacesQuery.isPending,
-    isError: workspacesQuery.isError,
+    isLoading:
+      session.isPending || (!!session.data && workspacesQuery.isPending),
+    isError: session.isError || workspacesQuery.isError,
+    errorMessage: session.isError ? "Не удалось проверить сессию." : undefined,
     currentWorkspace,
     otherWorkspaceName: otherWorkspace?.name,
+    refetch: async () => {
+      if (session.isError) {
+        await session.refetch();
+      } else if (session.data) {
+        await workspacesQuery.refetch();
+      }
+    },
   };
 }
 

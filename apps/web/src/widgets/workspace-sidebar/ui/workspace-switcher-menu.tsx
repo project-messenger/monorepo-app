@@ -29,13 +29,14 @@ const SWITCHER_STATUS_TEXT: Record<
   string
 > = {
   loading: "Загружаем пространства…",
-  error: "Не удалось загрузить пространства",
+  error: "Не удалось загрузить пространства.",
   empty: "Пока нет пространств",
 };
 
 type WorkspaceMenuItemProps = {
   workspace: Workspace;
   isCurrent: boolean;
+  disabled?: boolean;
   onSelect: (workspaceId: string) => void;
 };
 
@@ -46,24 +47,37 @@ type WorkspaceSwitcherMenuProps = {
   currentWorkspace?: Workspace;
   isLoading?: boolean;
   isError?: boolean;
+  errorMessage?: string;
   className?: string;
+  navigationDisabled?: boolean;
+  onRetry?: () => void;
 };
 
-function SwitcherStatusText(props: { children: string }) {
+function SwitcherStatusText(props: {
+  children: string;
+  role?: "status" | "alert";
+}) {
+  const { children, role } = props;
   return (
-    <Typography as="p" variant="body-small" className={STATUS_TEXT_CLASS_NAME}>
-      {props.children}
+    <Typography
+      as="p"
+      variant="body-small"
+      className={STATUS_TEXT_CLASS_NAME}
+      role={role}
+    >
+      {children}
     </Typography>
   );
 }
 
 function WorkspaceMenuItem(props: WorkspaceMenuItemProps) {
-  const { workspace, isCurrent, onSelect } = props;
+  const { workspace, isCurrent, onSelect, disabled } = props;
 
   return (
     <DropdownMenuItem
       className={MENU_ITEM_CLASS_NAME}
       aria-current={isCurrent ? "true" : undefined}
+      disabled={disabled}
       onClick={() => {
         if (!isCurrent) {
           onSelect(workspace.id);
@@ -87,7 +101,16 @@ function WorkspaceMenuItem(props: WorkspaceMenuItemProps) {
  * пользователя в футере сайдбара.
  */
 function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
-  const { workspaces, currentWorkspace, isLoading, isError, className } = props;
+  const {
+    workspaces,
+    currentWorkspace,
+    isLoading,
+    isError,
+    errorMessage,
+    className,
+    navigationDisabled,
+    onRetry,
+  } = props;
 
   const router = useRouter();
   const status = workspaceSwitcherStatus({
@@ -116,19 +139,32 @@ function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
                 key={workspace.id}
                 workspace={workspace}
                 isCurrent={workspace.id === currentWorkspace?.id}
+                disabled={navigationDisabled}
                 onSelect={(id) => router.push(ROUTES.workspaceMembers(id))}
               />
             ))
           ) : (
-            <SwitcherStatusText>
-              {SWITCHER_STATUS_TEXT[status]}
+            <SwitcherStatusText role={status === "error" ? "alert" : "status"}>
+              {status === "error" && errorMessage
+                ? errorMessage
+                : SWITCHER_STATUS_TEXT[status]}
             </SwitcherStatusText>
+          )}
+          {status === "error" && onRetry && (
+            <DropdownMenuItem
+              aria-label="Повторить загрузку пространств"
+              className={MENU_ITEM_CLASS_NAME}
+              onClick={onRetry}
+            >
+              Повторить
+            </DropdownMenuItem>
           )}
         </DropdownMenuGroup>
 
         <DropdownMenuSeparator className="bg-sidebar-border" />
         <DropdownMenuItem
           className={MENU_ITEM_CLASS_NAME}
+          disabled={navigationDisabled}
           onClick={() => router.push(ROUTES.CREATE_WORKSPACE)}
         >
           <PlusCircleIcon aria-hidden />
