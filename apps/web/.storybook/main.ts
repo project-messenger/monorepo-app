@@ -9,6 +9,7 @@ const config: StorybookConfig = {
     name: "@storybook/nextjs-vite",
     options: {},
   },
+  staticDirs: ["../public"],
   // Next собирает Tailwind через Turbopack-лоадер, Storybook — через Vite-плагин.
   async viteFinal(config) {
     const { default: tailwindcss } = await import("@tailwindcss/vite");

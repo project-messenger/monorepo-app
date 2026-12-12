@@ -19,6 +19,7 @@ const eslintConfig = defineConfig([
     "coverage/**",
     "storybook-static/**",
     "src/shared/api/generated/**",
+    "public/mockServiceWorker.js",
   ]),
 ]);
 

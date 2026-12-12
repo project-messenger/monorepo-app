@@ -4,4 +4,5 @@ build/
 coverage/
 storybook-static/
 src/shared/api/generated/
+public/mockServiceWorker.js
 next-env.d.ts

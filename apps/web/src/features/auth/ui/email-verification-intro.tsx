@@ -21,10 +21,17 @@ function EmailVerificationIntro(props: EmailVerificationIntroProps) {
       >
         {emailVerificationCopy.eyebrow}
       </Typography>
+
       <AuthHeader
         title={emailVerificationCopy.title}
-        description={emailVerificationCopy.description(email)}
+        description={
+          <>
+            {emailVerificationCopy.description}{" "}
+            <strong className="break-all">{email}</strong>.
+          </>
+        }
       />
+
       <div className="-mt-5 mb-2 flex flex-wrap items-center gap-x-1">
         <Typography variant="body-small" className="text-muted-foreground">
           {emailVerificationCopy.changeEmailPrompt}
@@ -40,6 +47,7 @@ function EmailVerificationIntro(props: EmailVerificationIntroProps) {
           {emailVerificationCopy.changeEmail}
         </Button>
       </div>
+
       <Typography variant="body-small" className="mb-6 text-muted-foreground">
         {emailVerificationCopy.privacyNote}
       </Typography>
