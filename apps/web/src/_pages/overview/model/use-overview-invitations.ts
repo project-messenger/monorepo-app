@@ -45,9 +45,7 @@ function useOverviewInvitations(enabled: boolean) {
     mutation: {
       onSuccess: async () => {
         // TODO(KAN-68): согласовать переход в принятое пространство на созвоне.
-        setNotice(
-          "Приглашение принято. Пространство добавлено в меню «Пространства».",
-        );
+        setNotice("Приглашение принято.");
         await refresh();
       },
       onError,

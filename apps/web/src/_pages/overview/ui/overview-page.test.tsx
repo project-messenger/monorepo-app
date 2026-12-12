@@ -294,6 +294,62 @@ describe("OverviewPage", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it("keeps the acceptance notice accurate when refreshing workspaces fails", async () => {
+    let accepted = false;
+    let workspaceRequests = 0;
+    server.use(
+      http.get(`${base}/invitations`, () =>
+        HttpResponse.json(accepted ? [] : [invitation]),
+      ),
+      http.get(`${base}/workspaces`, () => {
+        workspaceRequests++;
+        if (workspaceRequests === 1) return HttpResponse.json([]);
+        if (workspaceRequests === 2)
+          return new HttpResponse(null, { status: 500 });
+        return HttpResponse.json([
+          { id: "studio", name: "Studio", role: "member" },
+        ]);
+      }),
+      http.post(`${base}/invitations/invitation/accept`, () => {
+        accepted = true;
+        return HttpResponse.json({
+          id: "studio",
+          name: "Studio",
+          role: "member",
+        });
+      }),
+    );
+    renderPage();
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Принять приглашение в Studio",
+      }),
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Приглашение принято\.$/,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Не удалось загрузить пространства.",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^Приглашение принято\.$/,
+    );
+
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Повторить загрузку пространств" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
+    expect(
+      await screen.findByRole("menuitem", { name: /Studio/ }),
+    ).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^Приглашение принято\.$/,
+    );
+  });
+
   it("keeps an invitation after a failed decline and allows retry", async () => {
     let declined = false;
     let attempts = 0;
