@@ -10,4 +10,7 @@
 ## Что сделать
 
 - [ ] KAN-37: проверить и дополнить инструкцию первого запуска вместе с другим участником команды.
-- [ ] Позже: Dockerfile для `web` и `api` — вместе с задачей [Процесс релиза](./release.md).
+- [ ] Dockerfile для `web` — вместе с задачей [Процесс релиза](./release.md).
+- Dockerfile API и конфигурация общего dev-стенда подготовлены в KAN-47 — [инструкция](../../deploy/README.md).
+  В образе API `@app/shared` собирается в JavaScript перед `pnpm deploy`: Node.js не отбрасывает типы
+  внутри `node_modules` ([architecture.md](../architecture.md)).

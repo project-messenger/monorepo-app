@@ -1,5 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { ConversationsService } from '../conversations/conversations.service.js';
 import { MembersService } from './members.service.js';
 import type { WorkspaceRole } from './workspaces.schema.js';
 
@@ -15,12 +16,19 @@ describe('MembersService', () => {
   // lockMember() of the target: their role, or no row.
   const target = (role?: WorkspaceRole) => (role ? [{ role }] : []);
 
+  const leaveWorkspaceRooms = vi.fn(() => Promise.resolve());
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new MembersService(fake.db);
+    return new MembersService(fake.db, {
+      leaveWorkspaceRooms,
+    } as unknown as ConversationsService);
   }
+
+  beforeEach(() => {
+    leaveWorkspaceRooms.mockClear();
+  });
   const writes = () => queries.filter((query) => query.kind !== 'select');
 
   async function errorOf(promise: Promise<unknown>) {
@@ -93,6 +101,16 @@ describe('MembersService', () => {
 
       expect(error.status).toBe(403);
       expect(writes()).toEqual([]);
+      expect(leaveWorkspaceRooms).not.toHaveBeenCalled();
+    });
+
+    it('takes the removed member out of the conversation rooms', async () => {
+      const members = service([...signedInAs('owner'), target('member'), []]);
+
+      await members.remove(me, workspace.id, other);
+
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(leaveWorkspaceRooms).toHaveBeenCalledWith(other, workspace.id);
     });
   });
 
@@ -105,6 +123,15 @@ describe('MembersService', () => {
         body: { errorCode: 'owner_cannot_leave' },
       });
       expect(writes()).toEqual([]);
+      expect(leaveWorkspaceRooms).not.toHaveBeenCalled();
+    });
+
+    it('takes the member who left out of the conversation rooms', async () => {
+      const members = service([...signedInAs('member'), []]);
+
+      await members.leave(me, workspace.id);
+
+      expect(leaveWorkspaceRooms).toHaveBeenCalledWith(me, workspace.id);
     });
   });
 

@@ -150,7 +150,7 @@ export class WorkspacesController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
-      'The workspace is deleted for good, with its members and invitations (later also its projects and chats). It cannot be undone.',
+      'The workspace is deleted for good, with its members, invitations and projects (later also its chats). It cannot be undone.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

@@ -3,6 +3,7 @@ import { PasswordHasher, SignInService } from '@nestjs/authentication';
 import type { ConfigService } from '@nestjs/config';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { Env } from '../config/env.schema.js';
+import type { ConversationsService } from '../conversations/conversations.service.js';
 import type { MailService } from '../mail/mail.service.js';
 import type { UsersService } from '../users/users.service.js';
 import { hashInvitationToken } from './invitation-token.js';
@@ -35,6 +36,7 @@ describe('InvitationsService', () => {
   const mail = { send: vi.fn() };
   const users = { registerVerified: vi.fn() };
   const signInService = { signIn: vi.fn() };
+  const conversations = { joinWorkspaceRooms: vi.fn() };
   const config = { get: () => frontend };
   const passwords = new PasswordHasher({ logN: 10 });
   let queries: FakeQuery[];
@@ -45,6 +47,7 @@ describe('InvitationsService', () => {
     logError = vi
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
+    conversations.joinWorkspaceRooms.mockResolvedValue(undefined);
   });
 
   function service(answers: unknown[][]) {
@@ -57,6 +60,7 @@ describe('InvitationsService', () => {
       users as unknown as UsersService,
       passwords,
       signInService as unknown as SignInService,
+      conversations as unknown as ConversationsService,
     );
   }
   const writes = (kind: string) =>
@@ -260,6 +264,17 @@ describe('InvitationsService', () => {
       });
     });
 
+    it('puts the sockets back into the rooms of old direct conversations', async () => {
+      const invitations = service([...taken(inviter.email), []]);
+
+      await invitations.accept(inviter, invitation.id);
+
+      expect(conversations.joinWorkspaceRooms).toHaveBeenCalledWith(
+        inviter.id,
+        workspace.id,
+      );
+    });
+
     it('answers 403 invitation_email_mismatch for another email', async () => {
       const invitations = service(taken('someone@example.test'));
 
@@ -270,6 +285,7 @@ describe('InvitationsService', () => {
         body: { errorCode: 'invitation_email_mismatch' },
       });
       expect(writes('insert')).toEqual([]);
+      expect(conversations.joinWorkspaceRooms).not.toHaveBeenCalled();
     });
 
     it('answers 404 when the workspace was deleted meanwhile', async () => {
@@ -279,6 +295,7 @@ describe('InvitationsService', () => {
         await errorOf(invitations.accept(inviter, invitation.id)),
       ).toMatchObject({ status: 404 });
       expect(writes('insert')).toEqual([]);
+      expect(conversations.joinWorkspaceRooms).not.toHaveBeenCalled();
     });
   });
 

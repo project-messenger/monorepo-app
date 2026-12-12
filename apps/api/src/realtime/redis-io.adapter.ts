@@ -4,6 +4,15 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { createClient, type RedisClientType } from 'redis';
 import type { Server, ServerOptions } from 'socket.io';
 
+/**
+ * Options of every socket.io adapter of the app, with Redis or without.
+ * `maxConcurrentMessages: 1`: Nest handles one socket's events of one kind
+ * one at a time, in the order they came, so two `message:send` from one tab
+ * get their numbers in the order they were sent (ADR-0019). Other sockets
+ * are not held up.
+ */
+export const IO_ADAPTER_OPTIONS = { maxConcurrentMessages: 1 } as const;
+
 export interface RedisConnection {
   host: string;
   port: number;
@@ -27,7 +36,7 @@ export class RedisIoAdapter extends IoAdapter {
     app: INestApplicationContext,
     private readonly redis: RedisConnection,
   ) {
-    super(app);
+    super(app, IO_ADAPTER_OPTIONS);
   }
 
   /** Rejects when Redis is unreachable, so the server stops at startup. */

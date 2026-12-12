@@ -1,0 +1,125 @@
+# The official image substitutes API_DOMAIN and TLS_CERT_PATH; Nginx variables remain intact.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    '' close;
+}
+
+# Docker DNS must be queried again when Compose gives a recreated API a new IP.
+resolver 127.0.0.11 valid=5s ipv6=off;
+upstream messenger_api {
+    zone messenger_api 64k;
+    server api:3001 resolve;
+}
+upstream messenger_mail {
+    zone messenger_mail 64k;
+    server mailpit:8025 resolve;
+}
+upstream messenger_grafana {
+    zone messenger_grafana 64k;
+    server grafana:3000 resolve;
+}
+
+# No query strings, cookies, authorization headers or request/response bodies.
+map $uri $logged_uri {
+    default $uri;
+    ~*^/api/invitations/by-token/ "/api/invitations/by-token/[redacted]";
+}
+log_format service '$remote_addr $request_method $logged_uri $status $body_bytes_sent $request_time';
+error_log /dev/stderr warn;
+server_tokens off;
+
+server {
+    listen 80;
+    # Override the image's inherited "main" access log, which contains the full request.
+    access_log /dev/stdout service;
+    server_name ${API_DOMAIN};
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+        default_type text/plain;
+    }
+    location / {
+        return 308 https://${API_DOMAIN}$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    access_log /dev/stdout service;
+    server_name ${API_DOMAIN};
+    ssl_certificate /etc/nginx/tls/${TLS_CERT_PATH}/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/${TLS_CERT_PATH}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location = /grafana {
+        return 308 /grafana/;
+    }
+    location ^~ /grafana/ {
+        proxy_pass http://messenger_grafana;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 75s;
+    }
+
+    location = /mail {
+        return 308 /mail/;
+    }
+    location ^~ /mail/ {
+        auth_basic "Shared dev mail";
+        auth_basic_user_file /etc/nginx/mail.htpasswd;
+        proxy_pass http://messenger_mail;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Authorization "";
+        proxy_read_timeout 75s;
+    }
+
+    location ~* ^/api/invitations/by-token/ {
+        # Nginx error logs include the original request URI; API logs remain available.
+        error_log /dev/null;
+        proxy_pass http://messenger_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+        proxy_buffering off;
+    }
+
+    location / {
+        # No URI suffix: preserve /api/* and the Socket.IO path, including polling.
+        proxy_pass http://messenger_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        # Must exceed the Socket.IO server's pingInterval + pingTimeout.
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+        proxy_buffering off;
+    }
+}
+
+# Internal process check, not published on the host. API has its own healthcheck.
+server {
+    listen 8080;
+    access_log off;
+    location = /healthz {
+        return 200 'ok';
+    }
+    location / {
+        return 404;
+    }
+}

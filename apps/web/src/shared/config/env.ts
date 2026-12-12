@@ -1,4 +1,4 @@
-const DEFAULT_API_URL = "http://localhost:3001";
+const DEFAULT_API_URL = "http://localhost:3000";
 
 // Пустая строка (`NEXT_PUBLIC_API_URL=` в .env) — тоже «не задано»: иначе запросы
 // ушли бы на относительный путь фронтенда.
