@@ -24,7 +24,9 @@ export type AuthGuardState =
  * переход, allowed — когда можно рендерить children, error — с кнопкой
  * повтора. Реальные переходы делает эффект, чтобы не дёргать роутер во время
  * рендера. Сессия приходит параметром из ui: контекст живёт в AuthProvider
- * (сегмент ui), а логика остаётся в model.
+ * (сегмент ui), а логика остаётся в model. Ошибка фонового refetch при уже
+ * загруженных данных сессии не переключает в error — guard сохраняет прошлое
+ * решение (TanStack держит последние успешные данные рядом с ошибкой).
  */
 export function useAuthGuard(
   mode: AuthGuardMode,
@@ -35,7 +37,7 @@ export function useAuthGuard(
   const redirectedRef = useRef(false);
 
   useEffect(() => {
-    if (session.isPending || session.error) return;
+    if (session.isPending || (session.error && session.data == null)) return;
     if (mode === "protected") {
       if (session.data == null) router.replace(ROUTES.LOGIN);
       return;
@@ -71,7 +73,7 @@ export function useAuthGuard(
   ]);
 
   if (session.isPending) return { kind: "pending" };
-  if (session.error) {
+  if (session.error && session.data == null) {
     return { kind: "error", retry: () => void session.refetch() };
   }
   if (mode === "protected" && session.data == null) {

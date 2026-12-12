@@ -51,7 +51,10 @@ function setup(
     </QueryClientProvider>
   );
 
-  return render(options?.strictMode ? <StrictMode>{tree}</StrictMode> : tree);
+  return {
+    queryClient,
+    ...render(options?.strictMode ? <StrictMode>{tree}</StrictMode> : tree),
+  };
 }
 
 beforeEach(() => {
@@ -184,6 +187,29 @@ describe("AuthGuard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
 
     expect(await screen.findByText("контент")).toBeInTheDocument();
+  });
+
+  it("фоновая ошибка refetch при загруженной сессии не размонтирует контент", async () => {
+    // Сессия уже в кэше до монтирования: guard рендерит children сразу.
+    // Фоновый refetch падает с 500, но прошлое решение сохраняется (ошибка
+    // показывается только когда данных сессии нет) — контент остаётся.
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    const { queryClient } = setup("protected", { session: user });
+
+    expect(screen.getByText("контент")).toBeInTheDocument();
+
+    await queryClient.refetchQueries({ queryKey: sessionQueryKey });
+
+    expect(screen.getByText("контент")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalledWith(ROUTES.LOGIN);
   });
 
   it("guest при ошибке сессии показывает ошибку и не переходит", async () => {
