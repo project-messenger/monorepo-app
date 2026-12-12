@@ -2,6 +2,7 @@
 // пути с параметром — функции camelCase: так параметр виден на месте вызова.
 export const ROUTES = {
   LANDING: "/",
+  OVERVIEW: "/overview",
   LOGIN: "/login",
   REGISTER: "/register",
   /** Экран создания пространства (KAN-61): `/create-workspace`. */

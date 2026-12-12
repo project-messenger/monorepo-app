@@ -51,14 +51,18 @@ function mockApi(logout = vi.fn()) {
   return logout;
 }
 
-function renderSidebar(workspaceId: string = orbitalId) {
+function renderSidebar(overview = false, workspaceId = orbitalId) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <WorkspaceSidebar workspaceId={workspaceId} />
+      {overview ? (
+        <WorkspaceSidebar mode="overview" />
+      ) : (
+        <WorkspaceSidebar workspaceId={workspaceId} />
+      )}
     </QueryClientProvider>,
   );
 }
@@ -70,6 +74,121 @@ beforeEach(() => {
 });
 
 describe("WorkspaceSidebar", () => {
+  it("retries a failed workspace request from the workspace menu", async () => {
+    mockApi();
+    let attempts = 0;
+    server.use(
+      http.get(`${API_URL}/api/workspaces`, () => {
+        attempts++;
+        return attempts === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(workspaces);
+      }),
+    );
+    renderSidebar();
+    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    await userEvent.click(screen.getByRole("menuitem", { name: /Повторить/ }));
+    expect(
+      await screen.findByRole("button", { name: /Orbital/ }),
+    ).toBeVisible();
+    expect(attempts).toBe(2);
+  });
+
+  it.each([false, true])(
+    "recovers from a session error without requesting private data first (overview=%s)",
+    async (overview) => {
+      mockApi();
+      let attempts = 0;
+      let privateRequests = 0;
+      server.use(
+        http.get(`${API_URL}/api/auth/me`, () => {
+          attempts++;
+          return attempts === 1
+            ? new HttpResponse(null, { status: 500 })
+            : HttpResponse.json({
+                id: orbitalId,
+                name: "Анна",
+                email: "anna@example.com",
+              });
+        }),
+        http.get(`${API_URL}/api/workspaces`, () => {
+          privateRequests++;
+          return HttpResponse.json(workspaces);
+        }),
+      );
+      renderSidebar(overview);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Пространства" }),
+      );
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(
+        screen.queryByText("Загружаем пространства…"),
+      ).not.toBeInTheDocument();
+      expect(privateRequests).toBe(0);
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: /Повторить/ }),
+      );
+      await waitFor(() => expect(privateRequests).toBe(1));
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: overview ? "Пространства" : /Orbital/,
+        }),
+      );
+      expect(
+        await screen.findByRole("menuitem", { name: /Studio/ }),
+      ).toBeVisible();
+    },
+  );
+
+  it("shows overview navigation without a selected workspace or workspace links", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces`, () => HttpResponse.json([])),
+    );
+    renderSidebar(true);
+    expect(
+      await screen.findByRole("button", { name: /Анна Смирнова/ }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: /синк/ })).toHaveAttribute(
+      "href",
+      ROUTES.OVERVIEW,
+    );
+    expect(
+      screen.queryByRole("link", { name: "Участники" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", { name: "Разделы пространства" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Личные настройки" }),
+    ).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
+    expect(await screen.findByText("Пока нет пространств")).toBeVisible();
+    expect(
+      screen.getByRole("menuitem", { name: /Создать пространство/ }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("does not request private workspaces without a session", async () => {
+    mockApi();
+    let privateRequests = 0;
+    server.use(
+      http.get(
+        `${API_URL}/api/auth/me`,
+        () => new HttpResponse(null, { status: 401 }),
+      ),
+      http.get(`${API_URL}/api/workspaces`, () => {
+        privateRequests++;
+        return HttpResponse.json([]);
+      }),
+    );
+    renderSidebar(true);
+    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
+    await screen.findByRole("button", { name: "Профиль" });
+    expect(privateRequests).toBe(0);
+  });
   it("показывает название пространства и переключается на другое", async () => {
     const user = userEvent.setup();
     mockApi();
@@ -115,14 +234,14 @@ describe("WorkspaceSidebar", () => {
 
   it("ведёт «Создать проект» на страницу создания в текущем пространстве", async () => {
     mockApi();
-    renderSidebar(orbitalId);
+    renderSidebar(false, orbitalId);
     const link = await screen.findByRole("link", { name: "Создать проект" });
     expect(link).toHaveAttribute("href", ROUTES.workspaceNewProject(orbitalId));
   });
 
   it("скрывает создание проекта от участника пространства", async () => {
     mockApi();
-    renderSidebar(studioId);
+    renderSidebar(false, studioId);
     await screen.findByRole("button", { name: /Studio/ });
     expect(
       screen.queryByRole("link", { name: "Создать проект" }),
