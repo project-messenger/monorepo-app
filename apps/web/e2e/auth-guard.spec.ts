@@ -38,6 +38,11 @@ type MailpitMessageDetails = {
 
 // Id пространства из теста создания — общий для сериного сценария.
 let workspaceId = "";
+// Сохранённое storage-состояние владельца пространства: удаляем его в
+// afterAll, не полагаясь на состояние sharedPage (перелогин мог не сработать).
+let ownerStorageState: Awaited<
+  ReturnType<BrowserContext["storageState"]>
+> | null = null;
 
 function basicAuthHeader(): string {
   return `Basic ${Buffer.from(`${MAILPIT_USERNAME}:${MAILPIT_PASSWORD}`, "utf-8").toString("base64")}`;
@@ -147,16 +152,27 @@ test.describe("auth guard e2e (KAN-104)", () => {
     sharedPage = await sharedContext.newPage();
   });
 
-  test.afterAll(async () => {
+  test.afterAll(async ({ browser }) => {
     // Пространство удаляется по API в afterAll (DELETE /api/workspaces/:id — hard
     // delete, только владелец, а владелец — созданный тестом юзер). Аккаунт удалить
     // нельзя: DELETE-эндпоинта для пользователей в API нет, поэтому уникальный
     // kan104-<RUN_ID>@example.test остаётся на общем дев-стенде без коллизий.
-    if (workspaceId) {
-      const deleted = await sharedPage.request.delete(
-        `/api/workspaces/${workspaceId}`,
-      );
-      expect(deleted.status(), "DELETE /api/workspaces/:id").toBe(204);
+    // Удаление идёт через отдельный контекст с сохранённым storage-состоянием
+    // владельца — оно не зависит от состояния sharedPage (перелогин в тесте мог
+    // не сработать, и тогда сессия sharedPage уже не владельца).
+    if (workspaceId && ownerStorageState) {
+      const cleanupContext = await browser.newContext({
+        baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000",
+        storageState: ownerStorageState,
+      });
+      try {
+        const deleted = await cleanupContext.request.delete(
+          `/api/workspaces/${workspaceId}`,
+        );
+        expect(deleted.status(), "DELETE /api/workspaces/:id").toBe(204);
+      } finally {
+        await cleanupContext.close();
+      }
     }
     await sharedContext?.close();
   });
@@ -227,6 +243,9 @@ test.describe("auth guard e2e (KAN-104)", () => {
       throw new Error("В ответе POST /api/workspaces нет id пространства");
     }
     workspaceId = createdId;
+    // Сессия ещё принадлежит владельцу: сохраняем его storage-состояние для
+    // удаления пространства в afterAll.
+    ownerStorageState = await sharedContext.storageState();
 
     await logoutViaApi(page);
     await loginViaUi(page, UNIQUE_EMAIL);

@@ -8,13 +8,16 @@ type AuthContextValue = ReturnType<typeof useSession>;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+type AuthProviderProps = { children: ReactNode };
+
 /**
  * Проверяет сессию на верхнем уровне один раз на загрузке приложения: тот же
  * кэш `sessionQueryKey`, что пишут login/logout, поэтому guard'ы читают
  * состояние отсюда и не делают лишних запросов. Children всегда рендерятся —
  * решение о перехвате принимает guard.
  */
-function AuthProvider({ children }: { children: ReactNode }) {
+function AuthProvider(props: AuthProviderProps) {
+  const { children } = props;
   const session = useSession();
 
   return (

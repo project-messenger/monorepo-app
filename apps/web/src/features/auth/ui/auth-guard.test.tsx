@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AuthGuard, AuthProvider } from "@/features/auth";
+import { AuthGuard } from "./auth-guard";
+import { AuthProvider } from "./auth-provider";
 import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";

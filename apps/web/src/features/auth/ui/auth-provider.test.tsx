@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AuthProvider, useAuth } from "@/features/auth";
+import { AuthProvider, useAuth } from "./auth-provider";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
