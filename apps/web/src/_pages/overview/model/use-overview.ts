@@ -26,7 +26,7 @@ function useOverview() {
 
   useEffect(() => {
     if (session.data === null || unauthorized) {
-      handleExpiredSession(client, router);
+      void handleExpiredSession(client, router);
     }
   }, [session.data, unauthorized, client, router]);
 

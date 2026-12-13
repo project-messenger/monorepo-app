@@ -10,10 +10,13 @@ type SessionRouter = Pick<ReturnType<typeof useRouter>, "replace">;
  * Истёкшая сессия: чистим приватный кэш, сбрасываем сессию и уводим на
  * страницу входа.
  */
-export function handleExpiredSession(
+export async function handleExpiredSession(
   queryClient: QueryClient,
   router: SessionRouter,
-): void {
+): Promise<void> {
+  // Отменяем уже запущенный запрос /api/auth/me: его поздний ответ 200 не должен
+  // перезаписать null, записанный здесь, и воскресить истёкшую сессию.
+  await queryClient.cancelQueries({ queryKey: sessionQueryKey });
   queryClient.removeQueries({
     predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
   });

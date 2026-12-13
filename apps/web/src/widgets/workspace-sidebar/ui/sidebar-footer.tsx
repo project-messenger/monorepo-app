@@ -58,7 +58,7 @@ function useSidebarFooter(workspaceId: string | undefined) {
     logout.mutate(undefined, {
       onError: (error) => {
         if (error instanceof ApiError && error.status === 401) {
-          handleExpiredSession(client, router);
+          void handleExpiredSession(client, router);
           return;
         }
         toast.error(SIDEBAR_FOOTER_LOGOUT_ERROR);
