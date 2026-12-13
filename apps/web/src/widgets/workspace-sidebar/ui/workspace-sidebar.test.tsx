@@ -189,6 +189,15 @@ describe("WorkspaceSidebar", () => {
     await screen.findByRole("button", { name: "Профиль" });
     expect(privateRequests).toBe(0);
   });
+
+  it("показывает логотип-ссылку на обзор в режиме пространства", async () => {
+    mockApi();
+    renderSidebar();
+
+    const logoLink = await screen.findByRole("link", { name: /синк/ });
+    expect(logoLink).toHaveAttribute("href", ROUTES.OVERVIEW);
+  });
+
   it("показывает название пространства и переключается на другое", async () => {
     const user = userEvent.setup();
     mockApi();

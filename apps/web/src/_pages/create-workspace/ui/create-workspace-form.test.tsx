@@ -5,7 +5,7 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
-import { API_URL } from "@/shared/config";
+import { API_URL, ROUTES } from "@/shared/config";
 import { createWorkspaceRequestNameMax } from "@/shared/api/generated/model";
 
 import { CreateWorkspaceForm } from "./create-workspace-form";
@@ -19,6 +19,7 @@ const workspaceResponse = {
 };
 
 const push = vi.fn();
+const replace = vi.fn();
 
 vi.mock("sonner", () => ({
   toast: {
@@ -28,7 +29,7 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
 }));
 
 import { toast } from "sonner";
@@ -261,6 +262,7 @@ describe("CreateWorkspaceForm", () => {
         "Войдите в аккаунт, чтобы создать пространство.",
       );
       expect(push).not.toHaveBeenCalled();
+      expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
     });
   });
 

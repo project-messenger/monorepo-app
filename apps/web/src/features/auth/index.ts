@@ -1,5 +1,6 @@
 export { OAUTH_PROVIDERS, type OAuthProviderId } from "./config/providers";
 export { buildOAuthUrl } from "./lib/oauth";
+export { handleExpiredSession } from "./model/handle-expired-session";
 export { useEmailVerification } from "./model/use-email-verification";
 export { useLogout } from "./model/use-logout";
 export { AuthFlow } from "./ui/auth-flow";

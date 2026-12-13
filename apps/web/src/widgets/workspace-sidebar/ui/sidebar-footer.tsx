@@ -7,8 +7,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { useLogout } from "@/features/auth";
-import { ApiError, sessionQueryKey } from "@/shared/api";
+import { handleExpiredSession, useLogout } from "@/features/auth";
+import { ApiError } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 import {
   DropdownMenu,
@@ -58,12 +58,7 @@ function useSidebarFooter(workspaceId: string | undefined) {
     logout.mutate(undefined, {
       onError: (error) => {
         if (error instanceof ApiError && error.status === 401) {
-          // TODO(KAN-68): объединить с согласованным общим обработчиком истёкшей сессии.
-          client.removeQueries({
-            predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
-          });
-          client.setQueryData(sessionQueryKey, null);
-          router.replace(ROUTES.LOGIN);
+          handleExpiredSession(client, router);
           return;
         }
         toast.error(SIDEBAR_FOOTER_LOGOUT_ERROR);

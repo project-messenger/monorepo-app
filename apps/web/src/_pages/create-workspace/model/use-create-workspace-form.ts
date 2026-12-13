@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
 
+import { handleExpiredSession } from "@/features/auth";
 import { ApiError } from "@/shared/api";
 import {
   getWorkspacesControllerFindMineQueryKey,
@@ -47,6 +48,7 @@ function useCreateWorkspaceForm() {
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         toast.error("Войдите в аккаунт, чтобы создать пространство.");
+        handleExpiredSession(queryClient, router);
         return;
       }
 
