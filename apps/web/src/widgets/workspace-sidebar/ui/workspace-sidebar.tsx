@@ -1,7 +1,10 @@
 "use client";
 
+import { cva } from "class-variance-authority";
 import { cn } from "@/shared/lib/utils";
 import { Logo } from "@/shared/ui/logo";
+import NextLink from "next/link";
+import { ROUTES } from "@/shared/config";
 
 import { canCreateProject } from "../model/sidebar-access";
 import { useWorkspaceSidebarData } from "../model/use-workspace-sidebar-data";
@@ -10,46 +13,70 @@ import { SidebarFooter } from "./sidebar-footer";
 import { SidebarNav } from "./sidebar-nav";
 import { WorkspaceSwitcherMenu } from "./workspace-switcher-menu";
 
-type WorkspaceSidebarContentProps = {
-  workspaceId: string;
-};
+type WorkspaceSidebarContentProps =
+  | { mode?: "workspace"; workspaceId: string }
+  | { mode: "overview"; workspaceId?: never };
+
+const sidebarContentVariants = cva("flex h-full min-h-0 flex-col bg-sidebar", {
+  variants: { mode: { workspace: "gap-4 p-3", overview: "gap-6 px-4 py-6" } },
+});
+const sidebarVariants = cva("sticky top-0 hidden h-svh shrink-0 lg:block", {
+  variants: { mode: { workspace: "w-[15.625rem]", overview: "w-[15rem]" } },
+  defaultVariants: { mode: "workspace" },
+});
 
 /**
  * Содержимое сайдбара: одно и то же в `aside` на десктопе и в `Sheet`
  * на узких экранах.
  */
 function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
-  const { workspaceId } = props;
+  const { workspaceId, mode = "workspace" } = props;
+  const overview = mode === "overview";
 
   const {
     userName,
     workspaces,
     isLoading,
     isError,
+    errorMessage,
     currentWorkspace,
     otherWorkspaceName,
-  } = useWorkspaceSidebarData(workspaceId);
+    refetch,
+  } = useWorkspaceSidebarData(workspaceId, overview);
   const canCreate = canCreateProject(currentWorkspace?.role);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 bg-sidebar p-3">
-      <Logo className="px-2 text-sidebar-foreground" />
+    <div className={sidebarContentVariants({ mode })}>
+      {overview && (
+        <NextLink
+          href={ROUTES.OVERVIEW}
+          className="ml-1.5 inline-flex w-fit rounded-sm text-sidebar-foreground outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring"
+        >
+          <Logo />
+        </NextLink>
+      )}
+      {!overview && <Logo className="px-2 text-sidebar-foreground" />}
 
       <WorkspaceSwitcherMenu
         workspaces={workspaces}
         currentWorkspace={currentWorkspace}
         isLoading={isLoading}
         isError={isError}
+        navigationDisabled={overview}
+        errorMessage={errorMessage}
+        onRetry={() => void refetch()}
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <SidebarNav workspaceId={workspaceId} canCreate={canCreate} />
+        {!overview && workspaceId !== undefined && (
+          <SidebarNav workspaceId={workspaceId} canCreate={canCreate} />
+        )}
       </div>
 
       <SidebarFooter
         workspaceId={workspaceId}
         userName={userName}
-        otherWorkspaceName={otherWorkspaceName}
+        otherWorkspaceName={overview ? undefined : otherWorkspaceName}
       />
     </div>
   );
@@ -64,12 +91,7 @@ function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const { className, ...rest } = props;
 
   return (
-    <aside
-      className={cn(
-        "sticky top-0 hidden h-svh w-[15.625rem] shrink-0 lg:block",
-        className,
-      )}
-    >
+    <aside className={cn(sidebarVariants({ mode: rest.mode }), className)}>
       <WorkspaceSidebarContent {...rest} />
     </aside>
   );

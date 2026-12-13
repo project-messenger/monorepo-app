@@ -5,6 +5,9 @@ import { type MouseEvent, useState } from "react";
 
 import { Button } from "@/shared/ui/button";
 import { LogoLink } from "@/shared/ui/logo-link";
+import NextLink from "next/link";
+import { Logo } from "@/shared/ui/logo";
+import { ROUTES } from "@/shared/config";
 import {
   Sheet,
   SheetContent,
@@ -13,10 +16,9 @@ import {
 } from "@/shared/ui/sheet";
 
 import { WorkspaceSidebarContent } from "./workspace-sidebar";
+import type { WorkspaceSidebarContentProps } from "./workspace-sidebar";
 
-type SidebarMobileProps = {
-  workspaceId: string;
-};
+type SidebarMobileProps = WorkspaceSidebarContentProps;
 
 /** Клик по ссылке внутри меню закрывает его, чтобы не оставаться поверх страницы. */
 function closeOnLinkClick(close: () => void) {
@@ -31,7 +33,7 @@ function closeOnLinkClick(close: () => void) {
  * Узкие экраны: шапка с логотипом и кнопкой, открывающей сайдбар в `Sheet`.
  */
 function SidebarMobile(props: SidebarMobileProps) {
-  const { workspaceId } = props;
+  const { mode } = props;
 
   const [open, setOpen] = useState(false);
 
@@ -55,17 +57,29 @@ function SidebarMobile(props: SidebarMobileProps) {
           showCloseButton={false}
           className="w-[17rem] gap-0 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground"
         >
-          <SheetTitle className="sr-only">Меню пространства</SheetTitle>
+          <SheetTitle className="sr-only">
+            {mode === "overview" ? "Меню обзора" : "Меню пространства"}
+          </SheetTitle>
           <div
             className="h-full"
             onClick={closeOnLinkClick(() => setOpen(false))}
           >
-            <WorkspaceSidebarContent workspaceId={workspaceId} />
+            <WorkspaceSidebarContent {...props} />
           </div>
         </SheetContent>
       </Sheet>
 
-      <LogoLink className="rounded-sm text-sidebar-foreground" />
+      {mode === "overview" && (
+        <NextLink
+          href={ROUTES.OVERVIEW}
+          className="rounded-sm text-sidebar-foreground outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring"
+        >
+          <Logo />
+        </NextLink>
+      )}
+      {mode !== "overview" && (
+        <LogoLink className="rounded-sm text-sidebar-foreground" />
+      )}
     </div>
   );
 }
