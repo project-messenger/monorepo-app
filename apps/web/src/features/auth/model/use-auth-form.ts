@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { usePathname } from "next/navigation";
 
@@ -21,12 +21,16 @@ export function useAuthForm(props: AuthFormProps) {
     defaultValues: getDefaultValues(props.mode, props.initialValues),
   });
 
-  // Сбрасываем и значения, и ошибки/состояние валидации при смене pathname
-  // (уход и возврат, в т.ч. Back), потому что экземпляр формы не перемонтируется
-  // при soft-navigation (Activity).
+  // reset() без значений восстанавливает дефолты монтирования — сохранённые
+  // email/пароль после handleBack ожили бы снова. Поэтому при реальной смене
+  // pathname сбрасываем форму явными пустыми значениями, а первый прогон
+  // (pathname совпадает с mount-значением) initialValues не трогает.
+  const mountPathnameRef = useRef(pathname);
   useEffect(() => {
-    reset();
-  }, [pathname, reset]);
+    if (pathname === mountPathnameRef.current) return;
+    mountPathnameRef.current = pathname;
+    reset(getDefaultValues(props.mode));
+  }, [pathname, props.mode, reset]);
 
   function submit(data: AuthFormData) {
     if (props.mode === "login") {

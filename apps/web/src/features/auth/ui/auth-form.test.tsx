@@ -169,4 +169,47 @@ describe("AuthForm", () => {
       expect(screen.getByLabelText("Рабочая почта")).toHaveValue("");
     });
   });
+
+  it("сохранённые defaults из initialValues не воскрешаются после ухода и возврата", async () => {
+    const initialValues = {
+      email: "saved@company.ru",
+      password: "saved-password",
+    };
+
+    const { rerender } = render(
+      <AuthForm
+        mode="login"
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+      />,
+    );
+
+    expect(screen.getByLabelText("Рабочая почта")).toHaveValue(
+      initialValues.email,
+    );
+    expect(screen.getByLabelText("Пароль")).toHaveValue(initialValues.password);
+
+    navigation.pathname = "/register";
+    rerender(
+      <AuthForm
+        mode="login"
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+      />,
+    );
+
+    navigation.pathname = "/login";
+    rerender(
+      <AuthForm
+        mode="login"
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue("");
+      expect(screen.getByLabelText("Пароль")).toHaveValue("");
+    });
+  });
 });
