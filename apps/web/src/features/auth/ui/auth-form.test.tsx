@@ -1,3 +1,4 @@
+import { Activity, StrictMode } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -210,6 +211,58 @@ describe("AuthForm", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Рабочая почта")).toHaveValue("");
       expect(screen.getByLabelText("Пароль")).toHaveValue("");
+    });
+  });
+
+  it("после скрытия страницы Activity и повторного показа форма пуста", async () => {
+    const user = userEvent.setup();
+
+    const tree = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <AuthForm mode="login" onSubmit={vi.fn()} />
+      </Activity>
+    );
+
+    const { rerender } = render(tree("visible"));
+
+    await user.type(screen.getByLabelText("Рабочая почта"), "you@company.ru");
+    await user.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByText("Введите пароль")).toBeInTheDocument();
+
+    rerender(tree("hidden"));
+    rerender(tree("visible"));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue("");
+      expect(screen.getByLabelText("Пароль")).toHaveValue("");
+      expect(screen.queryByText("Введите пароль")).not.toBeInTheDocument();
+    });
+  });
+
+  it("двойной вызов эффектов в StrictMode не стирает сохранённые initialValues", async () => {
+    const initialValues = {
+      email: "saved@company.ru",
+      password: "saved-password",
+    };
+
+    render(
+      <StrictMode>
+        <AuthForm
+          mode="login"
+          onSubmit={vi.fn()}
+          initialValues={initialValues}
+        />
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue(
+        initialValues.email,
+      );
+      expect(screen.getByLabelText("Пароль")).toHaveValue(
+        initialValues.password,
+      );
     });
   });
 });

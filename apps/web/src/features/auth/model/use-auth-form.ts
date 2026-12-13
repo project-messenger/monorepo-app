@@ -22,14 +22,36 @@ export function useAuthForm(props: AuthFormProps) {
   });
 
   // reset() без значений восстанавливает дефолты монтирования — сохранённые
-  // email/пароль после handleBack ожили бы снова. Поэтому при реальной смене
-  // pathname сбрасываем форму явными пустыми значениями, а первый прогон
-  // (pathname совпадает с mount-значением) initialValues не трогает.
+  // email/пароль после handleBack ожили бы снова. При смене pathname сбрасываем
+  // форму явными пустыми значениями. Страница может быть скрыта Activity
+  // (cacheComponents) и показана снова на том же pathname: cleanup помечает
+  // скрытие, а следующий setup сбрасывает форму явно пустыми значениями.
+  // Важно отличать реальное скрытие Activity от двойного вызова эффектов в
+  // StrictMode (dev): mount setup → cleanup → setup без паузы. Флаг скрытия
+  // включаем только после первого закоммиченного setup (через microtask:
+  // cleanup StrictMode выполняется синхронно до microtask), иначе второй setup
+  // стёр бы сохранённые initialValues. Первый прогон (pathname совпадает с
+  // mount-значением) initialValues не трогает.
   const mountPathnameRef = useRef(pathname);
+  const wasHiddenRef = useRef(false);
+  const armedRef = useRef(false);
   useEffect(() => {
-    if (pathname === mountPathnameRef.current) return;
-    mountPathnameRef.current = pathname;
-    reset(getDefaultValues(props.mode));
+    if (wasHiddenRef.current) {
+      wasHiddenRef.current = false;
+      mountPathnameRef.current = pathname;
+      reset(getDefaultValues(props.mode));
+    } else if (pathname !== mountPathnameRef.current) {
+      mountPathnameRef.current = pathname;
+      reset(getDefaultValues(props.mode));
+    }
+    queueMicrotask(() => {
+      armedRef.current = true;
+    });
+    return () => {
+      if (armedRef.current) {
+        wasHiddenRef.current = true;
+      }
+    };
   }, [pathname, props.mode, reset]);
 
   function submit(data: AuthFormData) {
