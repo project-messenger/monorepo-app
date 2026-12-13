@@ -230,7 +230,7 @@ describe("OverviewPage", () => {
     expect(await screen.findByText(/Пока нет пространств/)).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /синк/ })[0]).toHaveAttribute(
       "href",
-      "/overview",
+      "/",
     );
     expect(
       screen.getByRole("link", { name: "Создать пространство" }),

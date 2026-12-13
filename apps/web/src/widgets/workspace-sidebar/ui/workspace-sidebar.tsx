@@ -51,7 +51,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
 
   return (
     <div className={sidebarContentVariants({ mode })}>
-      <NextLink href={ROUTES.OVERVIEW} className={logoLinkClassName}>
+      <NextLink href={ROUTES.LANDING} className={logoLinkClassName}>
         <Logo />
       </NextLink>
 
@@ -60,7 +60,6 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
         currentWorkspace={currentWorkspace}
         isLoading={isLoading}
         isError={isError}
-        navigationDisabled={overview}
         errorMessage={errorMessage}
         onRetry={() => void refetch()}
       />

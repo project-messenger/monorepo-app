@@ -143,16 +143,13 @@ describe("WorkspaceSidebar", () => {
 
   it("shows overview navigation without a selected workspace or workspace links", async () => {
     mockApi();
-    server.use(
-      http.get(`${API_URL}/api/workspaces`, () => HttpResponse.json([])),
-    );
     renderSidebar(true);
     expect(
       await screen.findByRole("button", { name: /Анна Смирнова/ }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: /синк/ })).toHaveAttribute(
       "href",
-      ROUTES.OVERVIEW,
+      ROUTES.LANDING,
     );
     expect(
       screen.queryByRole("link", { name: "Участники" }),
@@ -163,12 +160,27 @@ describe("WorkspaceSidebar", () => {
     expect(
       screen.getByRole("button", { name: "Личные настройки" }),
     ).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
-    expect(await screen.findByText("Пока нет пространств")).toBeVisible();
-    expect(
-      screen.getByRole("menuitem", { name: /Создать пространство/ }),
-    ).toHaveAttribute("aria-disabled", "true");
-    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("в режиме обзора меню переключает на пространство и ведёт на создание пространства", async () => {
+    const user = userEvent.setup();
+    mockApi();
+    renderSidebar(true);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Пространства" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: /Studio/ }));
+
+    expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(studioId));
+
+    push.mockClear();
+    await user.click(screen.getByRole("button", { name: "Пространства" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: /Создать пространство/ }),
+    );
+
+    expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE);
   });
 
   it("does not request private workspaces without a session", async () => {
@@ -190,12 +202,23 @@ describe("WorkspaceSidebar", () => {
     expect(privateRequests).toBe(0);
   });
 
-  it("показывает логотип-ссылку на обзор в режиме пространства", async () => {
+  it("логотип в режиме пространства ведёт на лендинг", async () => {
     mockApi();
     renderSidebar();
 
     const logoLink = await screen.findByRole("link", { name: /синк/ });
-    expect(logoLink).toHaveAttribute("href", ROUTES.OVERVIEW);
+    expect(logoLink).toHaveAttribute("href", ROUTES.LANDING);
+  });
+
+  it("логотип в режиме обзора ведёт на лендинг", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces`, () => HttpResponse.json([])),
+    );
+    renderSidebar(true);
+
+    const logoLink = await screen.findByRole("link", { name: /синк/ });
+    expect(logoLink).toHaveAttribute("href", ROUTES.LANDING);
   });
 
   it("показывает название пространства и переключается на другое", async () => {
