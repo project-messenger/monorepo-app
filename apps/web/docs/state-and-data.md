@@ -152,11 +152,12 @@ if (error instanceof ApiError && typeof error.body === "object") {
 - **`AuthGuard`** (`features/auth/ui/auth-guard.tsx`) ограждает страницы по режиму. `protected` — только для
   вошедших: без сессии уводит на `/login` (используется в `CreateWorkspaceLayout` и `WorkspaceLayout`).
   `guest` — только для невошедших: с сессией по списку пространств уходит на страницу участников первого,
-  а если пространств нет или запрос упал — на `/create-workspace` (используется в `AuthLayout`). Пока сессия
+  а если пространств нет или запрос упал — на `/overview` (используется в `AuthLayout`). Пока сессия
   проверяется, children не рендерятся; на ошибке проверки показывается кнопка повтора (`refetch`).
 - **Лендинг `/` намеренно публичный**: он не обёрнут в `AuthGuard`.
 - **Куда вести после входа** — `getAuthDestination` (`features/auth/model/auth-destination.ts`): первое
-  пространство → `/<id>/members`, пространств нет → `/create-workspace`. Тем же правилом `finish()`
+  пространство → `/<id>/members`, пространств нет → `/overview`, откуда можно создать пространство.
+  Тем же правилом `finish()`
   после логина и регистрации использует и `guest`-guard.
 
 ### Бэкенд поменял API
