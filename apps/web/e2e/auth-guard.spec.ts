@@ -205,51 +205,54 @@ test.describe("auth guard e2e (KAN-104)", () => {
     // Код отправляется автоматически при 6 цифрах, клик не нужен.
     await page.getByLabel("Код из письма", { exact: true }).fill(code);
 
-    await expect(page).toHaveURL(/\/create-workspace$/);
+    await expect(page).toHaveURL(/\/overview$/);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Где будем работать?" }),
+      page.getByRole("heading", { level: 1, name: "Соберите команду" }),
     ).toBeVisible();
   });
 
-  test("сессия сохраняется после перезагрузки /create-workspace", async () => {
+  test("сессия сохраняется после перезагрузки /overview", async () => {
     const page = sharedPage;
     await page.reload();
-    await expect(page).toHaveURL(/\/create-workspace$/);
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Где будем работать?" }),
-    ).toBeVisible();
+    await expect(page).toHaveURL(/\/overview$/);
   });
 
-  test("выход через API и вход через UI ведут на /create-workspace", async () => {
+  test("выход через API и вход через UI ведут на /overview", async () => {
     const page = sharedPage;
     await logoutViaApi(page);
     await loginViaUi(page, UNIQUE_EMAIL);
-    await expect(page).toHaveURL(/\/create-workspace$/);
+    await expect(page).toHaveURL(/\/overview$/);
   });
 
-  test("пространство через API: вход приводит на /<id>/members", async () => {
+  test("пространство создаётся через форму с /overview и сразу открывается страница участников", async () => {
     const page = sharedPage;
-    const created = await page.request.post("/api/workspaces", {
-      data: { name: WORKSPACE_NAME },
-    });
-    expect(created.ok(), "POST /api/workspaces").toBe(true);
-    const body = (await created.json()) as {
-      id?: string;
-      data?: { id?: string };
-      workspace?: { id?: string };
-    };
-    const createdId = body.id ?? body.data?.id ?? body.workspace?.id;
+    await expect(page).toHaveURL(/\/overview$/);
+
+    await page.getByRole("link", { name: "Создать пространство" }).click();
+    await expect(page).toHaveURL(/\/create-workspace$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Где будем работать?" }),
+    ).toBeVisible();
+
+    await page
+      .getByLabel("Название пространства", { exact: true })
+      .fill(WORKSPACE_NAME);
+    await page
+      .getByRole("button", { name: "Создать пространство", exact: true })
+      .click();
+
+    await expect(page).toHaveURL(/\/[0-9a-f-]+\/members$/);
+    const createdId = /\/([0-9a-f-]+)\/members/.exec(page.url())?.[1] ?? null;
     if (!createdId) {
-      throw new Error("В ответе POST /api/workspaces нет id пространства");
+      throw new Error(
+        `Не удалось извлечь id пространства из URL ${page.url()}`,
+      );
     }
     workspaceId = createdId;
-    // Сессия ещё принадлежит владельцу: сохраняем его storage-состояние для
+    // Сессия принадлежит владельцу: сохраняем его storage-состояние для
     // удаления пространства в afterAll.
     ownerStorageState = await sharedContext.storageState();
 
-    await logoutViaApi(page);
-    await loginViaUi(page, UNIQUE_EMAIL);
-    await expect(page).toHaveURL(new RegExp(`/${createdId}/members$`));
     await expect(
       page.getByRole("heading", { level: 1, name: "Команда и доступ" }),
     ).toBeVisible();
