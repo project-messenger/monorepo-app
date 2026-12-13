@@ -222,7 +222,7 @@ describe("OverviewPage", () => {
     expect(requests).toBe(1);
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
-  it("shows the empty overview with no links to missing screens", async () => {
+  it("shows the empty overview with a link to create a space", async () => {
     renderPage();
     expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
       "Соберите команду",
@@ -233,8 +233,8 @@ describe("OverviewPage", () => {
       "/overview",
     );
     expect(
-      screen.getByRole("button", { name: "Создать пространство" }),
-    ).toBeDisabled();
+      screen.getByRole("link", { name: "Создать пространство" }),
+    ).toHaveAttribute("href", "/create-workspace");
   });
 
   it("redirects without requesting protected data when the session is missing", async () => {

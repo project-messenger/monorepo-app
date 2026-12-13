@@ -1,6 +1,6 @@
-import type { FormEvent } from "react";
+import { Activity, type FormEvent } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -107,6 +107,37 @@ describe("useAuthFlow", () => {
       email: "new@company.ru",
       password: "password123",
     });
+  });
+
+  it("при скрытии страницы сбрасывает шаг и введённые данные", () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    let flow!: ReturnType<typeof useAuthFlow>;
+
+    function Probe() {
+      flow = useAuthFlow();
+      return null;
+    }
+
+    const tree = (mode: "visible" | "hidden") => (
+      <QueryClientProvider client={queryClient}>
+        <Activity mode={mode}>
+          <Probe />
+        </Activity>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(tree("visible"));
+
+    act(() => flow.handleAccepted("new@company.ru", "password123"));
+    expect(flow.step).toBe("verification");
+
+    rerender(tree("hidden"));
+
+    expect(flow.step).toBe("form");
+    expect(flow.email).toBe("");
+    expect(flow.password).toBe("");
   });
 
   it("после handleBack возвращается к форме с сохранёнными значениями", () => {
@@ -252,16 +283,14 @@ describe("useAuthFlow", () => {
     await waitFor(() => expect(result.current.step).toBe("form"));
   });
 
-  it("после handleVerified завершает вход: сессия в кэше и переход на создание пространства", async () => {
+  it("после handleVerified завершает вход: сессия в кэше и переход на обзор", async () => {
     server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
     const { queryClient, result } = setup();
 
     await act(() => result.current.handleVerified(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() =>
-      expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
-    );
+    await waitFor(() => expect(push).toHaveBeenCalledWith(ROUTES.OVERVIEW));
   });
 
   it("после onEmailNotVerified переходит к подтверждению", () => {
@@ -284,8 +313,6 @@ describe("useAuthFlow", () => {
 
     expect(result.current.step).toBe("form");
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() =>
-      expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
-    );
+    await waitFor(() => expect(push).toHaveBeenCalledWith(ROUTES.OVERVIEW));
   });
 });

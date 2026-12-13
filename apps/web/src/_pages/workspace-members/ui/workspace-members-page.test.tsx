@@ -2,12 +2,20 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
 import { WorkspaceMembersPage } from "./workspace-members-page";
+
+const { toastError, toastSuccess } = vi.hoisted(() => ({
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: toastSuccess },
+}));
 
 const workspaceId = "6f1c1c3e-0000-4000-8000-000000000001";
 
@@ -125,6 +133,65 @@ describe("WorkspaceMembersPage", () => {
       expect(
         submitButton.querySelector('[data-icon="inline-start"]'),
       ).toBeNull();
+    });
+  });
+
+  it("повторное приглашение на тот же адрес показывает ошибку и сохраняет введённое значение", async () => {
+    toastError.mockClear();
+    toastSuccess.mockClear();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json({
+          id: "6f1c1c3e-0000-4000-8000-000000000001",
+          name: "Анна Смирнова",
+          email: "anna@orbital.team",
+        }),
+      ),
+      http.get(`${API_URL}/api/workspaces/${workspaceId}`, () =>
+        HttpResponse.json({ id: workspaceId, name: "Orbital", role: "owner" }),
+      ),
+      http.get(`${API_URL}/api/workspaces/${workspaceId}/members`, () =>
+        HttpResponse.json([]),
+      ),
+      http.get(`${API_URL}/api/workspaces/${workspaceId}/invitations`, () =>
+        HttpResponse.json([]),
+      ),
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/invitations`, () =>
+        HttpResponse.json(
+          {
+            statusCode: 409,
+            message: "Invitation already pending",
+            errorCode: "invitation_pending",
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WorkspaceMembersPage workspaceId={workspaceId} />
+      </QueryClientProvider>,
+    );
+
+    const emailInput = await screen.findByLabelText("Почта участника");
+    await user.type(emailInput, "petr@orbital.team");
+    await user.click(screen.getByRole("button", { name: "Отправить" }));
+
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(
+        "Приглашение уже отправлено, сначала отзовите его",
+      );
+    });
+    expect(toastSuccess).not.toHaveBeenCalledWith("Приглашение отправлено");
+    expect(emailInput).toHaveValue("petr@orbital.team");
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Отправить" })).toBeEnabled();
     });
   });
 });

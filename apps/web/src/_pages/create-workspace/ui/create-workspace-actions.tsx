@@ -3,6 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { Button, buttonVariants } from "@/shared/ui/button";
 import { Link } from "@/shared/ui/link";
 import { Spinner } from "@/shared/ui/spinner";
+import { ROUTES } from "@/shared/config";
 
 export function CreateWorkspaceActions({
   isCreateDisabled,
@@ -31,7 +32,7 @@ export function CreateWorkspaceActions({
           size: "app",
           className: "w-full justify-start py-7",
         })}
-        href="/"
+        href={ROUTES.OVERVIEW}
       >
         Пропустить создание
       </Link>

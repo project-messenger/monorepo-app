@@ -87,7 +87,7 @@ describe("CreateWorkspaceForm", () => {
 
     expect(
       screen.getByRole("link", { name: "Пропустить создание" }),
-    ).toHaveAttribute("href", "/");
+    ).toHaveAttribute("href", "/overview");
   });
 
   it("показывает ошибку загрузки приглашений и позволяет повторить запрос", async () => {

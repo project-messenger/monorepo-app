@@ -78,7 +78,7 @@ describe("useAuthSuccess", () => {
     await act(() => result.current.finish(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE);
+    expect(push).toHaveBeenCalledWith(ROUTES.OVERVIEW);
   });
 
   it("при ошибке списка пространств всё равно уходит с экрана входа", async () => {
@@ -88,6 +88,6 @@ describe("useAuthSuccess", () => {
     await act(() => result.current.finish(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE);
+    expect(push).toHaveBeenCalledWith(ROUTES.OVERVIEW);
   });
 });

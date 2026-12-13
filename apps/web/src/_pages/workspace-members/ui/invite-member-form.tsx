@@ -117,7 +117,13 @@ function InviteMemberForm(props: InviteMemberFormProps) {
         >
           {SUBMIT_ACTION_LABEL}
         </Typography>
-        <Button type="submit" size="app" className="h-12" disabled={isPending}>
+        {/* Фиксированная ширина, чтобы состояние отправки не меняло размер кнопки. */}
+        <Button
+          type="submit"
+          size="app"
+          className="h-12 w-40"
+          disabled={isPending}
+        >
           {isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
           {isPending ? "Отправляем…" : "Отправить"}
         </Button>

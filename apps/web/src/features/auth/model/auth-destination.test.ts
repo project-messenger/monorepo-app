@@ -5,8 +5,8 @@ import { ROUTES } from "@/shared/config";
 import { getAuthDestination } from "./auth-destination";
 
 describe("getAuthDestination", () => {
-  it("без пространств ведёт на экран создания пространства", () => {
-    expect(getAuthDestination([])).toBe(ROUTES.CREATE_WORKSPACE);
+  it("без пространств ведёт на обзор", () => {
+    expect(getAuthDestination([])).toBe(ROUTES.OVERVIEW);
   });
 
   it("с одним пространством ведёт на страницу его участников", () => {

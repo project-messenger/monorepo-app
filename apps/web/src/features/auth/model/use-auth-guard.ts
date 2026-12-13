@@ -42,7 +42,7 @@ export function useAuthGuard(
       if (session.data == null) router.replace(ROUTES.LOGIN);
       return;
     }
-    // Гость с сессией: в первое пространство, списка нет — на создание.
+    // Гость с сессией: в первое пространство, списка нет — на главную (/overview).
     if (session.data == null || redirectedRef.current) return;
     redirectedRef.current = true;
     let cancelled = false;
@@ -54,7 +54,7 @@ export function useAuthGuard(
       })
       .catch(() => {
         if (cancelled) return;
-        router.replace(ROUTES.CREATE_WORKSPACE);
+        router.replace(ROUTES.OVERVIEW);
       });
     return () => {
       cancelled = true;

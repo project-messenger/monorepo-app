@@ -1,6 +1,9 @@
+import Link from "next/link";
+
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Typography } from "@/shared/ui/typography";
+import { ROUTES } from "@/shared/config";
 
 import { overviewSteps } from "../config/steps";
 
@@ -25,8 +28,12 @@ function CreateSpaceSteps() {
           </li>
         ))}
       </ol>
-      {/* TODO(KAN-68): экран 04 и его маршрут — отдельная задача. */}
-      <Button size="landing" disabled className="mt-6 w-full sm:w-[16.25rem]">
+      <Button
+        size="landing"
+        className="mt-6 w-full sm:w-[16.25rem]"
+        nativeButton={false}
+        render={<Link href={ROUTES.CREATE_WORKSPACE} role="link" />}
+      >
         Создать пространство
       </Button>
     </>

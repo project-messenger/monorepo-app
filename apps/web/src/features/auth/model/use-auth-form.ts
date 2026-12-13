@@ -21,11 +21,11 @@ export function useAuthForm(props: AuthFormProps) {
     defaultValues: getDefaultValues(props.mode, props.initialValues),
   });
 
-  // Экземпляр формы не перемонтируется при soft-navigation (уход на главную и
-  // обратно), поэтому при смене pathname сбрасываем состояние прошлой
-  // валидации: ошибки и touched чистятся, введённые значения сохраняются.
+  // Сбрасываем и значения, и ошибки/состояние валидации при смене pathname
+  // (уход и возврат, в т.ч. Back), потому что экземпляр формы не перемонтируется
+  // при soft-navigation (Activity).
   useEffect(() => {
-    reset(undefined, { keepValues: true });
+    reset();
   }, [pathname, reset]);
 
   function submit(data: AuthFormData) {

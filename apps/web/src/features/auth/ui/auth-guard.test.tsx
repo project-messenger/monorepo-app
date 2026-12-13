@@ -146,24 +146,20 @@ describe("AuthGuard", () => {
     );
   });
 
-  it("guest с сессией без пространств уходит на создание пространства", async () => {
+  it("guest с сессией без пространств уходит на обзор", async () => {
     server.use(http.get(meUrl, () => HttpResponse.json(user)));
     server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
     setup("guest");
 
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
-    );
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.OVERVIEW));
   });
 
-  it("guest с ошибкой списка пространств всё равно уходит на создание", async () => {
+  it("guest с ошибкой списка пространств всё равно уходит на обзор", async () => {
     server.use(http.get(meUrl, () => HttpResponse.json(user)));
     server.use(http.get(workspacesUrl, () => HttpResponse.error()));
     setup("guest");
 
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
-    );
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.OVERVIEW));
   });
 
   it("protected при ошибке сессии показывает ошибку и повторяет по кнопке", async () => {

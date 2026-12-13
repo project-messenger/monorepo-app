@@ -145,7 +145,7 @@ describe("AuthForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("сбрасывает ошибки валидации при возврате на страницу входа", async () => {
+  it("сбрасывает ошибки валидации и введённые значения при возврате на страницу входа", async () => {
     const user = userEvent.setup();
 
     const { rerender } = render(<AuthForm mode="login" onSubmit={vi.fn()} />);
@@ -166,9 +166,7 @@ describe("AuthForm", () => {
       expect(screen.getByLabelText("Пароль")).not.toHaveAccessibleDescription(
         "Введите пароль",
       );
-      expect(screen.getByLabelText("Рабочая почта")).toHaveValue(
-        "you@company.ru",
-      );
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue("");
     });
   });
 });
