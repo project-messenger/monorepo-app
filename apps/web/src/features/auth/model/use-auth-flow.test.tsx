@@ -1,3 +1,4 @@
+import type { FormEvent } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
@@ -21,6 +22,11 @@ const user: User = {
 };
 
 const push = vi.fn();
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: vi.fn() },
+}));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
@@ -38,6 +44,19 @@ function setup() {
   });
 
   return { queryClient, result };
+}
+
+function submitVerificationCode(
+  verification: ReturnType<typeof useAuthFlow>["verification"],
+) {
+  const event = {
+    preventDefault: vi.fn(),
+  } as unknown as FormEvent<HTMLFormElement>;
+
+  act(() => {
+    verification.handleCodeChange("123456");
+    verification.handleSubmit(event);
+  });
 }
 
 const realSetTimeout = globalThis.setTimeout;
@@ -63,6 +82,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.clearAllMocks();
   vi.useRealTimers();
 });
 
@@ -121,7 +141,7 @@ describe("useAuthFlow", () => {
     const { result } = setup();
 
     act(() => result.current.handleAccepted("new@company.ru", "password123"));
-    act(() => result.current.verification.handleCodeChange("123456"));
+    submitVerificationCode(result.current.verification);
 
     await waitFor(() => expect(result.current.isVerifying).toBe(true));
 
@@ -151,11 +171,9 @@ describe("useAuthFlow", () => {
     const { result } = setup();
 
     act(() => result.current.handleAccepted("new@company.ru", "password123"));
-    act(() => result.current.verification.handleCodeChange("123456"));
+    submitVerificationCode(result.current.verification);
 
-    await waitFor(() =>
-      expect(result.current.verification.statusError).toBeDefined(),
-    );
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
 
     act(() => result.current.handleBack());
     act(() =>
@@ -166,7 +184,6 @@ describe("useAuthFlow", () => {
     );
 
     expect(result.current.email).toBe("another@company.ru");
-    expect(result.current.verification.statusError).toBeUndefined();
     expect(result.current.verification.code).toBe("");
   });
 
@@ -230,7 +247,7 @@ describe("useAuthFlow", () => {
     const { result } = setup();
 
     act(() => result.current.handleAccepted("new@company.ru", "password123"));
-    act(() => result.current.verification.handleCodeChange("123456"));
+    submitVerificationCode(result.current.verification);
 
     await waitFor(() => expect(result.current.step).toBe("form"));
   });

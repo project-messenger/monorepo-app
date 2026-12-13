@@ -1,11 +1,14 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { cva } from "class-variance-authority";
 import { LogOutIcon } from "lucide-react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { useLogout } from "@/features/auth";
+import { ApiError, sessionQueryKey } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 import {
   DropdownMenu,
@@ -15,9 +18,10 @@ import {
 } from "@/shared/ui/dropdown-menu";
 import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
+import { Button } from "@/shared/ui/button";
 
 type SidebarFooterProps = {
-  workspaceId: string;
+  workspaceId?: string;
   /** Имя пользователя для карточки внизу сайдбара. */
   userName?: string;
   /** Название второго пространства для строки «Ещё пространство». */
@@ -29,18 +33,41 @@ const USER_MENU_BUTTON_CLASS_NAME =
   "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 text-left transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-sidebar-ring/50";
 
 const SIDEBAR_FOOTER_LOGOUT_ERROR = "Не удалось выйти, попробуйте ещё раз";
+const footerVariants = cva("flex flex-col", {
+  variants: {
+    overview: {
+      true: "gap-3",
+      false: "gap-2 border-t border-sidebar-border pt-3",
+    },
+  },
+});
 
-function useSidebarFooter(workspaceId: string) {
+function useSidebarFooter(workspaceId: string | undefined) {
   const logout = useLogout();
+  const client = useQueryClient();
+  const router = useRouter();
   const pathname = usePathname();
-  const membersHref = ROUTES.workspaceMembers(workspaceId);
+  const membersHref = workspaceId
+    ? ROUTES.workspaceMembers(workspaceId)
+    : undefined;
   const isMembersCurrent = pathname === membersHref;
 
   // Ошибку выхода иначе никто не увидит: пользователь остался бы на странице,
   // считая, что уже вышел.
   const handleLogout = () => {
     logout.mutate(undefined, {
-      onError: () => toast.error(SIDEBAR_FOOTER_LOGOUT_ERROR),
+      onError: (error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          // TODO(KAN-68): объединить с согласованным общим обработчиком истёкшей сессии.
+          client.removeQueries({
+            predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
+          });
+          client.setQueryData(sessionQueryKey, null);
+          router.replace(ROUTES.LOGIN);
+          return;
+        }
+        toast.error(SIDEBAR_FOOTER_LOGOUT_ERROR);
+      },
     });
   };
 
@@ -118,19 +145,30 @@ function SidebarFooter(props: SidebarFooterProps) {
     useSidebarFooter(workspaceId);
 
   return (
-    <div className="flex flex-col gap-2 border-t border-sidebar-border pt-3">
-      <div className="flex items-center gap-1.5 px-2">
-        <Link
-          href={membersHref}
-          variant="sidebar"
-          aria-current={isMembersCurrent ? "page" : undefined}
+    <div className={footerVariants({ overview: !workspaceId })}>
+      {membersHref && (
+        <div className="flex items-center gap-1.5 px-2">
+          <Link
+            href={membersHref}
+            variant="sidebar"
+            aria-current={isMembersCurrent ? "page" : undefined}
+          >
+            Участники
+          </Link>
+          <FooterSeparator />
+          {/* Страницы настроек пространства пока нет (docs/backlog/workspace-ui.md). */}
+          <FooterMutedText ariaDisabled>Настройки</FooterMutedText>
+        </div>
+      )}
+      {!workspaceId && (
+        <Button
+          disabled
+          variant="ghost"
+          className="justify-start text-sidebar-foreground"
         >
-          Участники
-        </Link>
-        <FooterSeparator />
-        {/* Страницы настроек пространства пока нет (docs/backlog/workspace-ui.md). */}
-        <FooterMutedText ariaDisabled>Настройки</FooterMutedText>
-      </div>
+          Личные настройки
+        </Button>
+      )}
       {otherWorkspaceName && (
         <OtherWorkspaceHint workspaceName={otherWorkspaceName} />
       )}

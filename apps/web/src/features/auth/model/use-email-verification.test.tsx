@@ -1,5 +1,6 @@
+import type { FormEvent } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +14,15 @@ import {
 } from "../config/email-verification";
 import { useEmailVerification } from "./use-email-verification";
 
+const { toastError, toastSuccess } = vi.hoisted(() => ({
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: toastSuccess },
+}));
+
 const verifyUrl = `${API_URL}/api/auth/verify-email`;
 const resendUrl = `${API_URL}/api/auth/verify-email/resend`;
 
@@ -23,7 +33,11 @@ const user: User = {
 };
 
 function setup(
-  extraProps: { attempt?: number; onInvalidCredentials?: () => void } = {},
+  extraProps: {
+    attempt?: number;
+    onInvalidCredentials?: () => void;
+    resendDelaySeconds?: number;
+  } = {},
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -52,6 +66,17 @@ function setup(
   return { onVerified, result, rerender };
 }
 
+function submitCode(state: ReturnType<typeof useEmailVerification>) {
+  const event = {
+    preventDefault: vi.fn(),
+  } as unknown as FormEvent<HTMLFormElement>;
+
+  act(() => {
+    state.handleCodeChange("123456");
+    state.handleSubmit(event);
+  });
+}
+
 const realSetTimeout = globalThis.setTimeout;
 
 // Доводит countdown повторной отправки до нуля: хук тикает по одну секунду,
@@ -71,6 +96,7 @@ async function reachResendReady() {
 }
 
 afterEach(() => {
+  vi.clearAllMocks();
   vi.useRealTimers();
 });
 
@@ -79,12 +105,13 @@ describe("useEmailVerification", () => {
     server.use(http.post(verifyUrl, () => HttpResponse.json(user)));
     const { onVerified, result } = setup();
 
-    await act(async () => {
-      result.current.handleCodeChange("123456");
-    });
+    submitCode(result.current);
 
-    expect(onVerified).toHaveBeenCalledWith(user);
-    expect(result.current.statusError).toBeUndefined();
+    await waitFor(() => expect(onVerified).toHaveBeenCalledWith(user));
+    expect(toastSuccess).toHaveBeenCalledWith(emailVerificationCopy.verified, {
+      duration: 5000,
+      closeButton: true,
+    });
   });
 
   it("при invalid_code очищает код и показывает ошибку поля", async () => {
@@ -98,14 +125,16 @@ describe("useEmailVerification", () => {
     );
     const { onVerified, result } = setup();
 
-    await act(async () => {
-      result.current.handleCodeChange("123456");
-    });
+    submitCode(result.current);
 
-    expect(result.current.code).toBe("");
-    expect(result.current.fieldError?.message).toBe(
-      emailVerificationCopy.invalidCode,
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        emailVerificationCopy.invalidCode,
+        { duration: 5000, closeButton: true },
+      ),
     );
+    expect(result.current.code).toBe("");
+    expect(result.current.fieldError).toBeUndefined();
     expect(onVerified).not.toHaveBeenCalled();
   });
 
@@ -120,38 +149,19 @@ describe("useEmailVerification", () => {
     );
     const { result } = setup();
 
-    await act(async () => {
-      result.current.handleCodeChange("123456");
-    });
+    submitCode(result.current);
 
-    expect(result.current.code).toBe("");
-    expect(result.current.fieldError?.message).toBe(
-      emailVerificationCopy.expiredCode,
-    );
-  });
-
-  it("при invalid_credentials показывает ошибку под кнопкой", async () => {
-    server.use(
-      http.post(verifyUrl, () =>
-        HttpResponse.json(
-          { statusCode: 401, errorCode: "invalid_credentials", message: "x" },
-          { status: 401 },
-        ),
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        emailVerificationCopy.expiredCode,
+        { duration: 5000, closeButton: true },
       ),
     );
-    const { onVerified, result } = setup();
-
-    await act(async () => {
-      result.current.handleCodeChange("123456");
-    });
-
-    expect(result.current.statusError).toBe(
-      emailVerificationCopy.invalidCredentials,
-    );
-    expect(onVerified).not.toHaveBeenCalled();
+    expect(result.current.code).toBe("");
+    expect(result.current.fieldError).toBeUndefined();
   });
 
-  it("при invalid_credentials зовёт onInvalidCredentials", async () => {
+  it("при invalid_credentials показывает тост и вызывает callback", async () => {
     server.use(
       http.post(verifyUrl, () =>
         HttpResponse.json(
@@ -163,11 +173,15 @@ describe("useEmailVerification", () => {
     const onInvalidCredentials = vi.fn();
     const { onVerified, result } = setup({ onInvalidCredentials });
 
-    await act(async () => {
-      result.current.handleCodeChange("123456");
-    });
+    submitCode(result.current);
 
-    expect(onInvalidCredentials).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        emailVerificationCopy.invalidCredentials,
+        { duration: 5000, closeButton: true },
+      ),
+    );
+    expect(onInvalidCredentials).toHaveBeenCalledOnce();
     expect(onVerified).not.toHaveBeenCalled();
   });
 
@@ -175,11 +189,14 @@ describe("useEmailVerification", () => {
     server.use(http.post(verifyUrl, () => HttpResponse.error()));
     const { onVerified, result } = setup();
 
-    await act(async () => {
-      result.current.handleCodeChange("123456");
-    });
+    submitCode(result.current);
 
-    expect(result.current.statusError).toBe(emailVerificationCopy.verifyError);
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        emailVerificationCopy.verifyError,
+        { duration: 5000, closeButton: true },
+      ),
+    );
     expect(onVerified).not.toHaveBeenCalled();
   });
 
@@ -202,7 +219,7 @@ describe("useEmailVerification", () => {
     });
 
     expect(requested).toBe(false);
-    expect(result.current.resendNotice).toBeUndefined();
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 
   it("после успешной повторной отправки показывает уведомление и перезапускает countdown", async () => {
@@ -218,7 +235,10 @@ describe("useEmailVerification", () => {
       await new Promise((resolve) => realSetTimeout(resolve, 0));
     });
 
-    expect(result.current.resendNotice).toBe(emailVerificationCopy.resendSent);
+    expect(toastSuccess).toHaveBeenCalledWith(
+      emailVerificationCopy.resendSent,
+      { duration: 5000, closeButton: true },
+    );
     expect(result.current.resendLabel).toBe(
       emailVerificationCopy.resendCountdown("01:00"),
     );
@@ -240,6 +260,13 @@ describe("useEmailVerification", () => {
     );
   });
 
+  it("uses the configured resend delay", () => {
+    const { result } = setup({ resendDelaySeconds: 0 });
+
+    expect(result.current.isResendDisabled).toBe(false);
+    expect(result.current.resendLabel).toBe(emailVerificationCopy.resend);
+  });
+
   it("при ошибке повторной отправки показывает ошибку запроса", async () => {
     vi.useFakeTimers();
     server.use(http.post(resendUrl, () => HttpResponse.error()));
@@ -251,8 +278,10 @@ describe("useEmailVerification", () => {
       await new Promise((resolve) => realSetTimeout(resolve, 0));
     });
 
-    expect(result.current.statusError).toBe(emailVerificationCopy.resendError);
-    expect(result.current.resendNotice).toBeUndefined();
+    expect(toastError).toHaveBeenCalledWith(emailVerificationCopy.resendError, {
+      duration: 5000,
+      closeButton: true,
+    });
   });
 
   it("пока идёт проверка кода, повторная отправка заблокирована, а после её завершения снова доступна", async () => {
@@ -280,10 +309,8 @@ describe("useEmailVerification", () => {
     // React Query, а countdown уже на нуле и новый таймер не ставит.
     vi.useRealTimers();
 
-    await act(async () => {
-      result.current.handleCodeChange("123456");
-      await new Promise((resolve) => realSetTimeout(resolve, 0));
-    });
+    submitCode(result.current);
+    await waitFor(() => expect(result.current.isVerifying).toBe(true));
 
     expect(result.current.isVerifying).toBe(true);
     expect(result.current.isResendDisabled).toBe(true);
@@ -294,7 +321,7 @@ describe("useEmailVerification", () => {
     });
 
     expect(requested).toBe(false);
-    expect(result.current.resendNotice).toBeUndefined();
+    expect(toastSuccess).not.toHaveBeenCalled();
 
     await act(async () => {
       releaseVerification();
@@ -311,6 +338,11 @@ describe("useEmailVerification", () => {
     });
 
     expect(requested).toBe(true);
-    expect(result.current.resendNotice).toBe(emailVerificationCopy.resendSent);
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        emailVerificationCopy.resendSent,
+        { duration: 5000, closeButton: true },
+      ),
+    );
   });
 });
