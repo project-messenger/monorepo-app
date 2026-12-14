@@ -305,6 +305,7 @@ export class InvitationsService {
       .select({
         email: invitations.email,
         role: invitations.role,
+        workspaceId: workspaces.id,
         workspaceName: workspaces.name,
         hasAccount: sql<boolean>`${users.id} IS NOT NULL`,
       })

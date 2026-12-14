@@ -1,0 +1,196 @@
+"use client";
+
+import { ArrowRight } from "lucide-react";
+
+import { LoginForm } from "@/features/auth";
+import { ROUTES } from "@/shared/config";
+import { Button } from "@/shared/ui/button";
+import { Link } from "@/shared/ui/link";
+import { Spinner } from "@/shared/ui/spinner";
+import { Typography } from "@/shared/ui/typography";
+
+import { useInvitePage } from "../model/use-invite-page";
+import InviteRegisterForm from "./invite-register-form";
+
+// Роли из контракта InvitationPreview ("admin" | "member"); переиспользуемого
+// словаря подписей в нижних слоях нет, поэтому карта локальная.
+const ROLE_LABELS = {
+  admin: "Администратор",
+  member: "Участник",
+} as const;
+
+const LOGIN_LINK_TEXT = "Войти";
+const LOGIN_LINK_CLASSNAME =
+  "text-primary underline-offset-4 hover:text-primary hover:underline";
+
+function InviteNotice({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="flex w-full flex-col gap-6">
+      <Typography as="h1" variant="heading-auth">
+        {title}
+      </Typography>
+      <Typography variant="body-landing" className="text-muted-foreground">
+        {text}
+      </Typography>
+      <Typography variant="body">
+        <Link href={ROUTES.LOGIN} className={LOGIN_LINK_CLASSNAME}>
+          {LOGIN_LINK_TEXT}
+        </Link>
+      </Typography>
+    </div>
+  );
+}
+
+function InviteScreen({ token }: { token: string }) {
+  const {
+    view,
+    onAccept,
+    onLoginAuthenticated,
+    onLoginEmailNotVerified,
+    onRegister,
+    clearRegisterError,
+  } = useInvitePage(token);
+
+  if (view.status === "loading") {
+    return (
+      <div className="flex w-full flex-col gap-6">
+        <div
+          role="status"
+          aria-label="Загрузка приглашения"
+          className="flex items-center justify-center py-16"
+        >
+          <Spinner aria-hidden="true" />
+        </div>
+      </div>
+    );
+  }
+
+  if (view.status === "invalid-link") {
+    const title = "Ссылка недействительна";
+    const text =
+      "Эта ссылка устарела или уже использована. Попросите администратора пространства отправить приглашение заново.";
+    return <InviteNotice title={title} text={text} />;
+  }
+
+  if (view.status === "error") {
+    const title = "Не удалось загрузить приглашение";
+    const text = "Попробуйте открыть ссылку ещё раз чуть позже.";
+    return <InviteNotice title={title} text={text} />;
+  }
+
+  if (view.status === "mismatch") {
+    const title = "Неверный аккаунт";
+    const invitedText = `Приглашение оформлено на ${view.invitedEmail}, а вы вошли как ${view.currentEmail}.`;
+    const hintText =
+      "Выйдите из текущего аккаунта и войдите под приглашённым email — ссылка останется действительной.";
+    return (
+      <div className="flex w-full flex-col gap-6">
+        <Typography as="h1" variant="heading-auth">
+          {title}
+        </Typography>
+        <Typography variant="body-landing" className="text-muted-foreground">
+          {invitedText}
+        </Typography>
+        <Typography variant="body-landing" className="text-muted-foreground">
+          {hintText}
+        </Typography>
+      </div>
+    );
+  }
+
+  if (view.status === "accept") {
+    const title = `Приглашение в пространство «${view.workspaceName}»`;
+    const roleText = ROLE_LABELS[view.role];
+    const emailText = `Это приглашение для ${view.email}.`;
+    const acceptError = view.acceptError;
+    const isPending = view.isAccepting;
+    const showSubmitIcon = !isPending;
+    const submitLabel = "Принять приглашение";
+    return (
+      <div className="flex w-full flex-col gap-6">
+        <Typography as="h1" variant="heading-auth">
+          {title}
+        </Typography>
+        <Typography variant="body-landing" className="text-muted-foreground">
+          {roleText}
+        </Typography>
+        <Typography variant="body-landing" className="text-muted-foreground">
+          {emailText}
+        </Typography>
+        {acceptError !== null && (
+          <Typography
+            variant="body-small"
+            className="text-destructive"
+            role="alert"
+          >
+            {acceptError}
+          </Typography>
+        )}
+        <Button
+          type="button"
+          size="auth"
+          className="justify-start"
+          disabled={isPending}
+          onClick={onAccept}
+        >
+          {isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+          {submitLabel}
+          {showSubmitIcon && (
+            <ArrowRight data-icon="inline-end" aria-hidden="true" />
+          )}
+        </Button>
+      </div>
+    );
+  }
+
+  if (view.status === "login") {
+    const title = "Войдите, чтобы принять приглашение";
+    const workspaceText = `У вас уже есть аккаунт. Войдите под ${view.email} — и сможете принять приглашение в «${view.workspaceName}».`;
+    const notice = view.notice;
+    const loginValues = { email: view.email, password: "" };
+    return (
+      <div className="flex w-full flex-col gap-6">
+        <Typography as="h1" variant="heading-auth">
+          {title}
+        </Typography>
+        <Typography variant="body-landing" className="text-muted-foreground">
+          {workspaceText}
+        </Typography>
+        {notice !== null && (
+          <Typography
+            variant="body-small"
+            className="text-destructive"
+            role="alert"
+          >
+            {notice}
+          </Typography>
+        )}
+        <LoginForm
+          initialValues={loginValues}
+          onAuthenticated={onLoginAuthenticated}
+          onEmailNotVerified={onLoginEmailNotVerified}
+        />
+      </div>
+    );
+  }
+
+  // Оставшаяся ветка — view.status === "register".
+  const title = "Регистрация по приглашению";
+  return (
+    <div className="flex w-full flex-col gap-6">
+      <Typography as="h1" variant="heading-auth">
+        {title}
+      </Typography>
+      <InviteRegisterForm
+        email={view.email}
+        workspaceName={view.workspaceName}
+        isRegistering={view.isRegistering}
+        registerError={view.registerError}
+        onSubmit={onRegister}
+        onClearRegisterError={clearRegisterError}
+      />
+    </div>
+  );
+}
+
+export default InviteScreen;

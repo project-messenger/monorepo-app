@@ -11,4 +11,6 @@ export const ROUTES = {
   workspaceMembers: (workspaceId: string) => `/${workspaceId}/members`,
   /** Страница создания проекта: `/:workspaceId/projects/new`. */
   workspaceNewProject: (workspaceId: string) => `/${workspaceId}/projects/new`,
+  /** Страница приглашения по ссылке из письма: `/invite/:token`. */
+  invite: (token: string) => `/invite/${token}`,
 } as const;

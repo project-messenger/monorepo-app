@@ -84,7 +84,7 @@ flowchart TD
 **Шаг 1. Узнаём, что за приглашение.** Сессия не нужна.
 
 - Отправляем `GET /api/invitations/by-token/:token`.
-- 200 `{ email, role, workspaceName, hasAccount }` — показываем «Вас приглашают в {workspaceName}».
+- 200 `{ email, role, workspaceName, workspaceId, hasAccount }` — показываем «Вас приглашают в {workspaceName}».
 - 404 — «Ссылка не действует»: приглашение отменили, уже приняли или выслали новое письмо (тогда работает только
   ссылка из нового).
 
