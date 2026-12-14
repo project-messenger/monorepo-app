@@ -5,7 +5,11 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
-import { type WorkspaceMember, sessionQueryKey } from "@/shared/api";
+import {
+  type WorkspaceMember,
+  getProjectsControllerFindAllQueryKey,
+  sessionQueryKey,
+} from "@/shared/api";
 import { API_URL, ROUTES } from "@/shared/config";
 
 import { MEMBERS_RETRY_LABEL } from "../model/create-project-form";
@@ -219,7 +223,8 @@ describe("CreateProjectPage", () => {
     );
 
     const user = userEvent.setup();
-    renderPage();
+    const { queryClient } = renderPage();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     await user.type(
       await screen.findByLabelText("Название проекта"),
@@ -233,6 +238,13 @@ describe("CreateProjectPage", () => {
     const body = postedBody as { name?: string } | null;
     expect(body).toMatchObject({ name: projectName });
     expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
+    // Список проектов сбрасывается, чтобы сайдбар увидел новый проект.
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: getProjectsControllerFindAllQueryKey(workspaceId),
+      }),
+    );
+    invalidateSpy.mockRestore();
   });
 
   it("создаёт проект с выбранным участником и его ролью", async () => {
@@ -360,7 +372,8 @@ describe("CreateProjectPage", () => {
     );
 
     const user = userEvent.setup();
-    renderPage();
+    const { queryClient } = renderPage();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     await user.type(
       await screen.findByLabelText("Название проекта"),
@@ -374,6 +387,9 @@ describe("CreateProjectPage", () => {
       ),
     );
     expect(push).not.toHaveBeenCalled();
+    // При ошибке список проектов не сбрасываем.
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    invalidateSpy.mockRestore();
   });
 
   it("показывает ошибку, если пространство не загрузилось", async () => {

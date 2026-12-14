@@ -1,9 +1,13 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import type { CreateProjectRequest } from "@/shared/api";
-import { useProjectsControllerCreate } from "@/shared/api";
+import {
+  getProjectsControllerFindAllQueryKey,
+  useProjectsControllerCreate,
+} from "@/shared/api";
 
 import type { CreateProjectData } from "./create-project-schema";
 import { createProjectErrorMessage } from "./error-messages";
@@ -27,20 +31,25 @@ function toCreateProjectRequest(data: CreateProjectData): CreateProjectRequest {
  * Переход и toast об успехе делает компонент: этот хук их не трогает,
  * чтобы следующий шаг сам решал, куда вести после создания.
  *
- * Инвалидация списка проектов не нужна: сайдбар пространства его не
- * запрашивает (см. use-workspace-sidebar-data).
+ * Сайдбар пространства грузит список проектов тем же запросом
+ * (use-sidebar-nav-data), поэтому после создания сбрасываем его ключ — иначе
+ * новый проект появится в сайдбаре только после refetch по staleTime.
  */
 function useCreateProject(workspaceId: string): {
   createProject: (data: CreateProjectData) => Promise<boolean>;
   isPending: boolean;
 } {
   const createMutation = useProjectsControllerCreate();
+  const queryClient = useQueryClient();
 
   const createProject = async (data: CreateProjectData) => {
     try {
       await createMutation.mutateAsync({
         id: workspaceId,
         data: toCreateProjectRequest(data),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: getProjectsControllerFindAllQueryKey(workspaceId),
       });
       return true;
     } catch (error) {
