@@ -1,15 +1,24 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
-import { API_URL } from "@/shared/config";
+import { API_URL, ROUTES } from "@/shared/config";
 
 import { useLogout } from "./use-logout";
 
+const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace }),
+}));
+
 const logoutUrl = `${API_URL}/api/auth/logout`;
+
+beforeEach(() => {
+  replace.mockReset();
+});
 
 function setup() {
   const queryClient = new QueryClient();
@@ -25,7 +34,7 @@ function setup() {
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
   });
-  return { queryClient, result };
+  return { queryClient, replace, result };
 }
 
 describe("useLogout", () => {
@@ -38,13 +47,15 @@ describe("useLogout", () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const { queryClient, result } = setup();
+    const { queryClient, replace, result } = setup();
 
     await act(() => result.current.mutateAsync());
 
     expect(called).toBe(true);
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
   });
 
   it("при ошибке бэкенда кэш не трогает", async () => {
@@ -56,11 +67,25 @@ describe("useLogout", () => {
         ),
       ),
     );
-    const { queryClient, result } = setup();
+    const { queryClient, replace, result } = setup();
 
     await act(() => result.current.mutateAsync().catch(() => undefined));
 
     expect(queryClient.getQueryData(sessionQueryKey)).not.toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeDefined();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("при 401 чистит сессию и кэш и редиректит на вход", async () => {
+    server.use(
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 401 })),
+    );
+    const { queryClient, replace, result } = setup();
+
+    await act(() => result.current.mutateAsync().catch(() => undefined));
+
+    expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+    expect(queryClient.getQueryData(["chats"])).toBeUndefined();
   });
 });

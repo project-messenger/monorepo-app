@@ -3,11 +3,10 @@
 import type { ReactNode } from "react";
 import { cva } from "class-variance-authority";
 import { LogOutIcon } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 
-import { handleExpiredSession, useLogout } from "@/features/auth";
+import { useLogout } from "@/features/auth";
 import { ApiError } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 import {
@@ -44,8 +43,6 @@ const footerVariants = cva("flex flex-col", {
 
 function useSidebarFooter(workspaceId: string | undefined) {
   const logout = useLogout();
-  const client = useQueryClient();
-  const router = useRouter();
   const pathname = usePathname();
   const membersHref = workspaceId
     ? ROUTES.workspaceMembers(workspaceId)
@@ -53,12 +50,12 @@ function useSidebarFooter(workspaceId: string | undefined) {
   const isMembersCurrent = pathname === membersHref;
 
   // Ошибку выхода иначе никто не увидит: пользователь остался бы на странице,
-  // считая, что уже вышел.
+  // считая, что уже вышел. 401 при выходе обрабатывает useLogout через
+  // handleExpiredSession — здесь только тихо выходим.
   const handleLogout = () => {
     logout.mutate(undefined, {
       onError: (error) => {
         if (error instanceof ApiError && error.status === 401) {
-          void handleExpiredSession(client, router);
           return;
         }
         toast.error(SIDEBAR_FOOTER_LOGOUT_ERROR);

@@ -10,12 +10,13 @@ import { API_URL, ROUTES } from "@/shared/config";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 
 const push = vi.fn();
+const replace = vi.fn();
 let pathname = "/";
 
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
   usePathname: () => pathname,
 }));
 
@@ -69,6 +70,7 @@ function renderSidebar(overview = false, workspaceId = orbitalId) {
 
 beforeEach(() => {
   push.mockClear();
+  replace.mockClear();
   toastError.mockClear();
   pathname = ROUTES.workspaceMembers(orbitalId);
 });
@@ -323,6 +325,7 @@ describe("WorkspaceSidebar", () => {
         "Не удалось выйти, попробуйте ещё раз",
       ),
     );
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("выходит из аккаунта из меню пользователя", async () => {
@@ -336,5 +339,6 @@ describe("WorkspaceSidebar", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Выйти" }));
 
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
   });
 });
