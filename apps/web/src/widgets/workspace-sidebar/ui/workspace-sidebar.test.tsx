@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
@@ -26,6 +26,27 @@ vi.mock("sonner", () => ({
 
 const orbitalId = "6f1c1c3e-0000-4000-8000-000000000001";
 const studioId = "6f1c1c3e-0000-4000-8000-000000000002";
+
+// Примеры сущностей из API для секций сайдбара (формат — generated model).
+const PROJECT = {
+  id: "6f1c1c3e-0000-4000-8000-000000000010",
+  name: "Реальный проект",
+  description: "Описание",
+  role: "developer",
+};
+
+const DM = {
+  id: "6f1c1c3e-0000-4000-8000-000000000011",
+  workspaceId: orbitalId,
+  otherUser: {
+    id: "6f1c1c3e-0000-4000-8000-000000000012",
+    name: "Реальный собеседник",
+    isMember: true,
+  },
+  lastChangeSeq: "1",
+  lastMessageAt: "2026-12-14T10:00:00Z",
+  createdAt: "2026-12-14T09:00:00Z",
+};
 
 const workspaces = [
   { id: orbitalId, name: "Orbital", role: "owner" },
@@ -291,15 +312,91 @@ describe("WorkspaceSidebar", () => {
     expect(membersLink).not.toHaveAttribute("aria-current");
   });
 
-  it("отключает разделы без бэкенда, не убирая их из дерева доступности", async () => {
+  it("показывает реальные проекты и личные сообщения из API", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json([PROJECT]),
+      ),
+      http.get(`${API_URL}/api/workspaces/:workspaceId/direct-messages`, () =>
+        HttpResponse.json([DM]),
+      ),
+    );
+    renderSidebar();
+
+    const projectLink = await screen.findByRole("link", {
+      name: PROJECT.name,
+    });
+    expect(projectLink).toHaveAttribute(
+      "href",
+      ROUTES.workspaceProject(orbitalId, PROJECT.id),
+    );
+
+    const dmLink = await screen.findByRole("link", {
+      name: DM.otherUser.name,
+    });
+    expect(dmLink).toHaveAttribute(
+      "href",
+      ROUTES.workspaceDirectMessage(orbitalId, DM.id),
+    );
+  });
+
+  it("пустые списки: секция личных сообщений скрыта, моков нет", async () => {
     mockApi();
     renderSidebar();
 
-    const disabledItem = await screen.findByRole("button", {
-      name: /Моя работа/,
-    });
-    expect(disabledItem).toBeDisabled();
-    expect(disabledItem).toHaveAttribute("aria-disabled", "true");
+    expect(await screen.findByText("Проекты")).toBeVisible();
+    // Запросы параллельны: ждём, пока личные сообщения придут пустыми и
+    // секция скроется (во время загрузки заголовок виден).
+    await waitFor(() =>
+      expect(screen.queryByText("Личные сообщения")).toBeNull(),
+    );
+    expect(
+      screen.queryByText(/Моя работа|Веб-платформа|Максим Волков/),
+    ).toBeNull();
+  });
+
+  it("ошибка API показывает «Не удалось загрузить» в обеих секциях", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+      http.get(`${API_URL}/api/workspaces/:workspaceId/direct-messages`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderSidebar();
+
+    const errors = await screen.findAllByText("Не удалось загрузить");
+    expect(errors).toHaveLength(2);
+  });
+
+  it("загрузка показывает «Загрузка…»", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, async () => {
+        await delay(10_000);
+        return HttpResponse.json([]);
+      }),
+      http.get(
+        `${API_URL}/api/workspaces/:workspaceId/direct-messages`,
+        async () => {
+          await delay(10_000);
+          return HttpResponse.json([]);
+        },
+      ),
+    );
+    renderSidebar();
+
+    const loading = await screen.findAllByText("Загрузка…");
+    expect(loading).toHaveLength(2);
   });
 
   it("сообщает об ошибке, если выход не удался", async () => {
