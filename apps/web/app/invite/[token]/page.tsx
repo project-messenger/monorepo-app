@@ -1,11 +1,8 @@
-import { InvitePage, metadata } from "@/_pages/invite";
+import { InviteRoute } from "@/_pages/invite";
 
-export { metadata };
+export { metadata } from "@/_pages/invite";
 
-export default async function InviteTokenPage({
-  params,
-}: PageProps<"/invite/[token]">) {
-  const { token } = await params;
+// Страница читает params, поэтому её сегмент не может быть мгновенным.
+export const instant = false;
 
-  return <InvitePage token={token} />;
-}
+export default InviteRoute;

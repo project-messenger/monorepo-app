@@ -4,10 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 
-import InviteScreen from "./invite-screen";
+import { InviteScreen } from "./invite-screen";
 
 const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -58,6 +59,7 @@ const previewUrl = `${API_URL}/api/invitations/by-token/${TOKEN}`;
 const registerUrl = `${previewUrl}/register`;
 const acceptUrl = `${previewUrl}/accept`;
 const loginUrl = `${API_URL}/api/auth/login`;
+const logoutUrl = `${API_URL}/api/auth/logout`;
 
 function renderScreen() {
   const client = new QueryClient({
@@ -174,6 +176,57 @@ describe("InviteScreen", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Аккаунт с таким email уже существует, войдите",
     );
+
+    // Подсказка форсит форму входа с приглашённым email.
+    expect(await screen.findByLabelText("Рабочая почта")).toHaveValue(
+      PREVIEW.email,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Создать аккаунт и войти" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("5xx при регистрации: показывает восстановление, вход ведёт в пространство", async () => {
+    server.use(
+      http.get(previewUrl, () => HttpResponse.json(PREVIEW)),
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+      http.post(loginUrl, () => HttpResponse.json(USER)),
+    );
+
+    renderScreen();
+
+    await userEvent.type(
+      await screen.findByLabelText("Имя"),
+      "Новый Пользователь",
+    );
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.type(
+      screen.getByLabelText("Подтверждение пароля"),
+      "secret-pass-1",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    );
+
+    // 5xx: аккаунт и членство уже созданы — форсим вход с подсказкой.
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Аккаунт уже создан. Войдите под этим email — вы уже участник пространства.",
+    );
+    expect(await screen.findByLabelText("Рабочая почта")).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        ROUTES.workspaceMembers(WORKSPACE_ID),
+      ),
+    );
   });
 
   it("есть аккаунт: логин с предзаполненным email ведёт к принятию", async () => {
@@ -185,12 +238,18 @@ describe("InviteScreen", () => {
       ),
     );
 
-    renderScreen();
+    const queryClient = renderScreen();
+    // Хук отменяет запущенный /api/auth/me перед записью пользователя в кэш.
+    const cancelSpy = vi.spyOn(queryClient, "cancelQueries");
 
     const emailInput = await screen.findByLabelText("Рабочая почта");
     expect(emailInput).toHaveValue("existing@example.com");
     await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+    await waitFor(() =>
+      expect(cancelSpy).toHaveBeenCalledWith({ queryKey: sessionQueryKey }),
+    );
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Принять приглашение" }),
@@ -244,6 +303,50 @@ describe("InviteScreen", () => {
     expect(
       screen.queryByRole("button", { name: /Принять приглашение/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("вошёл под другим email: выход чистит сессию и возвращает на приглашение", async () => {
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () => HttpResponse.json(OTHER_USER)),
+      http.get(previewUrl, () => HttpResponse.json(EXISTING_PREVIEW)),
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 204 })),
+    );
+
+    const queryClient = renderScreen();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Выйти из аккаунта" }),
+    );
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(ROUTES.invite(TOKEN)),
+    );
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+  });
+
+  it("ошибка выхода: показывает alert и остаётся на экране", async () => {
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () => HttpResponse.json(OTHER_USER)),
+      http.get(previewUrl, () => HttpResponse.json(EXISTING_PREVIEW)),
+      http.post(logoutUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    renderScreen();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Выйти из аккаунта" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Не удалось выйти, попробуйте ещё раз",
+    );
+    // Ошибка выхода не чистит сессию и не редиректит: остаёмся на несовпадении.
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("403 invitation_email_mismatch при принятии показывает ошибку", async () => {

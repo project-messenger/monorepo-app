@@ -28,6 +28,23 @@ describe("handleExpiredSession", () => {
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
   });
 
+  it("уводит на переданный redirectTo вместо страницы входа", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(sessionQueryKey, {
+      id: "6f1c1c3e-0000-4000-8000-000000000000",
+      email: "you@company.ru",
+      name: "Иван",
+    });
+
+    const replace = vi.fn();
+    await handleExpiredSession(queryClient, { replace }, "/invite/test-token");
+
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/invite/test-token");
+    expect(replace).not.toHaveBeenCalledWith(ROUTES.LOGIN);
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+  });
+
   it("поздний ответ /api/auth/me не воскрешает истёкшую сессию", async () => {
     const queryClient = new QueryClient();
     let resolveMe!: (user: User) => void;

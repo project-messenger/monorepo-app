@@ -291,6 +291,11 @@ describe("OverviewPage", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
     expect(await screen.findByText("Studio")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "Список команд — в меню „Пространства“: выберите пространство, чтобы перейти в него.",
+      ),
+    ).toBeInTheDocument();
     expect(replace).not.toHaveBeenCalled();
   });
 

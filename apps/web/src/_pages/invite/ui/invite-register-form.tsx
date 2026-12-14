@@ -185,4 +185,4 @@ function InviteRegisterForm(props: InviteRegisterFormProps) {
   );
 }
 
-export default InviteRegisterForm;
+export { InviteRegisterForm };

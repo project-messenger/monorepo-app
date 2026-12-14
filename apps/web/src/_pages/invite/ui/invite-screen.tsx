@@ -10,7 +10,7 @@ import { Spinner } from "@/shared/ui/spinner";
 import { Typography } from "@/shared/ui/typography";
 
 import { useInvitePage } from "../model/use-invite-page";
-import InviteRegisterForm from "./invite-register-form";
+import { InviteRegisterForm } from "./invite-register-form";
 
 // Роли из контракта InvitationPreview ("admin" | "member"); переиспользуемого
 // словаря подписей в нижних слоях нет, поэтому карта локальная.
@@ -23,14 +23,19 @@ const LOGIN_LINK_TEXT = "Войти";
 const LOGIN_LINK_CLASSNAME =
   "text-primary underline-offset-4 hover:text-primary hover:underline";
 
-function InviteNotice({ title, text }: { title: string; text: string }) {
+type InviteNoticeProps = {
+  title: string;
+  text: string;
+};
+
+function InviteNotice(props: InviteNoticeProps) {
   return (
     <div className="flex w-full flex-col gap-6">
       <Typography as="h1" variant="heading-auth">
-        {title}
+        {props.title}
       </Typography>
       <Typography variant="body-landing" className="text-muted-foreground">
-        {text}
+        {props.text}
       </Typography>
       <Typography variant="body">
         <Link href={ROUTES.LOGIN} className={LOGIN_LINK_CLASSNAME}>
@@ -41,12 +46,18 @@ function InviteNotice({ title, text }: { title: string; text: string }) {
   );
 }
 
-function InviteScreen({ token }: { token: string }) {
+type InviteScreenProps = {
+  token: string;
+};
+
+function InviteScreen(props: InviteScreenProps) {
+  const { token } = props;
   const {
     view,
     onAccept,
     onLoginAuthenticated,
     onLoginEmailNotVerified,
+    onLogout,
     onRegister,
     clearRegisterError,
   } = useInvitePage(token);
@@ -83,6 +94,9 @@ function InviteScreen({ token }: { token: string }) {
     const invitedText = `Приглашение оформлено на ${view.invitedEmail}, а вы вошли как ${view.currentEmail}.`;
     const hintText =
       "Выйдите из текущего аккаунта и войдите под приглашённым email — ссылка останется действительной.";
+    const logoutLabel = "Выйти из аккаунта";
+    const isLoggingOut = view.isLoggingOut;
+    const logoutError = view.logoutError;
     return (
       <div className="flex w-full flex-col gap-6">
         <Typography as="h1" variant="heading-auth">
@@ -94,6 +108,27 @@ function InviteScreen({ token }: { token: string }) {
         <Typography variant="body-landing" className="text-muted-foreground">
           {hintText}
         </Typography>
+        {logoutError !== null && (
+          <Typography
+            variant="body-small"
+            className="text-destructive"
+            role="alert"
+          >
+            {logoutError}
+          </Typography>
+        )}
+        <Button
+          type="button"
+          size="auth"
+          className="justify-start"
+          disabled={isLoggingOut}
+          onClick={onLogout}
+        >
+          {isLoggingOut && (
+            <Spinner data-icon="inline-start" aria-hidden="true" />
+          )}
+          {logoutLabel}
+        </Button>
       </div>
     );
   }
@@ -193,4 +228,4 @@ function InviteScreen({ token }: { token: string }) {
   );
 }
 
-export default InviteScreen;
+export { InviteScreen };

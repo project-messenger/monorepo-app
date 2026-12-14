@@ -17,6 +17,9 @@ import {
   type RegisterByInvitationRequest,
   type User,
 } from "@/shared/api";
+
+import { useLogout } from "@/features/auth";
+
 import { ROUTES } from "@/shared/config";
 
 // Тексты для пользователя на странице приглашения. Ответы бэкенда приходят на
@@ -27,11 +30,14 @@ const ACCEPT_ERROR_EMAIL_MISMATCH =
   "Приглашение оформлено на другой email. Войдите под аккаунтом, на который оформлено приглашение.";
 const REGISTER_ERROR_EMAIL_TAKEN =
   "Аккаунт с таким email уже существует, войдите";
+const REGISTER_ERROR_SIGN_IN_RECOVERY =
+  "Аккаунт уже создан. Войдите под этим email — вы уже участник пространства.";
 const REGISTER_ERROR_GENERIC =
   "Не удалось зарегистрироваться, попробуйте ещё раз";
 const LINK_STALE_TEXT =
   "Ссылка устарела или уже использована. Попросите администратора пространства отправить приглашение заново.";
 const LOGIN_NOTICE_EMAIL_NOT_VERIFIED = "Подтвердите email и войдите снова";
+const LOGOUT_ERROR_GENERIC = "Не удалось выйти, попробуйте ещё раз";
 
 type ErrorBody = {
   errorCode?: string;
@@ -53,7 +59,13 @@ type InvitePageView =
   | { status: "loading" }
   | { status: "invalid-link" }
   | { status: "error" }
-  | { status: "mismatch"; invitedEmail: string; currentEmail: string }
+  | {
+      status: "mismatch";
+      invitedEmail: string;
+      currentEmail: string;
+      isLoggingOut: boolean;
+      logoutError: string | null;
+    }
   | {
       status: "accept";
       workspaceName: string;
@@ -90,6 +102,10 @@ export function useInvitePage(token: string) {
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const [registerError, setRegisterError] = useState<string | null>(null);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  // Ошибка регистрации форсит view входа, даже если preview.hasAccount=false.
+  const [showLoginForm, setShowLoginForm] = useState(false);
+  const [signInRecovery, setSignInRecovery] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const previewQuery = useInvitationsControllerPreview(token, {
     query: { retry: false },
@@ -98,6 +114,7 @@ export function useInvitePage(token: string) {
 
   const acceptMutation = useInvitationsControllerAcceptByToken();
   const registerMutation = useInvitationsControllerRegisterByToken();
+  const logout = useLogout({ redirectTo: ROUTES.invite(token) });
 
   // Те же ключи кэша, что сбрасывает refresh на /overview: список пространств
   // и входящих приглашений меняется после принятия или регистрации по приглашению.
@@ -108,6 +125,13 @@ export function useInvitePage(token: string) {
     await queryClient.invalidateQueries({
       queryKey: getInvitationsControllerFindMineQueryKey(),
     });
+  }
+
+  // Записываем пользователя в кэш сессии только после отмены уже запущенного
+  // /api/auth/me: его поздний ответ 401 иначе перезапишет пользователя null.
+  async function storeSessionUser(user: User) {
+    await queryClient.cancelQueries({ queryKey: sessionQueryKey });
+    queryClient.setQueryData(sessionQueryKey, user);
   }
 
   function onAccept() {
@@ -134,13 +158,33 @@ export function useInvitePage(token: string) {
     );
   }
 
-  // После входа view пересчитается сам: кэш сессии обновлён, preview уже загружен.
-  function onLoginAuthenticated(user: User) {
-    queryClient.setQueryData(sessionQueryKey, user);
+  async function onLoginAuthenticated(user: User) {
+    await storeSessionUser(user);
+    // После сбоя регистрации 5xx аккаунт и членство уже созданы, а приглашение
+    // использовано: обычный вход ведёт сразу в пространство, без повторного принятия.
+    if (signInRecovery) {
+      await invalidateFindMine();
+      const workspaceId = previewQuery.data?.workspaceId;
+      if (workspaceId) router.replace(ROUTES.workspaceMembers(workspaceId));
+    }
   }
 
   function onLoginEmailNotVerified() {
     setLoginNotice(LOGIN_NOTICE_EMAIL_NOT_VERIFIED);
+  }
+
+  // Выход из чужого аккаунта со страницы приглашения: useLogout сам чистит
+  // сессию и уводит обратно на эту ссылку (redirectTo выше), 401 обрабатывает он же.
+  function onLogout() {
+    setLogoutError(null);
+    logout.mutate(undefined, {
+      onError: (error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          return;
+        }
+        setLogoutError(LOGOUT_ERROR_GENERIC);
+      },
+    });
   }
 
   function onRegister(data: RegisterByInvitationRequest) {
@@ -149,7 +193,7 @@ export function useInvitePage(token: string) {
       { token, data },
       {
         onSuccess: async (user) => {
-          queryClient.setQueryData(sessionQueryKey, user);
+          await storeSessionUser(user);
           await invalidateFindMine();
           const workspaceId = previewQuery.data?.workspaceId;
           if (workspaceId) router.replace(ROUTES.workspaceMembers(workspaceId));
@@ -157,13 +201,16 @@ export function useInvitePage(token: string) {
         onError: (error) => {
           const code = errorCodeOf(error);
           const is404 = error instanceof ApiError && error.status === 404;
-          setRegisterError(
-            code === "email_taken"
-              ? REGISTER_ERROR_EMAIL_TAKEN
-              : is404
-                ? LINK_STALE_TEXT
-                : REGISTER_ERROR_GENERIC,
-          );
+          const is5xx = error instanceof ApiError && error.status >= 500;
+          if (code === "email_taken") {
+            setShowLoginForm(true);
+            setLoginNotice(REGISTER_ERROR_EMAIL_TAKEN);
+          } else if (is5xx) {
+            setSignInRecovery(true);
+            setLoginNotice(REGISTER_ERROR_SIGN_IN_RECOVERY);
+          } else {
+            setRegisterError(is404 ? LINK_STALE_TEXT : REGISTER_ERROR_GENERIC);
+          }
         },
       },
     );
@@ -211,8 +258,10 @@ export function useInvitePage(token: string) {
         status: "mismatch",
         invitedEmail: preview.email,
         currentEmail: user.email,
+        isLoggingOut: logout.isPending,
+        logoutError,
       };
-    } else if (preview.hasAccount) {
+    } else if (preview.hasAccount || showLoginForm || signInRecovery) {
       view = {
         status: "login",
         workspaceName: preview.workspaceName,
@@ -236,6 +285,7 @@ export function useInvitePage(token: string) {
     onAccept,
     onLoginAuthenticated,
     onLoginEmailNotVerified,
+    onLogout,
     onRegister,
     clearRegisterError,
   };

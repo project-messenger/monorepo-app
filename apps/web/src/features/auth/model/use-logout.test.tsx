@@ -20,7 +20,7 @@ beforeEach(() => {
   replace.mockReset();
 });
 
-function setup() {
+function setup(options?: Parameters<typeof useLogout>[0]) {
   const queryClient = new QueryClient();
   queryClient.setQueryData(sessionQueryKey, {
     id: "6f1c1c3e-0000-4000-8000-000000000000",
@@ -29,7 +29,7 @@ function setup() {
   });
   queryClient.setQueryData(["chats"], [{ id: 1, title: "Секретный чат" }]);
 
-  const { result } = renderHook(() => useLogout(), {
+  const { result } = renderHook(() => useLogout(options), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
@@ -56,6 +56,22 @@ describe("useLogout", () => {
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
     expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+  });
+
+  it("после выхода с redirectTo уводит на указанный адрес, а не на вход", async () => {
+    server.use(
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 204 })),
+    );
+    const { queryClient, replace, result } = setup({
+      redirectTo: "/invite/test-token",
+    });
+
+    await act(() => result.current.mutateAsync());
+
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/invite/test-token");
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+    expect(queryClient.getQueryData(["chats"])).toBeUndefined();
   });
 
   it("при ошибке бэкенда кэш не трогает", async () => {
