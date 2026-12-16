@@ -7,6 +7,7 @@ import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 
+import { loginRedirectTarget } from "./logout-redirect";
 import { useLogout } from "./use-logout";
 
 const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
@@ -56,6 +57,7 @@ describe("useLogout", () => {
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
     expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+    expect(loginRedirectTarget("/overview")).toBe(ROUTES.LOGIN);
   });
 
   it("после выхода с redirectTo уводит на указанный адрес, а не на вход", async () => {
@@ -70,6 +72,9 @@ describe("useLogout", () => {
 
     expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).toHaveBeenCalledWith("/invite/test-token");
+    expect(loginRedirectTarget("/overview")).toBe(
+      "/login?returnTo=%2Foverview",
+    );
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
   });
@@ -101,6 +106,7 @@ describe("useLogout", () => {
     await act(() => result.current.mutateAsync().catch(() => undefined));
 
     expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+    expect(loginRedirectTarget("/overview")).toBe(ROUTES.LOGIN);
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
   });

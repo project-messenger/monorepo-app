@@ -32,12 +32,12 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
 }));
 
-function setup() {
+function setup(options?: { returnTo?: string | null }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
 
-  const { result } = renderHook(() => useAuthFlow(), {
+  const { result } = renderHook(() => useAuthFlow(options), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
@@ -283,14 +283,36 @@ describe("useAuthFlow", () => {
     await waitFor(() => expect(result.current.step).toBe("form"));
   });
 
-  it("после handleVerified завершает вход: сессия в кэше и переход на обзор", async () => {
+  it("после handleVerified завершает вход: сессия в кэше и переход на создание пространства", async () => {
     server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
     const { queryClient, result } = setup();
 
     await act(() => result.current.handleVerified(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() => expect(push).toHaveBeenCalledWith(ROUTES.OVERVIEW));
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
+    );
+  });
+
+  it("после handleAuthenticated с returnTo возвращает на исходную страницу", async () => {
+    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+    const { queryClient, result } = setup({ returnTo: "/abc/members" });
+
+    await act(() => result.current.handleAuthenticated(user));
+
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/abc/members"));
+  });
+
+  it("после handleVerified с returnTo возвращает на исходную страницу", async () => {
+    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+    const { queryClient, result } = setup({ returnTo: "/abc/members" });
+
+    await act(() => result.current.handleVerified(user));
+
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/abc/members"));
   });
 
   it("после onEmailNotVerified переходит к подтверждению", () => {
@@ -313,6 +335,8 @@ describe("useAuthFlow", () => {
 
     expect(result.current.step).toBe("form");
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() => expect(push).toHaveBeenCalledWith(ROUTES.OVERVIEW));
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
+    );
   });
 });

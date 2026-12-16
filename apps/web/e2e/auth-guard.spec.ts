@@ -124,11 +124,15 @@ async function waitForVerificationCode(email: string): Promise<string> {
   );
 }
 
-async function loginViaUi(page: Page, email: string): Promise<void> {
-  await page.goto("/login");
+async function fillLoginForm(page: Page, email: string): Promise<void> {
   await page.getByLabel("Рабочая почта", { exact: true }).fill(email);
   await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("button", { name: "Войти", exact: true }).click();
+}
+
+async function loginViaUi(page: Page, email: string): Promise<void> {
+  await page.goto("/login");
+  await fillLoginForm(page, email);
 }
 
 async function logoutViaApi(page: Page): Promise<void> {
@@ -179,10 +183,17 @@ test.describe("auth guard e2e (KAN-104)", () => {
 
   test("неаутентифицированный пользователь уходит на /login", async () => {
     const page = sharedPage;
+    const workspacePath = `/${randomUUID()}/members`;
     await page.goto("/create-workspace");
-    await expect(page).toHaveURL(/\/login$/);
-    await page.goto(`/${randomUUID()}/members`);
-    await expect(page).toHaveURL(/\/login$/);
+    await expect(page).toHaveURL(/\/login\?returnTo=/);
+    expect(new URL(page.url()).searchParams.get("returnTo")).toBe(
+      "/create-workspace",
+    );
+    await page.goto(workspacePath);
+    await expect(page).toHaveURL(/\/login\?returnTo=/);
+    expect(new URL(page.url()).searchParams.get("returnTo")).toBe(
+      workspacePath,
+    );
   });
 
   test("регистрация через UI с подтверждением кода из Mailpit", async () => {
@@ -205,30 +216,43 @@ test.describe("auth guard e2e (KAN-104)", () => {
     // Код отправляется автоматически при 6 цифрах, клик не нужен.
     await page.getByLabel("Код из письма", { exact: true }).fill(code);
 
-    await expect(page).toHaveURL(/\/overview$/);
+    await expect(page).toHaveURL(/\/create-workspace$/);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Соберите команду" }),
+      page.getByRole("heading", { level: 1, name: "Где будем работать?" }),
     ).toBeVisible();
   });
 
-  test("сессия сохраняется после перезагрузки /overview", async () => {
+  test("сессия сохраняется после перезагрузки /create-workspace", async () => {
     const page = sharedPage;
     await page.reload();
-    await expect(page).toHaveURL(/\/overview$/);
+    await expect(page).toHaveURL(/\/create-workspace$/);
   });
 
-  test("выход через API и вход через UI ведут на /overview", async () => {
+  test("выход через API и вход через UI ведут на /create-workspace", async () => {
     const page = sharedPage;
     await logoutViaApi(page);
     await loginViaUi(page, UNIQUE_EMAIL);
-    await expect(page).toHaveURL(/\/overview$/);
+    await expect(page).toHaveURL(/\/create-workspace$/);
   });
 
-  test("пространство создаётся через форму с /overview и сразу открывается страница участников", async () => {
+  test("вход с ?returnTo= возвращает на исходную страницу", async () => {
     const page = sharedPage;
-    await expect(page).toHaveURL(/\/overview$/);
+    // Guard сохраняет путь, с которого человека увели на вход.
+    await logoutViaApi(page);
+    await page.goto("/create-workspace");
+    await expect(page).toHaveURL(/\/login\?returnTo=/);
+    expect(new URL(page.url()).searchParams.get("returnTo")).toBe(
+      "/create-workspace",
+    );
+    await fillLoginForm(page, UNIQUE_EMAIL);
+    await expect(page).toHaveURL(/\/create-workspace$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Где будем работать?" }),
+    ).toBeVisible();
+  });
 
-    await page.getByRole("link", { name: "Создать пространство" }).click();
+  test("пространство создаётся через форму с /create-workspace и сразу открывается страница участников", async () => {
+    const page = sharedPage;
     await expect(page).toHaveURL(/\/create-workspace$/);
     await expect(
       page.getByRole("heading", { level: 1, name: "Где будем работать?" }),

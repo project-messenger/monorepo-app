@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { handleExpiredSession } from "@/features/auth";
+import { handleExpiredSession, loginRedirectTarget } from "@/features/auth";
 import { ApiError, useSession } from "@/shared/api";
 
 import { useOverviewInvitations } from "./use-overview-invitations";
@@ -12,6 +12,7 @@ import { useOverviewWorkspaces } from "./use-overview-workspaces";
 
 function useOverview() {
   const router = useRouter();
+  const pathname = usePathname();
   const client = useQueryClient();
   const session = useSession();
   const workspaces = useOverviewWorkspaces(!!session.data);
@@ -26,9 +27,11 @@ function useOverview() {
 
   useEffect(() => {
     if (session.data === null || unauthorized) {
-      void handleExpiredSession(client, router);
+      // После явного выхода ведём на чистый /login,
+      // иначе на /login?returnTo=<текущий путь>.
+      void handleExpiredSession(client, router, loginRedirectTarget(pathname));
     }
-  }, [session.data, unauthorized, client, router]);
+  }, [session.data, unauthorized, client, router, pathname]);
 
   return { session, workspaces, ...invitationState, unauthorized };
 }

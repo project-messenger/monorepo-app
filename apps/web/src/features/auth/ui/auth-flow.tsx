@@ -8,15 +8,17 @@ import { RegisterForm } from "./register-form";
 
 type AuthFlowProps = {
   mode: AuthMode;
+  returnTo?: string | null;
 };
 
 /**
  * Сценарий входа и регистрации на одной странице: переключает форму и экран
- * подтверждения почты внутри текущей страницы, URL не меняется.
+ * подтверждения почты внутри текущей страницы, URL не меняется. Адрес возврата
+ * после входа приходит из `?returnTo=` страницы входа.
  */
 function AuthFlow(props: AuthFlowProps) {
-  const { mode } = props;
-  const flow = useAuthFlow();
+  const { mode, returnTo } = props;
+  const flow = useAuthFlow({ returnTo });
 
   if (flow.step === "verification") {
     return (

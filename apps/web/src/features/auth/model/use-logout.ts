@@ -4,8 +4,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 
 import { ApiError, useAuthControllerLogout } from "@/shared/api";
+import { ROUTES } from "@/shared/config";
 
 import { handleExpiredSession } from "./handle-expired-session";
+import { markLogoutRedirect } from "./logout-redirect";
 
 type UseLogoutOptions = {
   // Куда увести после выхода вместо /login (например, обратно на страницу приглашения).
@@ -17,20 +19,31 @@ type UseLogoutOptions = {
  * handleExpiredSession: чистим кэш и уводим на /login (или на
  * options.redirectTo, если задан), чтобы следующий пользователь на этом
  * устройстве не увидел чужие данные.
+ *
+ * Отметку markLogoutRedirect() ставит, когда финальный адрес выхода — /login
+ * (redirectTo не задан или равен ROUTES.LOGIN), чтобы guard и обзор после
+ * обнуления сессии не добавляли ?returnTo=; выход на другой адрес (например,
+ * обратно на страницу приглашения) отметки не ставит.
  */
 export function useLogout(options?: UseLogoutOptions) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const redirectTo = options?.redirectTo;
 
+  const finishLogout = () => {
+    const target = redirectTo ?? ROUTES.LOGIN;
+    if (target === ROUTES.LOGIN) markLogoutRedirect();
+    void handleExpiredSession(queryClient, router, target);
+  };
+
   return useAuthControllerLogout({
     mutation: {
       onSuccess: () => {
-        void handleExpiredSession(queryClient, router, redirectTo);
+        finishLogout();
       },
       onError: (error) => {
         if (error instanceof ApiError && error.status === 401) {
-          void handleExpiredSession(queryClient, router, redirectTo);
+          finishLogout();
         }
       },
     },

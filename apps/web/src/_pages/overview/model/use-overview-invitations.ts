@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -10,11 +11,13 @@ import {
   useInvitationsControllerDecline,
   useInvitationsControllerFindMine,
 } from "@/shared/api";
+import { ROUTES } from "@/shared/config";
 
 import { INVITATION_ERROR } from "../config/error-messages";
 
 function useOverviewInvitations(enabled: boolean) {
   const client = useQueryClient();
+  const router = useRouter();
   const [notice, setNotice] = useState("");
   const invitations = useInvitationsControllerFindMine({
     query: { enabled, retry: false },
@@ -44,10 +47,11 @@ function useOverviewInvitations(enabled: boolean) {
 
   const accept = useInvitationsControllerAccept({
     mutation: {
-      onSuccess: async () => {
-        // TODO(KAN-68): согласовать переход в принятое пространство на созвоне.
+      onSuccess: async (workspace) => {
+        // Переходим в принятое пространство сразу, как на схеме путей.
         setNotice("Приглашение принято.");
         await refresh();
+        router.push(ROUTES.workspaceMembers(workspace.id));
       },
       onError,
     },

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 
 import {
   getWorkspacesControllerFindMineQueryOptions,
@@ -11,6 +11,7 @@ import {
 import { ROUTES } from "@/shared/config";
 
 import { getAuthDestination } from "./auth-destination";
+import { loginRedirectTarget } from "./logout-redirect";
 
 export type AuthGuardMode = "protected" | "guest";
 
@@ -27,6 +28,8 @@ export type AuthGuardState =
  * (сегмент ui), а логика остаётся в model. Ошибка фонового refetch при уже
  * загруженных данных сессии не переключает в error — guard сохраняет прошлое
  * решение (TanStack держит последние успешные данные рядом с ошибкой).
+ * Без сессии уводим на вход: после явного выхода — на чистый /login, иначе
+ * на /login?returnTo=<текущий путь> (адрес решает loginRedirectTarget).
  */
 export function useAuthGuard(
   mode: AuthGuardMode,
@@ -35,14 +38,17 @@ export function useAuthGuard(
   const router = useRouter();
   const queryClient = useQueryClient();
   const redirectedRef = useRef(false);
+  const pathname = usePathname();
 
   useEffect(() => {
     if (session.isPending || (session.error && session.data == null)) return;
     if (mode === "protected") {
-      if (session.data == null) router.replace(ROUTES.LOGIN);
+      // Нет сессии: на вход — после явного выхода на чистый /login, иначе на
+      // /login?returnTo=<текущий путь>; адрес решает loginRedirectTarget.
+      if (session.data == null) router.replace(loginRedirectTarget(pathname));
       return;
     }
-    // Гость с сессией: в первое пространство, списка нет — на главную (/overview).
+    // Гость с сессией: в первое пространство, списка нет — на экран создания пространства (/create-workspace).
     if (session.data == null || redirectedRef.current) return;
     redirectedRef.current = true;
     let cancelled = false;
@@ -68,6 +74,7 @@ export function useAuthGuard(
     session.error,
     session.data,
     mode,
+    pathname,
     router,
     queryClient,
   ]);

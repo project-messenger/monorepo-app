@@ -4,17 +4,21 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { markLogoutRedirect } from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
-import { API_URL } from "@/shared/config";
+import { API_URL, ROUTES } from "@/shared/config";
 import { sessionQueryKey } from "@/shared/api";
 
 import { OverviewPage } from "./overview-page";
 
-const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
+const { push, replace } = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+}));
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace }),
+  useRouter: () => ({ push, replace }),
   usePathname: () => "/overview",
 }));
 const base = `${API_URL}/api`;
@@ -39,6 +43,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  push.mockReset();
   replace.mockReset();
   toastError.mockReset();
   server.use(
@@ -218,7 +223,9 @@ describe("OverviewPage", () => {
       }),
     );
     renderPage();
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/login?returnTo=%2Foverview"),
+    );
     expect(requests).toBe(1);
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
@@ -250,12 +257,27 @@ describe("OverviewPage", () => {
       }),
     );
     renderPage();
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/login?returnTo=%2Foverview"),
+    );
     expect(protectedRequests).toBe(0);
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
 
-  it("accepts an invitation, refreshes workspaces and stays on the overview", async () => {
+  it("после явного выхода уводит на чистый /login", async () => {
+    server.use(
+      http.get(
+        `${base}/auth/me`,
+        () => new HttpResponse(null, { status: 401 }),
+      ),
+    );
+    markLogoutRedirect();
+    renderPage();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
+  });
+
+  it("принимает приглашение и переходит в принятое пространство", async () => {
     let accepted = false;
     server.use(
       http.get(`${base}/invitations`, () =>
@@ -284,18 +306,12 @@ describe("OverviewPage", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Приглашение принято",
     );
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/studio/members"));
     await waitFor(() =>
       expect(
         screen.queryByRole("button", { name: /Принять приглашение/ }),
       ).not.toBeInTheDocument(),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
-    expect(await screen.findByText("Studio")).toBeInTheDocument();
-    expect(
-      await screen.findByText(
-        "Список команд — в меню „Пространства“: выберите пространство, чтобы перейти в него.",
-      ),
-    ).toBeInTheDocument();
     expect(replace).not.toHaveBeenCalled();
   });
 

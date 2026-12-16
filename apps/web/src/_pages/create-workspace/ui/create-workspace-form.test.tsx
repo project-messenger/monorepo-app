@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { sessionQueryKey, type User } from "@/shared/api";
-import { API_URL, ROUTES } from "@/shared/config";
+import { API_URL } from "@/shared/config";
 import { createWorkspaceRequestNameMax } from "@/shared/api/generated/model";
 
 import { CreateWorkspaceForm } from "./create-workspace-form";
@@ -31,6 +31,7 @@ vi.mock("sonner", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace }),
+  usePathname: () => "/create-workspace",
 }));
 
 import { toast } from "sonner";
@@ -265,7 +266,9 @@ describe("CreateWorkspaceForm", () => {
         "Войдите в аккаунт, чтобы создать пространство.",
       );
       expect(push).not.toHaveBeenCalled();
-      expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+      expect(replace).toHaveBeenCalledWith(
+        "/login?returnTo=%2Fcreate-workspace",
+      );
     });
   });
 

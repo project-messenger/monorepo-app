@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthGuard } from "./auth-guard";
 import { AuthProvider } from "./auth-provider";
+import { markLogoutRedirect } from "../model/logout-redirect";
 import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
@@ -22,8 +23,11 @@ const user = {
 
 const replace = vi.fn();
 
+let pathname = "/overview";
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
+  usePathname: () => pathname,
 }));
 
 function setup(
@@ -59,6 +63,7 @@ function setup(
 
 beforeEach(() => {
   replace.mockClear();
+  pathname = "/overview";
 });
 
 describe("AuthGuard", () => {
@@ -73,8 +78,46 @@ describe("AuthGuard", () => {
     );
     setup("protected");
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/login?returnTo=%2Foverview"),
+    );
     expect(screen.queryByText("контент")).not.toBeInTheDocument();
+  });
+
+  it("protected без сессии кладёт текущий путь в returnTo", async () => {
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+    pathname = "/create-workspace";
+    setup("protected");
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        "/login?returnTo=%2Fcreate-workspace",
+      ),
+    );
+    expect(screen.queryByText("контент")).not.toBeInTheDocument();
+  });
+
+  it("protected после явного выхода уводит на чистый /login", async () => {
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+    markLogoutRedirect();
+    setup("protected");
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
   });
 
   it("protected с сессией рендерит children и не переходит", async () => {
@@ -146,12 +189,14 @@ describe("AuthGuard", () => {
     );
   });
 
-  it("guest с сессией без пространств уходит на обзор", async () => {
+  it("guest с сессией без пространств уходит на создание пространства", async () => {
     server.use(http.get(meUrl, () => HttpResponse.json(user)));
     server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
     setup("guest");
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.OVERVIEW));
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
+    );
   });
 
   it("guest с ошибкой списка пространств всё равно уходит на обзор", async () => {
@@ -205,7 +250,7 @@ describe("AuthGuard", () => {
 
     expect(screen.getByText("контент")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(replace).not.toHaveBeenCalledWith(ROUTES.LOGIN);
+    expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
   });
 
   it("guest при ошибке сессии показывает ошибку и не переходит", async () => {

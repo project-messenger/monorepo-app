@@ -3,9 +3,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useForm } from "react-hook-form";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 
-import { handleExpiredSession } from "@/features/auth";
+import { handleExpiredSession, loginHrefWithReturnTo } from "@/features/auth";
 import {
   ApiError,
   getWorkspacesControllerFindMineQueryKey,
@@ -25,6 +25,7 @@ import {
 function useCreateWorkspaceForm() {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const pathname = usePathname();
   const createWorkspace = useWorkspacesControllerCreate();
   const invitationsQuery = useInvitationsControllerFindMine();
   const {
@@ -62,7 +63,12 @@ function useCreateWorkspaceForm() {
         if (currentSessionUserId !== sessionUserIdAtSubmit) return;
 
         toast.error("Войдите в аккаунт, чтобы создать пространство.");
-        await handleExpiredSession(queryClient, router);
+        // После входа человек вернётся на форму создания пространства.
+        await handleExpiredSession(
+          queryClient,
+          router,
+          loginHrefWithReturnTo(pathname),
+        );
         return;
       }
 
