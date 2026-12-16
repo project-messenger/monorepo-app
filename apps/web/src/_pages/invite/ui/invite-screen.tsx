@@ -59,6 +59,7 @@ function InviteScreen(props: InviteScreenProps) {
     onLoginEmailNotVerified,
     onLogout,
     onRegister,
+    onRetryRegistration,
     clearRegisterError,
   } = useInvitePage(token);
 
@@ -180,9 +181,15 @@ function InviteScreen(props: InviteScreenProps) {
 
   if (view.status === "login") {
     const title = "Войдите, чтобы принять приглашение";
-    const workspaceText = `У вас уже есть аккаунт. Войдите под ${view.email} — и сможете принять приглашение в «${view.workspaceName}».`;
+    const canRetryRegistration = view.canRetryRegistration;
+    // В восстановлении после неопределённого 5xx аккаунт мог и не создаться —
+    // не утверждаем, что аккаунт существует, предлагаем войти или повторить.
+    const workspaceText = canRetryRegistration
+      ? `Войдите под ${view.email} или повторите регистрацию — мы не смогли подтвердить, создан ли аккаунт.`
+      : `У вас уже есть аккаунт. Войдите под ${view.email} — и сможете принять приглашение в «${view.workspaceName}».`;
     const notice = view.notice;
     const loginValues = { email: view.email, password: "" };
+    const retryRegistrationLabel = "Повторить регистрацию";
     return (
       <div className="flex w-full flex-col gap-6">
         <Typography as="h1" variant="heading-auth">
@@ -199,6 +206,17 @@ function InviteScreen(props: InviteScreenProps) {
           >
             {notice}
           </Typography>
+        )}
+        {canRetryRegistration && (
+          <Button
+            variant="outline"
+            type="button"
+            size="auth"
+            className="justify-start"
+            onClick={onRetryRegistration}
+          >
+            {retryRegistrationLabel}
+          </Button>
         )}
         <LoginForm
           initialValues={loginValues}

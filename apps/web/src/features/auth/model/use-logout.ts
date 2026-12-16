@@ -24,6 +24,9 @@ type UseLogoutOptions = {
  * (redirectTo не задан или равен ROUTES.LOGIN), чтобы guard и обзор после
  * обнуления сессии не добавляли ?returnTo=; выход на другой адрес (например,
  * обратно на страницу приглашения) отметки не ставит.
+ *
+ * Промис очистки сессии возвращается из onSuccess/onError, поэтому
+ * mutateAsync завершается после сброса кэша.
  */
 export function useLogout(options?: UseLogoutOptions) {
   const queryClient = useQueryClient();
@@ -33,17 +36,17 @@ export function useLogout(options?: UseLogoutOptions) {
   const finishLogout = () => {
     const target = redirectTo ?? ROUTES.LOGIN;
     if (target === ROUTES.LOGIN) markLogoutRedirect();
-    void handleExpiredSession(queryClient, router, target);
+    return handleExpiredSession(queryClient, router, target);
   };
 
   return useAuthControllerLogout({
     mutation: {
       onSuccess: () => {
-        finishLogout();
+        return finishLogout();
       },
       onError: (error) => {
         if (error instanceof ApiError && error.status === 401) {
-          finishLogout();
+          return finishLogout();
         }
       },
     },

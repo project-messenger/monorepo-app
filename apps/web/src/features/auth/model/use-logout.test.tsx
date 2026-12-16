@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { sessionQueryKey } from "@/shared/api";
+import { ApiError, sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 
+import { handleExpiredSession } from "./handle-expired-session";
 import { loginRedirectTarget } from "./logout-redirect";
 import { useLogout } from "./use-logout";
 
@@ -15,10 +16,23 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
 }));
 
+// По умолчанию очистка сессии настоящая; в отдельных тестах подменяем один вызов.
+vi.mock("./handle-expired-session", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./handle-expired-session")>();
+  return {
+    handleExpiredSession: vi.fn(
+      (...args: Parameters<typeof actual.handleExpiredSession>) =>
+        actual.handleExpiredSession(...args),
+    ),
+  };
+});
+
 const logoutUrl = `${API_URL}/api/auth/logout`;
 
 beforeEach(() => {
   replace.mockReset();
+  vi.mocked(handleExpiredSession).mockClear();
 });
 
 function setup(options?: Parameters<typeof useLogout>[0]) {
@@ -109,5 +123,73 @@ describe("useLogout", () => {
     expect(loginRedirectTarget("/overview")).toBe(ROUTES.LOGIN);
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
+  });
+
+  it("mutateAsync ждёт завершения очистки сессии", async () => {
+    server.use(
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 204 })),
+    );
+    let resolveCleanup: () => void = () => undefined;
+    const cleanup = new Promise<void>((resolve) => {
+      resolveCleanup = resolve;
+    });
+    vi.mocked(handleExpiredSession).mockImplementationOnce(() => cleanup);
+    const { result } = setup();
+
+    let settled = false;
+    let promise: Promise<void> | undefined;
+    await act(async () => {
+      promise = result.current.mutateAsync().then(() => {
+        settled = true;
+      });
+      await waitFor(() =>
+        expect(handleExpiredSession).toHaveBeenCalledTimes(1),
+      );
+    });
+    expect(settled).toBe(false);
+
+    await act(async () => {
+      resolveCleanup();
+      await promise;
+    });
+    expect(settled).toBe(true);
+  });
+
+  it("при 401 mutateAsync отклоняется после завершения очистки сессии", async () => {
+    server.use(
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 401 })),
+    );
+    let resolveCleanup: () => void = () => undefined;
+    const cleanup = new Promise<void>((resolve) => {
+      resolveCleanup = resolve;
+    });
+    vi.mocked(handleExpiredSession).mockImplementationOnce(() => cleanup);
+    const { result } = setup();
+
+    let settled = false;
+    let error: unknown;
+    let promise: Promise<void> | undefined;
+    await act(async () => {
+      promise = result.current
+        .mutateAsync()
+        .catch((caught) => {
+          error = caught;
+        })
+        .then(() => {
+          settled = true;
+        });
+      await waitFor(() =>
+        expect(handleExpiredSession).toHaveBeenCalledTimes(1),
+      );
+    });
+    expect(settled).toBe(false);
+
+    await act(async () => {
+      resolveCleanup();
+      await promise;
+    });
+    expect(settled).toBe(true);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(401);
   });
 });

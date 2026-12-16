@@ -24,10 +24,12 @@ const user = {
 const replace = vi.fn();
 
 let pathname = "/overview";
+let searchParams = new URLSearchParams();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => pathname,
+  useSearchParams: () => searchParams,
 }));
 
 function setup(
@@ -64,6 +66,7 @@ function setup(
 beforeEach(() => {
   replace.mockClear();
   pathname = "/overview";
+  searchParams = new URLSearchParams();
 });
 
 describe("AuthGuard", () => {
@@ -164,6 +167,84 @@ describe("AuthGuard", () => {
       ),
     );
   });
+
+  it("guest с сессией и returnTo уводит на returnTo, а не в первое пространство", async () => {
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+    server.use(
+      http.get(workspacesUrl, () =>
+        HttpResponse.json([
+          {
+            id: "6f1c1c3e-1111-4111-8111-111111111111",
+            name: "Ромашки",
+            role: "member",
+          },
+        ]),
+      ),
+    );
+    pathname = "/login";
+    searchParams = new URLSearchParams({ returnTo: "/b/members" });
+    setup("guest");
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/b/members"));
+    expect(replace).not.toHaveBeenCalledWith(
+      ROUTES.workspaceMembers("6f1c1c3e-1111-4111-8111-111111111111"),
+    );
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("guest с сессией, returnTo и StrictMode уводит на returnTo один раз", async () => {
+    // В StrictMode эффект запускается и повторяется: флаг redirect должен
+    // оставить переход только на returnTo и не дублировать его.
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+    server.use(
+      http.get(workspacesUrl, () =>
+        HttpResponse.json([
+          {
+            id: "6f1c1c3e-1111-4111-8111-111111111111",
+            name: "Ромашки",
+            role: "member",
+          },
+        ]),
+      ),
+    );
+    pathname = "/login";
+    searchParams = new URLSearchParams({ returnTo: "/b/members" });
+    setup("guest", { session: user, strictMode: true });
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/b/members"));
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalledWith(
+      ROUTES.workspaceMembers("6f1c1c3e-1111-4111-8111-111111111111"),
+    );
+  });
+
+  it.each(["https://evil.com", "/login", "//evil.com"])(
+    "guest с сессией и невалидным returnTo (%s) уходит в первое пространство",
+    async (returnTo) => {
+      server.use(http.get(meUrl, () => HttpResponse.json(user)));
+      server.use(
+        http.get(workspacesUrl, () =>
+          HttpResponse.json([
+            {
+              id: "6f1c1c3e-1111-4111-8111-111111111111",
+              name: "Ромашки",
+              role: "member",
+            },
+          ]),
+        ),
+      );
+      pathname = "/login";
+      searchParams = new URLSearchParams({ returnTo });
+      setup("guest");
+
+      await waitFor(() =>
+        expect(replace).toHaveBeenCalledWith(
+          ROUTES.workspaceMembers("6f1c1c3e-1111-4111-8111-111111111111"),
+        ),
+      );
+      expect(replace).not.toHaveBeenCalledWith(returnTo);
+    },
+  );
 
   it("guest с уже решённой сессией до монтирования и StrictMode всё равно уходит в пространство", async () => {
     // Сессия уже в кэше до монтирования: эффект запускается с готовыми данными.

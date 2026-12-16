@@ -30,8 +30,10 @@ const ACCEPT_ERROR_EMAIL_MISMATCH =
   "Приглашение оформлено на другой email. Войдите под аккаунтом, на который оформлено приглашение.";
 const REGISTER_ERROR_EMAIL_TAKEN =
   "Аккаунт с таким email уже существует, войдите";
-const REGISTER_ERROR_SIGN_IN_RECOVERY =
-  "Аккаунт уже создан. Войдите под этим email — вы уже участник пространства.";
+// 5xx при регистрации оставляет результат неопределённым: не утверждаем,
+// что аккаунт точно создан.
+const REGISTER_ERROR_UNCERTAIN =
+  "Не удалось завершить регистрацию: возможно, аккаунт уже создан. Войдите под этим email или попробуйте зарегистрироваться ещё раз.";
 const REGISTER_ERROR_GENERIC =
   "Не удалось зарегистрироваться, попробуйте ещё раз";
 const LINK_STALE_TEXT =
@@ -41,6 +43,14 @@ const LOGOUT_ERROR_GENERIC = "Не удалось выйти, попробуйт
 
 type ErrorBody = {
   errorCode?: string;
+};
+
+// Контекст пространства, сохранённый при неопределённом 5xx регистрации:
+// preview-запрос после этого мог ответить 404, данные нужны для входа и перехода.
+type RegisterRecovery = {
+  workspaceName: string;
+  workspaceId: string;
+  email: string;
 };
 
 // Код ошибки из тела ответа бэкенда (`errorCode`), если тело — объект.
@@ -80,6 +90,7 @@ type InvitePageView =
       workspaceName: string;
       email: string;
       notice: string | null;
+      canRetryRegistration: boolean;
     }
   | {
       status: "register";
@@ -104,7 +115,7 @@ export function useInvitePage(token: string) {
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   // Ошибка регистрации форсит view входа, даже если preview.hasAccount=false.
   const [showLoginForm, setShowLoginForm] = useState(false);
-  const [signInRecovery, setSignInRecovery] = useState(false);
+  const [recovery, setRecovery] = useState<RegisterRecovery | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const previewQuery = useInvitationsControllerPreview(token, {
@@ -160,12 +171,12 @@ export function useInvitePage(token: string) {
 
   async function onLoginAuthenticated(user: User) {
     await storeSessionUser(user);
-    // После сбоя регистрации 5xx аккаунт и членство уже созданы, а приглашение
-    // использовано: обычный вход ведёт сразу в пространство, без повторного принятия.
-    if (signInRecovery) {
+    // После неопределённого 5xx аккаунт и членство могли быть созданы, а
+    // приглашение использовано: обычный вход ведёт сразу в пространство,
+    // без повторного принятия. Идём по id из recovery: preview мог стать 404.
+    if (recovery !== null) {
       await invalidateFindMine();
-      const workspaceId = previewQuery.data?.workspaceId;
-      if (workspaceId) router.replace(ROUTES.workspaceMembers(workspaceId));
+      router.replace(ROUTES.workspaceMembers(recovery.workspaceId));
     }
   }
 
@@ -206,8 +217,18 @@ export function useInvitePage(token: string) {
             setShowLoginForm(true);
             setLoginNotice(REGISTER_ERROR_EMAIL_TAKEN);
           } else if (is5xx) {
-            setSignInRecovery(true);
-            setLoginNotice(REGISTER_ERROR_SIGN_IN_RECOVERY);
+            // Результат неопределён: сохраняем контекст из preview (он может
+            // исчезнуть — станет 404), предлагаем войти или попробовать снова.
+            const preview = previewQuery.data;
+            if (preview) {
+              setRecovery({
+                workspaceName: preview.workspaceName,
+                workspaceId: preview.workspaceId,
+                email: preview.email,
+              });
+            } else {
+              setRegisterError(REGISTER_ERROR_GENERIC);
+            }
           } else {
             setRegisterError(is404 ? LINK_STALE_TEXT : REGISTER_ERROR_GENERIC);
           }
@@ -221,10 +242,28 @@ export function useInvitePage(token: string) {
     setRegisterError(null);
   }
 
+  // Повторная попытка регистрации из recovery-формы входа: сбрасываем
+  // восстановление и накопленные уведомления.
+  function onRetryRegistration() {
+    setRecovery(null);
+    setLoginNotice(null);
+    setRegisterError(null);
+  }
+
   // Развилка из docs/auth-flows.md §1б. `session.data` — `User | null`
   // (`null` — анонимный пользователь, не ошибка), `undefined` — запрос ещё идёт.
   let view: InvitePageView;
-  if (previewQuery.isError) {
+  // Восстановление после неопределённого 5xx проверяем раньше preview:
+  // даже если preview уже 404, пользователь должен увидеть форму входа.
+  if (recovery !== null && !session.isPending && !session.isError) {
+    view = {
+      status: "login",
+      workspaceName: recovery.workspaceName,
+      email: recovery.email,
+      notice: REGISTER_ERROR_UNCERTAIN,
+      canRetryRegistration: true,
+    };
+  } else if (previewQuery.isError) {
     // 404 — Nest-ответ по умолчанию, без errorCode: ссылка недействительна.
     view =
       previewQuery.error instanceof ApiError &&
@@ -261,12 +300,13 @@ export function useInvitePage(token: string) {
         isLoggingOut: logout.isPending,
         logoutError,
       };
-    } else if (preview.hasAccount || showLoginForm || signInRecovery) {
+    } else if (preview.hasAccount || showLoginForm) {
       view = {
         status: "login",
         workspaceName: preview.workspaceName,
         email: preview.email,
         notice: loginNotice,
+        canRetryRegistration: false,
       };
     } else {
       view = {
@@ -288,5 +328,6 @@ export function useInvitePage(token: string) {
     onLogout,
     onRegister,
     clearRegisterError,
+    onRetryRegistration,
   };
 }

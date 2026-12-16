@@ -4,7 +4,7 @@ import { Typography } from "@/shared/ui/typography";
 const TITLE = "Переписка";
 const TEXT = "Страница переписки скоро появится.";
 
-export function DirectMessagePage() {
+function DirectMessagePage() {
   return (
     <div className="flex flex-col">
       <div className="border-b border-border-subtle bg-card">
@@ -21,4 +21,4 @@ export function DirectMessagePage() {
   );
 }
 
-export default DirectMessagePage;
+export { DirectMessagePage };

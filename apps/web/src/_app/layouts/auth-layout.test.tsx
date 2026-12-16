@@ -16,6 +16,7 @@ const replace = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => "/login",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 describe("AuthLayout", () => {

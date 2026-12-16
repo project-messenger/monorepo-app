@@ -35,8 +35,8 @@ function sectionActionHref(
   return undefined;
 }
 
-// Действие в заголовке секции показываем только тем, кому оно доступно,
-// и только когда секция успешно загружена.
+// Действие в заголовке секции показываем тем, кому оно доступно,
+// независимо от загрузки списка.
 function visibleActionHref(
   section: SidebarNavSection,
   workspaceId: string,
@@ -101,7 +101,7 @@ function SidebarNav(props: SidebarNavProps) {
         const isLoading = status === "loading";
         const isError = status === "error";
         const isReady = status === "ready";
-        const canShowAction = canCreate && isReady;
+        const canShowAction = canCreate;
         const actionHref = visibleActionHref(
           section,
           workspaceId,

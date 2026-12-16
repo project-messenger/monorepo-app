@@ -226,6 +226,9 @@ test.describe("auth guard e2e (KAN-104)", () => {
     const page = sharedPage;
     await page.reload();
     await expect(page).toHaveURL(/\/create-workspace$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Где будем работать?" }),
+    ).toBeVisible();
   });
 
   test("выход через API и вход через UI ведут на /create-workspace", async () => {

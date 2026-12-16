@@ -34,22 +34,29 @@ function toCreateProjectRequest(data: CreateProjectData): CreateProjectRequest {
  * Сайдбар пространства грузит список проектов тем же запросом
  * (use-sidebar-nav-data), поэтому после создания сбрасываем его ключ — иначе
  * новый проект появится в сайдбаре только после refetch по staleTime.
+ * Инвалидация живёт в `mutation.onSuccess`: пока мутация и инвалидация списка
+ * идут, `isPending` держит форму заблокированной и повторный сабмит
+ * не создаёт дубль проекта.
  */
 function useCreateProject(workspaceId: string): {
   createProject: (data: CreateProjectData) => Promise<boolean>;
   isPending: boolean;
 } {
-  const createMutation = useProjectsControllerCreate();
   const queryClient = useQueryClient();
+  const createMutation = useProjectsControllerCreate({
+    mutation: {
+      onSuccess: () =>
+        queryClient.invalidateQueries({
+          queryKey: getProjectsControllerFindAllQueryKey(workspaceId),
+        }),
+    },
+  });
 
   const createProject = async (data: CreateProjectData) => {
     try {
       await createMutation.mutateAsync({
         id: workspaceId,
         data: toCreateProjectRequest(data),
-      });
-      await queryClient.invalidateQueries({
-        queryKey: getProjectsControllerFindAllQueryKey(workspaceId),
       });
       return true;
     } catch (error) {

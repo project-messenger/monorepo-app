@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import {
   getWorkspacesControllerFindMineQueryOptions,
@@ -10,6 +10,7 @@ import {
 } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
+import { safeRelativePath } from "../lib/return-path";
 import { getAuthDestination } from "./auth-destination";
 import { loginRedirectTarget } from "./logout-redirect";
 
@@ -30,6 +31,8 @@ export type AuthGuardState =
  * решение (TanStack держит последние успешные данные рядом с ошибкой).
  * Без сессии уводим на вход: после явного выхода — на чистый /login, иначе
  * на /login?returnTo=<текущий путь> (адрес решает loginRedirectTarget).
+ * Гость с сессией: при валидном returnTo возвращаемся на исходный адрес, иначе
+ * — на первое пространство (переход после входа не перебивается).
  */
 export function useAuthGuard(
   mode: AuthGuardMode,
@@ -39,6 +42,7 @@ export function useAuthGuard(
   const queryClient = useQueryClient();
   const redirectedRef = useRef(false);
   const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   useEffect(() => {
     if (session.isPending || (session.error && session.data == null)) return;
@@ -48,10 +52,19 @@ export function useAuthGuard(
       if (session.data == null) router.replace(loginRedirectTarget(pathname));
       return;
     }
-    // Гость с сессией: в первое пространство, списка нет — на экран создания пространства (/create-workspace).
+    // Гость с сессией: при валидном returnTo возвращаем на исходный адрес без
+    // запроса списка пространств, иначе — прежнее поведение: в первое
+    // пространство, списка нет — на экран создания пространства (/create-workspace).
     if (session.data == null || redirectedRef.current) return;
     redirectedRef.current = true;
     let cancelled = false;
+    const returnTo = safeRelativePath(searchParams.get("returnTo"));
+    if (returnTo !== null) {
+      // Ранний возврат без cleanup оставляет redirectedRef.current = true:
+      // повторный запуск эффекта в StrictMode пропускается, replace только один.
+      router.replace(returnTo);
+      return;
+    }
     queryClient
       .fetchQuery(getWorkspacesControllerFindMineQueryOptions())
       .then((workspaces) => {
@@ -75,6 +88,7 @@ export function useAuthGuard(
     session.data,
     mode,
     pathname,
+    searchParams,
     router,
     queryClient,
   ]);

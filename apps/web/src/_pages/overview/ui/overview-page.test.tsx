@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,14 +11,17 @@ import { sessionQueryKey } from "@/shared/api";
 
 import { OverviewPage } from "./overview-page";
 
-const { push, replace } = vi.hoisted(() => ({
-  push: vi.fn(),
-  replace: vi.fn(),
-}));
+const { push, replace, router } = vi.hoisted(() => {
+  const push = vi.fn();
+  const replace = vi.fn();
+  // useRouter в Next.js стабилен между рендерами: мок держит один и тот же
+  // объект, иначе эффекты с router в зависимостях перезапускаются на каждый рендер.
+  return { push, replace, router: { push, replace } };
+});
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push, replace }),
+  useRouter: () => router,
   usePathname: () => "/overview",
 }));
 const base = `${API_URL}/api`;
@@ -274,6 +277,45 @@ describe("OverviewPage", () => {
     markLogoutRedirect();
     renderPage();
     await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
+  });
+
+  it("поздний 401 после явного выхода не добавляет returnTo", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let acceptRequests = 0;
+    server.use(
+      http.get(`${base}/invitations`, () => HttpResponse.json([invitation])),
+      http.post(`${base}/invitations/invitation/accept`, async () => {
+        acceptRequests++;
+        await gate;
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+    const client = renderPage();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Принять приглашение в Studio",
+      }),
+    );
+    await waitFor(() => expect(acceptRequests).toBe(1));
+    // Явный выход: сессия уже null, вход — на чистый /login.
+    markLogoutRedirect();
+    client.setQueryData(sessionQueryKey, null);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    // Поздний 401 незавершённой мутации: сессии уже нет, returnTo не добавляется.
+    release();
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    // Даём рендеру и эффекту перезапуститься, чтобы поздний 401 не ушёл незамеченным.
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
     expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
   });
 

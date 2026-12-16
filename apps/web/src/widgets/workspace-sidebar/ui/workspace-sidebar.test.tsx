@@ -303,6 +303,23 @@ describe("WorkspaceSidebar", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("показывает «Создать проект» при ошибке загрузки проектов", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderSidebar(false, orbitalId);
+
+    const link = await screen.findByRole("link", { name: "Создать проект" });
+    expect(link).toHaveAttribute("href", ROUTES.workspaceNewProject(orbitalId));
+    expect(await screen.findByText("Не удалось загрузить")).toBeVisible();
+  });
+
   it("не помечает ссылку на участников текущей на другой странице", async () => {
     pathname = `${ROUTES.workspaceMembers(orbitalId)}/settings`;
     mockApi();

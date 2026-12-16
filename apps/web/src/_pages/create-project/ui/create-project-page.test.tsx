@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+} from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -6,13 +10,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import {
+  type Project,
   type WorkspaceMember,
   getProjectsControllerFindAllQueryKey,
+  getProjectsControllerFindAllQueryOptions,
   sessionQueryKey,
 } from "@/shared/api";
 import { API_URL, ROUTES } from "@/shared/config";
 
-import { MEMBERS_RETRY_LABEL } from "../model/create-project-form";
+import {
+  MEMBERS_RETRY_LABEL,
+  SUBMIT_PROJECT_PENDING_LABEL,
+} from "../model/create-project-form";
 import { CREATE_PROJECT_SUCCESS_MESSAGE } from "../model/use-create-project-form";
 import { CreateProjectPage } from "./create-project-page";
 
@@ -245,6 +254,72 @@ describe("CreateProjectPage", () => {
       }),
     );
     invalidateSpy.mockRestore();
+  });
+
+  it("держит форму занятой, пока список проектов не обновился", async () => {
+    let postCount = 0;
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () => {
+        postCount += 1;
+
+        return HttpResponse.json(
+          {
+            id: projectId,
+            name: projectName,
+            description: "",
+            role: "project_admin",
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    // Обновление списка висит до ручного резолва: до этого форма должна оставаться занятой.
+    let resolveProjects!: (projects: Project[]) => void;
+    const projectsPending = new Promise<Project[]>((resolve) => {
+      resolveProjects = resolve;
+    });
+    server.use(
+      http.get(`${API_URL}/api/workspaces/${workspaceId}/projects`, async () =>
+        HttpResponse.json(await projectsPending),
+      ),
+    );
+
+    const user = userEvent.setup();
+    const { queryClient } = renderPage();
+    // Инвалидация перезапрашивает только активные запросы, поэтому подписываемся
+    // на список проектов, как это делает сайдбар.
+    const observer = new QueryObserver(
+      queryClient,
+      getProjectsControllerFindAllQueryOptions(workspaceId),
+    );
+    const unsubscribe = observer.subscribe(() => {});
+
+    await user.type(
+      await screen.findByLabelText("Название проекта"),
+      projectName,
+    );
+    await user.click(await findSubmitButton());
+
+    // POST уже прошёл, но список проектов ещё не обновился: форма в pending-состоянии.
+    const pendingButton = await screen.findByRole("button", {
+      name: SUBMIT_PROJECT_PENDING_LABEL,
+    });
+    await waitFor(() => expect(pendingButton).toBeDisabled());
+    expect(postCount).toBe(1);
+    // Повторный клик не создаёт дубль проекта.
+    await user.click(pendingButton);
+    expect(postCount).toBe(1);
+
+    await act(async () => {
+      resolveProjects([]);
+    });
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId)),
+    );
+
+    unsubscribe();
   });
 
   it("создаёт проект с выбранным участником и его ролью", async () => {

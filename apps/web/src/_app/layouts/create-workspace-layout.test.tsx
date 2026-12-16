@@ -22,6 +22,7 @@ const replace = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => "/create-workspace",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 describe("CreateWorkspaceLayout", () => {

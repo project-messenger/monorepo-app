@@ -4,7 +4,7 @@ import { Typography } from "@/shared/ui/typography";
 const TITLE = "Проект";
 const TEXT = "Страница проекта скоро появится.";
 
-export function ProjectPage() {
+function ProjectPage() {
   return (
     <div className="flex flex-col">
       <div className="border-b border-border-subtle bg-card">
@@ -21,4 +21,4 @@ export function ProjectPage() {
   );
 }
 
-export default ProjectPage;
+export { ProjectPage };

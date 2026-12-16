@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { sessionQueryKey } from "@/shared/api";
+import {
+  getInvitationsControllerPreviewQueryKey,
+  sessionQueryKey,
+} from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 
@@ -54,6 +57,9 @@ const ACCEPTED_WORKSPACE = {
   name: "Команда",
   role: "member",
 };
+// Текст неопределённого 5xx регистрации из use-invite-page (REGISTER_ERROR_UNCERTAIN).
+const REGISTER_ERROR_UNCERTAIN =
+  "Не удалось завершить регистрацию: возможно, аккаунт уже создан. Войдите под этим email или попробуйте зарегистрироваться ещё раз.";
 
 const previewUrl = `${API_URL}/api/invitations/by-token/${TOKEN}`;
 const registerUrl = `${previewUrl}/register`;
@@ -213,9 +219,9 @@ describe("InviteScreen", () => {
       screen.getByRole("button", { name: "Создать аккаунт и войти" }),
     );
 
-    // 5xx: аккаунт и членство уже созданы — форсим вход с подсказкой.
+    // 5xx: результат не определён — форма входа с подсказкой и повторной регистрацией.
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Аккаунт уже создан. Войдите под этим email — вы уже участник пространства.",
+      REGISTER_ERROR_UNCERTAIN,
     );
     expect(await screen.findByLabelText("Рабочая почта")).toBeInTheDocument();
 
@@ -227,6 +233,119 @@ describe("InviteScreen", () => {
         ROUTES.workspaceMembers(WORKSPACE_ID),
       ),
     );
+  });
+
+  it("после 5xx при регистрации остаётся форма входа, даже если приглашение стало недействительным", async () => {
+    // Флаг включает 404 для preview после неопределённой регистрации.
+    let invitationGone = false;
+    server.use(
+      http.get(previewUrl, () =>
+        invitationGone
+          ? HttpResponse.json(
+              { statusCode: 404, message: "Invitation not found" },
+              { status: 404 },
+            )
+          : HttpResponse.json(PREVIEW),
+      ),
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    const queryClient = renderScreen();
+
+    await userEvent.type(
+      await screen.findByLabelText("Имя"),
+      "Новый Пользователь",
+    );
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.type(
+      screen.getByLabelText("Подтверждение пароля"),
+      "secret-pass-1",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    );
+
+    // Восстановление уже показано; теперь приглашение исчезает из preview.
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      REGISTER_ERROR_UNCERTAIN,
+    );
+    invitationGone = true;
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: getInvitationsControllerPreviewQueryKey(TOKEN),
+      }),
+    );
+
+    // Ветка восстановления проверяется раньше invalid-link: остаёмся на входе.
+    expect(
+      screen.getByRole("heading", {
+        name: "Войдите, чтобы принять приглашение",
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      REGISTER_ERROR_UNCERTAIN,
+    );
+    expect(
+      screen.getByRole("button", { name: "Повторить регистрацию" }),
+    ).toBeVisible();
+    // Нейтральный текст: после 5xx аккаунт мог и не создаться,
+    // утверждать «аккаунт уже есть» нельзя.
+    expect(
+      screen.getByText(
+        "Войдите под new@example.com или повторите регистрацию — мы не смогли подтвердить, создан ли аккаунт.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/У вас уже есть аккаунт/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Ссылка недействительна"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("возвращает к форме регистрации по кнопке повторной регистрации", async () => {
+    server.use(
+      http.get(previewUrl, () => HttpResponse.json(PREVIEW)),
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    renderScreen();
+
+    await userEvent.type(
+      await screen.findByLabelText("Имя"),
+      "Новый Пользователь",
+    );
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.type(
+      screen.getByLabelText("Подтверждение пароля"),
+      "secret-pass-1",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Повторить регистрацию" }),
+    );
+
+    // Превью валидно: сброс восстановления возвращает форму регистрации.
+    expect(
+      screen.getByRole("heading", { name: "Регистрация по приглашению" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Имя")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    ).toBeVisible();
   });
 
   it("есть аккаунт: логин с предзаполненным email ведёт к принятию", async () => {

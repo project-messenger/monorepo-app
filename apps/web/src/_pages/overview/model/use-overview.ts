@@ -18,12 +18,13 @@ function useOverview() {
   const workspaces = useOverviewWorkspaces(!!session.data);
   const invitationState = useOverviewInvitations(!!session.data);
   const { invitations, accept, decline } = invitationState;
-  const unauthorized = [
-    workspaces.error,
-    invitations.error,
-    accept.error,
-    decline.error,
-  ].some((error) => error instanceof ApiError && error.status === 401);
+  // 401 учитываем только пока сессия ещё есть: поздний 401 от незавершённой
+  // мутации после явного выхода не должен вести на /login с returnTo.
+  const unauthorized =
+    session.data != null &&
+    [workspaces.error, invitations.error, accept.error, decline.error].some(
+      (error) => error instanceof ApiError && error.status === 401,
+    );
 
   useEffect(() => {
     if (session.data === null || unauthorized) {

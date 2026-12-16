@@ -47,11 +47,12 @@ function useOverviewInvitations(enabled: boolean) {
 
   const accept = useInvitationsControllerAccept({
     mutation: {
-      onSuccess: async (workspace) => {
+      onSuccess: (workspace) => {
         // Переходим в принятое пространство сразу, как на схеме путей.
         setNotice("Приглашение принято.");
-        await refresh();
         router.push(ROUTES.workspaceMembers(workspace.id));
+        // Обновление списков продолжается в фоне и не задерживает переход.
+        void refresh();
       },
       onError,
     },
