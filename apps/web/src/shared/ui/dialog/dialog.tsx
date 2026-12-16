@@ -43,13 +43,16 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  forceRenderBackdrop = false,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
+  forceRenderBackdrop?: boolean;
 }) {
   return (
     <DialogPortal>
-      <DialogOverlay />
+      {/* Исправление обёртки shadcn: передаём параметр отображения фона вложенного диалога. */}
+      <DialogOverlay forceRender={forceRenderBackdrop} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

@@ -137,11 +137,13 @@ type SidebarNavProps = {
   canCreate: boolean;
   /** Текущий пользователь имеет доступ к пространству. */
   canViewDirectMessages: boolean;
+  /** Обработчик программной навигации из сайдбара. */
+  onNavigate?: () => void;
 };
 
 /** Дерево разделов сайдбара */
 function SidebarNav(props: SidebarNavProps) {
-  const { workspaceId, canCreate, canViewDirectMessages } = props;
+  const { workspaceId, canCreate, canViewDirectMessages, onNavigate } = props;
 
   return (
     <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
@@ -160,7 +162,10 @@ function SidebarNav(props: SidebarNavProps) {
         );
       })}
       {canViewDirectMessages && (
-        <SidebarDirectMessages workspaceId={workspaceId} />
+        <SidebarDirectMessages
+          workspaceId={workspaceId}
+          onNavigate={onNavigate}
+        />
       )}
     </nav>
   );

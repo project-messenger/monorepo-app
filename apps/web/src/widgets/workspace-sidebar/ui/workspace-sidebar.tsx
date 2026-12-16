@@ -13,9 +13,12 @@ import { SidebarFooter } from "./sidebar-footer";
 import { SidebarNav } from "./sidebar-nav";
 import { WorkspaceSwitcherMenu } from "./workspace-switcher-menu";
 
-type WorkspaceSidebarContentProps =
+type WorkspaceSidebarContentProps = (
   | { mode?: "workspace"; workspaceId: string }
-  | { mode: "overview"; workspaceId?: never };
+  | { mode: "overview"; workspaceId?: never }
+) & {
+  onNavigate?: () => void;
+};
 
 const sidebarContentVariants = cva("flex h-full min-h-0 flex-col bg-sidebar", {
   variants: { mode: { workspace: "gap-4 p-3", overview: "gap-6 px-4 py-6" } },
@@ -30,7 +33,7 @@ const sidebarVariants = cva("sticky top-0 hidden h-svh shrink-0 lg:block", {
  * на узких экранах.
  */
 function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
-  const { workspaceId, mode = "workspace" } = props;
+  const { workspaceId, mode = "workspace", onNavigate } = props;
   const overview = mode === "overview";
 
   const {
@@ -74,6 +77,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
             workspaceId={workspaceId}
             canCreate={canCreate}
             canViewDirectMessages={canViewDirectMessages}
+            onNavigate={onNavigate}
           />
         )}
       </div>

@@ -55,7 +55,7 @@ function SidebarMobile(props: SidebarMobileProps) {
         <SheetContent
           side="left"
           showCloseButton={false}
-          className="w-[17rem] gap-0 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground"
+          className="w-68 gap-0 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground"
         >
           <SheetTitle className="sr-only">
             {mode === "overview" ? "Меню обзора" : "Меню пространства"}
@@ -64,7 +64,10 @@ function SidebarMobile(props: SidebarMobileProps) {
             className="h-full"
             onClick={closeOnLinkClick(() => setOpen(false))}
           >
-            <WorkspaceSidebarContent {...props} />
+            <WorkspaceSidebarContent
+              {...props}
+              onNavigate={() => setOpen(false)}
+            />
           </div>
         </SheetContent>
       </Sheet>

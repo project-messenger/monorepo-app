@@ -1,7 +1,10 @@
 "use client";
 
 import NextLink from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { useOpenDirectMessage } from "@/features/open-direct-message";
 
 import { useConversationsControllerFindDirectMessages } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
@@ -9,23 +12,62 @@ import { Button } from "@/shared/ui/button";
 import { NavigationItem } from "@/shared/ui/navigation-item";
 import { Typography } from "@/shared/ui/typography";
 
+import { NewDirectMessageDialog } from "./new-direct-message-dialog";
+
 type SidebarDirectMessagesProps = {
   workspaceId: string;
+  onNavigate?: () => void;
 };
 
 /** Раздел личных переписок текущего рабочего пространства. */
 function SidebarDirectMessages(props: SidebarDirectMessagesProps) {
-  const { workspaceId } = props;
+  const { workspaceId, onNavigate } = props;
   const pathname = usePathname();
+  const router = useRouter();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const openDirectMessage = useOpenDirectMessage();
 
   const directMessagesQuery =
     useConversationsControllerFindDirectMessages(workspaceId);
 
   const directMessages = directMessagesQuery.data ?? [];
 
+  function handleDialogOpenChange(open: boolean) {
+    if (openDirectMessage.isPending) {
+      return;
+    }
+
+    openDirectMessage.reset();
+    setDialogOpen(open);
+  }
+
+  function handleSelectMember(userId: string) {
+    if (openDirectMessage.isPending) {
+      return;
+    }
+
+    openDirectMessage.mutate(
+      {
+        id: workspaceId,
+        data: { userId },
+      },
+      {
+        onSuccess: (conversation) => {
+          setDialogOpen(false);
+
+          router.push(
+            ROUTES.workspaceDirectMessage(workspaceId, conversation.id),
+          );
+
+          onNavigate?.();
+        },
+      },
+    );
+  }
+
   return (
     <div className="flex flex-col">
-      <div className="px-2 pt-4 pb-1">
+      <div className="flex items-center justify-between gap-2 px-2 pt-4 pb-1">
         <Typography
           as="span"
           variant="label-sidebar-section"
@@ -33,6 +75,15 @@ function SidebarDirectMessages(props: SidebarDirectMessagesProps) {
         >
           Личные сообщения
         </Typography>
+
+        <NewDirectMessageDialog
+          workspaceId={workspaceId}
+          open={dialogOpen}
+          onOpenChange={handleDialogOpenChange}
+          onSelect={handleSelectMember}
+          isOpening={openDirectMessage.isPending}
+          hasOpenError={openDirectMessage.isError}
+        />
       </div>
 
       {directMessagesQuery.isPending ? (
