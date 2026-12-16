@@ -98,7 +98,7 @@ function AuthForm(props: AuthFormComponentProps) {
           labelAction={
             !isRegister && (
               <Link
-                href="#"
+                href="/forgot-password"
                 className="text-primary underline-offset-4 hover:text-primary hover:underline"
               >
                 <Typography as="span" variant="body-small">

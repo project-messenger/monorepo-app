@@ -70,7 +70,7 @@ export function LoginForm({
 
           <Typography variant="body-small">
             <Link
-              href="#"
+              href="/forgot-password"
               className="text-primary hover:text-primary hover:underline"
             >
               Отправить ссылку для сброса пароля

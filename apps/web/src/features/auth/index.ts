@@ -4,6 +4,7 @@ export { useEmailVerification } from "./model/use-email-verification";
 export { useLogout } from "./model/use-logout";
 export { AuthFlow } from "./ui/auth-flow";
 export { EmailVerification } from "./ui/email-verification";
+export { ForgotPasswordForm } from "./ui/forgot-password-form";
 export { LoginForm } from "./ui/login-form";
 export { OAuthButtons } from "./ui/oauth-buttons";
 export { RegisterForm } from "./ui/register-form";
