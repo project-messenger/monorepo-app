@@ -8,8 +8,6 @@ export type SidebarNavItem = {
   label: string;
   /** Счётчик справа: задачи «Моя работа», уведомления, непрочитанные. */
   count?: number;
-  /** Точка-аватар у личных сообщений. */
-  avatar?: boolean;
   /** Раскрыт ли узел проекта; `undefined` — у пункта нет детей. */
   expanded?: boolean;
   children?: SidebarNavItem[];
@@ -63,14 +61,6 @@ export const SIDEBAR_NAV_SECTIONS: SidebarNavSection[] = [
         label: "Мобильное приложение",
         expanded: false,
       },
-    ],
-  },
-  {
-    id: "direct-messages",
-    label: "Личные сообщения",
-    items: [
-      { id: "dm-maxim", label: "Максим Волков", avatar: true },
-      { id: "dm-design", label: "Дизайн и фронтенд", avatar: true, count: 2 },
     ],
   },
 ];

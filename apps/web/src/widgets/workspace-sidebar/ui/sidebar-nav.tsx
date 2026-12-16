@@ -12,6 +12,8 @@ import {
   type SidebarSectionAction,
 } from "../config/nav-sections";
 
+import { SidebarDirectMessages } from "./sidebar-direct-messages";
+
 type NavItemRowProps = {
   item: SidebarNavItem;
   nested?: boolean;
@@ -54,16 +56,10 @@ function NavItemRow(props: NavItemRowProps) {
         disabled
         aria-disabled="true"
         className={cn(
-          "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sidebar-item-foreground",
+          "flex h-8.5 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sidebar-item-foreground",
           nested && "pl-7",
         )}
       >
-        {item.avatar ? (
-          <span
-            aria-hidden
-            className="size-2 shrink-0 rounded-full bg-sidebar-item-foreground"
-          />
-        ) : null}
         {item.children ? (
           <ChevronRightIcon
             aria-hidden
@@ -139,11 +135,13 @@ type SidebarNavProps = {
   workspaceId: string;
   /** Текущий пользователь может создавать проекты в пространстве. */
   canCreate: boolean;
+  /** Текущий пользователь имеет доступ к пространству. */
+  canViewDirectMessages: boolean;
 };
 
-/** Дерево разделов сайдбара из `config/nav-sections.ts`. */
+/** Дерево разделов сайдбара */
 function SidebarNav(props: SidebarNavProps) {
-  const { workspaceId, canCreate } = props;
+  const { workspaceId, canCreate, canViewDirectMessages } = props;
 
   return (
     <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
@@ -161,6 +159,9 @@ function SidebarNav(props: SidebarNavProps) {
           </div>
         );
       })}
+      {canViewDirectMessages && (
+        <SidebarDirectMessages workspaceId={workspaceId} />
+      )}
     </nav>
   );
 }

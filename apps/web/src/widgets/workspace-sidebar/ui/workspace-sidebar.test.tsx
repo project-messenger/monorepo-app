@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
+import type { DirectMessage } from "@/shared/api";
 
 import { WorkspaceSidebar } from "./workspace-sidebar";
 
@@ -31,6 +32,33 @@ const workspaces = [
   { id: studioId, name: "Studio", role: "member" },
 ];
 
+const directMessages: DirectMessage[] = [
+  {
+    id: "6f1c1c3e-0000-4000-8000-000000000003",
+    workspaceId: orbitalId,
+    otherUser: {
+      id: "6f1c1c3e-0000-4000-8000-000000000004",
+      name: "Максим Волков",
+      isMember: true,
+    },
+    lastChangeSeq: "2",
+    lastMessageAt: "2026-12-16T10:00:00.000Z",
+    createdAt: "2026-12-16T09:00:00.000Z",
+  },
+  {
+    id: "6f1c1c3e-0000-4000-8000-000000000005",
+    workspaceId: orbitalId,
+    otherUser: {
+      id: "6f1c1c3e-0000-4000-8000-000000000006",
+      name: "Елена Орлова",
+      isMember: true,
+    },
+    lastChangeSeq: "0",
+    lastMessageAt: null,
+    createdAt: "2026-12-16T08:00:00.000Z",
+  },
+];
+
 function mockApi(logout = vi.fn()) {
   server.use(
     http.get(`${API_URL}/api/auth/me`, () =>
@@ -41,6 +69,9 @@ function mockApi(logout = vi.fn()) {
       }),
     ),
     http.get(`${API_URL}/api/workspaces`, () => HttpResponse.json(workspaces)),
+    http.get(`${API_URL}/api/workspaces/:id/direct-messages`, () =>
+      HttpResponse.json([]),
+    ),
     http.post(`${API_URL}/api/auth/logout`, () => {
       logout();
 
@@ -304,5 +335,228 @@ describe("WorkspaceSidebar", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Выйти" }));
 
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+  });
+
+  it("показывает пустой список личных переписок", async () => {
+    mockApi();
+    renderSidebar();
+
+    expect(await screen.findByText("Пока нет переписок")).toBeVisible();
+    expect(screen.getByText("Личные сообщения")).toBeVisible();
+  });
+
+  it.each([orbitalId, studioId])(
+    "показывает личные переписки текущего пространства (%s)",
+    async (workspaceId) => {
+      mockApi();
+
+      const requestedWorkspaces: string[] = [];
+
+      server.use(
+        http.get(
+          `${API_URL}/api/workspaces/:id/direct-messages`,
+          ({ params }) => {
+            requestedWorkspaces.push(String(params.id));
+
+            return HttpResponse.json(
+              directMessages.map((conversation) => ({
+                ...conversation,
+                workspaceId,
+              })),
+            );
+          },
+        ),
+      );
+
+      renderSidebar(false, workspaceId);
+
+      expect(
+        await screen.findByRole("link", { name: "Максим Волков" }),
+      ).toBeVisible();
+
+      expect(screen.getByRole("link", { name: "Елена Орлова" })).toBeVisible();
+
+      expect(requestedWorkspaces).toEqual([workspaceId]);
+      expect(screen.queryByText("Пока нет переписок")).not.toBeInTheDocument();
+    },
+  );
+
+  it("формирует ссылки на переписки и выделяет текущую", async () => {
+    const maximHref = ROUTES.workspaceDirectMessage(
+      orbitalId,
+      directMessages[0].id,
+    );
+
+    const elenaHref = ROUTES.workspaceDirectMessage(
+      orbitalId,
+      directMessages[1].id,
+    );
+
+    pathname = maximHref;
+
+    mockApi();
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/direct-messages`, () =>
+        HttpResponse.json(directMessages),
+      ),
+    );
+
+    renderSidebar();
+
+    const activeLink = await screen.findByRole("link", {
+      name: "Максим Волков",
+    });
+
+    const inactiveLink = screen.getByRole("link", {
+      name: "Елена Орлова",
+    });
+
+    expect(activeLink).toHaveAttribute("href", maximHref);
+    expect(activeLink).toHaveAttribute("aria-current", "page");
+
+    expect(inactiveLink).toHaveAttribute("href", elenaHref);
+    expect(inactiveLink).not.toHaveAttribute("aria-current");
+  });
+
+  it("показывает состояние загрузки до получения переписок", async () => {
+    mockApi();
+
+    let releaseResponse = () => {};
+
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/direct-messages`, async () => {
+        await responseGate;
+
+        return HttpResponse.json(directMessages);
+      }),
+    );
+
+    renderSidebar();
+
+    try {
+      expect(await screen.findByText("Загрузка переписок")).toBeInTheDocument();
+
+      expect(screen.queryByText("Пока нет переписок")).not.toBeInTheDocument();
+
+      expect(
+        screen.queryByRole("link", { name: "Максим Волков" }),
+      ).not.toBeInTheDocument();
+
+      releaseResponse();
+
+      expect(
+        await screen.findByRole("link", { name: "Максим Волков" }),
+      ).toBeVisible();
+
+      expect(screen.queryByText("Загрузка переписок")).not.toBeInTheDocument();
+    } finally {
+      releaseResponse();
+    }
+  });
+
+  it("повторяет загрузку личных переписок после ошибки", async () => {
+    const user = userEvent.setup();
+
+    mockApi();
+
+    let attempts = 0;
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/direct-messages`, () => {
+        attempts++;
+
+        return attempts === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(directMessages);
+      }),
+    );
+
+    renderSidebar();
+
+    expect(
+      await screen.findByText("Не удалось загрузить переписки"),
+    ).toBeVisible();
+
+    expect(screen.getByText("Личные сообщения")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+
+    expect(
+      await screen.findByRole("link", { name: "Максим Волков" }),
+    ).toBeVisible();
+
+    expect(
+      screen.queryByText("Не удалось загрузить переписки"),
+    ).not.toBeInTheDocument();
+
+    expect(
+      screen.queryByRole("button", { name: "Повторить" }),
+    ).not.toBeInTheDocument();
+
+    expect(attempts).toBe(2);
+  });
+
+  it.each([false, true])(
+    "не запрашивает переписки без доступного текущего пространства (overview=%s)",
+    async (overview) => {
+      mockApi();
+
+      const directMessagesRequest = vi.fn();
+
+      server.use(
+        http.get(`${API_URL}/api/workspaces/:id/direct-messages`, () => {
+          directMessagesRequest();
+
+          return HttpResponse.json([]);
+        }),
+      );
+
+      const unavailableWorkspaceId = "6f1c1c3e-0000-4000-8000-000000000099";
+
+      renderSidebar(overview, unavailableWorkspaceId);
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Пространства" }),
+      );
+
+      expect(
+        await screen.findByRole("menuitem", { name: /Studio/ }),
+      ).toBeVisible();
+
+      expect(screen.queryByText("Личные сообщения")).not.toBeInTheDocument();
+
+      expect(directMessagesRequest).not.toHaveBeenCalled();
+    },
+  );
+
+  it("не запрашивает личные переписки без пользовательской сессии", async () => {
+    mockApi();
+
+    const directMessagesRequest = vi.fn();
+
+    server.use(
+      http.get(
+        `${API_URL}/api/auth/me`,
+        () => new HttpResponse(null, { status: 401 }),
+      ),
+      http.get(`${API_URL}/api/workspaces/:id/direct-messages`, () => {
+        directMessagesRequest();
+
+        return HttpResponse.json([]);
+      }),
+    );
+
+    renderSidebar();
+
+    await screen.findByRole("button", { name: "Профиль" });
+
+    expect(screen.queryByText("Личные сообщения")).not.toBeInTheDocument();
+
+    expect(directMessagesRequest).not.toHaveBeenCalled();
   });
 });

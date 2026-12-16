@@ -21,7 +21,7 @@ const sidebarContentVariants = cva("flex h-full min-h-0 flex-col bg-sidebar", {
   variants: { mode: { workspace: "gap-4 p-3", overview: "gap-6 px-4 py-6" } },
 });
 const sidebarVariants = cva("sticky top-0 hidden h-svh shrink-0 lg:block", {
-  variants: { mode: { workspace: "w-[15.625rem]", overview: "w-[15rem]" } },
+  variants: { mode: { workspace: "w-62.5", overview: "w-60" } },
   defaultVariants: { mode: "workspace" },
 });
 
@@ -44,6 +44,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
     refetch,
   } = useWorkspaceSidebarData(workspaceId, overview);
   const canCreate = canCreateProject(currentWorkspace?.role);
+  const canViewDirectMessages = currentWorkspace !== undefined;
 
   return (
     <div className={sidebarContentVariants({ mode })}>
@@ -67,9 +68,13 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
         onRetry={() => void refetch()}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 scrollbar-thin scrollbar-thumb-sidebar-muted-foreground scrollbar-track-transparent overflow-y-auto">
         {!overview && workspaceId !== undefined && (
-          <SidebarNav workspaceId={workspaceId} canCreate={canCreate} />
+          <SidebarNav
+            workspaceId={workspaceId}
+            canCreate={canCreate}
+            canViewDirectMessages={canViewDirectMessages}
+          />
         )}
       </div>
 
