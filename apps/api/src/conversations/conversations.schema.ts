@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { idSchema } from '../common/id.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
 
-/** Kinds of conversation (ADR-0019): direct messages and project channels. */
+/** Kinds of conversation (ADR-0019, ADR-0025): direct messages, project channels and groups. */
 export const ConversationKindSchema = z
-  .enum(['dm', 'channel'])
+  .enum(['dm', 'channel', 'group'])
   .meta({ id: 'ConversationKind' });
 export type ConversationKind = z.infer<typeof ConversationKindSchema>;
 
@@ -66,11 +66,85 @@ export const ChannelMemberSchema = z
   .meta({ id: 'ChannelMember' });
 export type ChannelMember = z.infer<typeof ChannelMemberSchema>;
 
+// A group's name is optional: 0–100 after trim(), duplicates are allowed
+// (KAN-107). Both null and an empty string mean "no name".
+const GroupNameSchema = userTextSchema({ min: 0, max: 100 });
+
+export const CreateGroupRequestSchema = z
+  .object({
+    name: GroupNameSchema.optional(),
+    // Other members of the same workspace to add besides the creator (the
+    // creator becomes the owner automatically). 0–99, so with the owner the
+    // group has 1–100 participants; a group of one is allowed, and two people
+    // are still a group, not a direct message (KAN-107).
+    participantIds: z
+      .array(idSchema)
+      .max(99)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: 'Must not repeat a user',
+      })
+      .default([]),
+  })
+  .meta({ id: 'CreateGroupRequest' });
+export type CreateGroupRequest = z.infer<typeof CreateGroupRequestSchema>;
+
+/** `name: null` or an empty string clears the group's name. */
+export const UpdateGroupRequestSchema = z
+  .object({
+    name: GroupNameSchema.nullable(),
+  })
+  .meta({ id: 'UpdateGroupRequest' });
+export type UpdateGroupRequest = z.infer<typeof UpdateGroupRequestSchema>;
+
+/** A participant of a group, as the API returns them after being added. */
+export const GroupMemberSchema = z
+  .object({
+    userId: z.uuid(),
+    name: z.string(),
+    joinedAt: z.iso.datetime(),
+  })
+  .meta({ id: 'GroupMember' });
+export type GroupMember = z.infer<typeof GroupMemberSchema>;
+
+export const AddGroupMemberRequestSchema = z
+  .object({
+    // A member of the same workspace. The owner is already a participant, so
+    // adding them answers 409 already_group_member.
+    userId: idSchema,
+  })
+  .meta({ id: 'AddGroupMemberRequest' });
+export type AddGroupMemberRequest = z.infer<typeof AddGroupMemberRequestSchema>;
+
+/**
+ * A group conversation of the current user. Only its members see it; the
+ * owner manages its name and members. Messages use the same history and
+ * WebSocket events as direct messages and channels.
+ */
+export const GroupSchema = z
+  .object({
+    id: z.uuid(),
+    workspaceId: z.uuid(),
+    // null when the group has no name.
+    name: z.string().nullable(),
+    ownerId: z.uuid(),
+    members: z.array(GroupMemberSchema),
+    // The conversation's counter (ADR-0011): `message:sync` with it as
+    // `afterChangeSeq` gets what changed after this answer.
+    lastChangeSeq: SeqSchema,
+    // null until the first message.
+    lastMessageAt: z.iso.datetime().nullable(),
+    createdAt: z.iso.datetime(),
+  })
+  .meta({ id: 'Group' });
+export type Group = z.infer<typeof GroupSchema>;
+
 /**
  * A message, the same object as in the `message:new` event of @app/shared:
  * the schema is imported, not repeated, so HTTP and WebSocket can't drift.
  */
-export const MessageSchema = SocketMessageSchema.meta({ id: 'Message' });
+// Already has `id: 'Message'` in @app/shared (the WebSocket reference uses
+// the same schema); re-meta here would register a second schema with that id.
+export const MessageSchema = SocketMessageSchema;
 
 export const OpenDirectMessageRequestSchema = z
   .object({
@@ -144,3 +218,6 @@ export const ConversationIdSchema = idSchema;
 
 // Path parameter `/channels/{channelId}`.
 export const ChannelIdSchema = idSchema;
+
+// Path parameter `/groups/{groupId}`.
+export const GroupIdSchema = idSchema;

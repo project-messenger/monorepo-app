@@ -42,6 +42,10 @@ export const ErrorCodeSchema = z
     'channel_name_taken',
     // 409 on adding a channel member: the user is in the channel already.
     'already_channel_member',
+    // 409 on adding a group member: the user is in the group already.
+    'already_group_member',
+    // 409 on adding a group member: the group already has 100 participants.
+    'group_member_limit',
     // 400 on reset-password: the link does not work. It is unknown, used,
     // expired, replaced by a newer one, or the password changed since it was
     // sent. The package doesn't tell these apart. Ask for a new link.

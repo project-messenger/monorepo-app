@@ -6,6 +6,7 @@
  */
 
 export * from "./addChannelMemberRequest.zod.ts";
+export * from "./addGroupMemberRequest.zod.ts";
 export * from "./addProjectMemberRequest.zod.ts";
 export * from "./assignableWorkspaceRole.zod.ts";
 export * from "./authControllerForgotPasswordBody.zod.ts";
@@ -22,6 +23,7 @@ export * from "./channelsControllerCreateBody.zod.ts";
 export * from "./conversationsControllerFindMessagesParams.zod.ts";
 export * from "./conversationsControllerOpenDirectMessageBody.zod.ts";
 export * from "./createChannelRequest.zod.ts";
+export * from "./createGroupRequest.zod.ts";
 export * from "./createInvitationRequest.zod.ts";
 export * from "./createProjectRequest.zod.ts";
 export * from "./createWorkspaceRequest.zod.ts";
@@ -31,6 +33,11 @@ export * from "./errorCode.zod.ts";
 export * from "./errorResponse.zod.ts";
 export * from "./fieldError.zod.ts";
 export * from "./forgotPasswordRequest.zod.ts";
+export * from "./group.zod.ts";
+export * from "./groupMember.zod.ts";
+export * from "./groupsControllerAddMemberBody.zod.ts";
+export * from "./groupsControllerCreateBody.zod.ts";
+export * from "./groupsControllerUpdateBody.zod.ts";
 export * from "./healthStatus.zod.ts";
 export * from "./incomingInvitation.zod.ts";
 export * from "./invitationEmailStatus.zod.ts";
@@ -56,6 +63,7 @@ export * from "./resendVerificationCodeRequest.zod.ts";
 export * from "./resetPasswordRequest.zod.ts";
 export * from "./transferOwnershipRequest.zod.ts";
 export * from "./unavailableStatus.zod.ts";
+export * from "./updateGroupRequest.zod.ts";
 export * from "./updateMemberRoleRequest.zod.ts";
 export * from "./updateProjectMemberRoleRequest.zod.ts";
 export * from "./updateProjectRequest.zod.ts";
