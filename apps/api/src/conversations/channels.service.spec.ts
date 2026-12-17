@@ -162,110 +162,11 @@ describe('ChannelsService', () => {
       ).toMatchObject({ status: 404 });
     });
 
-    it('creates the default channel when the project has none', async () => {
-      const defaultRow = {
-        ...channelRow({ name: DEFAULT_CHANNEL_NAME, isPrivate: false }),
-        memberUserId: me,
-      };
-      const channels = service([
-        access('member', 'project_admin'),
-        [],
-        [workspace],
-        [{ role: 'member' }],
-        access('member', 'project_admin'),
-        [{ userId: me }, { userId: other }],
-        [{ id: channelId }],
-        [],
-        [{ userId: me }, { userId: other }],
-        [defaultRow],
-      ]);
+    it('does not write when the project has no default channel yet', async () => {
+      const channels = service([access('member', 'project_admin'), []]);
 
-      const list = await channels.findAll(me, workspaceId, projectId);
-
-      expect(list).toEqual([
-        expect.objectContaining({
-          id: channelId,
-          name: DEFAULT_CHANNEL_NAME,
-          isPrivate: false,
-          isMember: true,
-        }),
-      ]);
-      expect(writes().map((query) => query.args.values)).toEqual([
-        {
-          workspaceId,
-          kind: 'channel',
-          projectId,
-          name: DEFAULT_CHANNEL_NAME,
-          isPrivate: false,
-        },
-        [
-          { conversationId: channelId, userId: me },
-          { conversationId: channelId, userId: other },
-        ],
-      ]);
-      expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:ch-1']);
-    });
-
-    it('creates the default channel when the project has other channels but no default', async () => {
-      const news = {
-        ...channelRow({ id: 'ch-news', name: 'News', isPrivate: false }),
-        memberUserId: me,
-      };
-      const defaultRow = {
-        ...channelRow({ name: DEFAULT_CHANNEL_NAME, isPrivate: false }),
-        memberUserId: me,
-      };
-      const channels = service([
-        access('member', 'project_admin'),
-        [news],
-        [workspace],
-        [{ role: 'member' }],
-        access('member', 'project_admin'),
-        [{ userId: me }],
-        [{ id: channelId }],
-        [],
-        [{ userId: me }],
-        [news, defaultRow],
-      ]);
-
-      const list = await channels.findAll(me, workspaceId, projectId);
-
-      expect(list.map((channel) => channel.name)).toEqual([
-        'News',
-        DEFAULT_CHANNEL_NAME,
-      ]);
-      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
-    });
-
-    it('ignores a racing default channel creation and returns the existing one', async () => {
-      const cause = new DatabaseError('duplicate key value', 0, 'error');
-      cause.code = '23505';
-      cause.constraint = 'conversations_project_name_unique';
-      const fake = fakeDatabase([
-        access('member', 'project_admin'),
-        [],
-        [
-          {
-            ...channelRow({ name: DEFAULT_CHANNEL_NAME, isPrivate: false }),
-            memberUserId: me,
-          },
-        ],
-      ]);
-      Object.assign(fake.db, {
-        transaction: () =>
-          Promise.reject(new DrizzleQueryError('insert …', [], cause)),
-      });
-      const channels = new ChannelsService(
-        fake.db,
-        messages as unknown as MessagesService,
-        rooms as unknown as RealtimeRooms,
-      );
-
-      const list = await channels.findAll(me, workspaceId, projectId);
-
-      expect(list.map((channel) => channel.name)).toEqual([
-        DEFAULT_CHANNEL_NAME,
-      ]);
+      expect(await channels.findAll(me, workspaceId, projectId)).toEqual([]);
+      expect(writes()).toEqual([]);
       expect(rooms.join).not.toHaveBeenCalled();
     });
   });
@@ -383,6 +284,7 @@ describe('ChannelsService', () => {
         [{ userId: me }, { userId: other }],
         [],
         [{ userId: me }],
+        [],
       ]);
 
       await channels.create(me, workspaceId, projectId, {
@@ -871,6 +773,67 @@ describe('ChannelsService', () => {
   });
 
   describe('project and workspace hooks', () => {
+    it('backfills missing default channels with their project members', async () => {
+      const channels = service([
+        [{ id: projectId, workspaceId }],
+        [{ id: channelId }],
+        [{ userId: me }, { userId: other }],
+        [],
+        [],
+      ]);
+
+      await channels.backfillDefaultChannels();
+
+      expect(writes().map((query) => query.args.values)).toEqual([
+        {
+          workspaceId,
+          kind: 'channel',
+          projectId,
+          name: DEFAULT_CHANNEL_NAME,
+          isPrivate: false,
+        },
+        [
+          { conversationId: channelId, userId: me },
+          { conversationId: channelId, userId: other },
+        ],
+      ]);
+    });
+
+    it('adds missing project members to existing open channels', async () => {
+      const channels = service([
+        [],
+        [{ conversationId: channelId, userId: other }],
+        [],
+      ]);
+
+      await channels.backfillDefaultChannels();
+
+      expect(writes().map((query) => query.args.values)).toEqual([
+        [{ conversationId: channelId, userId: other }],
+      ]);
+    });
+
+    it('writes nothing when default channels and open-channel members are complete', async () => {
+      const channels = service([[], []]);
+
+      await channels.backfillDefaultChannels();
+
+      expect(writes()).toEqual([]);
+    });
+
+    it('skips a project whose default name is taken by a closed channel and logs it', async () => {
+      const warn = vi
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      const channels = service([[{ id: projectId, workspaceId }], [], [], []]);
+
+      await channels.backfillDefaultChannels();
+
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(String(warn.mock.calls[0][0])).toContain(projectId);
+      warn.mockRestore();
+    });
+
     it('creates the default open channel with all the given members', async () => {
       const channels = service([[{ id: channelId }], []]);
 
@@ -956,12 +919,25 @@ describe('ChannelsService', () => {
     });
 
     it('joins the channel rooms and leaves the ones lost before the re-check', async () => {
-      const channels = service([[{ id: 'ch-1' }]]);
+      const channels = service([[{ id: 'ch-1' }], []]);
 
       await channels.joinChannelRooms(me, ['ch-1', 'ch-2']);
 
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1', 'chat:ch-2']);
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-2']);
+    });
+
+    it('restores a lost channel room when access returned before the compensating re-check', async () => {
+      const channels = service([
+        [{ id: 'ch-1' }],
+        [{ id: 'ch-2' }],
+        [{ id: 'ch-1' }, { id: 'ch-2' }],
+      ]);
+
+      await channels.joinChannelRooms(me, ['ch-1', 'ch-2']);
+
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-2']);
+      expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:ch-2']);
     });
 
     it('logs a failed re-check without parameters and does not reject', async () => {

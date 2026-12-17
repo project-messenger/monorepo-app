@@ -108,6 +108,16 @@ export class MembersService {
       if (!canRemoveMember(actor.role, target.role)) {
         throw new ForbiddenException('Not allowed to remove this member');
       }
+      // Before the membership row: project_members still has the user's
+      // projects, which the hook needs to find open channels without a
+      // conversation_members row (KAN-106). Project membership cascades, but a
+      // closed channel is not a project membership: leave every channel of
+      // the workspace explicitly too.
+      channelIds = await this.channels.removeFromWorkspaceChannels(
+        tx,
+        workspaceId,
+        targetId,
+      );
       // Only the membership: the user, their messages and tasks stay
       // (docs/permissions.md, "Исключение пользователя и сохранение
       // истории"). Messages keep their author (ADR-0019); tasks don't
@@ -115,13 +125,6 @@ export class MembersService {
       await tx
         .delete(workspaceMembers)
         .where(membership(workspaceId, targetId));
-      // Project membership cascades, but a closed channel is not a project
-      // membership: leave every channel of the workspace explicitly (KAN-106).
-      channelIds = await this.channels.removeFromWorkspaceChannels(
-        tx,
-        workspaceId,
-        targetId,
-      );
     });
     // After the commit: their open sockets stop getting the messages of the
     // workspace's conversations (ADR-0019).
@@ -142,12 +145,14 @@ export class MembersService {
           { errorCode: 'owner_cannot_leave' },
         );
       }
-      await tx.delete(workspaceMembers).where(membership(workspaceId, userId));
+      // Before the membership row: see remove(). Project membership cascades;
+      // channel membership rows need this hook.
       channelIds = await this.channels.removeFromWorkspaceChannels(
         tx,
         workspaceId,
         userId,
       );
+      await tx.delete(workspaceMembers).where(membership(workspaceId, userId));
     });
     await this.conversations.leaveWorkspaceRooms(userId, workspaceId);
     if (channelIds.length > 0) {

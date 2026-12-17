@@ -45,7 +45,9 @@ project and in `conversation_members` for a closed channel; otherwise answer `co
 `not_found`). Direct-message membership rows stay
 after a user leaves; channel membership follows project and workspace membership (`ChannelsService` hooks called in
 the same transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
-«Обсуждения» is created with a project; only `project_admin` creates channels and manages closed-channel members; a
+«Обсуждения» is created with a project; `ChannelsService.backfillDefaultChannels()` runs at API startup (before
+listening) for projects and members the previous API created after the migration, so `GET` stays read-only; only
+`project_admin` creates channels and manages closed-channel members; a
 Project Admin sees every channel card but reads/writes a closed channel only after joining. System messages go through
 `MessagesService.addSystemMessage(tx, ...)` in the event's transaction and are broadcast after commit with
 `RealtimeRooms.emitNewMessage()`.

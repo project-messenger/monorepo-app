@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import type { Message } from '@app/shared';
-import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { describeDatabaseError } from '../database/database-error.js';
 import type { Database, Transaction } from '../database/database.js';
 import { isUniqueViolation } from '../database/unique-violation.js';
@@ -17,7 +17,7 @@ import {
   canCreateChannel,
   canManageClosedChannel,
 } from '../projects/project-permissions.js';
-import { projectMembers } from '../projects/projects.table.js';
+import { projectMembers, projects } from '../projects/projects.table.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { chatRoom } from '../realtime/rooms.js';
 import { users } from '../users/users.table.js';
@@ -87,7 +87,8 @@ export class ChannelsService {
    * Channels of the project the caller may see: a Project Admin sees all
    * channels (a closed one they have not joined with `isMember: false`), a
    * Developer sees open channels and the closed ones they are in. 403 for a
-   * workspace Owner or Admin who has not joined the project.
+   * workspace Owner or Admin who has not joined the project. Read only: the
+   * missing default channel is filled at startup by `backfillDefaultChannels()`.
    */
   async findAll(
     userId: string,
@@ -103,19 +104,7 @@ export class ChannelsService {
     if (projectRole === null) {
       throw new ForbiddenException('Join the project to see its channels');
     }
-    let rows = await this.selectChannels(userId, projectId, projectRole);
-    // A project created by the previous API between the migration and the
-    // switch to this one has no default channel (KAN-106). Create it
-    // idempotently, so such a project still gets «Обсуждения». Checked by the
-    // default channel itself, not by an empty list: a Developer may not see
-    // closed channels, and a channel could have been created before a read.
-    const hasDefault = rows.some(
-      (row) => row.name === DEFAULT_CHANNEL_NAME && row.isPrivate === false,
-    );
-    if (!hasDefault) {
-      await this.ensureDefaultChannel(userId, workspaceId, projectId);
-      rows = await this.selectChannels(userId, projectId, projectRole);
-    }
+    const rows = await this.selectChannels(userId, projectId, projectRole);
     return rows.map((row) =>
       toChannel(row, row.memberUserId !== null || row.isPrivate === false),
     );
@@ -521,6 +510,114 @@ export class ChannelsService {
   }
 
   /**
+   * Startup backfill (KAN-106): creates «Обсуждения» for projects that have
+   * none (a project created by the old API after the migration and before
+   * this version took over) and adds project members missing from open
+   * channels (a member the old API added in that window). Called from main.ts
+   * before listening, so GET stays read-only (ADR-0013). Idempotent and safe on
+   * several instances: the unique index and ON CONFLICT absorb races.
+   */
+  async backfillDefaultChannels(): Promise<void> {
+    const missingProjects = await this.db
+      .select({ id: projects.id, workspaceId: projects.workspaceId })
+      .from(projects)
+      .leftJoin(
+        conversations,
+        and(
+          eq(conversations.projectId, projects.id),
+          eq(conversations.kind, 'channel'),
+          eq(conversations.isPrivate, false),
+          sql`lower(${conversations.name}) = ${DEFAULT_CHANNEL_NAME.toLowerCase()}`,
+        ),
+      )
+      .where(isNull(conversations.id));
+    for (const project of missingProjects) {
+      await this.db.transaction(async (tx) => {
+        const [channel] = await tx
+          .insert(conversations)
+          .values({
+            workspaceId: project.workspaceId,
+            kind: 'channel',
+            projectId: project.id,
+            name: DEFAULT_CHANNEL_NAME,
+            isPrivate: false,
+          })
+          .onConflictDoNothing()
+          .returning({ id: conversations.id });
+        if (!channel) {
+          // Another instance created it, or a closed channel already has the
+          // name (channels share the namespace in a project).
+          const [existing] = await tx
+            .select({ id: conversations.id })
+            .from(conversations)
+            .where(
+              and(
+                eq(conversations.projectId, project.id),
+                eq(conversations.kind, 'channel'),
+                eq(conversations.isPrivate, false),
+                sql`lower(${conversations.name}) = ${DEFAULT_CHANNEL_NAME.toLowerCase()}`,
+              ),
+            );
+          if (!existing) {
+            this.logger.warn(
+              `Project ${project.id} has no open default channel: the name is taken by a closed channel`,
+            );
+          }
+          return;
+        }
+        const members = await tx
+          .select({ userId: projectMembers.userId })
+          .from(projectMembers)
+          .where(eq(projectMembers.projectId, project.id));
+        if (members.length > 0) {
+          await tx
+            .insert(conversationMembers)
+            .values(
+              members.map((member) => ({
+                conversationId: channel.id,
+                userId: member.userId,
+              })),
+            )
+            .onConflictDoNothing();
+        }
+      });
+    }
+    const missingMembers = await this.db
+      .select({
+        conversationId: conversations.id,
+        userId: projectMembers.userId,
+      })
+      .from(conversations)
+      .innerJoin(
+        projectMembers,
+        and(
+          eq(projectMembers.projectId, conversations.projectId),
+          eq(projectMembers.workspaceId, conversations.workspaceId),
+        ),
+      )
+      .leftJoin(
+        conversationMembers,
+        and(
+          eq(conversationMembers.conversationId, conversations.id),
+          eq(conversationMembers.userId, projectMembers.userId),
+        ),
+      )
+      .where(
+        and(
+          eq(conversations.kind, 'channel'),
+          eq(conversations.isPrivate, false),
+          isNull(conversationMembers.userId),
+        ),
+      );
+    if (missingMembers.length > 0) {
+      await this.db
+        .insert(conversationMembers)
+        .values(missingMembers)
+        .onConflictDoNothing();
+    }
+  }
+
+  /**
    * Adds a new project member to every open channel of the project inside
    * the caller's transaction; returns those channel ids so their sockets can
    * join the rooms after the commit.
@@ -555,7 +652,10 @@ export class ChannelsService {
 
   /**
    * Removes the user from every channel of the project inside the caller's
-   * transaction; returns the channel ids they were in.
+   * transaction; returns every channel whose room they could be in: all open
+   * channels of the project and the closed ones they are a member of. Open
+   * channels follow project membership, not conversation_members rows: a
+   * member added by the old API after the migration may have no row there.
    */
   async removeFromProjectChannels(
     tx: Transaction,
@@ -563,17 +663,23 @@ export class ChannelsService {
     userId: string,
   ): Promise<string[]> {
     const rows = await tx
-      .select({ conversationId: conversationMembers.conversationId })
-      .from(conversationMembers)
-      .innerJoin(
-        conversations,
-        eq(conversations.id, conversationMembers.conversationId),
+      .select({ conversationId: conversations.id })
+      .from(conversations)
+      .leftJoin(
+        conversationMembers,
+        and(
+          eq(conversationMembers.conversationId, conversations.id),
+          eq(conversationMembers.userId, userId),
+        ),
       )
       .where(
         and(
-          eq(conversationMembers.userId, userId),
           eq(conversations.projectId, projectId),
           eq(conversations.kind, 'channel'),
+          or(
+            eq(conversations.isPrivate, false),
+            isNotNull(conversationMembers.userId),
+          ),
         ),
       );
     const channelIds = rows.map((row) => row.conversationId);
@@ -592,7 +698,10 @@ export class ChannelsService {
 
   /**
    * Removes the user from every channel of the workspace inside the caller's
-   * transaction; returns the channel ids they were in.
+   * transaction; returns every channel whose room they could be in: all open
+   * channels of their projects and the closed ones they are a member of. Call
+   * it before deleting the workspace membership: project_members still has
+   * their projects then (it cascades with workspace_members).
    */
   async removeFromWorkspaceChannels(
     tx: Transaction,
@@ -600,17 +709,34 @@ export class ChannelsService {
     userId: string,
   ): Promise<string[]> {
     const rows = await tx
-      .select({ conversationId: conversationMembers.conversationId })
-      .from(conversationMembers)
-      .innerJoin(
-        conversations,
-        eq(conversations.id, conversationMembers.conversationId),
+      .select({ conversationId: conversations.id })
+      .from(conversations)
+      .leftJoin(
+        conversationMembers,
+        and(
+          eq(conversationMembers.conversationId, conversations.id),
+          eq(conversationMembers.userId, userId),
+        ),
+      )
+      .leftJoin(
+        projectMembers,
+        and(
+          eq(projectMembers.projectId, conversations.projectId),
+          eq(projectMembers.workspaceId, conversations.workspaceId),
+          eq(projectMembers.userId, userId),
+        ),
       )
       .where(
         and(
-          eq(conversationMembers.userId, userId),
           eq(conversations.workspaceId, workspaceId),
           eq(conversations.kind, 'channel'),
+          or(
+            and(
+              eq(conversations.isPrivate, false),
+              isNotNull(projectMembers.userId),
+            ),
+            isNotNull(conversationMembers.userId),
+          ),
         ),
       );
     const channelIds = rows.map((row) => row.conversationId);
@@ -629,8 +755,10 @@ export class ChannelsService {
 
   /**
    * Puts the user's sockets into the rooms of these channels, then checks
-   * access again and leaves the ones lost in the meantime (ADR-0020). Never
-   * rejects: the membership change is already committed.
+   * access again and leaves the ones lost in the meantime (ADR-0020). The
+   * compensating leave goes through `leaveChannelRooms()`, which re-checks
+   * access again: another membership added meanwhile must not lose the room to
+   * a stale leave. Never rejects: the membership change is already committed.
    */
   async joinChannelRooms(
     userId: string,
@@ -643,10 +771,12 @@ export class ChannelsService {
       const accessible = new Set(
         await findAccessibleConversationIds(this.db, userId),
       );
-      const lost = channelIds
-        .filter((channelId) => !accessible.has(channelId))
-        .map(chatRoom);
-      if (lost.length > 0) this.rooms.leave(userId, lost);
+      const lostIds = channelIds.filter(
+        (channelId) => !accessible.has(channelId),
+      );
+      if (lostIds.length > 0) {
+        await this.leaveChannelRooms(userId, lostIds);
+      }
     } catch (err) {
       // Fail closed: without a successful re-check we cannot tell whether
       // the user lost access in the meantime, so leave the rooms.
@@ -694,8 +824,10 @@ export class ChannelsService {
   /**
    * Puts the sockets of all these users into a channel's room, then checks
    * again that they are still in the project and takes out the ones removed
-   * in the meantime (ADR-0020). Used after creating an open channel and its
-   * project's default channel. Never rejects: the commit has happened.
+   * in the meantime (ADR-0020). The compensating leave goes through
+   * `leaveChannelRooms()` so a membership restored meanwhile keeps its room.
+   * Used after creating an open channel and its project's default channel.
+   * Never rejects: the commit has happened.
    */
   async joinProjectChannelRooms(
     projectId: string,
@@ -717,7 +849,9 @@ export class ChannelsService {
         );
       const stillSet = new Set(still.map((row) => row.userId));
       for (const userId of userIds) {
-        if (!stillSet.has(userId)) this.rooms.leave(userId, rooms);
+        if (!stillSet.has(userId)) {
+          await this.leaveChannelRooms(userId, [channelId]);
+        }
       }
     } catch (err) {
       // Fail closed: leave every user's sockets out of the new room when the
@@ -760,69 +894,6 @@ export class ChannelsService {
         ),
       )
       .orderBy(asc(conversations.createdAt), asc(conversations.id));
-  }
-
-  /**
-   * Creates the default public channel for a project that has none, e.g. one
-   * the old API created after the KAN-106 migration ran but before the new API
-   * replaced it. The unique index makes a racing second call harmless.
-   */
-  private async ensureDefaultChannel(
-    userId: string,
-    workspaceId: string,
-    projectId: string,
-  ): Promise<void> {
-    let created: { channelId: string; memberIds: string[] } | null;
-    try {
-      created = await this.db.transaction(async (tx) => {
-        await lockMembership(tx, userId, workspaceId);
-        const { projectRole } = await findProjectAccess(
-          tx,
-          userId,
-          workspaceId,
-          projectId,
-        );
-        if (projectRole === null) {
-          throw new ForbiddenException('Join the project to see its channels');
-        }
-        const members = await tx
-          .select({ userId: projectMembers.userId })
-          .from(projectMembers)
-          .where(eq(projectMembers.projectId, projectId));
-        const memberIds = members.map((member) => member.userId);
-        const [channel] = await tx
-          .insert(conversations)
-          .values({
-            workspaceId,
-            kind: 'channel',
-            projectId,
-            name: DEFAULT_CHANNEL_NAME,
-            isPrivate: false,
-          })
-          .returning({ id: conversations.id });
-        if (memberIds.length > 0) {
-          await tx.insert(conversationMembers).values(
-            memberIds.map((memberId) => ({
-              conversationId: channel.id,
-              userId: memberId,
-            })),
-          );
-        }
-        return { channelId: channel.id, memberIds };
-      });
-    } catch (err) {
-      // Another request created «Обсуждения» between the read and the insert:
-      // the unique index names it; the caller's next read returns it.
-      if (isUniqueViolation(err, 'conversations_project_name_unique')) {
-        return;
-      }
-      throw err;
-    }
-    await this.joinProjectChannelRooms(
-      projectId,
-      created.channelId,
-      created.memberIds,
-    );
   }
 
   private async findChannelInProject(

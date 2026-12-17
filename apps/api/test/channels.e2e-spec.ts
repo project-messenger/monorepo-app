@@ -11,6 +11,7 @@ import request from 'supertest';
 import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
+import { ChannelsService } from './../src/conversations/channels.service.js';
 import {
   conversationMembers,
   conversations,
@@ -350,9 +351,10 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       expect(await ownerTab.waitFor('message:new')).toEqual(message);
     });
 
-    it('is created on the first read of a project the old API created without it', async () => {
+    it('keeps GET read-only and backfills a project the old API created without a default channel on startup', async () => {
       // The deployment runs the migration before switching the API: a project
-      // created by the old API in between has no default channel yet.
+      // created by the old API in between has no default channel yet, and a
+      // member it added then has no row in an existing open channel.
       const [legacy] = await db
         .insert(projects)
         .values({ workspaceId, name: 'Legacy' })
@@ -371,9 +373,34 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
           role: 'developer',
         },
       ]);
-      const ownerTab = await socketOf(owner);
-      const devTab = await socketOf(dev, second);
-      await settle();
+      const general = await defaultChannel(owner);
+      await db
+        .delete(conversationMembers)
+        .where(
+          and(
+            eq(conversationMembers.conversationId, general.id),
+            eq(conversationMembers.userId, dev.id),
+          ),
+        );
+
+      // A read of a project without the default channel returns nothing and
+      // changes nothing (ADR-0013: GET does not write).
+      const empty = await http(owner).get(channelsPath(legacy.id)).expect(200);
+      expect(empty.body).toEqual([]);
+      expect(
+        await db
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(eq(conversations.projectId, legacy.id)),
+      ).toEqual([]);
+      expect(await channelMemberIds(general.id)).not.toContain(dev.id);
+
+      // Startup backfill (called from main.ts before listening) creates the
+      // default channel of the legacy project and fills the missing member.
+      const channelsService = first.app.get(ChannelsService);
+      await channelsService.backfillDefaultChannels();
+      // Second run is idempotent.
+      await channelsService.backfillDefaultChannels();
 
       const response = await http(owner)
         .get(channelsPath(legacy.id))
@@ -390,11 +417,10 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       expect(await channelMemberIds(channels[0].id)).toEqual(
         [owner.id, dev.id].sort(),
       );
-      // A second read returns the same channel, and the sockets of the
-      // project members are in its room.
-      expect(
-        (await http(owner).get(channelsPath(legacy.id)).expect(200)).body,
-      ).toEqual(channels);
+      expect(await channelMemberIds(general.id)).toContain(dev.id);
+      const ownerTab = await socketOf(owner);
+      const devTab = await socketOf(dev, second);
+      await settle();
       const message = await sent(devTab, channels[0].id, 'Hello, Legacy');
       expect(await ownerTab.waitFor('message:new')).toEqual(message);
     });
@@ -1192,6 +1218,38 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       ).toEqual(['Before removal']);
     });
 
+    it('removes a project member from open channel rooms even without a conversation_members row', async () => {
+      const general = await defaultChannel(owner);
+      // The old API added the member after the migration: no row in the
+      // existing open channel, but the user is in its room by project membership.
+      await db
+        .delete(conversationMembers)
+        .where(
+          and(
+            eq(conversationMembers.conversationId, general.id),
+            eq(conversationMembers.userId, dev.id),
+          ),
+        );
+      const ownerTab = await socketOf(owner);
+      const devTab = await socketOf(dev, second);
+      await settle();
+
+      const before = await sent(ownerTab, general.id, 'Before removal');
+      expect(await devTab.waitFor('message:new')).toEqual(before);
+
+      await http(owner)
+        .delete(
+          `/api/workspaces/${workspaceId}/projects/${projectId}/members/${dev.id}`,
+        )
+        .expect(204);
+
+      await sent(ownerTab, general.id, 'After removal');
+      await settle();
+      expect(
+        (devTab.received('message:new') as MessageBody[]).map((m) => m.text),
+      ).toEqual(['Before removal']);
+    });
+
     it('removes a Project Admin who leaves the project themselves from every channel and room', async () => {
       const general = await defaultChannel(owner);
       const secret = await createChannel(lead, {
@@ -1248,6 +1306,38 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       await sent(ownerTab, general.id, 'After workspace removal');
       await settle();
       expect(devTab.received('message:new')).toEqual([]);
+    });
+
+    it('takes a workspace member out of open channel rooms even without a conversation_members row', async () => {
+      const general = await defaultChannel(owner);
+      await db
+        .delete(conversationMembers)
+        .where(
+          and(
+            eq(conversationMembers.conversationId, general.id),
+            eq(conversationMembers.userId, dev.id),
+          ),
+        );
+      const ownerTab = await socketOf(owner);
+      const devTab = await socketOf(dev, second);
+      await settle();
+
+      const before = await sent(
+        ownerTab,
+        general.id,
+        'Before workspace removal',
+      );
+      expect(await devTab.waitFor('message:new')).toEqual(before);
+
+      await http(owner)
+        .delete(`/api/workspaces/${workspaceId}/members/${dev.id}`)
+        .expect(204);
+
+      await sent(ownerTab, general.id, 'After workspace removal');
+      await settle();
+      expect(
+        (devTab.received('message:new') as MessageBody[]).map((m) => m.text),
+      ).toEqual(['Before workspace removal']);
     });
 
     it('takes a member who leaves the workspace themselves out of the project channel rooms', async () => {
