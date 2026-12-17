@@ -92,7 +92,11 @@ function NewDirectMessageDialog(props: NewDirectMessageDialogProps) {
             </Typography>
           ) : isError ? (
             <div className="flex flex-col items-start gap-2">
-              <Typography variant="body-small" className="text-destructive">
+              <Typography
+                role="alert"
+                variant="body-small"
+                className="text-destructive"
+              >
                 Не удалось загрузить участников
               </Typography>
 

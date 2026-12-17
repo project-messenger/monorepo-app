@@ -32,6 +32,10 @@ function SidebarDirectMessages(props: SidebarDirectMessagesProps) {
 
   const directMessages = directMessagesQuery.data ?? [];
 
+  const isLoading =
+    directMessagesQuery.isPending ||
+    (directMessagesQuery.isError && directMessagesQuery.isFetching);
+
   function handleDialogOpenChange(open: boolean) {
     if (openDirectMessage.isPending) {
       return;
@@ -86,7 +90,7 @@ function SidebarDirectMessages(props: SidebarDirectMessagesProps) {
         />
       </div>
 
-      {directMessagesQuery.isPending ? (
+      {isLoading ? (
         <div role="status" className="flex flex-col gap-1 px-2">
           <span className="sr-only">Загрузка переписок</span>
           <div
@@ -102,6 +106,7 @@ function SidebarDirectMessages(props: SidebarDirectMessagesProps) {
         <div className="flex flex-col items-start gap-1 px-2">
           <Typography
             as="p"
+            role="alert"
             variant="body-small"
             className="text-sidebar-muted-foreground"
           >

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 import type { DirectMessage, WorkspaceMember } from "@/shared/api";
+import {
+  getConversationsControllerFindDirectMessagesQueryKey,
+  sessionQueryKey,
+} from "@/shared/api";
 
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { SidebarMobile } from "./sidebar-mobile";
@@ -543,6 +547,79 @@ describe("WorkspaceSidebar", () => {
     expect(attempts).toBe(2);
   });
 
+  it("показывает загрузку при повторном запросе после ошибки фонового обновления", async () => {
+    const user = userEvent.setup();
+    mockApi();
+
+    let attempts = 0;
+    let releaseResponse = () => {};
+
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/direct-messages`, async () => {
+        attempts++;
+
+        if (attempts === 2) {
+          return new HttpResponse(null, { status: 500 });
+        }
+
+        if (attempts === 3) {
+          await responseGate;
+        }
+
+        return HttpResponse.json(directMessages);
+      }),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WorkspaceSidebar workspaceId={orbitalId} />
+      </QueryClientProvider>,
+    );
+
+    try {
+      expect(
+        await screen.findByRole("link", { name: "Максим Волков" }),
+      ).toBeVisible();
+
+      await act(async () => {
+        await queryClient.invalidateQueries({
+          queryKey:
+            getConversationsControllerFindDirectMessagesQueryKey(orbitalId),
+        });
+      });
+
+      expect(
+        await screen.findByText("Не удалось загрузить переписки"),
+      ).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Повторить" }));
+
+      expect(await screen.findByText("Загрузка переписок")).toBeInTheDocument();
+
+      expect(
+        screen.queryByRole("button", { name: "Повторить" }),
+      ).not.toBeInTheDocument();
+
+      releaseResponse();
+
+      expect(
+        await screen.findByRole("link", { name: "Максим Волков" }),
+      ).toBeVisible();
+
+      expect(attempts).toBe(3);
+    } finally {
+      releaseResponse();
+    }
+  });
+
   it.each([false, true])(
     "не запрашивает переписки без доступного текущего пространства (overview=%s)",
     async (overview) => {
@@ -600,6 +677,51 @@ describe("WorkspaceSidebar", () => {
     expect(screen.queryByText("Личные сообщения")).not.toBeInTheDocument();
 
     expect(directMessagesRequest).not.toHaveBeenCalled();
+  });
+
+  it("скрывает личные переписки после истечения сессии", async () => {
+    mockApi();
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/direct-messages`, () =>
+        HttpResponse.json(directMessages),
+      ),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WorkspaceSidebar workspaceId={orbitalId} />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("link", { name: "Максим Волков" }),
+    ).toBeVisible();
+
+    server.use(
+      http.get(
+        `${API_URL}/api/auth/me`,
+        () => new HttpResponse(null, { status: 401 }),
+      ),
+    );
+
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: sessionQueryKey,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText("Личные сообщения")).not.toBeInTheDocument();
+
+      expect(
+        screen.queryByRole("link", { name: "Максим Волков" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("загружает участников только при открытии диалога и исключает текущего пользователя", async () => {
@@ -842,7 +964,7 @@ describe("WorkspaceSidebar", () => {
           conversationCreated = true;
 
           return HttpResponse.json(directMessages[0], {
-            status: 201,
+            status: 200,
           });
         },
       ),
@@ -905,7 +1027,7 @@ describe("WorkspaceSidebar", () => {
         }
 
         return HttpResponse.json(directMessages[0], {
-          status: 201,
+          status: 200,
         });
       }),
     );
@@ -989,7 +1111,7 @@ describe("WorkspaceSidebar", () => {
     server.use(
       http.post(`${API_URL}/api/workspaces/:id/direct-messages`, () =>
         HttpResponse.json(directMessages[0], {
-          status: 201,
+          status: 200,
         }),
       ),
     );

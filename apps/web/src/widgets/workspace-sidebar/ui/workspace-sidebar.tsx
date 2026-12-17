@@ -37,6 +37,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
   const overview = mode === "overview";
 
   const {
+    hasSession,
     userName,
     workspaces,
     isLoading,
@@ -47,7 +48,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
     refetch,
   } = useWorkspaceSidebarData(workspaceId, overview);
   const canCreate = canCreateProject(currentWorkspace?.role);
-  const canViewDirectMessages = currentWorkspace !== undefined;
+  const canViewDirectMessages = hasSession && currentWorkspace !== undefined;
 
   return (
     <div className={sidebarContentVariants({ mode })}>

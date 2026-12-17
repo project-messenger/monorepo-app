@@ -3,6 +3,7 @@ import type { Workspace } from "@/shared/api";
 
 /** Данные сайдбара пространства: пользователь, пространства и текущее. */
 type UseWorkspaceSidebarDataResult = {
+  hasSession: boolean;
   userName?: string;
   workspaces: Workspace[];
   isLoading: boolean;
@@ -38,6 +39,7 @@ function useWorkspaceSidebarData(
   );
 
   return {
+    hasSession: !!session.data,
     userName: session.data?.name,
     workspaces,
     isLoading:
