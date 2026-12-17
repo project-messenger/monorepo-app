@@ -30,18 +30,16 @@ function useDirectMessageMembers(
     member.name.toLowerCase().includes(normalizedSearch),
   );
 
-  const isError =
-    session.isError ||
-    (!session.isPending && currentUserId === undefined) ||
-    membersQuery.isError;
+  const isSessionUnavailable = session.isError || currentUserId === undefined;
 
-  const isLoading =
-    !isError &&
-    (session.isPending ||
-      (currentUserId !== undefined && membersQuery.isPending));
+  const isLoading = isSessionUnavailable
+    ? session.isPending || session.isFetching
+    : membersQuery.isPending ||
+      (membersQuery.isError && membersQuery.isFetching);
+  const isError = !isLoading && (isSessionUnavailable || membersQuery.isError);
 
   function refetch() {
-    if (currentUserId === undefined || session.isError) {
+    if (isSessionUnavailable) {
       void session.refetch();
     } else {
       void membersQuery.refetch();

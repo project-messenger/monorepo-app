@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
-import type { DirectMessage } from "@/shared/api";
+import type { DirectMessage, WorkspaceMember } from "@/shared/api";
 
 import { WorkspaceSidebar } from "./workspace-sidebar";
+import { SidebarMobile } from "./sidebar-mobile";
 
 const push = vi.fn();
 let pathname = "/";
@@ -59,6 +60,30 @@ const directMessages: DirectMessage[] = [
   },
 ];
 
+const workspaceMembers: WorkspaceMember[] = [
+  {
+    userId: orbitalId,
+    name: "Анна Смирнова",
+    email: "anna@orbital.team",
+    role: "owner",
+    joinedAt: "2026-12-16T08:00:00.000Z",
+  },
+  {
+    userId: directMessages[0].otherUser.id,
+    name: "Максим Волков",
+    email: "maxim@orbital.team",
+    role: "member",
+    joinedAt: "2026-12-16T08:00:00.000Z",
+  },
+  {
+    userId: directMessages[1].otherUser.id,
+    name: "Елена Орлова",
+    email: "elena@orbital.team",
+    role: "member",
+    joinedAt: "2026-12-16T08:00:00.000Z",
+  },
+];
+
 function mockApi(logout = vi.fn()) {
   server.use(
     http.get(`${API_URL}/api/auth/me`, () =>
@@ -71,6 +96,9 @@ function mockApi(logout = vi.fn()) {
     http.get(`${API_URL}/api/workspaces`, () => HttpResponse.json(workspaces)),
     http.get(`${API_URL}/api/workspaces/:id/direct-messages`, () =>
       HttpResponse.json([]),
+    ),
+    http.get(`${API_URL}/api/workspaces/:id/members`, () =>
+      HttpResponse.json(workspaceMembers),
     ),
     http.post(`${API_URL}/api/auth/logout`, () => {
       logout();
@@ -96,6 +124,20 @@ function renderSidebar(overview = false, workspaceId = orbitalId) {
       )}
     </QueryClientProvider>,
   );
+}
+
+async function openDirectMessageDialog(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Новое личное сообщение",
+    }),
+  );
+
+  return screen.findByRole("dialog", {
+    name: "Новое личное сообщение",
+  });
 }
 
 beforeEach(() => {
@@ -558,5 +600,450 @@ describe("WorkspaceSidebar", () => {
     expect(screen.queryByText("Личные сообщения")).not.toBeInTheDocument();
 
     expect(directMessagesRequest).not.toHaveBeenCalled();
+  });
+
+  it("загружает участников только при открытии диалога и исключает текущего пользователя", async () => {
+    const user = userEvent.setup();
+
+    mockApi();
+
+    const membersRequest = vi.fn();
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/members`, ({ params }) => {
+        membersRequest(params.id);
+
+        return HttpResponse.json(workspaceMembers);
+      }),
+    );
+
+    renderSidebar();
+
+    expect(await screen.findByText("Пока нет переписок")).toBeVisible();
+    expect(membersRequest).not.toHaveBeenCalled();
+
+    const dialog = await openDirectMessageDialog(user);
+
+    expect(
+      await within(dialog).findByRole("button", {
+        name: "Максим Волков",
+      }),
+    ).toBeVisible();
+
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Елена Орлова",
+      }),
+    ).toBeVisible();
+
+    expect(within(dialog).queryByText("Анна Смирнова")).not.toBeInTheDocument();
+
+    expect(
+      within(dialog).queryByText("maxim@orbital.team"),
+    ).not.toBeInTheDocument();
+
+    expect(within(dialog).getByText("МВ")).toBeVisible();
+
+    expect(membersRequest).toHaveBeenCalledWith(orbitalId);
+  });
+
+  it("фильтрует участников по имени без учёта регистра", async () => {
+    const user = userEvent.setup();
+
+    mockApi();
+    renderSidebar();
+
+    const dialog = await openDirectMessageDialog(user);
+
+    await within(dialog).findByRole("button", {
+      name: "Максим Волков",
+    });
+
+    const search = within(dialog).getByRole("searchbox", {
+      name: "Поиск собеседника",
+    });
+
+    await user.type(search, "ВОЛКОВ");
+
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Максим Волков",
+      }),
+    ).toBeVisible();
+
+    expect(
+      within(dialog).queryByRole("button", {
+        name: "Елена Орлова",
+      }),
+    ).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "Несуществующее имя");
+
+    expect(within(dialog).getByText("Никого не найдено")).toBeVisible();
+  });
+
+  it("показывает пустое состояние, если в пространстве только текущий пользователь", async () => {
+    const user = userEvent.setup();
+
+    mockApi();
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/members`, () =>
+        HttpResponse.json([workspaceMembers[0]]),
+      ),
+    );
+
+    renderSidebar();
+
+    const dialog = await openDirectMessageDialog(user);
+
+    expect(
+      await within(dialog).findByText("Нет доступных собеседников"),
+    ).toBeVisible();
+
+    expect(
+      within(dialog).queryByText("Никого не найдено"),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each(["Отмена", "Close", "Escape"])(
+    "закрывает диалог через %s и очищает поиск при повторном открытии",
+    async (closeAction) => {
+      const user = userEvent.setup();
+
+      mockApi();
+      renderSidebar();
+
+      const dialog = await openDirectMessageDialog(user);
+
+      await within(dialog).findByRole("button", {
+        name: "Максим Волков",
+      });
+
+      await user.type(
+        within(dialog).getByRole("searchbox", {
+          name: "Поиск собеседника",
+        }),
+        "Максим",
+      );
+
+      if (closeAction === "Escape") {
+        await user.keyboard("{Escape}");
+      } else {
+        await user.click(
+          within(dialog).getByRole("button", {
+            name: closeAction,
+          }),
+        );
+      }
+
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", {
+            name: "Новое личное сообщение",
+          }),
+        ).not.toBeInTheDocument();
+      });
+
+      const reopenedDialog = await openDirectMessageDialog(user);
+
+      expect(
+        within(reopenedDialog).getByRole("searchbox", {
+          name: "Поиск собеседника",
+        }),
+      ).toHaveValue("");
+    },
+  );
+
+  it("повторяет загрузку участников после ошибки", async () => {
+    const user = userEvent.setup();
+
+    mockApi();
+
+    let attempts = 0;
+    let releaseResponse = () => {};
+
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/members`, async () => {
+        attempts++;
+
+        if (attempts === 1) {
+          return new HttpResponse(null, { status: 500 });
+        }
+
+        await responseGate;
+
+        return HttpResponse.json(workspaceMembers);
+      }),
+    );
+
+    renderSidebar();
+
+    const dialog = await openDirectMessageDialog(user);
+
+    try {
+      expect(
+        await within(dialog).findByText("Не удалось загрузить участников"),
+      ).toBeVisible();
+
+      await user.click(
+        within(dialog).getByRole("button", {
+          name: "Повторить",
+        }),
+      );
+
+      expect(
+        await within(dialog).findByText("Загрузка участников..."),
+      ).toBeVisible();
+
+      expect(
+        within(dialog).queryByRole("button", {
+          name: "Повторить",
+        }),
+      ).not.toBeInTheDocument();
+
+      releaseResponse();
+
+      expect(
+        await within(dialog).findByRole("button", {
+          name: "Максим Волков",
+        }),
+      ).toBeVisible();
+
+      expect(attempts).toBe(2);
+    } finally {
+      releaseResponse();
+    }
+  });
+
+  it("открывает переписку и обновляет список после успешной мутации", async () => {
+    const user = userEvent.setup();
+
+    mockApi();
+
+    let conversationCreated = false;
+    const openRequest = vi.fn();
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:id/direct-messages`, () =>
+        HttpResponse.json(conversationCreated ? [directMessages[0]] : []),
+      ),
+
+      http.post(
+        `${API_URL}/api/workspaces/:id/direct-messages`,
+        async ({ request, params }) => {
+          openRequest(params.id, await request.json());
+
+          conversationCreated = true;
+
+          return HttpResponse.json(directMessages[0], {
+            status: 201,
+          });
+        },
+      ),
+    );
+
+    renderSidebar();
+
+    expect(await screen.findByText("Пока нет переписок")).toBeVisible();
+
+    const dialog = await openDirectMessageDialog(user);
+
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Максим Волков",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(push).toHaveBeenCalledWith(
+        ROUTES.workspaceDirectMessage(orbitalId, directMessages[0].id),
+      );
+    });
+
+    expect(openRequest).toHaveBeenCalledWith(orbitalId, {
+      userId: directMessages[0].otherUser.id,
+    });
+
+    expect(openRequest).toHaveBeenCalledTimes(1);
+
+    expect(
+      await screen.findByRole("link", {
+        name: "Максим Волков",
+      }),
+    ).toBeVisible();
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("Пока нет переписок")).not.toBeInTheDocument();
+  });
+
+  it("блокирует закрытие во время мутации и позволяет повторить запрос после ошибки", async () => {
+    const user = userEvent.setup();
+
+    mockApi();
+
+    let attempts = 0;
+    let releaseResponse = () => {};
+
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+
+    server.use(
+      http.post(`${API_URL}/api/workspaces/:id/direct-messages`, async () => {
+        attempts++;
+
+        if (attempts === 1) {
+          await responseGate;
+
+          return new HttpResponse(null, { status: 500 });
+        }
+
+        return HttpResponse.json(directMessages[0], {
+          status: 201,
+        });
+      }),
+    );
+
+    renderSidebar();
+
+    const dialog = await openDirectMessageDialog(user);
+
+    try {
+      await user.click(
+        await within(dialog).findByRole("button", {
+          name: "Максим Волков",
+        }),
+      );
+
+      expect(
+        await within(dialog).findByText("Открываем переписку..."),
+      ).toBeVisible();
+
+      expect(
+        within(dialog).getByRole("button", {
+          name: "Максим Волков",
+        }),
+      ).toBeDisabled();
+
+      expect(
+        within(dialog).getByRole("button", {
+          name: "Отмена",
+        }),
+      ).toBeDisabled();
+
+      expect(
+        within(dialog).getByRole("button", {
+          name: "Close",
+        }),
+      ).toBeDisabled();
+
+      await user.keyboard("{Escape}");
+
+      expect(dialog).toBeVisible();
+
+      releaseResponse();
+
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "Не удалось открыть переписку. Попробуйте ещё раз.",
+      );
+
+      expect(push).not.toHaveBeenCalled();
+
+      const memberButton = within(dialog).getByRole("button", {
+        name: "Максим Волков",
+      });
+
+      expect(memberButton).toBeEnabled();
+
+      expect(
+        within(dialog).getByRole("button", {
+          name: "Отмена",
+        }),
+      ).toBeEnabled();
+
+      await user.click(memberButton);
+
+      await waitFor(() => {
+        expect(push).toHaveBeenCalledWith(
+          ROUTES.workspaceDirectMessage(orbitalId, directMessages[0].id),
+        );
+      });
+
+      expect(attempts).toBe(2);
+    } finally {
+      releaseResponse();
+    }
+  });
+
+  it("закрывает выдвижной сайдбар только после успешного открытия переписки", async () => {
+    const user = userEvent.setup();
+
+    mockApi();
+
+    server.use(
+      http.post(`${API_URL}/api/workspaces/:id/direct-messages`, () =>
+        HttpResponse.json(directMessages[0], {
+          status: 201,
+        }),
+      ),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+      },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SidebarMobile workspaceId={orbitalId} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Открыть меню" }));
+
+    const dialog = await openDirectMessageDialog(user);
+
+    await user.click(within(dialog).getByRole("button", { name: "Отмена" }));
+
+    expect(
+      await screen.findByRole("dialog", {
+        name: "Меню пространства",
+      }),
+    ).toBeVisible();
+
+    expect(push).not.toHaveBeenCalled();
+
+    const reopenedDialog = await openDirectMessageDialog(user);
+
+    await user.click(
+      await within(reopenedDialog).findByRole("button", {
+        name: "Максим Волков",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", {
+          name: "Меню пространства",
+        }),
+      ).not.toBeInTheDocument();
+
+      expect(
+        screen.queryByRole("dialog", {
+          name: "Новое личное сообщение",
+        }),
+      ).not.toBeInTheDocument();
+    });
+
+    expect(push).toHaveBeenCalledWith(
+      ROUTES.workspaceDirectMessage(orbitalId, directMessages[0].id),
+    );
   });
 });

@@ -63,7 +63,11 @@ function NewDirectMessageDialog(props: NewDirectMessageDialogProps) {
         <PlusIcon aria-hidden className="size-4" />
       </DialogTrigger>
 
-      <DialogContent forceRenderBackdrop className="gap-6 sm:max-w-lg">
+      <DialogContent
+        forceRenderBackdrop
+        closeButtonDisabled={isOpening}
+        className="gap-6 sm:max-w-lg"
+      >
         <DialogHeader>
           <DialogTitle>Новое личное сообщение</DialogTitle>
           <DialogDescription>Выберите собеседника</DialogDescription>
@@ -147,7 +151,10 @@ function NewDirectMessageDialog(props: NewDirectMessageDialogProps) {
         )}
 
         <DialogFooter>
-          <DialogClose render={<Button variant="link" size="default" />}>
+          <DialogClose
+            disabled={isOpening}
+            render={<Button variant="link" size="default" />}
+          >
             Отмена
           </DialogClose>
         </DialogFooter>

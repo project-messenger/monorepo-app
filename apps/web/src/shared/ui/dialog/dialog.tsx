@@ -44,10 +44,12 @@ function DialogContent({
   children,
   showCloseButton = true,
   forceRenderBackdrop = false,
+  closeButtonDisabled = false,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   forceRenderBackdrop?: boolean;
+  closeButtonDisabled?: boolean;
 }) {
   return (
     <DialogPortal>
@@ -65,6 +67,7 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
+            disabled={closeButtonDisabled}
             render={
               <Button
                 variant="ghost"
