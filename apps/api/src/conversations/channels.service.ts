@@ -10,6 +10,8 @@ import {
 import { InjectDrizzle } from '@nestjs/drizzle';
 import type { Message } from '@app/shared';
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import type { Pool, PoolClient } from 'pg';
 import { describeDatabaseError } from '../database/database-error.js';
 import type { Database, Transaction } from '../database/database.js';
 import { isUniqueViolation } from '../database/unique-violation.js';
@@ -92,6 +94,7 @@ export class ChannelsService implements OnModuleDestroy {
   private retryTimer?: NodeJS.Timeout;
   private reconcileTimer?: NodeJS.Timeout;
   private readonly pendingReconciles = new Map<string, Set<string>>();
+  private deferredBackfillWorkspaces: string[] = [];
   private destroyed = false;
 
   constructor(
@@ -106,6 +109,7 @@ export class ChannelsService implements OnModuleDestroy {
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
     this.reconcileTimer = undefined;
     this.pendingReconciles.clear();
+    this.deferredBackfillWorkspaces = [];
   }
 
   // The project channels API.
@@ -199,6 +203,16 @@ export class ChannelsService implements OnModuleDestroy {
         if (!canCreateChannel(projectRole)) {
           throw new ForbiddenException(
             'Only a Project Admin may create channels',
+          );
+        }
+        // The default name is reserved for the startup backfill: a closed
+        // channel with it would take the shared unique name and keep the
+        // project without the open default channel. The same lock workspace
+        // row as the backfill makes the check and the backfill queue up.
+        if (body.name.toLowerCase() === DEFAULT_CHANNEL_NAME.toLowerCase()) {
+          throw new ConflictException(
+            'A channel with this name is already in the project',
+            { errorCode: 'channel_name_taken' },
           );
         }
         const [row] = await tx
@@ -552,17 +566,22 @@ export class ChannelsService implements OnModuleDestroy {
    * channel created normally, so open tabs on other instances receive its
    * messages without reconnecting. A failed workspace is logged and does not
    * stop startup or the other workspaces; failed or deferred workspaces are
-   * retried in the background with a pause. The startup attempt has a total
-   * budget covering discovery, every workspace transaction and the post-commit
-   * room subscriptions: lock waits, statements and transactions time out and
-   * roll back instead of keeping the HTTP port closed, and unfinished room
-   * checks go to the background reconciliation queue.
+   * retried in the background with a pause. Workspaces deferred by the budget
+   * go first on the next attempt, so one held lock cannot starve the rest.
+   * The startup attempt has a total budget covering discovery, every workspace
+   * transaction and the post-commit room subscriptions: lock waits, statements
+   * and transactions time out and roll back, and a client-side deadline
+   * cancels a silent server too, instead of keeping the HTTP port closed.
+   * Unfinished room checks go to the background reconciliation queue.
    */
-  async backfillDefaultChannels(): Promise<void> {
+  async backfillDefaultChannels(
+    options: { budgetMs?: number } = {},
+  ): Promise<void> {
+    const budgetMs = options.budgetMs ?? BACKFILL_STARTUP_BUDGET_MS;
     this.clearBackfillRetry();
     let failed = false;
     try {
-      const deadline = Date.now() + BACKFILL_STARTUP_BUDGET_MS;
+      const deadline = Date.now() + budgetMs;
       const defaultName = DEFAULT_CHANNEL_NAME.toLowerCase();
       const { missingDefaultWorkspaces, missingMemberWorkspaces } =
         await this.withTimeoutTransaction(deadline, async (tx) => {
@@ -607,19 +626,30 @@ export class ChannelsService implements OnModuleDestroy {
             .groupBy(conversations.workspaceId);
           return { missingDefaultWorkspaces, missingMemberWorkspaces };
         });
-      const workspaceIds = [
+      const discoveredIds = [
         ...new Set([
           ...missingDefaultWorkspaces.map((row) => row.workspaceId),
           ...missingMemberWorkspaces.map((row) => row.workspaceId),
         ]),
       ];
+      const discoveredSet = new Set(discoveredIds);
+      const deferredFirst = this.deferredBackfillWorkspaces.filter((id) =>
+        discoveredSet.has(id),
+      );
+      const deferredSet = new Set(deferredFirst);
+      const workspaceIds = [
+        ...deferredFirst,
+        ...discoveredIds.filter((id) => !deferredSet.has(id)),
+      ];
+      const skipped: string[] = [];
       for (const [index, workspaceId] of workspaceIds.entries()) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) {
           failed = true;
+          skipped.push(...workspaceIds.slice(index));
           this.logger.warn(
             `Deferring channel backfill of ${workspaceIds.length - index} workspace(s): ` +
-              `the ${BACKFILL_STARTUP_BUDGET_MS / 1000} s startup budget is exhausted`,
+              `the ${budgetMs / 1000} s startup budget is exhausted`,
           );
           break;
         }
@@ -769,6 +799,7 @@ export class ChannelsService implements OnModuleDestroy {
           );
         }
       }
+      this.deferredBackfillWorkspaces = skipped;
     } catch (err) {
       failed = true;
       throw err;
@@ -935,8 +966,9 @@ export class ChannelsService implements OnModuleDestroy {
    * Puts the user's sockets into the rooms of these channels only after a
    * fresh access check, then checks again and leaves the ones lost in the
    * meantime (ADR-0020). Checking before joining keeps a delayed subscription
-   * after a removal from adding the excluded user to the room at all; the
-   * second check closes the window between the check and the join. The
+   * started after a removal from adding the excluded user to the room at all;
+   * a removal between the check and the join is caught by the second check,
+   * which takes the sockets out again (they may be in the room briefly). The
    * compensating leave goes through `leaveChannelRooms()`, which re-checks
    * access again: another membership added meanwhile must not lose the room to
    * a stale leave. With `deadline`, the reads share the startup backfill
@@ -1111,22 +1143,137 @@ export class ChannelsService implements OnModuleDestroy {
   /**
    * One transaction whose lock, statement and total time stay within the
    * startup backfill budget (PostgreSQL 18: `transaction_timeout`),
-   * rolling back on timeout.
+   * rolling back on timeout. If PostgreSQL stops answering altogether, the
+   * client-side deadline destroys the connection and lets startup continue;
+   * it also bounds time spent waiting for a free pool client.
    */
   private async withTimeoutTransaction<T>(
     deadline: number,
     run: (tx: Transaction) => Promise<T>,
   ): Promise<T> {
+    const pool = (this.db as { $client?: Pool }).$client;
+    if (!pool || typeof pool.connect !== 'function') {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw backfillBudgetExhausted();
+      return this.withDeadline(remaining, () =>
+        this.db.transaction((tx) => this.runWithTimeouts(tx, remaining, run)),
+      );
+    }
+    const client = await this.acquirePoolClient(pool, deadline);
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      throw new Error('Channel backfill startup budget is exhausted');
+      client.release();
+      throw backfillBudgetExhausted();
     }
-    const timeout = `${remaining}ms`;
-    return this.db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select set_config('lock_timeout', ${timeout}, true), set_config('statement_timeout', ${timeout}, true), set_config('transaction_timeout', ${timeout}, true)`,
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (err: unknown, value?: T) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (err !== undefined) {
+          // Destroy the connection on failure/timeout: a query cancelled
+          // client-side may still be waiting for the server, and the pool
+          // must not hand that session to another request.
+          client.release(
+            err instanceof Error ? err : new Error(describeDatabaseError(err)),
+          );
+          reject(err);
+        } else {
+          client.release();
+          resolve(value as T);
+        }
+      };
+      timer = setTimeout(() => finish(backfillBudgetExhausted()), remaining);
+      let transaction: Promise<T>;
+      try {
+        transaction = drizzle({ client }).transaction((tx) =>
+          this.runWithTimeouts(tx, remaining, run),
+        );
+      } catch (err) {
+        finish(err);
+        return;
+      }
+      void transaction.then(
+        (value) => finish(undefined, value),
+        (err: unknown) => finish(err),
       );
-      return run(tx);
+    });
+  }
+
+  private async runWithTimeouts<T>(
+    tx: Transaction,
+    remaining: number,
+    run: (tx: Transaction) => Promise<T>,
+  ): Promise<T> {
+    const timeout = `${remaining}ms`;
+    await tx.execute(
+      sql`select set_config('lock_timeout', ${timeout}, true), set_config('statement_timeout', ${timeout}, true), set_config('transaction_timeout', ${timeout}, true)`,
+    );
+    return run(tx);
+  }
+
+  private async acquirePoolClient(
+    pool: Pool,
+    deadline: number,
+  ): Promise<PoolClient> {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw backfillBudgetExhausted();
+    const pending = pool.connect();
+    return new Promise<PoolClient>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(backfillBudgetExhausted());
+      }, remaining);
+      void pending.then(
+        (client) => {
+          if (settled) {
+            client.release();
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          resolve(client);
+        },
+        (err: unknown) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        },
+      );
+    });
+  }
+
+  private async withDeadline<T>(
+    remaining: number,
+    start: () => Promise<T>,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (err: unknown, value?: T) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (err !== undefined) reject(err);
+        else resolve(value as T);
+      };
+      timer = setTimeout(() => finish(backfillBudgetExhausted()), remaining);
+      let pending: Promise<T>;
+      try {
+        pending = start();
+      } catch (err) {
+        finish(err);
+        return;
+      }
+      void pending.then(
+        (value) => finish(undefined, value),
+        (err: unknown) => finish(err),
+      );
     });
   }
 
@@ -1262,6 +1409,10 @@ function toChannel(row: ChannelRow, isMember: boolean): Channel {
     lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+function backfillBudgetExhausted() {
+  return new Error('Channel backfill startup budget is exhausted');
 }
 
 function channelNotFound() {

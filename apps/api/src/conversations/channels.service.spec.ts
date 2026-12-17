@@ -1,5 +1,6 @@
 import { HttpException, Logger } from '@nestjs/common';
-import { DrizzleQueryError } from 'drizzle-orm';
+import { DrizzleQueryError, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { Database } from '../database/database.js';
@@ -82,6 +83,15 @@ describe('ChannelsService', () => {
     queries.filter((query) =>
       ['insert', 'update', 'delete'].includes(query.kind),
     );
+  const dialect = new PgDialect();
+  const querySql = (query: FakeQuery) => {
+    for (const arg of Object.values(query.args)) {
+      if (arg && typeof arg === 'object' && 'queryChunks' in arg) {
+        return dialect.sqlToQuery(arg as SQL);
+      }
+    }
+    return undefined;
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -416,6 +426,29 @@ describe('ChannelsService', () => {
         body: { errorCode: 'channel_name_taken' },
       });
       expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('reserves the default channel name for the startup backfill in any case', async () => {
+      for (const name of [DEFAULT_CHANNEL_NAME, 'обсуждения']) {
+        const channels = service([
+          ...signedInAs('member'),
+          access('member', 'project_admin'),
+        ]);
+
+        expect(
+          await errorOf(
+            channels.create(me, workspaceId, projectId, {
+              name,
+              isPrivate: true,
+            }),
+          ),
+        ).toMatchObject({
+          status: 409,
+          body: { errorCode: 'channel_name_taken' },
+        });
+        expect(writes()).toEqual([]);
+        expect(rooms.join).not.toHaveBeenCalled();
+      }
     });
 
     it('rejects on any other database error', async () => {
@@ -829,9 +862,29 @@ describe('ChannelsService', () => {
 
       await channels.backfillDefaultChannels();
 
-      expect(queries.some((query) => query.args.for === 'update')).toBe(true);
-      // Lock and statement waits are bounded by the startup budget.
-      expect(queries.some((query) => query.kind === 'execute')).toBe(true);
+      const lockIndex = queries.findIndex(
+        (query) => query.args.for === 'update',
+      );
+      expect(lockIndex).toBeGreaterThanOrEqual(0);
+      const timeoutIndex = queries.findIndex(
+        (query) => query.kind === 'execute',
+      );
+      expect(timeoutIndex).toBeGreaterThanOrEqual(0);
+      expect(timeoutIndex).toBeLessThan(lockIndex);
+      // Lock and statement waits are bounded by the remaining startup budget
+      // before the workspace lock query runs.
+      const timeoutQuery = querySql(queries[timeoutIndex]);
+      expect(timeoutQuery?.sql).toContain('set_config');
+      expect(timeoutQuery?.sql).toContain('lock_timeout');
+      expect(timeoutQuery?.sql).toContain('statement_timeout');
+      expect(timeoutQuery?.sql).toContain('transaction_timeout');
+      expect(timeoutQuery?.params).toHaveLength(3);
+      for (const param of timeoutQuery?.params ?? []) {
+        expect(param).toMatch(/^\d+ms$/);
+        const ms = Number.parseInt(String(param), 10);
+        expect(ms).toBeGreaterThan(0);
+        expect(ms).toBeLessThanOrEqual(BACKFILL_STARTUP_BUDGET_MS);
+      }
       const inserts = writes();
       expect(inserts.map((query) => query.kind)).toEqual(['insert', 'insert']);
       expect(inserts[0].args.values).toEqual({
@@ -1031,15 +1084,13 @@ describe('ChannelsService', () => {
       ]);
       const originalTransaction = fake.db.transaction.bind(fake.db);
       let transactions = 0;
-      let failFirst!: (err: Error) => void;
       Object.assign(fake.db, {
         transaction: (run: (tx: Database) => Promise<unknown>) => {
           transactions += 1;
-          // 1 — discovery, 2 — the workspace transaction holding the lock.
+          // 1 — discovery, 2 — a transaction with a silent server: it never
+          // settles on its own, so the client-side deadline must end it.
           if (transactions === 2) {
-            return new Promise((_, reject) => {
-              failFirst = reject;
-            });
+            return new Promise(() => undefined);
           }
           return originalTransaction(run);
         },
@@ -1054,7 +1105,6 @@ describe('ChannelsService', () => {
         const running = channels.backfillDefaultChannels();
         await vi.waitFor(() => expect(transactions).toBe(2));
         await vi.advanceTimersByTimeAsync(BACKFILL_STARTUP_BUDGET_MS);
-        failFirst(new Error('lock timeout'));
         await expect(running).resolves.toBeUndefined();
 
         expect(transactions).toBe(2);
@@ -1067,6 +1117,64 @@ describe('ChannelsService', () => {
         ).toEqual([]);
         // The deferred workspace is picked up by the scheduled retry.
         expect(vi.getTimerCount()).toBe(1);
+      } finally {
+        channels.onModuleDestroy();
+        error.mockRestore();
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('tries workspaces deferred by the budget before workspaces that used it on retry', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-18T00:00:00Z') });
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const warn = vi
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([
+        [{ workspaceId: 'ws-1' }, { workspaceId: 'ws-2' }],
+        [],
+        [{ workspaceId: 'ws-1' }, { workspaceId: 'ws-2' }],
+        [],
+        [{ id: 'ws-2', name: 'Second' }],
+        [],
+        [],
+        [],
+      ]);
+      const originalTransaction = fake.db.transaction.bind(fake.db);
+      let transactions = 0;
+      Object.assign(fake.db, {
+        transaction: (run: (tx: Database) => Promise<unknown>) => {
+          transactions += 1;
+          // 1 — discovery, 2 — ws-1 holding the lock until the budget ends.
+          if (transactions === 2) {
+            return new Promise(() => undefined);
+          }
+          return originalTransaction(run);
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      try {
+        const running = channels.backfillDefaultChannels();
+        await vi.waitFor(() => expect(transactions).toBe(2));
+        await vi.advanceTimersByTimeAsync(BACKFILL_STARTUP_BUDGET_MS);
+        await expect(running).resolves.toBeUndefined();
+
+        await vi.advanceTimersByTimeAsync(BACKFILL_RETRY_MS);
+
+        expect(transactions).toBe(5);
+        const lockedWorkspaces = fake.queries
+          .filter((query) => query.args.for === 'update')
+          .map((query) => querySql(query)?.params[0]);
+        expect(lockedWorkspaces).toEqual(['ws-2', 'ws-1']);
+        expect(vi.getTimerCount()).toBe(0);
       } finally {
         channels.onModuleDestroy();
         error.mockRestore();

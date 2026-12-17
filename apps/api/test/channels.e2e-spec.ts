@@ -399,6 +399,82 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       expect(await channelMemberIds(channel.id)).toEqual([owner.id]);
     });
 
+    it('reserves the default name for the backfill of a project without it', async () => {
+      const [legacy] = await db
+        .insert(projects)
+        .values({ workspaceId, name: 'Reserved' })
+        .returning({ id: projects.id });
+      await db.insert(projectMembers).values({
+        projectId: legacy.id,
+        workspaceId,
+        userId: owner.id,
+        role: 'project_admin',
+      });
+
+      const reserved = await http(owner)
+        .post(channelsPath(legacy.id))
+        .send({ name: 'обсуждения', isPrivate: true })
+        .expect(409);
+      expect(reserved.body).toMatchObject({
+        errorCode: 'channel_name_taken',
+      });
+      // Other names stay available before the background retry restores it.
+      const general = await createChannel(
+        owner,
+        { name: 'General' },
+        legacy.id,
+      );
+      expect(general.name).toBe('General');
+
+      const starting = await initInstance();
+      await starting.get(ChannelsService).backfillDefaultChannels();
+
+      const list = await http(owner).get(channelsPath(legacy.id)).expect(200);
+      expect(
+        (list.body as ChannelBody[]).map((channel) => [
+          channel.name,
+          channel.isPrivate,
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          ['Обсуждения', false],
+          ['General', false],
+        ]),
+      );
+    });
+
+    it('bounds a held workspace lock during startup and leaves the project for retry', async () => {
+      const [legacy] = await db
+        .insert(projects)
+        .values({ workspaceId, name: 'Locked legacy' })
+        .returning({ id: projects.id });
+      const starting = await initInstance();
+      const channelsService = starting.get(ChannelsService);
+      let elapsed = 0;
+      try {
+        await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select id from workspaces where id = ${workspaceId} for update`,
+          );
+          const startedAt = Date.now();
+          await channelsService.backfillDefaultChannels({ budgetMs: 500 });
+          elapsed = Date.now() - startedAt;
+        });
+      } finally {
+        channelsService.onModuleDestroy();
+      }
+
+      // PostgreSQL lock_timeout ended the wait, not a manual rejection.
+      expect(elapsed).toBeGreaterThanOrEqual(400);
+      expect(elapsed).toBeLessThan(2000);
+      expect(
+        await db
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(eq(conversations.projectId, legacy.id)),
+      ).toEqual([]);
+    });
+
     it('puts already connected project members into the default channel room', async () => {
       const ownerTab = await socketOf(owner);
       const devTab = await socketOf(dev, second);
