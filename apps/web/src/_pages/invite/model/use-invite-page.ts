@@ -8,6 +8,7 @@ import {
   ApiError,
   getInvitationsControllerFindMineQueryKey,
   getWorkspacesControllerFindMineQueryKey,
+  getWorkspacesControllerFindMineQueryOptions,
   useInvitationsControllerAcceptByToken,
   useInvitationsControllerPreview,
   useInvitationsControllerRegisterByToken,
@@ -115,6 +116,9 @@ export function useInvitePage(token: string) {
   // Ошибка регистрации форсит view входа, даже если preview.hasAccount=false.
   const [showLoginForm, setShowLoginForm] = useState(false);
   const [recovery, setRecovery] = useState<RegisterRecovery | null>(null);
+  // email приглашённого храним отдельно от recovery, чтобы экран несовпадения
+  // пережил сброс recovery и preview 404.
+  const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const previewQuery = useInvitationsControllerPreview(token, {
@@ -135,6 +139,20 @@ export function useInvitePage(token: string) {
     await queryClient.invalidateQueries({
       queryKey: getInvitationsControllerFindMineQueryKey(),
     });
+  }
+
+  // 5xx мог прийти до commit — членство не создано, а приглашение действует;
+  // совпадение email не гарантирует членство; при ошибке запроса считаем,
+  // что членства нет.
+  async function isWorkspaceMember(workspaceId: string): Promise<boolean> {
+    try {
+      const workspaces = await queryClient.fetchQuery(
+        getWorkspacesControllerFindMineQueryOptions(),
+      );
+      return workspaces.some((workspace) => workspace.id === workspaceId);
+    } catch {
+      return false;
+    }
   }
 
   function onAccept() {
@@ -165,15 +183,21 @@ export function useInvitePage(token: string) {
     await storeSessionUser(queryClient, user);
     if (recovery === null) return;
     // В recovery-форме входа email можно изменить и войти другим аккаунтом:
-    // в пространство из recovery ведёт только совпавший email, иначе
-    // сбрасываем recovery и страница показывает обычное несовпадение.
+    // сбрасываем recovery. invitedEmail переживает сброс, поэтому экран
+    // несовпадения покажется, даже если preview уже 404.
     if (user.email.toLowerCase() !== recovery.email.toLowerCase()) {
       setRecovery(null);
       return;
     }
-    // После неопределённого 5xx аккаунт и членство могли быть созданы, а
-    // приглашение использовано: обычный вход ведёт сразу в пространство,
-    // без повторного принятия. Идём по id из recovery: preview мог стать 404.
+    // 5xx мог прийти до commit: email совпал, но членства нет. Сбрасываем
+    // recovery — страница покажет принятие приглашения, если оно ещё действует.
+    const isMember = await isWorkspaceMember(recovery.workspaceId);
+    if (!isMember) {
+      setRecovery(null);
+      return;
+    }
+    // Членство уже создано (в т.ч. при 500 после создания), preview мог стать
+    // 404 — идём сразу в пространство.
     await invalidateFindMine();
     router.replace(ROUTES.workspaceMembers(recovery.workspaceId));
   }
@@ -224,6 +248,7 @@ export function useInvitePage(token: string) {
                 workspaceId: preview.workspaceId,
                 email: preview.email,
               });
+              setInvitedEmail(preview.email);
             } else {
               setRegisterError(REGISTER_ERROR_GENERIC);
             }
@@ -251,9 +276,12 @@ export function useInvitePage(token: string) {
   // Развилка из docs/auth-flows.md §1б. `session.data` — `User | null`
   // (`null` — анонимный пользователь, не ошибка), `undefined` — запрос ещё идёт.
   let view: InvitePageView;
+  const isSessionReady = !session.isPending && !session.isError;
+  const currentUser = isSessionReady ? session.data : undefined;
+  const mismatchEmail = invitedEmail ?? recovery?.email ?? null;
   // Восстановление после неопределённого 5xx проверяем раньше preview:
-  // даже если preview уже 404, пользователь должен увидеть форму входа.
-  if (recovery !== null && !session.isPending && !session.isError) {
+  // даже если preview уже 404, анонимному пользователю показываем форму входа.
+  if (recovery !== null && isSessionReady && currentUser === null) {
     view = {
       status: "login",
       workspaceName: recovery.workspaceName,
@@ -261,6 +289,24 @@ export function useInvitePage(token: string) {
       notice: REGISTER_ERROR_UNCERTAIN,
       canRetryRegistration: true,
     };
+  } else if (
+    // Несовпадение проверяем раньше previewQuery.isError: сохранённый email
+    // приглашённого держит экран несовпадения, даже если preview уже 404.
+    isSessionReady &&
+    currentUser != null &&
+    mismatchEmail !== null &&
+    currentUser.email.toLowerCase() !== mismatchEmail.toLowerCase()
+  ) {
+    view = {
+      status: "mismatch",
+      invitedEmail: mismatchEmail,
+      currentEmail: currentUser.email,
+      isLoggingOut: logout.isPending,
+      logoutError,
+    };
+  } else if (recovery !== null && isSessionReady) {
+    // Recovery с залогиненным пользователем: идёт проверка членства — loading.
+    view = { status: "loading" };
   } else if (previewQuery.isError) {
     // 404 — Nest-ответ по умолчанию, без errorCode: ссылка недействительна.
     view =
@@ -274,12 +320,11 @@ export function useInvitePage(token: string) {
     view = { status: "error" };
   } else {
     const preview = previewQuery.data;
-    const user = session.data;
-    if (!preview || user === undefined) {
+    if (!preview || currentUser === undefined) {
       view = { status: "loading" };
     } else if (
-      user &&
-      user.email.toLowerCase() === preview.email.toLowerCase()
+      currentUser &&
+      currentUser.email.toLowerCase() === preview.email.toLowerCase()
     ) {
       view = {
         status: "accept",
@@ -290,11 +335,11 @@ export function useInvitePage(token: string) {
         isAccepting: acceptMutation.isPending,
         acceptError,
       };
-    } else if (user) {
+    } else if (currentUser) {
       view = {
         status: "mismatch",
         invitedEmail: preview.email,
-        currentEmail: user.email,
+        currentEmail: currentUser.email,
         isLoggingOut: logout.isPending,
         logoutError,
       };

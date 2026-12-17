@@ -94,7 +94,7 @@ function InviteScreen(props: InviteScreenProps) {
     const title = "Неверный аккаунт";
     const invitedText = `Приглашение оформлено на ${view.invitedEmail}, а вы вошли как ${view.currentEmail}.`;
     const hintText =
-      "Выйдите из текущего аккаунта и войдите под приглашённым email — ссылка останется действительной.";
+      "Выйдите из текущего аккаунта и войдите под приглашённым email.";
     const logoutLabel = "Выйти из аккаунта";
     const isLoggingOut = view.isLoggingOut;
     const logoutError = view.logoutError;

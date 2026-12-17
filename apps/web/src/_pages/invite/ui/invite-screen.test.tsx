@@ -66,6 +66,7 @@ const registerUrl = `${previewUrl}/register`;
 const acceptUrl = `${previewUrl}/accept`;
 const loginUrl = `${API_URL}/api/auth/login`;
 const logoutUrl = `${API_URL}/api/auth/logout`;
+const workspacesUrl = `${API_URL}/api/workspaces`;
 
 function renderScreen() {
   const client = new QueryClient({
@@ -205,6 +206,12 @@ describe("InviteScreen", () => {
         ),
       ),
       http.post(loginUrl, () => HttpResponse.json(USER)),
+      // Членство есть — редирект в пространство идёт напрямую.
+      http.get(workspacesUrl, () =>
+        HttpResponse.json([
+          { id: WORKSPACE_ID, name: "Команда", role: "member" },
+        ]),
+      ),
     );
 
     renderScreen();
@@ -238,7 +245,67 @@ describe("InviteScreen", () => {
     );
   });
 
-  it("после 5xx вход под другим аккаунтом показывает несовпадение, а не пространство", async () => {
+  it.each([false, true])(
+    "после 5xx вход под другим аккаунтом показывает несовпадение (preview 404: %s), а не пространство",
+    async (previewGone) => {
+      // Флаг включает 404 для preview — экран несовпадения не должен зависеть от него.
+      let invitationGone = false;
+      server.use(
+        http.get(previewUrl, () =>
+          invitationGone
+            ? HttpResponse.json(
+                { statusCode: 404, message: "Invitation not found" },
+                { status: 404 },
+              )
+            : HttpResponse.json(PREVIEW),
+        ),
+        http.post(registerUrl, () =>
+          HttpResponse.json(
+            { statusCode: 500, message: "Internal server error" },
+            { status: 500 },
+          ),
+        ),
+        http.post(loginUrl, () => HttpResponse.json(OTHER_USER)),
+      );
+
+      renderScreen();
+
+      await userEvent.type(
+        await screen.findByLabelText("Имя"),
+        "Новый Пользователь",
+      );
+      await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+      await userEvent.type(
+        screen.getByLabelText("Подтверждение пароля"),
+        "secret-pass-1",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+      );
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        REGISTER_ERROR_UNCERTAIN,
+      );
+      if (previewGone) invitationGone = true;
+      const emailInput = await screen.findByLabelText("Рабочая почта");
+      await userEvent.clear(emailInput);
+      await userEvent.type(emailInput, OTHER_USER.email);
+      await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+      await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+      expect(await screen.findByText("Неверный аккаунт")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Приглашение оформлено на new@example.com, а вы вошли как other@example.com.",
+        ),
+      ).toBeInTheDocument();
+      expect(replace).not.toHaveBeenCalledWith(
+        ROUTES.workspaceMembers(WORKSPACE_ID),
+      );
+    },
+  );
+
+  it("после 5xx вход тем же email без членства показывает принятие приглашения", async () => {
     server.use(
       http.get(previewUrl, () => HttpResponse.json(PREVIEW)),
       http.post(registerUrl, () =>
@@ -247,7 +314,11 @@ describe("InviteScreen", () => {
           { status: 500 },
         ),
       ),
-      http.post(loginUrl, () => HttpResponse.json(OTHER_USER)),
+      http.post(loginUrl, () => HttpResponse.json(USER)),
+      http.get(workspacesUrl, () => HttpResponse.json([])),
+      http.post(acceptUrl, () =>
+        HttpResponse.json(ACCEPTED_WORKSPACE, { status: 201 }),
+      ),
     );
 
     renderScreen();
@@ -268,20 +339,24 @@ describe("InviteScreen", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       REGISTER_ERROR_UNCERTAIN,
     );
-    const emailInput = await screen.findByLabelText("Рабочая почта");
-    await userEvent.clear(emailInput);
-    await userEvent.type(emailInput, OTHER_USER.email);
     await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
 
-    expect(await screen.findByText("Неверный аккаунт")).toBeInTheDocument();
+    // Членства нет: recovery сброшен, остаётся принятие приглашения.
     expect(
-      screen.getByText(
-        "Приглашение оформлено на new@example.com, а вы вошли как other@example.com.",
-      ),
+      await screen.findByRole("button", { name: "Принять приглашение" }),
     ).toBeInTheDocument();
     expect(replace).not.toHaveBeenCalledWith(
       ROUTES.workspaceMembers(WORKSPACE_ID),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Принять приглашение" }),
+    );
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        ROUTES.workspaceMembers(ACCEPTED_WORKSPACE_ID),
+      ),
     );
   });
 
