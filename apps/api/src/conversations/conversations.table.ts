@@ -104,8 +104,8 @@ export const conversations = pgTable(
         OR (${t.kind} <> 'dm' AND ${t.dmUserA} IS NULL AND ${t.dmUserB} IS NULL)`,
     ),
     // A channel belongs to a project and has a name and a visibility; other
-    // kinds have none of these. `kind::text`: a CHECK with the new enum value
-    // itself can't be added in the same transaction that adds the value.
+    // kinds have none of these. `kind::text` keeps the comparison independent
+    // of the enum type (the migration rebuilds that type).
     check(
       'conversations_channel_fields',
       sql`(${t.kind}::text = 'channel' AND ${t.projectId} IS NOT NULL

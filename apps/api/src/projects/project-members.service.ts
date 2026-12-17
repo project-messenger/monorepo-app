@@ -210,7 +210,7 @@ export class ProjectMembersService {
       );
     });
     if (channelIds.length > 0) {
-      this.channels.leaveChannelRooms(targetId, channelIds);
+      await this.channels.leaveChannelRooms(targetId, channelIds);
     }
   }
 

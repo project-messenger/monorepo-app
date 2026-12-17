@@ -40,8 +40,9 @@ Conversations (KAN-96, KAN-106, `src/conversations/`, [ADR-0019](../../docs/adr/
 [ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
 (`dm`, `channel`), `conversation_members`, `messages` (`kind` user/system, nullable author for system messages).
 Read or write a conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the user is still
-in its workspace and either in `conversation_members` (dm, closed channel), in the project of a public channel, or
-the owner of `self`; otherwise answer `conversationNotFound()` (404 / `not_found`). Direct-message membership rows stay
+in its workspace and either in `conversation_members` for a dm, in the project of an open channel, or both in the
+project and in `conversation_members` for a closed channel; otherwise answer `conversationNotFound()` (404 /
+`not_found`). Direct-message membership rows stay
 after a user leaves; channel membership follows project and workspace membership (`ChannelsService` hooks called in
 the same transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
 «Обсуждения» is created with a project; only `project_admin` creates channels and manages closed-channel members; a

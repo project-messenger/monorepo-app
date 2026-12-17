@@ -1,5 +1,16 @@
 CREATE TYPE "message_kind" AS ENUM('user', 'system');--> statement-breakpoint
-ALTER TYPE "conversation_kind" ADD VALUE 'channel';--> statement-breakpoint
+-- Drizzle applies all pending migrations in one transaction. A value added by
+-- ALTER TYPE ... ADD VALUE cannot be used until the transaction commits, so the
+-- enum is rebuilt with the new value instead: a type created in this
+-- transaction can be used by its own statements at once.
+ALTER TABLE "conversations" DROP CONSTRAINT "conversations_dm_users";--> statement-breakpoint
+CREATE TYPE "conversation_kind_new" AS ENUM('dm', 'channel');--> statement-breakpoint
+ALTER TABLE "conversations" ALTER COLUMN "kind" TYPE "conversation_kind_new" USING "kind"::text::"conversation_kind_new";--> statement-breakpoint
+DROP TYPE "conversation_kind";--> statement-breakpoint
+ALTER TYPE "conversation_kind_new" RENAME TO "conversation_kind";--> statement-breakpoint
+ALTER TABLE "conversations" ADD CONSTRAINT "conversations_dm_users" CHECK (("kind" = 'dm' AND "dm_user_a" IS NOT NULL AND "dm_user_b" IS NOT NULL
+          AND "dm_user_a" < "dm_user_b")
+        OR ("kind" <> 'dm' AND "dm_user_a" IS NULL AND "dm_user_b" IS NULL));--> statement-breakpoint
 ALTER TABLE "conversations" ADD COLUMN "project_id" uuid;--> statement-breakpoint
 ALTER TABLE "conversations" ADD COLUMN "name" text;--> statement-breakpoint
 ALTER TABLE "conversations" ADD COLUMN "is_private" boolean;--> statement-breakpoint
@@ -17,15 +28,15 @@ ALTER TABLE "messages" ADD CONSTRAINT "messages_author_by_kind" CHECK (("kind" =
         OR ("kind" = 'system' AND "user_id" IS NULL));--> statement-breakpoint
 -- Written by hand, not by db:generate: every existing project gets the
 -- default public channel "Обсуждения" (KAN-106), with all its members in it.
--- The cast through text lets the new enum value be used in this transaction
--- (PostgreSQL refuses a literal cast to a value added by ALTER TYPE here).
 INSERT INTO "conversations" ("workspace_id", "kind", "project_id", "name", "is_private")
-SELECT "workspace_id", 'channel'::text::"conversation_kind", "id", 'Обсуждения', false
-FROM "projects";
+SELECT "workspace_id", 'channel', "id", 'Обсуждения', false
+FROM "projects"
+ON CONFLICT DO NOTHING;
 --> statement-breakpoint
 INSERT INTO "conversation_members" ("conversation_id", "user_id")
 SELECT c."id", pm."user_id"
 FROM "conversations" c
 JOIN "project_members" pm
   ON pm."project_id" = c."project_id" AND pm."workspace_id" = c."workspace_id"
-WHERE c."project_id" IS NOT NULL;
+WHERE c."project_id" IS NOT NULL
+ON CONFLICT DO NOTHING;

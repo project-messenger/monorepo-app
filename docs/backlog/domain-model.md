@@ -45,7 +45,7 @@
       `CHECK`, что у канала есть `project_id`, название и признак закрытости, а у остальных переписок этих полей нет;
       `UNIQUE (project_id, lower(name))`; `CHECK` длины названия и авторства сообщения по `kind`.
   - «Задача и решение — только из канала»: составной FK добавим вместе с таблицей задач. У переписок
-    `UNIQUE (id, kind)`, у задачи — `conversation_kind text NOT NULL DEFAULT 'channel'
+    `UNIQUE (id, kind)`, у задачи — `conversation_kind "conversation_kind" NOT NULL DEFAULT 'channel'
     CHECK (conversation_kind = 'channel')` и `FOREIGN KEY (conversation_id, conversation_kind)`. `NOT NULL`
     обязателен: если хоть одно поле составного FK равно `NULL`, Postgres связь не проверяет (MATCH SIMPLE по
     умолчанию). `conversation_id` остаётся nullable: задачу можно создать и не из сообщения

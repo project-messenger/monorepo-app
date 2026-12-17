@@ -127,7 +127,7 @@ export class MembersService {
     // workspace's conversations (ADR-0019).
     await this.conversations.leaveWorkspaceRooms(targetId, workspaceId);
     if (channelIds.length > 0) {
-      this.channels.leaveChannelRooms(targetId, channelIds);
+      await this.channels.leaveChannelRooms(targetId, channelIds);
     }
   }
 
@@ -151,7 +151,7 @@ export class MembersService {
     });
     await this.conversations.leaveWorkspaceRooms(userId, workspaceId);
     if (channelIds.length > 0) {
-      this.channels.leaveChannelRooms(userId, channelIds);
+      await this.channels.leaveChannelRooms(userId, channelIds);
     }
   }
 

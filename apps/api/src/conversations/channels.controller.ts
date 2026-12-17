@@ -172,7 +172,7 @@ export class ChannelsController {
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
-    description: BAD_ID,
+    description: `${BAD_ID} Also: the channel is open: only a closed channel may be joined.`,
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,

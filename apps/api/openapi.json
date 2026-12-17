@@ -2361,7 +2361,7 @@
             }
           },
           "400": {
-            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: the channel is open: only a closed channel may be joined.",
             "content": {
               "application/json": {
                 "schema": {

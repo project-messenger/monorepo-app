@@ -40,7 +40,7 @@ describe('ProjectMembersService', () => {
     Promise.resolve([] as string[]),
   );
   const joinChannelRooms = vi.fn(() => Promise.resolve());
-  const leaveChannelRooms = vi.fn();
+  const leaveChannelRooms = vi.fn(() => Promise.resolve());
   const channels = {
     addToPublicChannels,
     removeFromProjectChannels,

@@ -219,15 +219,17 @@ export class ConversationsService {
   }
 
   /**
-   * Puts the user's sockets into the rooms of their conversations in the
-   * workspace, on every instance. Call it after the commit that made them a
-   * member again (an accepted invitation): the conversations they had before
-   * a removal are open to them again (ADR-0019). Never rejects, like
-   * leaveWorkspaceRooms.
+   * Puts the user's sockets into the rooms of their direct conversations in
+   * the workspace, on every instance. Call it after the commit that made them
+   * a member again (an accepted invitation): the conversations they had before
+   * a removal are open to them again (ADR-0019). Project channels are restored
+   * by `ChannelsService` when project or channel membership is added: a
+   * channel needs a project membership too, which this check does not see
+   * (KAN-106). Never rejects, like leaveWorkspaceRooms.
    */
   async joinWorkspaceRooms(userId: string, workspaceId: string): Promise<void> {
     try {
-      const rooms = await this.workspaceRooms(userId, workspaceId);
+      const rooms = await this.directWorkspaceRooms(userId, workspaceId);
       if (rooms.length === 0) return;
       this.rooms.join([userId], rooms);
       // Removed again between the commit and the join: the removal may have
@@ -241,12 +243,14 @@ export class ConversationsService {
   }
 
   /**
-   * Takes the user's sockets out of the rooms of their conversations in the
-   * workspace, on every instance. Call it after the commit that removed them
-   * from the workspace, so a socket connecting meanwhile does not join them
-   * again (see RealtimeGateway). Never rejects: the removal is already
-   * done, and the rooms only decide where `message:new` goes; access to
-   * messages is checked in the database anyway.
+   * Takes the user's sockets out of the rooms of their direct conversations in
+   * the workspace, on every instance. Call it after the commit that removed
+   * them from the workspace, so a socket connecting meanwhile does not join
+   * them again (see RealtimeGateway). Channel rooms are moved by
+   * `ChannelsService.leaveChannelRooms()`, which reconciles them with the
+   * current access. Never rejects: the removal is already done, and the rooms
+   * only decide where `message:new` goes; access to messages is checked in
+   * the database anyway.
    */
   async leaveWorkspaceRooms(
     userId: string,
@@ -255,7 +259,7 @@ export class ConversationsService {
     try {
       this.rooms.leave(
         userId,
-        await this.memberWorkspaceRooms(userId, workspaceId),
+        await this.directWorkspaceRooms(userId, workspaceId),
       );
     } catch (err) {
       this.logger.error(
@@ -291,21 +295,8 @@ export class ConversationsService {
     }
   }
 
-  /** Rooms of the conversations the user may see in the workspace. */
-  private async workspaceRooms(
-    userId: string,
-    workspaceId: string,
-  ): Promise<string[]> {
-    const ids = await findAccessibleConversationIds(
-      this.db,
-      userId,
-      workspaceId,
-    );
-    return ids.map(chatRoom);
-  }
-
-  /** Rooms of every conversation row the user is in, member or not. */
-  private async memberWorkspaceRooms(
+  /** Rooms of every direct conversation row the user is in, in the workspace. */
+  private async directWorkspaceRooms(
     userId: string,
     workspaceId: string,
   ): Promise<string[]> {
@@ -320,6 +311,7 @@ export class ConversationsService {
         and(
           eq(conversationMembers.userId, userId),
           eq(conversations.workspaceId, workspaceId),
+          eq(conversations.kind, 'dm'),
         ),
       );
     return rows.map((row) => chatRoom(row.id));

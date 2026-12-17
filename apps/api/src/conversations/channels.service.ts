@@ -103,33 +103,19 @@ export class ChannelsService {
     if (projectRole === null) {
       throw new ForbiddenException('Join the project to see its channels');
     }
-    const rows = await this.db
-      .select({
-        ...channelColumns,
-        memberUserId: conversationMembers.userId,
-      })
-      .from(conversations)
-      .leftJoin(
-        conversationMembers,
-        and(
-          eq(conversationMembers.conversationId, conversations.id),
-          eq(conversationMembers.userId, userId),
-        ),
-      )
-      .where(
-        and(
-          eq(conversations.projectId, projectId),
-          eq(conversations.workspaceId, workspaceId),
-          eq(conversations.kind, 'channel'),
-          projectRole === 'project_admin'
-            ? undefined
-            : or(
-                eq(conversations.isPrivate, false),
-                isNotNull(conversationMembers.userId),
-              ),
-        ),
-      )
-      .orderBy(asc(conversations.createdAt), asc(conversations.id));
+    let rows = await this.selectChannels(userId, projectId, projectRole);
+    // A project created by the previous API between the migration and the
+    // switch to this one has no default channel (KAN-106). Create it
+    // idempotently, so such a project still gets «Обсуждения». Checked by the
+    // default channel itself, not by an empty list: a Developer may not see
+    // closed channels, and a channel could have been created before a read.
+    const hasDefault = rows.some(
+      (row) => row.name === DEFAULT_CHANNEL_NAME && row.isPrivate === false,
+    );
+    if (!hasDefault) {
+      await this.ensureDefaultChannel(userId, workspaceId, projectId);
+      rows = await this.selectChannels(userId, projectId, projectRole);
+    }
     return rows.map((row) =>
       toChannel(row, row.memberUserId !== null || row.isPrivate === false),
     );
@@ -500,7 +486,7 @@ export class ChannelsService {
           : `${member.name} исключён из канала`;
       return this.messages.addSystemMessage(tx, channelId, text);
     });
-    this.leaveChannelRooms(targetId, [channelId]);
+    await this.leaveChannelRooms(targetId, [channelId]);
     this.rooms.emitNewMessage(channelId, message);
   }
 
@@ -671,10 +657,36 @@ export class ChannelsService {
     }
   }
 
-  /** Takes the user's sockets out of these channel rooms. */
-  leaveChannelRooms(userId: string, channelIds: readonly string[]): void {
+  /**
+   * Takes the user's sockets out of these channel rooms, then checks the
+   * current access and restores the rooms of the channels the user has access
+   * to again. A late leave after a removal must not cancel a new membership:
+   * e.g. removal from the workspace, then a new invitation and a fresh join.
+   * Restoration uses `joinChannelRooms()`, which also re-checks the access
+   * after joining (ADR-0020). Never rejects: the membership change is already
+   * committed.
+   */
+  async leaveChannelRooms(
+    userId: string,
+    channelIds: readonly string[],
+  ): Promise<void> {
     if (channelIds.length === 0) return;
     this.rooms.leave(userId, channelIds.map(chatRoom));
+    try {
+      const accessible = new Set(
+        await findAccessibleConversationIds(this.db, userId),
+      );
+      const restoredIds = channelIds.filter((id) => accessible.has(id));
+      if (restoredIds.length > 0) {
+        await this.joinChannelRooms(userId, restoredIds);
+      }
+    } catch (err) {
+      // Fail closed: the sockets are out already; if access was restored
+      // meanwhile, a new join will put them back.
+      this.logger.error(
+        `Could not re-check the channel rooms of a removed member: ${describeDatabaseError(err)}`,
+      );
+    }
   }
 
   // Internals.
@@ -715,6 +727,102 @@ export class ChannelsService {
         `Could not re-check the channel rooms of project members: ${describeDatabaseError(err)}`,
       );
     }
+  }
+
+  private async selectChannels(
+    userId: string,
+    projectId: string,
+    projectRole: 'project_admin' | 'developer',
+  ): Promise<ChannelWithMemberRow[]> {
+    return this.db
+      .select({
+        ...channelColumns,
+        memberUserId: conversationMembers.userId,
+      })
+      .from(conversations)
+      .leftJoin(
+        conversationMembers,
+        and(
+          eq(conversationMembers.conversationId, conversations.id),
+          eq(conversationMembers.userId, userId),
+        ),
+      )
+      .where(
+        and(
+          eq(conversations.projectId, projectId),
+          eq(conversations.kind, 'channel'),
+          projectRole === 'project_admin'
+            ? undefined
+            : or(
+                eq(conversations.isPrivate, false),
+                isNotNull(conversationMembers.userId),
+              ),
+        ),
+      )
+      .orderBy(asc(conversations.createdAt), asc(conversations.id));
+  }
+
+  /**
+   * Creates the default public channel for a project that has none, e.g. one
+   * the old API created after the KAN-106 migration ran but before the new API
+   * replaced it. The unique index makes a racing second call harmless.
+   */
+  private async ensureDefaultChannel(
+    userId: string,
+    workspaceId: string,
+    projectId: string,
+  ): Promise<void> {
+    let created: { channelId: string; memberIds: string[] } | null;
+    try {
+      created = await this.db.transaction(async (tx) => {
+        await lockMembership(tx, userId, workspaceId);
+        const { projectRole } = await findProjectAccess(
+          tx,
+          userId,
+          workspaceId,
+          projectId,
+        );
+        if (projectRole === null) {
+          throw new ForbiddenException('Join the project to see its channels');
+        }
+        const members = await tx
+          .select({ userId: projectMembers.userId })
+          .from(projectMembers)
+          .where(eq(projectMembers.projectId, projectId));
+        const memberIds = members.map((member) => member.userId);
+        const [channel] = await tx
+          .insert(conversations)
+          .values({
+            workspaceId,
+            kind: 'channel',
+            projectId,
+            name: DEFAULT_CHANNEL_NAME,
+            isPrivate: false,
+          })
+          .returning({ id: conversations.id });
+        if (memberIds.length > 0) {
+          await tx.insert(conversationMembers).values(
+            memberIds.map((memberId) => ({
+              conversationId: channel.id,
+              userId: memberId,
+            })),
+          );
+        }
+        return { channelId: channel.id, memberIds };
+      });
+    } catch (err) {
+      // Another request created «Обсуждения» between the read and the insert:
+      // the unique index names it; the caller's next read returns it.
+      if (isUniqueViolation(err, 'conversations_project_name_unique')) {
+        return;
+      }
+      throw err;
+    }
+    await this.joinProjectChannelRooms(
+      projectId,
+      created.channelId,
+      created.memberIds,
+    );
   }
 
   private async findChannelInProject(

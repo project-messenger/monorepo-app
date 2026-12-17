@@ -74,6 +74,7 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
   let first: Instance;
   let second: Instance;
   let db: Database;
+  const started: INestApplication<Server>[] = [];
   const openSockets: TestSocket[] = [];
   const userIds: string[] = [];
   const workspaceIds: string[] = [];
@@ -98,6 +99,7 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       imports: [AppModule],
     }).compile();
     const app = moduleRef.createNestApplication<INestApplication<Server>>();
+    started.push(app);
     setupApp(app);
     await connectWebSockets(app);
     await app.listen(0, '127.0.0.1');
@@ -107,8 +109,8 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
 
   beforeAll(async () => {
     first = await startInstance();
-    second = await startInstance();
     db = first.app.get<Database>(getDrizzleToken());
+    second = await startInstance();
   });
 
   beforeEach(async () => {
@@ -148,13 +150,22 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
   });
 
   afterAll(async () => {
-    // Channels, projects and memberships go with their workspace; sessions
-    // with their user.
-    if (workspaceIds.length > 0) {
-      await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+    try {
+      // Channels, projects and memberships go with their workspace; sessions
+      // with their user.
+      if (first) {
+        if (workspaceIds.length > 0) {
+          await db
+            .delete(workspaces)
+            .where(inArray(workspaces.id, workspaceIds));
+        }
+        await db.delete(users).where(inArray(users.id, userIds));
+      }
+    } finally {
+      // Close every instance that was created, even if the cleanup or the
+      // second start failed.
+      await Promise.all(started.map((app) => app.close()));
     }
-    await db.delete(users).where(inArray(users.id, userIds));
-    await Promise.all([first.app.close(), second.app.close()]);
   });
 
   async function createUser(name: string): Promise<TestUser> {
@@ -339,10 +350,60 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       expect(await ownerTab.waitFor('message:new')).toEqual(message);
     });
 
+    it('is created on the first read of a project the old API created without it', async () => {
+      // The deployment runs the migration before switching the API: a project
+      // created by the old API in between has no default channel yet.
+      const [legacy] = await db
+        .insert(projects)
+        .values({ workspaceId, name: 'Legacy' })
+        .returning({ id: projects.id });
+      await db.insert(projectMembers).values([
+        {
+          projectId: legacy.id,
+          workspaceId,
+          userId: owner.id,
+          role: 'project_admin',
+        },
+        {
+          projectId: legacy.id,
+          workspaceId,
+          userId: dev.id,
+          role: 'developer',
+        },
+      ]);
+      const ownerTab = await socketOf(owner);
+      const devTab = await socketOf(dev, second);
+      await settle();
+
+      const response = await http(owner)
+        .get(channelsPath(legacy.id))
+        .expect(200);
+      const channels = response.body as ChannelBody[];
+      expect(channels).toHaveLength(1);
+      expect(channels[0]).toMatchObject({
+        workspaceId,
+        projectId: legacy.id,
+        name: 'Обсуждения',
+        isPrivate: false,
+        isMember: true,
+      });
+      expect(await channelMemberIds(channels[0].id)).toEqual(
+        [owner.id, dev.id].sort(),
+      );
+      // A second read returns the same channel, and the sockets of the
+      // project members are in its room.
+      expect(
+        (await http(owner).get(channelsPath(legacy.id)).expect(200)).body,
+      ).toEqual(channels);
+      const message = await sent(devTab, channels[0].id, 'Hello, Legacy');
+      expect(await ownerTab.waitFor('message:new')).toEqual(message);
+    });
+
     it('is added by the migration to a project that existed before it', async () => {
       // Replay all migrations in a temporary schema up to the channel
-      // migration, seed a project as it looked before KAN-106, then apply the
-      // channel migration and check the default channel and its members.
+      // migration, seed a project as it looked before KAN-106 and commit it,
+      // then apply the channel migration in its own transaction: the old enum
+      // type is already committed, as on a real upgrade.
       const schema = `migration_${randomUUID().replaceAll('-', '')}`;
       const legacy = {
         userId: randomUUID(),
@@ -397,7 +458,12 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
             userId: legacy.userId,
             role: 'project_admin',
           });
+        });
 
+        await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`SET LOCAL search_path TO ${sql.identifier(schema)}`,
+          );
           for (const statement of await statements(channelMigration)) {
             await tx.execute(sql.raw(statement));
           }

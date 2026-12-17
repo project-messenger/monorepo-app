@@ -21,7 +21,7 @@ describe('MembersService', () => {
   const removeFromWorkspaceChannels = vi.fn(() =>
     Promise.resolve([] as string[]),
   );
-  const leaveChannelRooms = vi.fn();
+  const leaveChannelRooms = vi.fn(() => Promise.resolve());
   const channels = {
     removeFromWorkspaceChannels,
     leaveChannelRooms,
