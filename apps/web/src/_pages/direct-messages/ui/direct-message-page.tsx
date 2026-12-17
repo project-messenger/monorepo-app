@@ -1,18 +1,22 @@
 import type { Metadata } from "next";
-
-import { Typography } from "@/shared/ui/typography";
-
-const PAGE_TITLE = "Личные сообщения";
+import { DirectMessageContent } from "./direct-message-content";
+import { PAGE_TITLE } from "../config/page-title";
 
 export const metadata: Metadata = { title: PAGE_TITLE };
 
-function DirectMessagePage() {
+type DirectMessagePageProps = {
+  workspaceId: string;
+  conversationId: string;
+};
+
+function DirectMessagePage(props: DirectMessagePageProps) {
+  const { workspaceId, conversationId } = props;
+
   return (
-    <div className="flex flex-col">
-      <div className="border-b border-border-subtle bg-card p-6">
-        <Typography as="h1">{PAGE_TITLE}</Typography>
-      </div>
-    </div>
+    <DirectMessageContent
+      workspaceId={workspaceId}
+      conversationId={conversationId}
+    />
   );
 }
 
