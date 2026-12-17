@@ -1,0 +1,913 @@
+import { HttpException, Logger } from '@nestjs/common';
+import { DrizzleQueryError } from 'drizzle-orm';
+import { DatabaseError } from 'pg';
+import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { Database } from '../database/database.js';
+import type { RealtimeRooms } from '../realtime/realtime-rooms.js';
+import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
+import { ChannelsService, DEFAULT_CHANNEL_NAME } from './channels.service.js';
+import type { MessagesService } from './messages.service.js';
+
+// The database is fake (test/fake-database.ts): what the queries find and the
+// unique index are checked against real PostgreSQL in
+// test/channels.e2e-spec.ts. Here — the answer the service picks from the rows
+// it gets, what it writes and which sockets it moves.
+describe('ChannelsService', () => {
+  const me = 'user-me';
+  const other = 'user-other';
+  const workspaceId = 'ws-1';
+  const projectId = 'pr-1';
+  const channelId = 'ch-1';
+  const workspace = { id: workspaceId, name: 'Dev team' };
+  const project = { id: projectId, name: 'Site', description: '' };
+  const createdAt = new Date('2026-12-01T10:00:00Z');
+  const channelRow = (overrides: object = {}) => ({
+    id: channelId,
+    workspaceId,
+    projectId,
+    name: 'General',
+    isPrivate: true,
+    lastSeq: '0',
+    lastMessageAt: null,
+    createdAt,
+    ...overrides,
+  });
+  const systemMessage = (text = 'Ann присоединился', seq = '1') => ({
+    id: `m-${seq}`,
+    conversationId: channelId,
+    seq,
+    changeSeq: seq,
+    clientId: '00000000-0000-4000-8000-000000000001',
+    kind: 'system' as const,
+    userId: null,
+    text,
+    createdAt: '2026-12-01T12:00:00.000Z',
+  });
+  const signedInAs = (role: WorkspaceRole) => [[workspace], [{ role }]];
+  const access = (
+    workspaceRole: WorkspaceRole,
+    projectRole: 'project_admin' | 'developer' | null,
+  ) => [{ ...project, workspaceRole, projectRole }];
+
+  const addSystemMessage = vi.fn(
+    (_tx: unknown, _conversationId: string, text: string) =>
+      Promise.resolve(systemMessage(text)),
+  );
+  const messages = { addSystemMessage };
+  const rooms = {
+    join: vi.fn(),
+    leave: vi.fn(),
+    emitNewMessage: vi.fn(),
+  };
+
+  let queries: FakeQuery[];
+  let txDb: Database;
+  function service(answers: unknown[][]) {
+    const fake = fakeDatabase(answers);
+    queries = fake.queries;
+    txDb = fake.db;
+    return new ChannelsService(
+      fake.db,
+      messages as unknown as MessagesService,
+      rooms as unknown as RealtimeRooms,
+    );
+  }
+  const writes = () => queries.filter((query) => query.kind !== 'select');
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  async function errorOf(promise: Promise<unknown>) {
+    const error: unknown = await promise.then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    if (!(error instanceof HttpException)) throw new Error('No HttpException');
+    return { status: error.getStatus(), body: error.getResponse() };
+  }
+
+  describe('findAll', () => {
+    it('shows a Project Admin every channel, isMember false for a closed one they are not in', async () => {
+      const channels = service([
+        access('member', 'project_admin'),
+        [
+          { ...channelRow(), memberUserId: me },
+          {
+            ...channelRow({
+              id: 'ch-2',
+              name: 'Secret',
+              lastMessageAt: new Date('2026-12-01T11:00:00Z'),
+            }),
+            memberUserId: null,
+          },
+          {
+            ...channelRow({
+              id: 'ch-3',
+              name: 'Public',
+              isPrivate: false,
+            }),
+            memberUserId: null,
+          },
+        ],
+      ]);
+
+      const list = await channels.findAll(me, workspaceId, projectId);
+
+      expect(list.map((c) => [c.id, c.isMember, c.isPrivate])).toEqual([
+        [channelId, true, true],
+        ['ch-2', false, true],
+        ['ch-3', true, false],
+      ]);
+      expect(list[1].lastMessageAt).toBe('2026-12-01T11:00:00.000Z');
+    });
+
+    it('shows a Developer open channels and only the closed ones they are in', async () => {
+      const channels = service([
+        access('member', 'developer'),
+        [
+          { ...channelRow(), memberUserId: me },
+          {
+            ...channelRow({ id: 'ch-2', name: 'Public', isPrivate: false }),
+            memberUserId: me,
+          },
+        ],
+      ]);
+
+      const list = await channels.findAll(me, workspaceId, projectId);
+
+      expect(list.map((c) => [c.id, c.isMember])).toEqual([
+        [channelId, true],
+        ['ch-2', true],
+      ]);
+    });
+
+    it('answers 403 to a workspace Owner or Admin who has not joined', async () => {
+      const channels = service([access('owner', null)]);
+
+      expect(
+        await errorOf(channels.findAll(me, workspaceId, projectId)),
+      ).toMatchObject({ status: 403 });
+    });
+
+    it('answers 404 when the project is not visible', async () => {
+      const channels = service([[]]);
+
+      expect(
+        await errorOf(channels.findAll(me, workspaceId, projectId)),
+      ).toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('findOne', () => {
+    it('gives a Project Admin a closed channel card with isMember', async () => {
+      const channels = service([
+        access('member', 'project_admin'),
+        [{ ...channelRow(), memberUserId: null }],
+      ]);
+
+      expect(
+        await channels.findOne(me, workspaceId, projectId, channelId),
+      ).toMatchObject({
+        id: channelId,
+        name: 'General',
+        isPrivate: true,
+        isMember: false,
+        lastChangeSeq: '0',
+        lastMessageAt: null,
+        createdAt: '2026-12-01T10:00:00.000Z',
+      });
+    });
+
+    it('answers 404 to a Developer for a closed channel they are not in', async () => {
+      const channels = service([
+        access('member', 'developer'),
+        [{ ...channelRow(), memberUserId: null }],
+      ]);
+
+      expect(
+        await errorOf(channels.findOne(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({ status: 404 });
+    });
+
+    it('shows an open channel to a Developer as a member', async () => {
+      const channels = service([
+        access('member', 'developer'),
+        [
+          {
+            ...channelRow({ isPrivate: false }),
+            memberUserId: null,
+          },
+        ],
+      ]);
+
+      expect(
+        await channels.findOne(me, workspaceId, projectId, channelId),
+      ).toMatchObject({ isPrivate: false, isMember: true });
+    });
+
+    it('answers 404 when the channel is missing', async () => {
+      const channels = service([access('member', 'project_admin'), []]);
+
+      expect(
+        await errorOf(channels.findOne(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({ status: 404 });
+    });
+
+    it('answers 403 to a workspace Admin who has not joined', async () => {
+      const channels = service([access('admin', null)]);
+
+      expect(
+        await errorOf(channels.findOne(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({ status: 403 });
+    });
+  });
+
+  describe('create', () => {
+    it('creates an open channel with every project member and joins their rooms', async () => {
+      const open = channelRow({ name: 'News', isPrivate: false });
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [open],
+        [{ userId: me }, { userId: other }],
+        [],
+        [{ userId: me }, { userId: other }],
+      ]);
+
+      const result = await channels.create(me, workspaceId, projectId, {
+        name: 'News',
+        isPrivate: false,
+      });
+
+      expect(result).toMatchObject({
+        id: channelId,
+        name: 'News',
+        isPrivate: false,
+        isMember: true,
+      });
+      expect(writes().map((query) => query.args.values)).toEqual([
+        {
+          workspaceId,
+          kind: 'channel',
+          projectId,
+          name: 'News',
+          isPrivate: false,
+        },
+        [
+          { conversationId: channelId, userId: me },
+          { conversationId: channelId, userId: other },
+        ],
+      ]);
+      expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:ch-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('takes out a member removed between the commit and the room join', async () => {
+      const open = channelRow({ name: 'News', isPrivate: false });
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [open],
+        [{ userId: me }, { userId: other }],
+        [],
+        [{ userId: me }],
+      ]);
+
+      await channels.create(me, workspaceId, projectId, {
+        name: 'News',
+        isPrivate: false,
+      });
+
+      expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:ch-1']);
+      expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:ch-1']);
+    });
+
+    it('creates a closed channel with its creator as the only member and joins their room', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [],
+        [{ id: channelId }],
+      ]);
+
+      const result = await channels.create(me, workspaceId, projectId, {
+        name: 'General',
+        isPrivate: true,
+      });
+
+      expect(result).toMatchObject({ isPrivate: true, isMember: true });
+      expect(writes().map((query) => query.args.values)).toEqual([
+        {
+          workspaceId,
+          kind: 'channel',
+          projectId,
+          name: 'General',
+          isPrivate: true,
+        },
+        [{ conversationId: channelId, userId: me }],
+      ]);
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
+    });
+
+    it('answers 403 to a Developer', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'developer'),
+      ]);
+
+      expect(
+        await errorOf(
+          channels.create(me, workspaceId, projectId, {
+            name: 'News',
+            isPrivate: false,
+          }),
+        ),
+      ).toMatchObject({ status: 403 });
+      expect(writes()).toEqual([]);
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('answers 403 to a workspace Owner who has not joined the project', async () => {
+      const channels = service([...signedInAs('owner'), access('owner', null)]);
+
+      expect(
+        await errorOf(
+          channels.create(me, workspaceId, projectId, {
+            name: 'News',
+            isPrivate: false,
+          }),
+        ),
+      ).toMatchObject({ status: 403 });
+    });
+
+    it('answers 409 channel_name_taken for a repeated name in any case', async () => {
+      const cause = new DatabaseError('duplicate key value', 0, 'error');
+      cause.code = '23505';
+      cause.constraint = 'conversations_project_name_unique';
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        transaction: () =>
+          Promise.reject(new DrizzleQueryError('insert …', [], cause)),
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      expect(
+        await errorOf(
+          channels.create(me, workspaceId, projectId, {
+            name: 'general',
+            isPrivate: false,
+          }),
+        ),
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: 'channel_name_taken' },
+      });
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('rejects on any other database error', async () => {
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        transaction: () => Promise.reject(new Error('connection refused')),
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(
+        channels.create(me, workspaceId, projectId, {
+          name: 'News',
+          isPrivate: false,
+        }),
+      ).rejects.toThrow('connection refused');
+    });
+  });
+
+  describe('join', () => {
+    it('lets a Project Admin join a closed channel, adds the system message and broadcasts it', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [],
+        [],
+        [{ name: 'Olga Owner' }],
+        [{ id: channelId }],
+      ]);
+
+      const result = await channels.join(me, workspaceId, projectId, channelId);
+
+      expect(result).toMatchObject({
+        id: channelId,
+        isMember: true,
+        lastChangeSeq: '1',
+        lastMessageAt: '2026-12-01T12:00:00.000Z',
+      });
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(addSystemMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        channelId,
+        'Olga Owner присоединился',
+      );
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
+      expect(rooms.emitNewMessage).toHaveBeenCalledWith(
+        channelId,
+        systemMessage('Olga Owner присоединился'),
+      );
+    });
+
+    it('answers 409 already_channel_member when already in', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [{ userId: me }],
+      ]);
+
+      expect(
+        await errorOf(channels.join(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: 'already_channel_member' },
+      });
+      expect(addSystemMessage).not.toHaveBeenCalled();
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 already_channel_member when another request joins at the same time', async () => {
+      const cause = new DatabaseError('duplicate key value', 0, 'error');
+      cause.code = '23505';
+      cause.constraint = 'conversation_members_pk';
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        transaction: () =>
+          Promise.reject(new DrizzleQueryError('insert …', [], cause)),
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      expect(
+        await errorOf(channels.join(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: 'already_channel_member' },
+      });
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(rooms.emitNewMessage).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 to a Developer who is not in the closed channel', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'developer'),
+        [{ ...channelRow(), memberUserId: null }],
+      ]);
+
+      expect(
+        await errorOf(channels.join(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({ status: 404 });
+      expect(rooms.emitNewMessage).not.toHaveBeenCalled();
+    });
+
+    it('answers 403 to a Developer who is already a member of the closed channel', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'developer'),
+        [{ ...channelRow(), memberUserId: me }],
+      ]);
+
+      expect(
+        await errorOf(channels.join(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({ status: 403 });
+      expect(rooms.emitNewMessage).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 for an open channel', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow({ isPrivate: false })],
+      ]);
+
+      expect(
+        await errorOf(channels.join(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({ status: 400 });
+    });
+
+    it('answers 404 when the channel is missing', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [],
+      ]);
+
+      expect(
+        await errorOf(channels.join(me, workspaceId, projectId, channelId)),
+      ).toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('addMember', () => {
+    const targetId = other;
+    const target = { userId: other, name: 'Ann' };
+    const joinedAt = new Date('2026-12-01T12:00:00Z');
+
+    it('adds a project member to a closed channel, adds the system message and broadcasts it', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [target],
+        [],
+        [{ createdAt: joinedAt }],
+        [{ id: channelId }],
+      ]);
+
+      const result = await channels.addMember(
+        me,
+        workspaceId,
+        projectId,
+        channelId,
+        targetId,
+      );
+
+      expect(result).toEqual({
+        userId: other,
+        name: 'Ann',
+        joinedAt: '2026-12-01T12:00:00.000Z',
+      });
+      expect(addSystemMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        channelId,
+        'Ann присоединился',
+      );
+      expect(rooms.join).toHaveBeenCalledWith([other], ['chat:ch-1']);
+      expect(rooms.emitNewMessage).toHaveBeenCalledWith(
+        channelId,
+        systemMessage('Ann присоединился'),
+      );
+    });
+
+    it('answers 403 to a Developer', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'developer'),
+      ]);
+
+      expect(
+        await errorOf(
+          channels.addMember(me, workspaceId, projectId, channelId, targetId),
+        ),
+      ).toMatchObject({ status: 403 });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 404 when the user is not in the project', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [],
+      ]);
+
+      expect(
+        await errorOf(
+          channels.addMember(me, workspaceId, projectId, channelId, targetId),
+        ),
+      ).toMatchObject({ status: 404 });
+    });
+
+    it('answers 409 already_channel_member when in the channel already', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [target],
+        [{ userId: other }],
+      ]);
+
+      expect(
+        await errorOf(
+          channels.addMember(me, workspaceId, projectId, channelId, targetId),
+        ),
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: 'already_channel_member' },
+      });
+    });
+
+    it('answers 409 already_channel_member when another request adds the same user at the same time', async () => {
+      const cause = new DatabaseError('duplicate key value', 0, 'error');
+      cause.code = '23505';
+      cause.constraint = 'conversation_members_pk';
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        transaction: () =>
+          Promise.reject(new DrizzleQueryError('insert …', [], cause)),
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      expect(
+        await errorOf(
+          channels.addMember(me, workspaceId, projectId, channelId, targetId),
+        ),
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: 'already_channel_member' },
+      });
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(rooms.emitNewMessage).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 for an open channel', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow({ isPrivate: false })],
+      ]);
+
+      expect(
+        await errorOf(
+          channels.addMember(me, workspaceId, projectId, channelId, targetId),
+        ),
+      ).toMatchObject({ status: 400 });
+    });
+
+    it('answers 404 when the channel is missing', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [],
+      ]);
+
+      expect(
+        await errorOf(
+          channels.addMember(me, workspaceId, projectId, channelId, targetId),
+        ),
+      ).toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('removeMember', () => {
+    it('removes another member, adds a system message, takes their sockets out and broadcasts', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [{ userId: other, name: 'Ann' }],
+        [],
+      ]);
+      addSystemMessage.mockResolvedValueOnce(
+        systemMessage('Ann исключён из канала'),
+      );
+
+      await channels.removeMember(me, workspaceId, projectId, channelId, other);
+
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(addSystemMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        channelId,
+        'Ann исключён из канала',
+      );
+      expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:ch-1']);
+      expect(rooms.emitNewMessage).toHaveBeenCalledWith(
+        channelId,
+        systemMessage('Ann исключён из канала'),
+      );
+    });
+
+    it('lets a Project Admin remove themselves, the channel staying empty', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [{ userId: me, name: 'Olga' }],
+        [],
+      ]);
+      addSystemMessage.mockResolvedValueOnce(
+        systemMessage('Olga покинул канал'),
+      );
+
+      await channels.removeMember(me, workspaceId, projectId, channelId, me);
+
+      expect(addSystemMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        channelId,
+        'Olga покинул канал',
+      );
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1']);
+    });
+
+    it('answers 403 to a Developer', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'developer'),
+      ]);
+
+      expect(
+        await errorOf(
+          channels.removeMember(me, workspaceId, projectId, channelId, other),
+        ),
+      ).toMatchObject({ status: 403 });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 404 when the user is not in the channel', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow()],
+        [],
+      ]);
+
+      expect(
+        await errorOf(
+          channels.removeMember(me, workspaceId, projectId, channelId, other),
+        ),
+      ).toMatchObject({ status: 404 });
+    });
+
+    it('answers 400 for an open channel', async () => {
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [channelRow({ isPrivate: false })],
+      ]);
+
+      expect(
+        await errorOf(
+          channels.removeMember(me, workspaceId, projectId, channelId, other),
+        ),
+      ).toMatchObject({ status: 400 });
+    });
+  });
+
+  describe('project and workspace hooks', () => {
+    it('creates the default open channel with all the given members', async () => {
+      const channels = service([[{ id: channelId }], []]);
+
+      const id = await channels.createDefaultChannel(
+        txDb,
+        projectId,
+        workspaceId,
+        [me, other],
+      );
+
+      expect(id).toBe(channelId);
+      expect(writes().map((query) => query.args.values)).toEqual([
+        {
+          workspaceId,
+          kind: 'channel',
+          projectId,
+          name: DEFAULT_CHANNEL_NAME,
+          isPrivate: false,
+        },
+        [
+          { conversationId: channelId, userId: me },
+          { conversationId: channelId, userId: other },
+        ],
+      ]);
+    });
+
+    it('creates no member rows for a project without members', async () => {
+      const channels = service([[{ id: channelId }]]);
+
+      await channels.createDefaultChannel(txDb, projectId, workspaceId, []);
+
+      expect(writes()).toHaveLength(1);
+    });
+
+    it('adds a new project member to every open channel', async () => {
+      const channels = service([[{ id: 'ch-1' }, { id: 'ch-2' }], []]);
+
+      const ids = await channels.addToPublicChannels(txDb, projectId, other);
+
+      expect(ids).toEqual(['ch-1', 'ch-2']);
+      expect(writes()[0].args.values).toEqual([
+        { conversationId: 'ch-1', userId: other },
+        { conversationId: 'ch-2', userId: other },
+      ]);
+    });
+
+    it('writes nothing when the project has no open channels', async () => {
+      const channels = service([[]]);
+
+      expect(
+        await channels.addToPublicChannels(txDb, projectId, other),
+      ).toEqual([]);
+      expect(writes()).toEqual([]);
+    });
+
+    it('removes a user from every channel of a project', async () => {
+      const channels = service([
+        [{ conversationId: 'ch-1' }, { conversationId: 'ch-2' }],
+        [],
+      ]);
+
+      const ids = await channels.removeFromProjectChannels(
+        txDb,
+        projectId,
+        other,
+      );
+
+      expect(ids).toEqual(['ch-1', 'ch-2']);
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+    });
+
+    it('removes a user from every channel of a workspace', async () => {
+      const channels = service([[{ conversationId: 'ch-1' }], []]);
+
+      const ids = await channels.removeFromWorkspaceChannels(
+        txDb,
+        workspaceId,
+        other,
+      );
+
+      expect(ids).toEqual(['ch-1']);
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+    });
+
+    it('joins the channel rooms and leaves the ones lost before the re-check', async () => {
+      const channels = service([[{ id: 'ch-1' }]]);
+
+      await channels.joinChannelRooms(me, ['ch-1', 'ch-2']);
+
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1', 'chat:ch-2']);
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-2']);
+    });
+
+    it('logs a failed re-check without parameters and does not reject', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        select: () => {
+          throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(
+        channels.joinChannelRooms(me, ['ch-1']),
+      ).resolves.toBeUndefined();
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1']);
+      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
+      expect(String(error.mock.calls[0][0])).not.toContain(me);
+    });
+
+    it('leaves every user out of the new channel room when the project re-check fails', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        select: () => {
+          throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(
+        channels.joinProjectChannelRooms(projectId, channelId, [me, other]),
+      ).resolves.toBeUndefined();
+      expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:ch-1']);
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1']);
+      expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:ch-1']);
+      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
+    });
+
+    it('takes sockets out of the given channel rooms', () => {
+      const channels = service([]);
+
+      channels.leaveChannelRooms(me, ['ch-1', 'ch-2']);
+      channels.leaveChannelRooms(me, []);
+
+      expect(rooms.leave).toHaveBeenCalledOnce();
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1', 'chat:ch-2']);
+    });
+  });
+});

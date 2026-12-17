@@ -14,6 +14,7 @@ import { chatRoom } from '../realtime/rooms.js';
 import { users } from '../users/users.table.js';
 import { workspaceNotFound } from '../workspaces/workspace-locks.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
+import { findAccessibleConversationIds } from './conversation-access.js';
 import type { DirectMessage } from './conversations.schema.js';
 import { conversationMembers, conversations } from './conversations.table.js';
 
@@ -214,22 +215,7 @@ export class ConversationsService {
    * rooms a new socket joins.
    */
   async accessibleIds(userId: string): Promise<string[]> {
-    const rows = await this.db
-      .select({ id: conversations.id })
-      .from(conversationMembers)
-      .innerJoin(
-        conversations,
-        eq(conversations.id, conversationMembers.conversationId),
-      )
-      .innerJoin(
-        workspaceMembers,
-        and(
-          eq(workspaceMembers.workspaceId, conversations.workspaceId),
-          eq(workspaceMembers.userId, userId),
-        ),
-      )
-      .where(eq(conversationMembers.userId, userId));
-    return rows.map((row) => row.id);
+    return findAccessibleConversationIds(this.db, userId);
   }
 
   /**
@@ -267,7 +253,10 @@ export class ConversationsService {
     workspaceId: string,
   ): Promise<void> {
     try {
-      this.rooms.leave(userId, await this.workspaceRooms(userId, workspaceId));
+      this.rooms.leave(
+        userId,
+        await this.memberWorkspaceRooms(userId, workspaceId),
+      );
     } catch (err) {
       this.logger.error(
         `Could not take the sockets of a removed member out of the conversation rooms: ${describeDatabaseError(err)}`,
@@ -302,8 +291,21 @@ export class ConversationsService {
     }
   }
 
-  /** Rooms of the user's conversations in the workspace, member or not. */
+  /** Rooms of the conversations the user may see in the workspace. */
   private async workspaceRooms(
+    userId: string,
+    workspaceId: string,
+  ): Promise<string[]> {
+    const ids = await findAccessibleConversationIds(
+      this.db,
+      userId,
+      workspaceId,
+    );
+    return ids.map(chatRoom);
+  }
+
+  /** Rooms of every conversation row the user is in, member or not. */
+  private async memberWorkspaceRooms(
     userId: string,
     workspaceId: string,
   ): Promise<string[]> {

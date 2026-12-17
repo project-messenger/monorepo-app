@@ -27,6 +27,7 @@ describe('MessagesService', () => {
     seq,
     changeSeq: seq,
     clientId: `client-${seq}`,
+    kind: 'user' as const,
     userId: me,
     text: 'Hi',
     createdAt,
@@ -190,6 +191,53 @@ describe('MessagesService', () => {
 
       expect(ack).toMatchObject({ ok: true, hasMore: true });
       expect(ack.ok && ack.messages).toHaveLength(SYNC_PAGE_SIZE);
+    });
+  });
+
+  describe('addSystemMessage', () => {
+    it('takes the next seq and writes a system message without an author', async () => {
+      const fake = fakeDatabase([
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [
+          row('4', {
+            kind: 'system',
+            userId: null,
+            clientId: '00000000-0000-4000-8000-000000000001',
+            text: 'Ann присоединился',
+          }),
+        ],
+      ]);
+      const messages = new MessagesService(fake.db);
+
+      const message = await messages.addSystemMessage(
+        fake.db as never,
+        conversationId,
+        'Ann присоединился',
+      );
+
+      expect(message).toMatchObject({
+        id: 'm-4',
+        conversationId,
+        seq: '4',
+        changeSeq: '4',
+        kind: 'system',
+        userId: null,
+        text: 'Ann присоединился',
+        createdAt: createdAt.toISOString(),
+      });
+      const [update, insert] = fake.queries;
+      expect(update.kind).toBe('update');
+      expect(insert.kind).toBe('insert');
+      expect(insert.args.values).toMatchObject({
+        conversationId,
+        kind: 'system',
+        userId: null,
+        seq: '4',
+        changeSeq: '4',
+        text: 'Ann присоединился',
+        createdAt,
+      });
+      expect(insert.args.values).toHaveProperty('clientId');
     });
   });
 

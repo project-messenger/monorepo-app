@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { RealtimeRoomsModule } from '../realtime/realtime-rooms.js';
+import { ChannelsController } from './channels.controller.js';
+import { ChannelsService } from './channels.service.js';
 import { ConversationsController } from './conversations.controller.js';
 import { ConversationsService } from './conversations.service.js';
 import { MessagesService } from './messages.service.js';
@@ -11,8 +13,8 @@ import { MessagesService } from './messages.service.js';
  */
 @Module({
   imports: [RealtimeRoomsModule],
-  controllers: [ConversationsController],
-  providers: [ConversationsService, MessagesService],
-  exports: [ConversationsService, MessagesService],
+  controllers: [ConversationsController, ChannelsController],
+  providers: [ConversationsService, ChannelsService, MessagesService],
+  exports: [ConversationsService, ChannelsService, MessagesService],
 })
 export class ConversationsModule {}

@@ -36,6 +36,7 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0022](./0022-shared-dev-deployment.md) | Автоматический деплой проверенного main | dev-стенд, CI | принято |
 | [0023](./0023-shared-dev-monitoring.md) | Логи dev-стенда и внешний мониторинг | api, dev-стенд | принято |
 | [0024](./0024-shared-dev-environment.md) | Общий dev-стенд: отдельный Compose и Nginx | весь проект | принято |
+| [0025](./0025-project-channels-and-conversation-kinds.md) | Каналы проектов, группы и «Избранное»: общая таблица, доступ, системные сообщения | api, web, shared | принято |
 
 ## Когда писать ADR
 

@@ -1,5 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { ChannelsService } from '../conversations/channels.service.js';
 import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
 import { ProjectMembersService } from './project-members.service.js';
 import type { ProjectRole } from './projects.schema.js';
@@ -34,13 +35,33 @@ describe('ProjectMembersService', () => {
     joinedAt: '2026-12-01T10:00:00.000Z',
   });
 
+  const addToPublicChannels = vi.fn(() => Promise.resolve([] as string[]));
+  const removeFromProjectChannels = vi.fn(() =>
+    Promise.resolve([] as string[]),
+  );
+  const joinChannelRooms = vi.fn(() => Promise.resolve());
+  const leaveChannelRooms = vi.fn();
+  const channels = {
+    addToPublicChannels,
+    removeFromProjectChannels,
+    joinChannelRooms,
+    leaveChannelRooms,
+  };
+
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new ProjectMembersService(fake.db);
+    return new ProjectMembersService(
+      fake.db,
+      channels as unknown as ChannelsService,
+    );
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
 
   async function errorOf(promise: Promise<unknown>) {
     const error: unknown = await promise.then(
@@ -88,6 +109,27 @@ describe('ProjectMembersService', () => {
         userId: other,
         role: 'developer',
       });
+      expect(addToPublicChannels).toHaveBeenCalledWith(
+        expect.anything(),
+        project.id,
+        other,
+      );
+      expect(joinChannelRooms).not.toHaveBeenCalled();
+    });
+
+    it('puts the new member into the public channel rooms after the commit', async () => {
+      addToPublicChannels.mockResolvedValueOnce(['ch-1']);
+      const members = service([
+        ...actingAs('member', 'project_admin'),
+        [{ role: 'member' }],
+        [],
+        [],
+        [memberRow(other)],
+      ]);
+
+      await members.add(me, workspace.id, project.id, other, 'developer');
+
+      expect(joinChannelRooms).toHaveBeenCalledWith(other, ['ch-1']);
     });
 
     it('lets an Owner who has not joined add themselves', async () => {
@@ -200,6 +242,24 @@ describe('ProjectMembersService', () => {
       await members.remove(me, workspace.id, project.id, me);
 
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(removeFromProjectChannels).toHaveBeenCalledWith(
+        expect.anything(),
+        project.id,
+        me,
+      );
+      expect(leaveChannelRooms).not.toHaveBeenCalled();
+    });
+
+    it('takes the removed member’s sockets out of the project channel rooms', async () => {
+      removeFromProjectChannels.mockResolvedValueOnce(['ch-1', 'ch-2']);
+      const members = service([
+        ...actingAs('member', 'project_admin'),
+        [{ userId: other }],
+      ]);
+
+      await members.remove(me, workspace.id, project.id, other);
+
+      expect(leaveChannelRooms).toHaveBeenCalledWith(other, ['ch-1', 'ch-2']);
     });
 
     it('answers 403 to a workspace Owner who is a Developer', async () => {

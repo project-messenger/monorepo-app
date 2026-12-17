@@ -1,5 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { ChannelsService } from '../conversations/channels.service.js';
 import type { ConversationsService } from '../conversations/conversations.service.js';
 import { MembersService } from './members.service.js';
 import type { WorkspaceRole } from './workspaces.schema.js';
@@ -17,17 +18,29 @@ describe('MembersService', () => {
   const target = (role?: WorkspaceRole) => (role ? [{ role }] : []);
 
   const leaveWorkspaceRooms = vi.fn(() => Promise.resolve());
+  const removeFromWorkspaceChannels = vi.fn(() =>
+    Promise.resolve([] as string[]),
+  );
+  const leaveChannelRooms = vi.fn();
+  const channels = {
+    removeFromWorkspaceChannels,
+    leaveChannelRooms,
+  };
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new MembersService(fake.db, {
-      leaveWorkspaceRooms,
-    } as unknown as ConversationsService);
+    return new MembersService(
+      fake.db,
+      { leaveWorkspaceRooms } as unknown as ConversationsService,
+      channels as unknown as ChannelsService,
+    );
   }
 
   beforeEach(() => {
     leaveWorkspaceRooms.mockClear();
+    removeFromWorkspaceChannels.mockClear();
+    leaveChannelRooms.mockClear();
   });
   const writes = () => queries.filter((query) => query.kind !== 'select');
 
@@ -111,6 +124,21 @@ describe('MembersService', () => {
 
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
       expect(leaveWorkspaceRooms).toHaveBeenCalledWith(other, workspace.id);
+      expect(removeFromWorkspaceChannels).toHaveBeenCalledWith(
+        expect.anything(),
+        workspace.id,
+        other,
+      );
+      expect(leaveChannelRooms).not.toHaveBeenCalled();
+    });
+
+    it('takes the removed member out of every channel room of the workspace', async () => {
+      removeFromWorkspaceChannels.mockResolvedValueOnce(['ch-1', 'ch-2']);
+      const members = service([...signedInAs('owner'), target('member'), []]);
+
+      await members.remove(me, workspace.id, other);
+
+      expect(leaveChannelRooms).toHaveBeenCalledWith(other, ['ch-1', 'ch-2']);
     });
   });
 
@@ -132,6 +160,20 @@ describe('MembersService', () => {
       await members.leave(me, workspace.id);
 
       expect(leaveWorkspaceRooms).toHaveBeenCalledWith(me, workspace.id);
+      expect(removeFromWorkspaceChannels).toHaveBeenCalledWith(
+        expect.anything(),
+        workspace.id,
+        me,
+      );
+    });
+
+    it('takes a member who left out of every channel room of the workspace', async () => {
+      removeFromWorkspaceChannels.mockResolvedValueOnce(['ch-1']);
+      const members = service([...signedInAs('member'), []]);
+
+      await members.leave(me, workspace.id);
+
+      expect(leaveChannelRooms).toHaveBeenCalledWith(me, ['ch-1']);
     });
   });
 

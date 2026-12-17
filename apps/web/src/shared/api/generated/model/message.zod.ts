@@ -27,7 +27,8 @@ export const Message = zod.object({
   seq: zod.string().regex(messageSeqRegExp),
   changeSeq: zod.string().regex(messageChangeSeqRegExp),
   clientId: zod.uuid().regex(messageClientIdRegExp),
-  userId: zod.uuid().regex(messageUserIdRegExp),
+  kind: zod.enum(["user", "system"]),
+  userId: zod.uuid().regex(messageUserIdRegExp).nullable(),
   text: zod.string(),
   createdAt: zod.iso.datetime({ offset: true }).regex(messageCreatedAtRegExp),
 });

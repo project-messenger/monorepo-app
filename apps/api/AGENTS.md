@@ -36,10 +36,18 @@ Projects (`src/projects/`): projects and their members (contract KAN-71, impleme
 answers 404 to whoever may not see it; changes start with `lockMembership()` like the workspace ones.
 `project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a workspace
 takes the user out of its projects without code in `MembersService`.
-Direct messages (KAN-96, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md)): one
-`conversations` table with `kind`, `conversation_members`, `messages`. Read or write a conversation only after
-`findAccessibleConversation()` (`conversation-access.ts`): the user is in the conversation **and** still in its
-workspace; otherwise answer `conversationNotFound()` (404 / `not_found`). Membership rows stay after a user leaves.
+Conversations (KAN-96, KAN-106, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md),
+[ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
+(`dm`, `channel`), `conversation_members`, `messages` (`kind` user/system, nullable author for system messages).
+Read or write a conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the user is still
+in its workspace and either in `conversation_members` (dm, closed channel), in the project of a public channel, or
+the owner of `self`; otherwise answer `conversationNotFound()` (404 / `not_found`). Direct-message membership rows stay
+after a user leaves; channel membership follows project and workspace membership (`ChannelsService` hooks called in
+the same transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
+«Обсуждения» is created with a project; only `project_admin` creates channels and manages closed-channel members; a
+Project Admin sees every channel card but reads/writes a closed channel only after joining. System messages go through
+`MessagesService.addSystemMessage(tx, ...)` in the event's transaction and are broadcast after commit with
+`RealtimeRooms.emitNewMessage()`.
 
 ### Database
 
