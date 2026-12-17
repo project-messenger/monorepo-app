@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation";
 
 import {
   getWorkspacesControllerFindMineQueryOptions,
-  sessionQueryKey,
   type User,
 } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
 import { safeRelativePath } from "../lib/return-path";
 import { getAuthDestination } from "./auth-destination";
+import { storeSessionUser } from "./store-session-user";
 
 /**
  * Единая точка «вход выполнен» для логина и подтверждения почты: не дублируем
@@ -21,19 +21,16 @@ import { getAuthDestination } from "./auth-destination";
  * первое пространство — либо на экран создания пространства
  * (/create-workspace), если пространств нет. Если список не загрузился,
  * всё равно уходим с экрана входа, на /overview: пользователь вошёл.
- * Перед записью отменяем активные запросы и чистим кэш, чтобы
- * следующий пользователь на этом устройстве не увидел чужие данные.
+ * Перед записью (общий хелпер storeSessionUser) отменяем активные запросы
+ * и чистим кэш, чтобы следующий пользователь на этом устройстве не
+ * увидел чужие данные.
  */
 export function useAuthSuccess() {
   const queryClient = useQueryClient();
   const router = useRouter();
 
   async function finish(user: User, options?: { returnTo?: string | null }) {
-    await queryClient.cancelQueries();
-    queryClient.removeQueries({
-      predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
-    });
-    queryClient.setQueryData(sessionQueryKey, user);
+    await storeSessionUser(queryClient, user);
 
     // `?returnTo=` с экрана входа: человек шёл на конкретную страницу, возвращаем туда.
     const returnTo = safeRelativePath(options?.returnTo);

@@ -113,9 +113,11 @@ useXControllerCreate({
 - Импорт хуков и ключей — из `@/shared/api`. Мутацию с обновлением кэша оформляют хуком в `features/*/model`,
   как `features/auth/model/use-logout.ts`.
 - Исключение — сессия: у `useSession` свой ключ `sessionQueryKey`, а не `getAuthControllerMeQueryKey()` (почему — в
-  комментарии в `src/shared/api/use-session.ts`). После входа в него записывают пользователя:
-  `queryClient.setQueryData(sessionQueryKey, user)`. Выход — только через `useLogout()` из `@/features/auth`: он
-  стирает остальной кэш и записывает в сессию `null`.
+  комментарии в `src/shared/api/use-session.ts`). После входа пользователя записывает общий хелпер `storeSessionUser`
+  из `@/features/auth` (`features/auth/model/store-session-user.ts`): отменяет активные запросы, удаляет все query
+  кроме сессии и только затем кладёт `user` в `sessionQueryKey` — одинаково для логина, подтверждения почты и
+  входа/регистрации по приглашению. Выход — только через `useLogout()` из `@/features/auth`: он стирает остальной
+  кэш и записывает в сессию `null`.
 
 ### Ошибки
 
@@ -153,7 +155,7 @@ if (error instanceof ApiError && typeof error.body === "object") {
 - **`AuthGuard`** (`features/auth/ui/auth-guard.tsx`) ограждает страницы по режиму. `protected` — только для
   вошедших: без сессии guard уводит на `/login`; адрес решает `loginRedirectTarget` из
   `features/auth/model/logout-redirect.ts` — после явного выхода (`useLogout` вызывает `markLogoutRedirect()`) это
-  чистый `/login` без `returnTo`, иначе `/login?returnTo=<текущий путь>`; а после входа `finish()` возвращает человека
+  чистый `/login` без `returnTo`, иначе `/login?returnTo=<текущий путь с query-параметрами>`; а после входа `finish()` возвращает человека
   на этот путь; возврат на `/login` и `/register` отбрасывается, чтобы не было петли. Используется в
   `CreateWorkspaceLayout` и `WorkspaceLayout`.
   `guest` — только для невошедших: с сессией по списку пространств уходит на страницу участников первого,

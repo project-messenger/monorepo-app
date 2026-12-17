@@ -8,7 +8,6 @@ import {
   ApiError,
   getInvitationsControllerFindMineQueryKey,
   getWorkspacesControllerFindMineQueryKey,
-  sessionQueryKey,
   useInvitationsControllerAcceptByToken,
   useInvitationsControllerPreview,
   useInvitationsControllerRegisterByToken,
@@ -18,7 +17,7 @@ import {
   type User,
 } from "@/shared/api";
 
-import { useLogout } from "@/features/auth";
+import { storeSessionUser, useLogout } from "@/features/auth";
 
 import { ROUTES } from "@/shared/config";
 
@@ -138,13 +137,6 @@ export function useInvitePage(token: string) {
     });
   }
 
-  // Записываем пользователя в кэш сессии только после отмены уже запущенного
-  // /api/auth/me: его поздний ответ 401 иначе перезапишет пользователя null.
-  async function storeSessionUser(user: User) {
-    await queryClient.cancelQueries({ queryKey: sessionQueryKey });
-    queryClient.setQueryData(sessionQueryKey, user);
-  }
-
   function onAccept() {
     setAcceptError(null);
     acceptMutation.mutate(
@@ -170,14 +162,20 @@ export function useInvitePage(token: string) {
   }
 
   async function onLoginAuthenticated(user: User) {
-    await storeSessionUser(user);
+    await storeSessionUser(queryClient, user);
+    if (recovery === null) return;
+    // В recovery-форме входа email можно изменить и войти другим аккаунтом:
+    // в пространство из recovery ведёт только совпавший email, иначе
+    // сбрасываем recovery и страница показывает обычное несовпадение.
+    if (user.email.toLowerCase() !== recovery.email.toLowerCase()) {
+      setRecovery(null);
+      return;
+    }
     // После неопределённого 5xx аккаунт и членство могли быть созданы, а
     // приглашение использовано: обычный вход ведёт сразу в пространство,
     // без повторного принятия. Идём по id из recovery: preview мог стать 404.
-    if (recovery !== null) {
-      await invalidateFindMine();
-      router.replace(ROUTES.workspaceMembers(recovery.workspaceId));
-    }
+    await invalidateFindMine();
+    router.replace(ROUTES.workspaceMembers(recovery.workspaceId));
   }
 
   function onLoginEmailNotVerified() {
@@ -204,7 +202,7 @@ export function useInvitePage(token: string) {
       { token, data },
       {
         onSuccess: async (user) => {
-          await storeSessionUser(user);
+          await storeSessionUser(queryClient, user);
           await invalidateFindMine();
           const workspaceId = previewQuery.data?.workspaceId;
           if (workspaceId) router.replace(ROUTES.workspaceMembers(workspaceId));

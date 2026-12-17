@@ -107,6 +107,27 @@ describe("AuthGuard", () => {
     expect(screen.queryByText("контент")).not.toBeInTheDocument();
   });
 
+  it("protected без сессии сохраняет query-параметры в returnTo", async () => {
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+    pathname = "/workspace/projects/project";
+    searchParams = new URLSearchParams({ tab: "board" });
+    setup("protected");
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        "/login?returnTo=%2Fworkspace%2Fprojects%2Fproject%3Ftab%3Dboard",
+      ),
+    );
+    expect(screen.queryByText("контент")).not.toBeInTheDocument();
+  });
+
   it("protected после явного выхода уводит на чистый /login", async () => {
     server.use(
       http.get(meUrl, () =>

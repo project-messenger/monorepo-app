@@ -6,6 +6,7 @@ export {
   loginRedirectTarget,
   markLogoutRedirect,
 } from "./model/logout-redirect";
+export { storeSessionUser } from "./model/store-session-user";
 export { useEmailVerification } from "./model/use-email-verification";
 export { useLogout } from "./model/use-logout";
 export { AuthFlow } from "./ui/auth-flow";

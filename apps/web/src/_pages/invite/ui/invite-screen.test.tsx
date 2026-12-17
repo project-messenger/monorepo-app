@@ -131,7 +131,8 @@ describe("InviteScreen", () => {
       http.post(registerUrl, () => HttpResponse.json(USER, { status: 201 })),
     );
 
-    renderScreen();
+    const queryClient = renderScreen();
+    queryClient.setQueryData(["direct-messages"], [{ id: "dm-1" }]);
 
     await userEvent.type(
       await screen.findByLabelText("Имя"),
@@ -151,6 +152,8 @@ describe("InviteScreen", () => {
         ROUTES.workspaceMembers(WORKSPACE_ID),
       ),
     );
+    expect(queryClient.getQueryData(["direct-messages"])).toBeUndefined();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(USER);
   });
 
   it("409 email_taken показывает подсказку войти", async () => {
@@ -232,6 +235,53 @@ describe("InviteScreen", () => {
       expect(replace).toHaveBeenCalledWith(
         ROUTES.workspaceMembers(WORKSPACE_ID),
       ),
+    );
+  });
+
+  it("после 5xx вход под другим аккаунтом показывает несовпадение, а не пространство", async () => {
+    server.use(
+      http.get(previewUrl, () => HttpResponse.json(PREVIEW)),
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+      http.post(loginUrl, () => HttpResponse.json(OTHER_USER)),
+    );
+
+    renderScreen();
+
+    await userEvent.type(
+      await screen.findByLabelText("Имя"),
+      "Новый Пользователь",
+    );
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.type(
+      screen.getByLabelText("Подтверждение пароля"),
+      "secret-pass-1",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      REGISTER_ERROR_UNCERTAIN,
+    );
+    const emailInput = await screen.findByLabelText("Рабочая почта");
+    await userEvent.clear(emailInput);
+    await userEvent.type(emailInput, OTHER_USER.email);
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByText("Неверный аккаунт")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Приглашение оформлено на new@example.com, а вы вошли как other@example.com.",
+      ),
+    ).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalledWith(
+      ROUTES.workspaceMembers(WORKSPACE_ID),
     );
   });
 
@@ -358,17 +408,20 @@ describe("InviteScreen", () => {
     );
 
     const queryClient = renderScreen();
-    // Хук отменяет запущенный /api/auth/me перед записью пользователя в кэш.
+    // Хук отменяет активные запросы и чистит не-session кэш перед записью пользователя.
     const cancelSpy = vi.spyOn(queryClient, "cancelQueries");
+    queryClient.setQueryData(["direct-messages"], [{ id: "dm-1" }]);
 
     const emailInput = await screen.findByLabelText("Рабочая почта");
     expect(emailInput).toHaveValue("existing@example.com");
     await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
 
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalled());
     await waitFor(() =>
-      expect(cancelSpy).toHaveBeenCalledWith({ queryKey: sessionQueryKey }),
+      expect(queryClient.getQueryData(sessionQueryKey)).toEqual(EXISTING_USER),
     );
+    expect(queryClient.getQueryData(["direct-messages"])).toBeUndefined();
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Принять приглашение" }),

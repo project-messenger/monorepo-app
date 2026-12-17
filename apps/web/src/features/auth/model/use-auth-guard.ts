@@ -30,7 +30,8 @@ export type AuthGuardState =
  * загруженных данных сессии не переключает в error — guard сохраняет прошлое
  * решение (TanStack держит последние успешные данные рядом с ошибкой).
  * Без сессии уводим на вход: после явного выхода — на чистый /login, иначе
- * на /login?returnTo=<текущий путь> (адрес решает loginRedirectTarget).
+ * на /login?returnTo=<текущий путь с query-параметрами> (адрес решает
+ * loginRedirectTarget).
  * Гость с сессией: при валидном returnTo возвращаемся на исходный адрес, иначе
  * — на первое пространство (переход после входа не перебивается).
  */
@@ -48,8 +49,14 @@ export function useAuthGuard(
     if (session.isPending || (session.error && session.data == null)) return;
     if (mode === "protected") {
       // Нет сессии: на вход — после явного выхода на чистый /login, иначе на
-      // /login?returnTo=<текущий путь>; адрес решает loginRedirectTarget.
-      if (session.data == null) router.replace(loginRedirectTarget(pathname));
+      // /login?returnTo=<текущий путь с query-параметрами>; адрес решает
+      // loginRedirectTarget.
+      if (session.data == null) {
+        const search = searchParams.toString();
+        const currentPath =
+          search.length > 0 ? `${pathname}?${search}` : pathname;
+        router.replace(loginRedirectTarget(currentPath));
+      }
       return;
     }
     // Гость с сессией: при валидном returnTo возвращаем на исходный адрес без
