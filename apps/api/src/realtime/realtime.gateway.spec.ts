@@ -4,6 +4,7 @@ import type { WsAuthenticator } from '@nestjs/authentication';
 import { SessionEndings } from '../auth/session-endings.js';
 import { SESSION_IDLE_TTL_MS } from '../auth/session-lifetime.js';
 import type { DrizzleSessionStore } from '../auth/session.store.js';
+import type { ChannelsService } from '../conversations/channels.service.js';
 import type { ConversationsService } from '../conversations/conversations.service.js';
 import type { MessagesService } from '../conversations/messages.service.js';
 import { RealtimeRooms } from './realtime-rooms.js';
@@ -23,6 +24,7 @@ describe('RealtimeGateway', () => {
   const getSession = vi.fn();
   const authenticateConnection = vi.fn();
   const accessibleIds = vi.fn();
+  const leaveChannelRooms = vi.fn();
   const send = vi.fn();
   const sync = vi.fn();
   let rooms: RealtimeRooms;
@@ -85,6 +87,7 @@ describe('RealtimeGateway', () => {
     vi.useFakeTimers({ now });
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     accessibleIds.mockResolvedValue([]);
+    leaveChannelRooms.mockResolvedValue(undefined);
     endings = new SessionEndings();
     rooms = new RealtimeRooms();
     attach = vi.spyOn(rooms, 'attach');
@@ -94,6 +97,7 @@ describe('RealtimeGateway', () => {
       endings,
       rooms,
       { accessibleIds } as unknown as ConversationsService,
+      { leaveChannelRooms } as unknown as ChannelsService,
       { send, sync } as unknown as MessagesService,
     );
     server = fakeServer();
@@ -172,7 +176,7 @@ describe('RealtimeGateway', () => {
       expect(socket.leave).not.toHaveBeenCalled();
     });
 
-    it('leaves a conversation the user lost while joining', async () => {
+    it('reconciles a conversation the user lost while joining through the channel service', async () => {
       getSession.mockResolvedValue(sessionEndingIn(HOUR));
       accessibleIds
         .mockResolvedValueOnce(['c-1', 'c-2'])
@@ -181,8 +185,9 @@ describe('RealtimeGateway', () => {
 
       await gateway.handleConnection(socket as unknown as AppSocket);
 
-      expect(socket.leave).toHaveBeenCalledWith('chat:c-1');
-      expect(socket.leave).toHaveBeenCalledTimes(1);
+      expect(leaveChannelRooms).toHaveBeenCalledWith('user-1', ['c-1']);
+      expect(leaveChannelRooms).toHaveBeenCalledTimes(1);
+      expect(socket.leave).not.toHaveBeenCalled();
     });
 
     it('closes the socket when its conversations cannot be read', async () => {

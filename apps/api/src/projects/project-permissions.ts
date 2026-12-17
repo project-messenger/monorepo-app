@@ -89,3 +89,18 @@ export function canRemoveProjectMember(
 ): boolean {
   return projectRole === 'project_admin';
 }
+
+/** "Создание открытых и закрытых каналов": only a Project Admin (KAN-106). */
+export function canCreateChannel(projectRole: ProjectRole | null): boolean {
+  return projectRole === 'project_admin';
+}
+
+/**
+ * "Управление участниками закрытых каналов" and "Самостоятельное вступление
+ * в закрытый канал": only a Project Admin (KAN-106).
+ */
+export function canManageClosedChannel(
+  projectRole: ProjectRole | null,
+): boolean {
+  return projectRole === 'project_admin';
+}

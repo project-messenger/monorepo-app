@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 
+export * from "./addChannelMemberRequest.zod.ts";
 export * from "./addProjectMemberRequest.zod.ts";
 export * from "./assignableWorkspaceRole.zod.ts";
 export * from "./authControllerForgotPasswordBody.zod.ts";
@@ -14,8 +15,13 @@ export * from "./authControllerResendCodeBody.zod.ts";
 export * from "./authControllerResetPasswordBody.zod.ts";
 export * from "./authControllerVerifyEmailBody.zod.ts";
 export * from "./badRequestResponse.zod.ts";
+export * from "./channel.zod.ts";
+export * from "./channelMember.zod.ts";
+export * from "./channelsControllerAddMemberBody.zod.ts";
+export * from "./channelsControllerCreateBody.zod.ts";
 export * from "./conversationsControllerFindMessagesParams.zod.ts";
 export * from "./conversationsControllerOpenDirectMessageBody.zod.ts";
+export * from "./createChannelRequest.zod.ts";
 export * from "./createInvitationRequest.zod.ts";
 export * from "./createProjectRequest.zod.ts";
 export * from "./createWorkspaceRequest.zod.ts";

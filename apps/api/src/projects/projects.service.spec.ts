@@ -1,5 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { ChannelsService } from '../conversations/channels.service.js';
 import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
 import type { ProjectRole } from './projects.schema.js';
 import { ProjectsService } from './projects.service.js';
@@ -20,13 +21,22 @@ describe('ProjectsService', () => {
     projectRole: ProjectRole | null,
   ) => [{ ...project, workspaceRole, projectRole }];
 
+  const createDefaultChannel = vi.fn(() => Promise.resolve('channel-1'));
+  const joinProjectChannelRooms = vi.fn(() => Promise.resolve());
+  const channels = { createDefaultChannel, joinProjectChannelRooms };
+
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new ProjectsService(fake.db);
+    return new ProjectsService(fake.db, channels as unknown as ChannelsService);
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
+
+  beforeEach(() => {
+    createDefaultChannel.mockClear();
+    joinProjectChannelRooms.mockClear();
+  });
 
   async function errorOf(promise: Promise<unknown>) {
     const error: unknown = await promise.then(
@@ -84,6 +94,17 @@ describe('ProjectsService', () => {
       });
 
       expect(result).toEqual({ ...project, role: 'project_admin' });
+      expect(createDefaultChannel).toHaveBeenCalledWith(
+        expect.anything(),
+        project.id,
+        workspace.id,
+        [me, other],
+      );
+      expect(joinProjectChannelRooms).toHaveBeenCalledWith(
+        project.id,
+        'channel-1',
+        [me, other],
+      );
       expect(writes().map((query) => query.args.values)).toEqual([
         { workspaceId: workspace.id, name: 'Site', description: '' },
         [
@@ -114,6 +135,17 @@ describe('ProjectsService', () => {
         'insert',
         'insert',
       ]);
+      expect(createDefaultChannel).toHaveBeenCalledWith(
+        expect.anything(),
+        project.id,
+        workspace.id,
+        [me],
+      );
+      expect(joinProjectChannelRooms).toHaveBeenCalledWith(
+        project.id,
+        'channel-1',
+        [me],
+      );
     });
 
     it('answers 403 to a Member', async () => {

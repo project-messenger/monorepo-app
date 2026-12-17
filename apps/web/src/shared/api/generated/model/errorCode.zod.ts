@@ -19,6 +19,8 @@ export const ErrorCode = zod.enum([
   "owner_cannot_leave",
   "invitation_email_mismatch",
   "already_project_member",
+  "channel_name_taken",
+  "already_channel_member",
   "invalid_reset_token",
 ]);
 

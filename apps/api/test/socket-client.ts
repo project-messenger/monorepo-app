@@ -13,6 +13,8 @@ export interface SocketHeaders {
 }
 
 export interface TestSocket {
+  /** The socket id the server gave it (socket.io's `socket.id`). */
+  readonly id: string;
   /** Resolves when the server closes the socket. */
   readonly closed: Promise<void>;
   readonly isClosed: () => boolean;
@@ -50,6 +52,7 @@ export function connectSocket(
     ),
   });
   let closed = false;
+  let id = '';
   let markClosed!: () => void;
   const closedPromise = new Promise<void>((resolve) => {
     markClosed = () => {
@@ -69,6 +72,9 @@ export function connectSocket(
   }
 
   const socket: TestSocket = {
+    get id() {
+      return id;
+    },
     closed: closedPromise,
     isClosed: () => closed,
     close: () => ws.close(),
@@ -144,9 +150,15 @@ export function connectSocket(
 
     function handleSocketIo(packet: string): void {
       switch (packet[0]) {
-        case '0': // CONNECT
+        case '0': {
+          // CONNECT: the namespace answer carries the socket id.
+          const { sid } = JSON.parse(packet.slice(1) || '{}') as {
+            sid?: string;
+          };
+          id = sid ?? '';
           resolve({ connected: true, socket });
           break;
+        }
         case '1': // DISCONNECT from the server
           markClosed();
           ws.close();
