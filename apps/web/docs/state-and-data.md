@@ -251,11 +251,12 @@ export const registerSchema = registerFields
 
 ## WebSocket (socket.io) — realtime
 
-Соединение ещё не реализовано. Договорённость, как его делать:
+Соединение ещё не реализовано. Договорённость, как его делать. Справочник всех событий с payload, ack и кодами
+ошибок — [`docs/websocket.md`](../../../docs/websocket.md):
 
 ```mermaid
 flowchart LR
-    BE["Бэкенд"] -- "message:receive" --> Sock["socket.io-client<br/>одно соединение на приложение"]
+    BE["Бэкенд"] -- "message:new" --> Sock["socket.io-client<br/>одно соединение на приложение"]
     Sock -- "setQueryData / invalidateQueries" --> Q["Кэш TanStack Query"]
     Sock -- "connected / reconnecting" --> Z["Zustand: статус соединения"]
     Q --> UI["Компоненты"]
@@ -266,7 +267,8 @@ flowchart LR
 - Событие с сервера **обновляет кэш TanStack Query** (`queryClient.setQueryData`), а не отдельный store:
   компоненты продолжают читать данные через свои хуки запросов.
 - Статус соединения — в отдельном Zustand-store: по нему показываем «Переподключение…».
-- После переподключения нужно догрузить пропущенные сообщения (требование ТЗ) — инвалидировать запросы открытых каналов.
+- После переподключения нужно догрузить пропущенные сообщения (требование ТЗ) — на каждом `connect` вызывать
+  `message:sync` для открытых переписок (подробно — [ADR-0019](../../../docs/adr/0019-direct-messages.md)).
 - Имена и данные событий — из интерфейсов `ClientToServerEvents` и `ServerToClientEvents` в `@app/shared` (дженерики
   socket.io), а не строки в коде: так фронт и бэк не разойдутся. События сообщений — [ADR-0019](../../../docs/adr/0019-direct-messages.md).
 - У отправляемого сообщения — id, сгенерированный на клиенте (`crypto.randomUUID()`): повторная отправка после
