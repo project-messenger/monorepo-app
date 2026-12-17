@@ -2,6 +2,7 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { RegisterRequest } from "@/shared/api";
 import {
+  ForgotPasswordRequest as ForgotPasswordRequestSchema,
   LoginRequest as LoginRequestSchema,
   RegisterRequest as RegisterRequestSchema,
   VerifyEmailRequest as VerifyEmailRequestSchema,
@@ -36,6 +37,19 @@ export type LoginData = z.output<typeof loginSchema>;
 // Резолвер отдаём вместе со схемой: тексты для ошибок контракта задаются здесь же,
 // иначе форма получит английские сообщения Zod. Подключается в `useForm`.
 export const loginResolver = zodResolver(loginSchema, {
+  error: authErrorMessage,
+});
+
+export const forgotPasswordSchema = ForgotPasswordRequestSchema.extend({
+  email: requiredText("Введите email").pipe(
+    ForgotPasswordRequestSchema.shape.email,
+  ),
+});
+
+export type ForgotPasswordFormValues = z.input<typeof forgotPasswordSchema>;
+export type ForgotPasswordData = z.output<typeof forgotPasswordSchema>;
+
+export const forgotPasswordResolver = zodResolver(forgotPasswordSchema, {
   error: authErrorMessage,
 });
 

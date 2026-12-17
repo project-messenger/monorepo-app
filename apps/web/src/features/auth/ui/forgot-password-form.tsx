@@ -3,22 +3,22 @@
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
 import { Button } from "@/shared/ui/button";
-import { Field, FieldGroup, FieldLabel } from "@/shared/ui/field";
-import { Input } from "@/shared/ui/input";
+import { FieldGroup } from "@/shared/ui/field";
 import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
 import { useForgotPassword } from "../model/use-forgot-password";
 import { AuthHeader } from "./auth-header";
+import { TextField } from "./text-field";
 
 export function ForgotPasswordForm() {
   const {
-    email,
     requestAccepted,
     canRequest,
     timeLabel,
     handleSubmit,
-    handleEmailChange,
+    emailField,
+    emailError,
   } = useForgotPassword();
 
   return (
@@ -39,21 +39,17 @@ export function ForgotPasswordForm() {
         }
       />
 
-      <form onSubmit={handleSubmit}>
+      <form noValidate onSubmit={handleSubmit}>
         <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="forgot-password-email">Email</FieldLabel>
-            <Input
-              id="forgot-password-email"
-              type="email"
-              variant="auth"
-              autoComplete="email"
-              required
-              value={email}
-              placeholder="name@example.com"
-              onChange={(event) => handleEmailChange(event.currentTarget.value)}
-            />
-          </Field>
+          <TextField
+            id="forgot-password-email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            placeholder="name@example.com"
+            error={emailError}
+            {...emailField}
+          />
 
           {canRequest ? (
             <Button
