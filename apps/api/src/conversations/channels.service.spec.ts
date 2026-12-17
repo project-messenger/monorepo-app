@@ -781,6 +781,11 @@ describe('ChannelsService', () => {
         [{ id: projectId }],
         [{ id: channelId }],
         [],
+        [
+          { projectId, userId: me },
+          { projectId, userId: other },
+        ],
+        [{ userId: me }, { userId: other }],
       ]);
 
       await channels.backfillDefaultChannels();
@@ -799,6 +804,13 @@ describe('ChannelsService', () => {
       // parameters whose count grows with the rows.
       expect(inserts[1].args.select).toBeTypeOf('function');
       expect(inserts[1].args.values).toBeUndefined();
+      // Open tabs of the project members see messages of the restored
+      // channel without reconnecting.
+      expect(rooms.join).toHaveBeenCalledWith(
+        [me, other],
+        [`chat:${channelId}`],
+      );
+      expect(rooms.leave).not.toHaveBeenCalled();
     });
 
     it('adds missing project members to existing open channels', async () => {
@@ -810,6 +822,9 @@ describe('ChannelsService', () => {
       expect(inserts).toHaveLength(1);
       expect(inserts[0].kind).toBe('insert');
       expect(inserts[0].args.select).toBeTypeOf('function');
+      // No channel was restored: existing tabs are subscribed already or
+      // receive their membership through the normal hooks.
+      expect(rooms.join).not.toHaveBeenCalled();
     });
 
     it('writes nothing when default channels and open-channel members are complete', async () => {

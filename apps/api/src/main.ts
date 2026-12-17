@@ -19,6 +19,11 @@ async function bootstrap() {
     app.get<Database>(getDrizzleToken()),
     `${config.get('POSTGRES_HOST', { infer: true })}:${config.get('POSTGRES_PORT', { infer: true })}`,
   );
+  await connectWebSockets(app);
+  // Attach the WebSocket server before the backfill, so a restored default
+  // channel can subscribe open sockets on other instances through Redis.
+  // The HTTP server does not accept traffic until listen() below.
+  await app.init();
   try {
     // After the previous API stopped and migrations ran, before opening
     // traffic to this instance: projects created by the old API in that
@@ -31,7 +36,6 @@ async function bootstrap() {
       'Bootstrap',
     );
   }
-  await connectWebSockets(app);
   await app.listen(config.get('PORT', { infer: true }));
 }
 await bootstrap();

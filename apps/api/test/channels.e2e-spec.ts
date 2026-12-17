@@ -95,8 +95,8 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
   let workspaceId: string;
   let projectId: string;
 
-  /** One backend instance, started like main.ts does, on a free port. */
-  async function startInstance(): Promise<Instance> {
+  /** Backend instance with WebSocket adapter connected, not started yet. */
+  async function buildInstance(): Promise<INestApplication<Server>> {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -104,9 +104,22 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
     started.push(app);
     setupApp(app);
     await connectWebSockets(app);
+    return app;
+  }
+
+  /** One backend instance, started like main.ts does, on a free port. */
+  async function startInstance(): Promise<Instance> {
+    const app = await buildInstance();
     await app.listen(0, '127.0.0.1');
     const { port } = app.getHttpServer().address() as AddressInfo;
     return { app, port };
+  }
+
+  /** A backend instance prepared like main.ts before it starts listening. */
+  async function initInstance(): Promise<INestApplication<Server>> {
+    const app = await buildInstance();
+    await app.init();
+    return app;
   }
 
   beforeAll(async () => {
@@ -290,27 +303,53 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  function socketRooms(
+    instance: Instance,
+    socket: TestSocket,
+  ): Set<string> | undefined {
+    const rooms = instance.app.get(RealtimeRooms) as unknown as {
+      server?: {
+        sockets: { sockets: Map<string, { rooms: Set<string> }> };
+      };
+    };
+    return rooms.server?.sockets.sockets.get(socket.id)?.rooms;
+  }
+
   /**
-   * Waits until the socket is no longer in the room on this instance, so the
-   * test does not rely on a fixed delay for the Redis leave to arrive.
+   * Waits until the socket is in or out of the room on this instance, so a
+   * test does not rely on a fixed delay for the Redis command to arrive.
    */
-  async function waitForSocketToLeave(
+  async function waitForSocketRoom(
     instance: Instance,
     socket: TestSocket,
     room: string,
+    expected: boolean,
   ): Promise<void> {
     const deadline = Date.now() + 2000;
     while (Date.now() < deadline) {
-      const rooms = instance.app.get(RealtimeRooms) as unknown as {
-        server?: {
-          sockets: { sockets: Map<string, { rooms: Set<string> }> };
-        };
-      };
-      const current = rooms.server?.sockets.sockets.get(socket.id)?.rooms;
-      if (current && !current.has(room)) return;
+      const current = socketRooms(instance, socket);
+      if (current && current.has(room) === expected) return;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    throw new Error(`Socket ${socket.id} did not leave ${room} in 2 s`);
+    throw new Error(
+      `Socket ${socket.id} did not ${expected ? 'join' : 'leave'} ${room} in 2 s`,
+    );
+  }
+
+  function waitForSocketToLeave(
+    instance: Instance,
+    socket: TestSocket,
+    room: string,
+  ) {
+    return waitForSocketRoom(instance, socket, room, false);
+  }
+
+  function waitForSocketToJoin(
+    instance: Instance,
+    socket: TestSocket,
+    room: string,
+  ) {
+    return waitForSocketRoom(instance, socket, room, true);
   }
 
   it.each([
@@ -419,9 +458,16 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       ).toEqual([]);
       expect(await channelMemberIds(general.id)).not.toContain(dev.id);
 
-      // Startup backfill (called from main.ts before listening) creates the
-      // default channel of the legacy project and fills the missing member.
-      const channelsService = first.app.get(ChannelsService);
+      // Tabs are already open on the running instance before the missing
+      // channel appears.
+      const ownerTab = await socketOf(owner);
+      const devTab = await socketOf(dev);
+
+      // Startup backfill (called from main.ts after init and before listening)
+      // on another instance creates the default channel of the legacy project
+      // and fills the missing member.
+      const starting = await initInstance();
+      const channelsService = starting.get(ChannelsService);
       await channelsService.backfillDefaultChannels();
       // Second run is idempotent.
       await channelsService.backfillDefaultChannels();
@@ -442,9 +488,9 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
         [owner.id, dev.id].sort(),
       );
       expect(await channelMemberIds(general.id)).toContain(dev.id);
-      const ownerTab = await socketOf(owner);
-      const devTab = await socketOf(dev, second);
-      await settle();
+      // The restored channel subscribes the already open tabs through Redis.
+      await waitForSocketToJoin(first, ownerTab, `chat:${channels[0].id}`);
+      await waitForSocketToJoin(first, devTab, `chat:${channels[0].id}`);
       const message = await sent(devTab, channels[0].id, 'Hello, Legacy');
       expect(await ownerTab.waitFor('message:new')).toEqual(message);
     });

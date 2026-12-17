@@ -523,8 +523,11 @@ export class ChannelsService {
    * same lock every membership change takes first through lockMembership() —
    * so a project or member removed meanwhile cannot leave stale rows or
    * break the inserts. Missing members are inserted with INSERT … SELECT in
-   * the database (no parameter limit). A failed workspace is logged and does
-   * not stop startup or the other workspaces.
+   * the database (no parameter limit). A restored default channel puts the
+   * sockets of its project members into its room after the commit, like a
+   * channel created normally, so open tabs on other instances receive its
+   * messages without reconnecting. A failed workspace is logged and does not
+   * stop startup or the other workspaces.
    */
   async backfillDefaultChannels(): Promise<void> {
     const defaultName = DEFAULT_CHANNEL_NAME.toLowerCase();
@@ -575,93 +578,133 @@ export class ChannelsService {
     ];
     for (const workspaceId of workspaceIds) {
       try {
-        await this.db.transaction(async (tx) => {
-          const workspace = await lockWorkspace(tx, workspaceId);
-          if (!workspace) return;
-          const missingProjects = await tx
-            .select({ id: projects.id })
-            .from(projects)
-            .leftJoin(
-              conversations,
-              and(
-                eq(conversations.projectId, projects.id),
-                eq(conversations.kind, 'channel'),
-                eq(conversations.isPrivate, false),
-                sql`lower(${conversations.name}) = ${defaultName}`,
-              ),
-            )
-            .where(
-              and(
-                eq(projects.workspaceId, workspaceId),
-                isNull(conversations.id),
-              ),
-            );
-          for (const project of missingProjects) {
-            const [channel] = await tx
-              .insert(conversations)
-              .values({
-                workspaceId,
-                kind: 'channel',
-                projectId: project.id,
-                name: DEFAULT_CHANNEL_NAME,
-                isPrivate: false,
-              })
-              .onConflictDoNothing()
-              .returning({ id: conversations.id });
-            if (channel) continue;
-            // Another instance created it, or a closed channel already has
-            // the name (channels share the namespace in a project).
-            const [existing] = await tx
-              .select({ id: conversations.id })
-              .from(conversations)
-              .where(
+        const restored = await this.db.transaction(
+          async (
+            tx,
+          ): Promise<
+            { projectId: string; channelId: string; userIds: string[] }[]
+          > => {
+            const workspace = await lockWorkspace(tx, workspaceId);
+            if (!workspace) return [];
+            const missingProjects = await tx
+              .select({ id: projects.id })
+              .from(projects)
+              .leftJoin(
+                conversations,
                 and(
-                  eq(conversations.projectId, project.id),
+                  eq(conversations.projectId, projects.id),
                   eq(conversations.kind, 'channel'),
                   eq(conversations.isPrivate, false),
                   sql`lower(${conversations.name}) = ${defaultName}`,
                 ),
+              )
+              .where(
+                and(
+                  eq(projects.workspaceId, workspaceId),
+                  isNull(conversations.id),
+                ),
               );
-            if (!existing) {
-              this.logger.warn(
-                `Project ${project.id} has no open default channel: the name is taken by a closed channel`,
-              );
-            }
-          }
-          await tx
-            .insert(conversationMembers)
-            .select((qb) =>
-              qb
-                .select({
-                  conversationId: conversations.id,
-                  userId: projectMembers.userId,
+            const created: { projectId: string; channelId: string }[] = [];
+            for (const project of missingProjects) {
+              const [channel] = await tx
+                .insert(conversations)
+                .values({
+                  workspaceId,
+                  kind: 'channel',
+                  projectId: project.id,
+                  name: DEFAULT_CHANNEL_NAME,
+                  isPrivate: false,
                 })
+                .onConflictDoNothing()
+                .returning({ id: conversations.id });
+              if (channel) {
+                created.push({ projectId: project.id, channelId: channel.id });
+                continue;
+              }
+              // Another instance created it, or a closed channel already has
+              // the name (channels share the namespace in a project).
+              const [existing] = await tx
+                .select({ id: conversations.id })
                 .from(conversations)
-                .innerJoin(
-                  projectMembers,
-                  and(
-                    eq(projectMembers.projectId, conversations.projectId),
-                    eq(projectMembers.workspaceId, conversations.workspaceId),
-                  ),
-                )
-                .leftJoin(
-                  conversationMembers,
-                  and(
-                    eq(conversationMembers.conversationId, conversations.id),
-                    eq(conversationMembers.userId, projectMembers.userId),
-                  ),
-                )
                 .where(
                   and(
-                    eq(conversations.workspaceId, workspaceId),
+                    eq(conversations.projectId, project.id),
                     eq(conversations.kind, 'channel'),
                     eq(conversations.isPrivate, false),
-                    isNull(conversationMembers.userId),
+                    sql`lower(${conversations.name}) = ${defaultName}`,
                   ),
+                );
+              if (!existing) {
+                this.logger.warn(
+                  `Project ${project.id} has no open default channel: the name is taken by a closed channel`,
+                );
+              }
+            }
+            await tx
+              .insert(conversationMembers)
+              .select((qb) =>
+                qb
+                  .select({
+                    conversationId: conversations.id,
+                    userId: projectMembers.userId,
+                  })
+                  .from(conversations)
+                  .innerJoin(
+                    projectMembers,
+                    and(
+                      eq(projectMembers.projectId, conversations.projectId),
+                      eq(projectMembers.workspaceId, conversations.workspaceId),
+                    ),
+                  )
+                  .leftJoin(
+                    conversationMembers,
+                    and(
+                      eq(conversationMembers.conversationId, conversations.id),
+                      eq(conversationMembers.userId, projectMembers.userId),
+                    ),
+                  )
+                  .where(
+                    and(
+                      eq(conversations.workspaceId, workspaceId),
+                      eq(conversations.kind, 'channel'),
+                      eq(conversations.isPrivate, false),
+                      isNull(conversationMembers.userId),
+                    ),
+                  ),
+              )
+              .onConflictDoNothing();
+            if (created.length === 0) return [];
+            const members = await tx
+              .select({
+                projectId: projectMembers.projectId,
+                userId: projectMembers.userId,
+              })
+              .from(projectMembers)
+              .where(
+                inArray(
+                  projectMembers.projectId,
+                  created.map((item) => item.projectId),
                 ),
-            )
-            .onConflictDoNothing();
-        });
+              );
+            const membersByProject = new Map<string, string[]>();
+            for (const member of members) {
+              const userIds = membersByProject.get(member.projectId) ?? [];
+              userIds.push(member.userId);
+              membersByProject.set(member.projectId, userIds);
+            }
+            return created.map((item) => ({
+              ...item,
+              userIds: membersByProject.get(item.projectId) ?? [],
+            }));
+          },
+        );
+        for (const item of restored) {
+          await this.joinProjectChannelRooms(
+            item.projectId,
+            item.channelId,
+            item.userIds,
+          );
+        }
       } catch (err) {
         this.logger.error(
           `Could not backfill channels of workspace ${workspaceId}: ${describeDatabaseError(err)}`,
