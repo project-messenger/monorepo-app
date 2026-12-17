@@ -254,6 +254,7 @@ describe('ChannelsService', () => {
         [{ userId: me }, { userId: other }],
         [],
         [{ userId: me }, { userId: other }],
+        [{ userId: me }, { userId: other }],
       ]);
 
       const result = await channels.create(me, workspaceId, projectId, {
@@ -284,7 +285,7 @@ describe('ChannelsService', () => {
       expect(rooms.leave).not.toHaveBeenCalled();
     });
 
-    it('takes out a member removed between the commit and the room join', async () => {
+    it('takes out a member removed between the project check and the room join', async () => {
       const open = channelRow({ name: 'News', isPrivate: false });
       const channels = service([
         ...signedInAs('member'),
@@ -292,6 +293,7 @@ describe('ChannelsService', () => {
         [open],
         [{ userId: me }, { userId: other }],
         [],
+        [{ userId: me }, { userId: other }],
         [{ userId: me }],
         [],
       ]);
@@ -305,12 +307,34 @@ describe('ChannelsService', () => {
       expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:ch-1']);
     });
 
+    it('joins only project members still in the project at the access check', async () => {
+      const open = channelRow({ name: 'News', isPrivate: false });
+      const channels = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [open],
+        [{ userId: me }, { userId: other }],
+        [],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
+
+      await channels.create(me, workspaceId, projectId, {
+        name: 'News',
+        isPrivate: false,
+      });
+
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
     it('creates a closed channel with its creator as the only member and joins their room', async () => {
       const channels = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
         [channelRow()],
         [],
+        [{ id: channelId }],
         [{ id: channelId }],
       ]);
 
@@ -331,6 +355,7 @@ describe('ChannelsService', () => {
         [{ conversationId: channelId, userId: me }],
       ]);
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
     });
 
     it('answers 403 to a Developer', async () => {
@@ -423,6 +448,7 @@ describe('ChannelsService', () => {
         [],
         [{ name: 'Olga Owner' }],
         [{ id: channelId }],
+        [{ id: channelId }],
       ]);
 
       const result = await channels.join(me, workspaceId, projectId, channelId);
@@ -440,6 +466,7 @@ describe('ChannelsService', () => {
         'Olga Owner присоединился',
       );
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
       expect(rooms.emitNewMessage).toHaveBeenCalledWith(
         channelId,
         systemMessage('Olga Owner присоединился'),
@@ -554,6 +581,7 @@ describe('ChannelsService', () => {
         [],
         [{ createdAt: joinedAt }],
         [{ id: channelId }],
+        [{ id: channelId }],
       ]);
 
       const result = await channels.addMember(
@@ -575,6 +603,7 @@ describe('ChannelsService', () => {
         'Ann присоединился',
       );
       expect(rooms.join).toHaveBeenCalledWith([other], ['chat:ch-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
       expect(rooms.emitNewMessage).toHaveBeenCalledWith(
         channelId,
         systemMessage('Ann присоединился'),
@@ -795,6 +824,7 @@ describe('ChannelsService', () => {
           { projectId, userId: other },
         ],
         [{ userId: me }, { userId: other }],
+        [{ userId: me }, { userId: other }],
       ]);
 
       await channels.backfillDefaultChannels();
@@ -888,13 +918,16 @@ describe('ChannelsService', () => {
         [],
         [{ projectId, userId: me }],
         [{ userId: me }],
+        [{ userId: me }],
       ]);
       const originalTransaction = fake.db.transaction.bind(fake.db);
       let transactions = 0;
       Object.assign(fake.db, {
         transaction: (run: (tx: Database) => Promise<unknown>) => {
           transactions += 1;
-          return transactions === 1
+          // 1 — discovery, 2 — the failed workspace, 3 — the next workspace,
+          // 4 and 5 — its project membership checks around the room join.
+          return transactions === 2
             ? Promise.reject(new Error('deadlock detected'))
             : originalTransaction(run);
         },
@@ -909,7 +942,7 @@ describe('ChannelsService', () => {
         await expect(
           channels.backfillDefaultChannels(),
         ).resolves.toBeUndefined();
-        expect(transactions).toBe(2);
+        expect(transactions).toBe(5);
         expect(String(error.mock.calls[0][0])).toContain('ws-1');
         // The second workspace was really restored (not just attempted).
         const inserts = fake.queries.filter((query) => query.kind === 'insert');
@@ -940,13 +973,15 @@ describe('ChannelsService', () => {
         [],
         [{ projectId, userId: me }],
         [{ userId: me }],
+        [{ userId: me }],
       ]);
       const originalTransaction = fake.db.transaction.bind(fake.db);
       let transactions = 0;
       Object.assign(fake.db, {
         transaction: (run: (tx: Database) => Promise<unknown>) => {
           transactions += 1;
-          return transactions === 1
+          // 1 — discovery, 2 — the failed workspace transaction.
+          return transactions === 2
             ? Promise.reject(new Error('deadlock detected'))
             : originalTransaction(run);
         },
@@ -959,14 +994,16 @@ describe('ChannelsService', () => {
 
       try {
         await channels.backfillDefaultChannels();
-        expect(transactions).toBe(1);
+        expect(transactions).toBe(2);
         const inserts = () =>
           fake.queries.filter((query) => query.kind === 'insert');
         expect(inserts()).toEqual([]);
 
         await vi.advanceTimersByTimeAsync(BACKFILL_RETRY_MS);
 
-        expect(transactions).toBe(2);
+        // Retry: discovery, the workspace, then two project membership checks
+        // around the room join.
+        expect(transactions).toBe(6);
         expect(inserts()[0].args.values).toMatchObject({
           workspaceId,
           projectId,
@@ -998,7 +1035,8 @@ describe('ChannelsService', () => {
       Object.assign(fake.db, {
         transaction: (run: (tx: Database) => Promise<unknown>) => {
           transactions += 1;
-          if (transactions === 1) {
+          // 1 — discovery, 2 — the workspace transaction holding the lock.
+          if (transactions === 2) {
             return new Promise((_, reject) => {
               failFirst = reject;
             });
@@ -1014,17 +1052,19 @@ describe('ChannelsService', () => {
 
       try {
         const running = channels.backfillDefaultChannels();
-        await vi.waitFor(() => expect(transactions).toBe(1));
+        await vi.waitFor(() => expect(transactions).toBe(2));
         await vi.advanceTimersByTimeAsync(BACKFILL_STARTUP_BUDGET_MS);
         failFirst(new Error('lock timeout'));
         await expect(running).resolves.toBeUndefined();
 
-        expect(transactions).toBe(1);
+        expect(transactions).toBe(2);
         expect(String(error.mock.calls[0][0])).toContain('ws-1');
         expect(String(warn.mock.calls[0][0])).toContain('startup budget');
-        expect(fake.queries.filter((query) => query.kind !== 'select')).toEqual(
-          [],
-        );
+        expect(
+          fake.queries.filter((query) =>
+            ['insert', 'update', 'delete'].includes(query.kind),
+          ),
+        ).toEqual([]);
         // The deferred workspace is picked up by the scheduled retry.
         expect(vi.getTimerCount()).toBe(1);
       } finally {
@@ -1036,12 +1076,21 @@ describe('ChannelsService', () => {
     });
 
     it('does not schedule or leave a retry timer after shutdown', async () => {
+      vi.useFakeTimers();
       const error = vi
         .spyOn(Logger.prototype, 'error')
         .mockImplementation(() => undefined);
       const fake = fakeDatabase([[{ workspaceId }], []]);
+      const originalTransaction = fake.db.transaction.bind(fake.db);
+      let transactions = 0;
       Object.assign(fake.db, {
-        transaction: () => Promise.reject(new Error('deadlock detected')),
+        transaction: (run: (tx: Database) => Promise<unknown>) => {
+          transactions += 1;
+          // 1 — discovery, 2 — the workspace transaction.
+          return transactions === 2
+            ? Promise.reject(new Error('deadlock detected'))
+            : originalTransaction(run);
+        },
       });
       const channels = new ChannelsService(
         fake.db,
@@ -1049,11 +1098,18 @@ describe('ChannelsService', () => {
         rooms as unknown as RealtimeRooms,
       );
 
-      channels.onModuleDestroy();
-      await channels.backfillDefaultChannels();
+      try {
+        channels.onModuleDestroy();
+        await expect(
+          channels.backfillDefaultChannels(),
+        ).resolves.toBeUndefined();
 
-      expect(error).toHaveBeenCalledOnce();
-      error.mockRestore();
+        expect(error).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        error.mockRestore();
+        vi.useRealTimers();
+      }
     });
 
     it('creates the default open channel with all the given members', async () => {
@@ -1140,29 +1196,56 @@ describe('ChannelsService', () => {
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
     });
 
-    it('joins the channel rooms and leaves the ones lost before the re-check', async () => {
-      const channels = service([[{ id: 'ch-1' }], []]);
+    it('joins only the channels the user can access now and re-checks after joining', async () => {
+      const channels = service([[{ id: 'ch-1' }], [{ id: 'ch-1' }]]);
+
+      await channels.joinChannelRooms(me, ['ch-1', 'ch-2']);
+
+      expect(rooms.join).toHaveBeenCalledOnce();
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('does not join a channel when a delayed subscription runs after removal', async () => {
+      const channels = service([[]]);
+
+      await channels.joinChannelRooms(me, ['ch-1']);
+
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('leaves a channel lost between the access check and the after-join re-check', async () => {
+      const channels = service([
+        [{ id: 'ch-1' }, { id: 'ch-2' }],
+        [{ id: 'ch-1' }],
+        [{ id: 'ch-1' }],
+      ]);
 
       await channels.joinChannelRooms(me, ['ch-1', 'ch-2']);
 
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1', 'chat:ch-2']);
+      expect(rooms.join).toHaveBeenCalledOnce();
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-2']);
     });
 
     it('restores a lost channel room when access returned before the compensating re-check', async () => {
       const channels = service([
+        [{ id: 'ch-1' }, { id: 'ch-2' }],
         [{ id: 'ch-1' }],
-        [{ id: 'ch-2' }],
+        [{ id: 'ch-1' }, { id: 'ch-2' }],
+        [{ id: 'ch-1' }, { id: 'ch-2' }],
         [{ id: 'ch-1' }, { id: 'ch-2' }],
       ]);
 
       await channels.joinChannelRooms(me, ['ch-1', 'ch-2']);
 
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1', 'chat:ch-2']);
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-2']);
       expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:ch-2']);
     });
 
-    it('logs a failed re-check without parameters and does not reject', async () => {
+    it('logs a failed access check without parameters and does not join', async () => {
       const error = vi
         .spyOn(Logger.prototype, 'error')
         .mockImplementation(() => undefined);
@@ -1181,9 +1264,68 @@ describe('ChannelsService', () => {
       await expect(
         channels.joinChannelRooms(me, ['ch-1']),
       ).resolves.toBeUndefined();
-      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1']);
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(rooms.leave).not.toHaveBeenCalled();
       expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
       expect(String(error.mock.calls[0][0])).not.toContain(me);
+      channels.onModuleDestroy();
+      error.mockRestore();
+    });
+
+    it('leaves a joined room when the after-join re-check fails', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([[{ id: 'ch-1' }]]);
+      const select = fake.db.select.bind(fake.db);
+      let calls = 0;
+      Object.assign(fake.db, {
+        select: (...args: Parameters<Database['select']>) => {
+          calls += 1;
+          if (calls === 2) {
+            throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+          }
+          return select(...args);
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(
+        channels.joinChannelRooms(me, ['ch-1']),
+      ).resolves.toBeUndefined();
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1']);
+      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
+      channels.onModuleDestroy();
+      error.mockRestore();
+    });
+
+    it('does not join project members when the first project check fails', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        select: () => {
+          throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(
+        channels.joinProjectChannelRooms(projectId, channelId, [me, other]),
+      ).resolves.toBeUndefined();
+      expect(rooms.join).not.toHaveBeenCalled();
+      expect(rooms.leave).not.toHaveBeenCalled();
+      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
       channels.onModuleDestroy();
       error.mockRestore();
     });
@@ -1192,10 +1334,16 @@ describe('ChannelsService', () => {
       const error = vi
         .spyOn(Logger.prototype, 'error')
         .mockImplementation(() => undefined);
-      const fake = fakeDatabase([]);
+      const fake = fakeDatabase([[{ userId: me }, { userId: other }]]);
+      const select = fake.db.select.bind(fake.db);
+      let calls = 0;
       Object.assign(fake.db, {
-        select: () => {
-          throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+        select: (...args: Parameters<Database['select']>) => {
+          calls += 1;
+          if (calls === 2) {
+            throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+          }
+          return select(...args);
         },
       });
       const channels = new ChannelsService(
@@ -1227,10 +1375,15 @@ describe('ChannelsService', () => {
     });
 
     it('puts the sockets back when a membership was restored before the re-check', async () => {
-      const channels = service([[{ id: 'ch-1' }], [{ id: 'ch-1' }]]);
+      const channels = service([
+        [{ id: 'ch-1' }],
+        [{ id: 'ch-1' }],
+        [{ id: 'ch-1' }],
+      ]);
 
       await channels.leaveChannelRooms(me, ['ch-1', 'ch-2']);
 
+      expect(rooms.leave).toHaveBeenCalledOnce();
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1', 'chat:ch-2']);
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
     });
@@ -1267,7 +1420,12 @@ describe('ChannelsService', () => {
       const error = vi
         .spyOn(Logger.prototype, 'error')
         .mockImplementation(() => undefined);
-      const fake = fakeDatabase([[{ id: 'ch-1' }], [{ id: 'ch-1' }]]);
+      const fake = fakeDatabase([
+        [{ id: 'ch-1' }],
+        [{ id: 'ch-1' }],
+        [{ id: 'ch-1' }],
+        [{ id: 'ch-1' }],
+      ]);
       const select = fake.db.select.bind(fake.db);
       let failNext = true;
       Object.assign(fake.db, {

@@ -553,8 +553,10 @@ export class ChannelsService implements OnModuleDestroy {
    * messages without reconnecting. A failed workspace is logged and does not
    * stop startup or the other workspaces; failed or deferred workspaces are
    * retried in the background with a pause. The startup attempt has a total
-   * budget: lock waits and statements time out and roll back their
-   * transaction instead of keeping the HTTP port closed.
+   * budget covering discovery, every workspace transaction and the post-commit
+   * room subscriptions: lock waits, statements and transactions time out and
+   * roll back instead of keeping the HTTP port closed, and unfinished room
+   * checks go to the background reconciliation queue.
    */
   async backfillDefaultChannels(): Promise<void> {
     this.clearBackfillRetry();
@@ -562,45 +564,49 @@ export class ChannelsService implements OnModuleDestroy {
     try {
       const deadline = Date.now() + BACKFILL_STARTUP_BUDGET_MS;
       const defaultName = DEFAULT_CHANNEL_NAME.toLowerCase();
-      const missingDefaultWorkspaces = await this.db
-        .select({ workspaceId: projects.workspaceId })
-        .from(projects)
-        .leftJoin(
-          conversations,
-          and(
-            eq(conversations.projectId, projects.id),
-            eq(conversations.kind, 'channel'),
-            eq(conversations.isPrivate, false),
-            sql`lower(${conversations.name}) = ${defaultName}`,
-          ),
-        )
-        .where(isNull(conversations.id))
-        .groupBy(projects.workspaceId);
-      const missingMemberWorkspaces = await this.db
-        .select({ workspaceId: conversations.workspaceId })
-        .from(conversations)
-        .innerJoin(
-          projectMembers,
-          and(
-            eq(projectMembers.projectId, conversations.projectId),
-            eq(projectMembers.workspaceId, conversations.workspaceId),
-          ),
-        )
-        .leftJoin(
-          conversationMembers,
-          and(
-            eq(conversationMembers.conversationId, conversations.id),
-            eq(conversationMembers.userId, projectMembers.userId),
-          ),
-        )
-        .where(
-          and(
-            eq(conversations.kind, 'channel'),
-            eq(conversations.isPrivate, false),
-            isNull(conversationMembers.userId),
-          ),
-        )
-        .groupBy(conversations.workspaceId);
+      const { missingDefaultWorkspaces, missingMemberWorkspaces } =
+        await this.withTimeoutTransaction(deadline, async (tx) => {
+          const missingDefaultWorkspaces = await tx
+            .select({ workspaceId: projects.workspaceId })
+            .from(projects)
+            .leftJoin(
+              conversations,
+              and(
+                eq(conversations.projectId, projects.id),
+                eq(conversations.kind, 'channel'),
+                eq(conversations.isPrivate, false),
+                sql`lower(${conversations.name}) = ${defaultName}`,
+              ),
+            )
+            .where(isNull(conversations.id))
+            .groupBy(projects.workspaceId);
+          const missingMemberWorkspaces = await tx
+            .select({ workspaceId: conversations.workspaceId })
+            .from(conversations)
+            .innerJoin(
+              projectMembers,
+              and(
+                eq(projectMembers.projectId, conversations.projectId),
+                eq(projectMembers.workspaceId, conversations.workspaceId),
+              ),
+            )
+            .leftJoin(
+              conversationMembers,
+              and(
+                eq(conversationMembers.conversationId, conversations.id),
+                eq(conversationMembers.userId, projectMembers.userId),
+              ),
+            )
+            .where(
+              and(
+                eq(conversations.kind, 'channel'),
+                eq(conversations.isPrivate, false),
+                isNull(conversationMembers.userId),
+              ),
+            )
+            .groupBy(conversations.workspaceId);
+          return { missingDefaultWorkspaces, missingMemberWorkspaces };
+        });
       const workspaceIds = [
         ...new Set([
           ...missingDefaultWorkspaces.map((row) => row.workspaceId),
@@ -618,16 +624,13 @@ export class ChannelsService implements OnModuleDestroy {
           break;
         }
         try {
-          const timeout = `${remaining}ms`;
-          const restored = await this.db.transaction(
+          const restored = await this.withTimeoutTransaction(
+            deadline,
             async (
               tx,
             ): Promise<
               { projectId: string; channelId: string; userIds: string[] }[]
             > => {
-              await tx.execute(
-                sql`select set_config('lock_timeout', ${timeout}, true), set_config('statement_timeout', ${timeout}, true), set_config('transaction_timeout', ${timeout}, true)`,
-              );
               const workspace = await lockWorkspace(tx, workspaceId);
               if (!workspace) return [];
               const missingProjects = await tx
@@ -756,6 +759,7 @@ export class ChannelsService implements OnModuleDestroy {
               item.projectId,
               item.channelId,
               item.userIds,
+              deadline,
             );
           }
         } catch (err) {
@@ -928,33 +932,44 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   /**
-   * Puts the user's sockets into the rooms of these channels, then checks
-   * access again and leaves the ones lost in the meantime (ADR-0020). The
+   * Puts the user's sockets into the rooms of these channels only after a
+   * fresh access check, then checks again and leaves the ones lost in the
+   * meantime (ADR-0020). Checking before joining keeps a delayed subscription
+   * after a removal from adding the excluded user to the room at all; the
+   * second check closes the window between the check and the join. The
    * compensating leave goes through `leaveChannelRooms()`, which re-checks
    * access again: another membership added meanwhile must not lose the room to
-   * a stale leave. Never rejects: the membership change is already committed.
+   * a stale leave. With `deadline`, the reads share the startup backfill
+   * budget. Never rejects: the membership change is already committed.
    */
   async joinChannelRooms(
     userId: string,
     channelIds: readonly string[],
+    deadline?: number,
   ): Promise<void> {
     if (channelIds.length === 0) return;
-    const rooms = channelIds.map(chatRoom);
-    this.rooms.join([userId], rooms);
+    let joined: string[] = [];
     try {
       const accessible = new Set(
-        await findAccessibleConversationIds(this.db, userId),
+        await this.readAccessibleIds(userId, deadline),
       );
-      const lostIds = channelIds.filter(
-        (channelId) => !accessible.has(channelId),
+      const allowed = channelIds.filter((channelId) =>
+        accessible.has(channelId),
       );
+      if (allowed.length === 0) return;
+      this.rooms.join([userId], allowed.map(chatRoom));
+      joined = allowed;
+      const still = new Set(await this.readAccessibleIds(userId, deadline));
+      const lostIds = allowed.filter((channelId) => !still.has(channelId));
       if (lostIds.length > 0) {
-        await this.leaveChannelRooms(userId, lostIds);
+        await this.leaveChannelRooms(userId, lostIds, deadline);
       }
     } catch (err) {
-      // Fail closed: without a successful re-check we cannot tell whether
-      // the user lost access in the meantime, so leave the rooms.
-      this.rooms.leave(userId, rooms);
+      // Fail closed: leave only the rooms joined here when the re-check
+      // failed. If the check before joining failed, nothing was joined.
+      if (joined.length > 0) {
+        this.rooms.leave(userId, joined.map(chatRoom));
+      }
       this.logger.error(
         `Could not re-check the channel rooms of a member: ${describeDatabaseError(err)}`,
       );
@@ -967,23 +982,24 @@ export class ChannelsService implements OnModuleDestroy {
    * current access and restores the rooms of the channels the user has access
    * to again. A late leave after a removal must not cancel a new membership:
    * e.g. removal from the workspace, then a new invitation and a fresh join.
-   * Restoration uses `joinChannelRooms()`, which also re-checks the access
-   * after joining (ADR-0020). Never rejects: the membership change is already
-   * committed.
+   * Restoration uses `joinChannelRooms()`, which checks access before joining
+   * and again after. With `deadline`, the reads share the startup backfill
+   * budget. Never rejects: the membership change is already committed.
    */
   async leaveChannelRooms(
     userId: string,
     channelIds: readonly string[],
+    deadline?: number,
   ): Promise<void> {
     if (channelIds.length === 0) return;
     this.rooms.leave(userId, channelIds.map(chatRoom));
     try {
       const accessible = new Set(
-        await findAccessibleConversationIds(this.db, userId),
+        await this.readAccessibleIds(userId, deadline),
       );
       const restoredIds = channelIds.filter((id) => accessible.has(id));
       if (restoredIds.length > 0) {
-        await this.joinChannelRooms(userId, restoredIds);
+        await this.joinChannelRooms(userId, restoredIds, deadline);
       }
     } catch (err) {
       // Fail closed: the sockets are out already; retry the check in the
@@ -998,43 +1014,45 @@ export class ChannelsService implements OnModuleDestroy {
   // Internals.
 
   /**
-   * Puts the sockets of all these users into a channel's room, then checks
-   * again that they are still in the project and takes out the ones removed
-   * in the meantime (ADR-0020). The compensating leave goes through
+   * Puts the sockets of these project members into a channel's room only
+   * after a fresh membership check, then checks again and takes out the ones
+   * removed in the meantime (ADR-0020). The compensating leave goes through
    * `leaveChannelRooms()` so a membership restored meanwhile keeps its room.
    * Used after creating an open channel and its project's default channel.
-   * Never rejects: the commit has happened.
+   * With `deadline`, the reads share the startup backfill budget. Never
+   * rejects: the commit has happened.
    */
   async joinProjectChannelRooms(
     projectId: string,
     channelId: string,
     userIds: readonly string[],
+    deadline?: number,
   ): Promise<void> {
     if (userIds.length === 0) return;
     const rooms = [chatRoom(channelId)];
-    this.rooms.join([...userIds], rooms);
+    let joined: string[] = [];
     try {
-      const still = await this.db
-        .select({ userId: projectMembers.userId })
-        .from(projectMembers)
-        .where(
-          and(
-            eq(projectMembers.projectId, projectId),
-            inArray(projectMembers.userId, [...userIds]),
-          ),
-        );
-      const stillSet = new Set(still.map((row) => row.userId));
-      const removed = userIds.filter((userId) => !stillSet.has(userId));
+      const still = new Set(
+        await this.projectMemberIds(projectId, userIds, deadline),
+      );
+      const allowed = userIds.filter((userId) => still.has(userId));
+      if (allowed.length === 0) return;
+      this.rooms.join(allowed, rooms);
+      joined = allowed;
+      const after = new Set(
+        await this.projectMemberIds(projectId, allowed, deadline),
+      );
+      const removed = allowed.filter((userId) => !after.has(userId));
       // Take every removed socket out before any re-check waits on the
       // database, so the last one does not stay in the room meanwhile.
       for (const userId of removed) this.rooms.leave(userId, rooms);
       for (const userId of removed) {
-        await this.leaveChannelRooms(userId, [channelId]);
+        await this.leaveChannelRooms(userId, [channelId], deadline);
       }
     } catch (err) {
-      // Fail closed: leave every user's sockets out of the new room when the
-      // membership re-check failed.
-      for (const userId of userIds) this.rooms.leave(userId, rooms);
+      // Fail closed: leave the rooms joined here when the membership re-check
+      // failed. If the check before joining failed, nothing was joined.
+      for (const userId of joined) this.rooms.leave(userId, rooms);
       this.logger.error(
         `Could not re-check the channel rooms of project members: ${describeDatabaseError(err)}`,
       );
@@ -1070,14 +1088,14 @@ export class ChannelsService implements OnModuleDestroy {
     this.pendingReconciles.clear();
     for (const [userId, channelIds] of pending) {
       try {
-        const accessible = new Set(
-          await findAccessibleConversationIds(this.db, userId),
-        );
+        const accessible = new Set(await this.readAccessibleIds(userId));
         const lost = [...channelIds].filter((id) => !accessible.has(id));
-        if (lost.length > 0) {
-          this.rooms.leave(userId, lost.map(chatRoom));
-        }
         const restored = [...channelIds].filter((id) => accessible.has(id));
+        // Both paths re-check access themselves: the read above may be stale
+        // by the time a leave or join is applied.
+        if (lost.length > 0) {
+          await this.leaveChannelRooms(userId, lost);
+        }
         if (restored.length > 0) {
           await this.joinChannelRooms(userId, restored);
         }
@@ -1088,6 +1106,62 @@ export class ChannelsService implements OnModuleDestroy {
         this.queueRoomReconciliation(userId, [...channelIds]);
       }
     }
+  }
+
+  /**
+   * One transaction whose lock, statement and total time stay within the
+   * startup backfill budget (PostgreSQL 18: `transaction_timeout`),
+   * rolling back on timeout.
+   */
+  private async withTimeoutTransaction<T>(
+    deadline: number,
+    run: (tx: Transaction) => Promise<T>,
+  ): Promise<T> {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new Error('Channel backfill startup budget is exhausted');
+    }
+    const timeout = `${remaining}ms`;
+    return this.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select set_config('lock_timeout', ${timeout}, true), set_config('statement_timeout', ${timeout}, true), set_config('transaction_timeout', ${timeout}, true)`,
+      );
+      return run(tx);
+    });
+  }
+
+  private async readAccessibleIds(
+    userId: string,
+    deadline?: number,
+  ): Promise<string[]> {
+    if (deadline === undefined) {
+      return findAccessibleConversationIds(this.db, userId);
+    }
+    return this.withTimeoutTransaction(deadline, (tx) =>
+      findAccessibleConversationIds(tx, userId),
+    );
+  }
+
+  private async projectMemberIds(
+    projectId: string,
+    userIds: readonly string[],
+    deadline?: number,
+  ): Promise<string[]> {
+    const query = async (db: Database | Transaction) =>
+      db
+        .select({ userId: projectMembers.userId })
+        .from(projectMembers)
+        .where(
+          and(
+            eq(projectMembers.projectId, projectId),
+            inArray(projectMembers.userId, [...userIds]),
+          ),
+        );
+    const rows =
+      deadline === undefined
+        ? await query(this.db)
+        : await this.withTimeoutTransaction(deadline, (tx) => query(tx));
+    return rows.map((row) => row.userId);
   }
 
   private async selectChannels(
