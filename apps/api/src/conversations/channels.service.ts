@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import type { Message } from '@app/shared';
@@ -36,6 +37,17 @@ import { MessagesService } from './messages.service.js';
 
 /** The public channel every project starts with (KAN-106). */
 export const DEFAULT_CHANNEL_NAME = 'Обсуждения';
+/**
+ * How long the startup backfill may wait for workspace locks and queries
+ * before the API opens its HTTP port. It stays well inside the Compose
+ * healthcheck (20 s start period + 6 × 10 s retries), and the rest is retried
+ * in the background.
+ */
+export const BACKFILL_STARTUP_BUDGET_MS = 60_000;
+/** Pause between background attempts after a failed startup backfill. */
+export const BACKFILL_RETRY_MS = 30_000;
+/** Pause before retrying channel room reconciliation after a failed re-check. */
+export const ROOM_RECONCILE_RETRY_MS = 5_000;
 
 const channelColumns = {
   id: conversations.id,
@@ -75,14 +87,26 @@ interface ChannelWithMemberRow extends ChannelRow {
  *   card and may join it themselves, a Developer only by invitation.
  */
 @Injectable()
-export class ChannelsService {
+export class ChannelsService implements OnModuleDestroy {
   private readonly logger = new Logger(ChannelsService.name);
+  private retryTimer?: NodeJS.Timeout;
+  private reconcileTimer?: NodeJS.Timeout;
+  private readonly pendingReconciles = new Map<string, Set<string>>();
+  private destroyed = false;
 
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly messages: MessagesService,
     private readonly rooms: RealtimeRooms,
   ) {}
+
+  onModuleDestroy(): void {
+    this.destroyed = true;
+    this.clearBackfillRetry();
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+    this.reconcileTimer = undefined;
+    this.pendingReconciles.clear();
+  }
 
   // The project channels API.
 
@@ -527,190 +551,244 @@ export class ChannelsService {
    * sockets of its project members into its room after the commit, like a
    * channel created normally, so open tabs on other instances receive its
    * messages without reconnecting. A failed workspace is logged and does not
-   * stop startup or the other workspaces.
+   * stop startup or the other workspaces; failed or deferred workspaces are
+   * retried in the background with a pause. The startup attempt has a total
+   * budget: lock waits and statements time out and roll back their
+   * transaction instead of keeping the HTTP port closed.
    */
   async backfillDefaultChannels(): Promise<void> {
-    const defaultName = DEFAULT_CHANNEL_NAME.toLowerCase();
-    const missingDefaultWorkspaces = await this.db
-      .select({ workspaceId: projects.workspaceId })
-      .from(projects)
-      .leftJoin(
-        conversations,
-        and(
-          eq(conversations.projectId, projects.id),
-          eq(conversations.kind, 'channel'),
-          eq(conversations.isPrivate, false),
-          sql`lower(${conversations.name}) = ${defaultName}`,
-        ),
-      )
-      .where(isNull(conversations.id))
-      .groupBy(projects.workspaceId);
-    const missingMemberWorkspaces = await this.db
-      .select({ workspaceId: conversations.workspaceId })
-      .from(conversations)
-      .innerJoin(
-        projectMembers,
-        and(
-          eq(projectMembers.projectId, conversations.projectId),
-          eq(projectMembers.workspaceId, conversations.workspaceId),
-        ),
-      )
-      .leftJoin(
-        conversationMembers,
-        and(
-          eq(conversationMembers.conversationId, conversations.id),
-          eq(conversationMembers.userId, projectMembers.userId),
-        ),
-      )
-      .where(
-        and(
-          eq(conversations.kind, 'channel'),
-          eq(conversations.isPrivate, false),
-          isNull(conversationMembers.userId),
-        ),
-      )
-      .groupBy(conversations.workspaceId);
-    const workspaceIds = [
-      ...new Set([
-        ...missingDefaultWorkspaces.map((row) => row.workspaceId),
-        ...missingMemberWorkspaces.map((row) => row.workspaceId),
-      ]),
-    ];
-    for (const workspaceId of workspaceIds) {
-      try {
-        const restored = await this.db.transaction(
-          async (
-            tx,
-          ): Promise<
-            { projectId: string; channelId: string; userIds: string[] }[]
-          > => {
-            const workspace = await lockWorkspace(tx, workspaceId);
-            if (!workspace) return [];
-            const missingProjects = await tx
-              .select({ id: projects.id })
-              .from(projects)
-              .leftJoin(
-                conversations,
-                and(
-                  eq(conversations.projectId, projects.id),
-                  eq(conversations.kind, 'channel'),
-                  eq(conversations.isPrivate, false),
-                  sql`lower(${conversations.name}) = ${defaultName}`,
-                ),
-              )
-              .where(
-                and(
-                  eq(projects.workspaceId, workspaceId),
-                  isNull(conversations.id),
-                ),
+    this.clearBackfillRetry();
+    let failed = false;
+    try {
+      const deadline = Date.now() + BACKFILL_STARTUP_BUDGET_MS;
+      const defaultName = DEFAULT_CHANNEL_NAME.toLowerCase();
+      const missingDefaultWorkspaces = await this.db
+        .select({ workspaceId: projects.workspaceId })
+        .from(projects)
+        .leftJoin(
+          conversations,
+          and(
+            eq(conversations.projectId, projects.id),
+            eq(conversations.kind, 'channel'),
+            eq(conversations.isPrivate, false),
+            sql`lower(${conversations.name}) = ${defaultName}`,
+          ),
+        )
+        .where(isNull(conversations.id))
+        .groupBy(projects.workspaceId);
+      const missingMemberWorkspaces = await this.db
+        .select({ workspaceId: conversations.workspaceId })
+        .from(conversations)
+        .innerJoin(
+          projectMembers,
+          and(
+            eq(projectMembers.projectId, conversations.projectId),
+            eq(projectMembers.workspaceId, conversations.workspaceId),
+          ),
+        )
+        .leftJoin(
+          conversationMembers,
+          and(
+            eq(conversationMembers.conversationId, conversations.id),
+            eq(conversationMembers.userId, projectMembers.userId),
+          ),
+        )
+        .where(
+          and(
+            eq(conversations.kind, 'channel'),
+            eq(conversations.isPrivate, false),
+            isNull(conversationMembers.userId),
+          ),
+        )
+        .groupBy(conversations.workspaceId);
+      const workspaceIds = [
+        ...new Set([
+          ...missingDefaultWorkspaces.map((row) => row.workspaceId),
+          ...missingMemberWorkspaces.map((row) => row.workspaceId),
+        ]),
+      ];
+      for (const [index, workspaceId] of workspaceIds.entries()) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          failed = true;
+          this.logger.warn(
+            `Deferring channel backfill of ${workspaceIds.length - index} workspace(s): ` +
+              `the ${BACKFILL_STARTUP_BUDGET_MS / 1000} s startup budget is exhausted`,
+          );
+          break;
+        }
+        try {
+          const timeout = `${remaining}ms`;
+          const restored = await this.db.transaction(
+            async (
+              tx,
+            ): Promise<
+              { projectId: string; channelId: string; userIds: string[] }[]
+            > => {
+              await tx.execute(
+                sql`select set_config('lock_timeout', ${timeout}, true), set_config('statement_timeout', ${timeout}, true), set_config('transaction_timeout', ${timeout}, true)`,
               );
-            const created: { projectId: string; channelId: string }[] = [];
-            for (const project of missingProjects) {
-              const [channel] = await tx
-                .insert(conversations)
-                .values({
-                  workspaceId,
-                  kind: 'channel',
-                  projectId: project.id,
-                  name: DEFAULT_CHANNEL_NAME,
-                  isPrivate: false,
-                })
-                .onConflictDoNothing()
-                .returning({ id: conversations.id });
-              if (channel) {
-                created.push({ projectId: project.id, channelId: channel.id });
-                continue;
-              }
-              // Another instance created it, or a closed channel already has
-              // the name (channels share the namespace in a project).
-              const [existing] = await tx
-                .select({ id: conversations.id })
-                .from(conversations)
-                .where(
+              const workspace = await lockWorkspace(tx, workspaceId);
+              if (!workspace) return [];
+              const missingProjects = await tx
+                .select({ id: projects.id })
+                .from(projects)
+                .leftJoin(
+                  conversations,
                   and(
-                    eq(conversations.projectId, project.id),
+                    eq(conversations.projectId, projects.id),
                     eq(conversations.kind, 'channel'),
                     eq(conversations.isPrivate, false),
                     sql`lower(${conversations.name}) = ${defaultName}`,
                   ),
+                )
+                .where(
+                  and(
+                    eq(projects.workspaceId, workspaceId),
+                    isNull(conversations.id),
+                  ),
                 );
-              if (!existing) {
-                this.logger.warn(
-                  `Project ${project.id} has no open default channel: the name is taken by a closed channel`,
-                );
-              }
-            }
-            await tx
-              .insert(conversationMembers)
-              .select((qb) =>
-                qb
-                  .select({
-                    conversationId: conversations.id,
-                    userId: projectMembers.userId,
+              const created: { projectId: string; channelId: string }[] = [];
+              for (const project of missingProjects) {
+                const [channel] = await tx
+                  .insert(conversations)
+                  .values({
+                    workspaceId,
+                    kind: 'channel',
+                    projectId: project.id,
+                    name: DEFAULT_CHANNEL_NAME,
+                    isPrivate: false,
                   })
+                  .onConflictDoNothing()
+                  .returning({ id: conversations.id });
+                if (channel) {
+                  created.push({
+                    projectId: project.id,
+                    channelId: channel.id,
+                  });
+                  continue;
+                }
+                // Another instance created it, or a closed channel already has
+                // the name (channels share the namespace in a project).
+                const [existing] = await tx
+                  .select({ id: conversations.id })
                   .from(conversations)
-                  .innerJoin(
-                    projectMembers,
-                    and(
-                      eq(projectMembers.projectId, conversations.projectId),
-                      eq(projectMembers.workspaceId, conversations.workspaceId),
-                    ),
-                  )
-                  .leftJoin(
-                    conversationMembers,
-                    and(
-                      eq(conversationMembers.conversationId, conversations.id),
-                      eq(conversationMembers.userId, projectMembers.userId),
-                    ),
-                  )
                   .where(
                     and(
-                      eq(conversations.workspaceId, workspaceId),
+                      eq(conversations.projectId, project.id),
                       eq(conversations.kind, 'channel'),
                       eq(conversations.isPrivate, false),
-                      isNull(conversationMembers.userId),
+                      sql`lower(${conversations.name}) = ${defaultName}`,
                     ),
+                  );
+                if (!existing) {
+                  this.logger.warn(
+                    `Project ${project.id} has no open default channel: the name is taken by a closed channel`,
+                  );
+                }
+              }
+              await tx
+                .insert(conversationMembers)
+                .select((qb) =>
+                  qb
+                    .select({
+                      conversationId: conversations.id,
+                      userId: projectMembers.userId,
+                    })
+                    .from(conversations)
+                    .innerJoin(
+                      projectMembers,
+                      and(
+                        eq(projectMembers.projectId, conversations.projectId),
+                        eq(
+                          projectMembers.workspaceId,
+                          conversations.workspaceId,
+                        ),
+                      ),
+                    )
+                    .leftJoin(
+                      conversationMembers,
+                      and(
+                        eq(
+                          conversationMembers.conversationId,
+                          conversations.id,
+                        ),
+                        eq(conversationMembers.userId, projectMembers.userId),
+                      ),
+                    )
+                    .where(
+                      and(
+                        eq(conversations.workspaceId, workspaceId),
+                        eq(conversations.kind, 'channel'),
+                        eq(conversations.isPrivate, false),
+                        isNull(conversationMembers.userId),
+                      ),
+                    ),
+                )
+                .onConflictDoNothing();
+              if (created.length === 0) return [];
+              const members = await tx
+                .select({
+                  projectId: projectMembers.projectId,
+                  userId: projectMembers.userId,
+                })
+                .from(projectMembers)
+                .where(
+                  inArray(
+                    projectMembers.projectId,
+                    created.map((item) => item.projectId),
                   ),
-              )
-              .onConflictDoNothing();
-            if (created.length === 0) return [];
-            const members = await tx
-              .select({
-                projectId: projectMembers.projectId,
-                userId: projectMembers.userId,
-              })
-              .from(projectMembers)
-              .where(
-                inArray(
-                  projectMembers.projectId,
-                  created.map((item) => item.projectId),
-                ),
-              );
-            const membersByProject = new Map<string, string[]>();
-            for (const member of members) {
-              const userIds = membersByProject.get(member.projectId) ?? [];
-              userIds.push(member.userId);
-              membersByProject.set(member.projectId, userIds);
-            }
-            return created.map((item) => ({
-              ...item,
-              userIds: membersByProject.get(item.projectId) ?? [],
-            }));
-          },
-        );
-        for (const item of restored) {
-          await this.joinProjectChannelRooms(
-            item.projectId,
-            item.channelId,
-            item.userIds,
+                );
+              const membersByProject = new Map<string, string[]>();
+              for (const member of members) {
+                const userIds = membersByProject.get(member.projectId) ?? [];
+                userIds.push(member.userId);
+                membersByProject.set(member.projectId, userIds);
+              }
+              return created.map((item) => ({
+                ...item,
+                userIds: membersByProject.get(item.projectId) ?? [],
+              }));
+            },
+          );
+          for (const item of restored) {
+            await this.joinProjectChannelRooms(
+              item.projectId,
+              item.channelId,
+              item.userIds,
+            );
+          }
+        } catch (err) {
+          failed = true;
+          this.logger.error(
+            `Could not backfill channels of workspace ${workspaceId}: ${describeDatabaseError(err)}`,
           );
         }
-      } catch (err) {
-        this.logger.error(
-          `Could not backfill channels of workspace ${workspaceId}: ${describeDatabaseError(err)}`,
-        );
       }
+    } catch (err) {
+      failed = true;
+      throw err;
+    } finally {
+      if (failed) this.scheduleBackfillRetry();
     }
+  }
+
+  private scheduleBackfillRetry(): void {
+    if (this.destroyed || this.retryTimer) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.backfillDefaultChannels().catch((err: unknown) => {
+        this.logger.error(
+          `Could not backfill project channels: ${describeDatabaseError(err)}`,
+        );
+      });
+    }, BACKFILL_RETRY_MS);
+    this.retryTimer.unref();
+  }
+
+  private clearBackfillRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
   }
 
   /**
@@ -880,6 +958,7 @@ export class ChannelsService {
       this.logger.error(
         `Could not re-check the channel rooms of a member: ${describeDatabaseError(err)}`,
       );
+      this.queueRoomReconciliation(userId, channelIds);
     }
   }
 
@@ -907,11 +986,12 @@ export class ChannelsService {
         await this.joinChannelRooms(userId, restoredIds);
       }
     } catch (err) {
-      // Fail closed: the sockets are out already; if access was restored
-      // meanwhile, a new join will put them back.
+      // Fail closed: the sockets are out already; retry the check in the
+      // background so a restored membership gets its rooms back.
       this.logger.error(
         `Could not re-check the channel rooms of a removed member: ${describeDatabaseError(err)}`,
       );
+      this.queueRoomReconciliation(userId, channelIds);
     }
   }
 
@@ -958,6 +1038,55 @@ export class ChannelsService {
       this.logger.error(
         `Could not re-check the channel rooms of project members: ${describeDatabaseError(err)}`,
       );
+      for (const userId of userIds) {
+        this.queueRoomReconciliation(userId, [channelId]);
+      }
+    }
+  }
+
+  /**
+   * Remembers sockets whose rooms need another check after a failed database
+   * read, and retries with a pause: a re-check that failed during a membership
+   * change must not leave a user without a room until they reconnect.
+   */
+  private queueRoomReconciliation(
+    userId: string,
+    channelIds: readonly string[],
+  ): void {
+    if (this.destroyed || channelIds.length === 0) return;
+    const pending = this.pendingReconciles.get(userId) ?? new Set<string>();
+    for (const channelId of channelIds) pending.add(channelId);
+    this.pendingReconciles.set(userId, pending);
+    if (this.reconcileTimer) return;
+    this.reconcileTimer = setTimeout(() => {
+      this.reconcileTimer = undefined;
+      void this.reconcileRooms();
+    }, ROOM_RECONCILE_RETRY_MS);
+    this.reconcileTimer.unref();
+  }
+
+  private async reconcileRooms(): Promise<void> {
+    const pending = [...this.pendingReconciles.entries()];
+    this.pendingReconciles.clear();
+    for (const [userId, channelIds] of pending) {
+      try {
+        const accessible = new Set(
+          await findAccessibleConversationIds(this.db, userId),
+        );
+        const lost = [...channelIds].filter((id) => !accessible.has(id));
+        if (lost.length > 0) {
+          this.rooms.leave(userId, lost.map(chatRoom));
+        }
+        const restored = [...channelIds].filter((id) => accessible.has(id));
+        if (restored.length > 0) {
+          await this.joinChannelRooms(userId, restored);
+        }
+      } catch (err) {
+        this.logger.error(
+          `Could not re-check the channel rooms of a member: ${describeDatabaseError(err)}`,
+        );
+        this.queueRoomReconciliation(userId, [...channelIds]);
+      }
     }
   }
 

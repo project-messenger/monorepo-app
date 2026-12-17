@@ -5,7 +5,13 @@ import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { Database } from '../database/database.js';
 import type { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
-import { ChannelsService, DEFAULT_CHANNEL_NAME } from './channels.service.js';
+import {
+  BACKFILL_RETRY_MS,
+  BACKFILL_STARTUP_BUDGET_MS,
+  ChannelsService,
+  DEFAULT_CHANNEL_NAME,
+  ROOM_RECONCILE_RETRY_MS,
+} from './channels.service.js';
 import type { MessagesService } from './messages.service.js';
 
 // The database is fake (test/fake-database.ts): what the queries find and the
@@ -72,7 +78,10 @@ describe('ChannelsService', () => {
       rooms as unknown as RealtimeRooms,
     );
   }
-  const writes = () => queries.filter((query) => query.kind !== 'select');
+  const writes = () =>
+    queries.filter((query) =>
+      ['insert', 'update', 'delete'].includes(query.kind),
+    );
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -791,6 +800,8 @@ describe('ChannelsService', () => {
       await channels.backfillDefaultChannels();
 
       expect(queries.some((query) => query.args.for === 'update')).toBe(true);
+      // Lock and statement waits are bounded by the startup budget.
+      expect(queries.some((query) => query.kind === 'execute')).toBe(true);
       const inserts = writes();
       expect(inserts.map((query) => query.kind)).toEqual(['insert', 'insert']);
       expect(inserts[0].args.values).toEqual({
@@ -864,7 +875,7 @@ describe('ChannelsService', () => {
       expect(writes()).toEqual([]);
     });
 
-    it('logs a failed workspace and still backfills the others', async () => {
+    it('logs a failed workspace, still backfills the others and retries the failed one', async () => {
       const error = vi
         .spyOn(Logger.prototype, 'error')
         .mockImplementation(() => undefined);
@@ -872,8 +883,11 @@ describe('ChannelsService', () => {
         [{ workspaceId: 'ws-1' }, { workspaceId: 'ws-2' }],
         [],
         [workspace],
+        [{ id: projectId }],
+        [{ id: channelId }],
         [],
-        [],
+        [{ projectId, userId: me }],
+        [{ userId: me }],
       ]);
       const originalTransaction = fake.db.transaction.bind(fake.db);
       let transactions = 0;
@@ -891,9 +905,154 @@ describe('ChannelsService', () => {
         rooms as unknown as RealtimeRooms,
       );
 
-      await expect(channels.backfillDefaultChannels()).resolves.toBeUndefined();
-      expect(transactions).toBe(2);
-      expect(String(error.mock.calls[0][0])).toContain('ws-1');
+      try {
+        await expect(
+          channels.backfillDefaultChannels(),
+        ).resolves.toBeUndefined();
+        expect(transactions).toBe(2);
+        expect(String(error.mock.calls[0][0])).toContain('ws-1');
+        // The second workspace was really restored (not just attempted).
+        const inserts = fake.queries.filter((query) => query.kind === 'insert');
+        expect(inserts[0].args.values).toMatchObject({
+          workspaceId: 'ws-2',
+          projectId,
+        });
+        expect(rooms.join).toHaveBeenCalledWith([me], [`chat:${channelId}`]);
+      } finally {
+        channels.onModuleDestroy();
+        error.mockRestore();
+      }
+    });
+
+    it('retries a failed backfill in the background until it succeeds', async () => {
+      vi.useFakeTimers();
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([
+        [{ workspaceId }],
+        [],
+        [{ workspaceId }],
+        [],
+        [workspace],
+        [{ id: projectId }],
+        [{ id: channelId }],
+        [],
+        [{ projectId, userId: me }],
+        [{ userId: me }],
+      ]);
+      const originalTransaction = fake.db.transaction.bind(fake.db);
+      let transactions = 0;
+      Object.assign(fake.db, {
+        transaction: (run: (tx: Database) => Promise<unknown>) => {
+          transactions += 1;
+          return transactions === 1
+            ? Promise.reject(new Error('deadlock detected'))
+            : originalTransaction(run);
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      try {
+        await channels.backfillDefaultChannels();
+        expect(transactions).toBe(1);
+        const inserts = () =>
+          fake.queries.filter((query) => query.kind === 'insert');
+        expect(inserts()).toEqual([]);
+
+        await vi.advanceTimersByTimeAsync(BACKFILL_RETRY_MS);
+
+        expect(transactions).toBe(2);
+        expect(inserts()[0].args.values).toMatchObject({
+          workspaceId,
+          projectId,
+        });
+        expect(rooms.join).toHaveBeenCalledWith([me], [`chat:${channelId}`]);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        channels.onModuleDestroy();
+        error.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('opens the port after the startup budget and defers the rest to a retry', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-18T00:00:00Z') });
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const warn = vi
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([
+        [{ workspaceId: 'ws-1' }, { workspaceId: 'ws-2' }],
+        [],
+      ]);
+      const originalTransaction = fake.db.transaction.bind(fake.db);
+      let transactions = 0;
+      let failFirst!: (err: Error) => void;
+      Object.assign(fake.db, {
+        transaction: (run: (tx: Database) => Promise<unknown>) => {
+          transactions += 1;
+          if (transactions === 1) {
+            return new Promise((_, reject) => {
+              failFirst = reject;
+            });
+          }
+          return originalTransaction(run);
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      try {
+        const running = channels.backfillDefaultChannels();
+        await vi.waitFor(() => expect(transactions).toBe(1));
+        await vi.advanceTimersByTimeAsync(BACKFILL_STARTUP_BUDGET_MS);
+        failFirst(new Error('lock timeout'));
+        await expect(running).resolves.toBeUndefined();
+
+        expect(transactions).toBe(1);
+        expect(String(error.mock.calls[0][0])).toContain('ws-1');
+        expect(String(warn.mock.calls[0][0])).toContain('startup budget');
+        expect(fake.queries.filter((query) => query.kind !== 'select')).toEqual(
+          [],
+        );
+        // The deferred workspace is picked up by the scheduled retry.
+        expect(vi.getTimerCount()).toBe(1);
+      } finally {
+        channels.onModuleDestroy();
+        error.mockRestore();
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not schedule or leave a retry timer after shutdown', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([[{ workspaceId }], []]);
+      Object.assign(fake.db, {
+        transaction: () => Promise.reject(new Error('deadlock detected')),
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      channels.onModuleDestroy();
+      await channels.backfillDefaultChannels();
+
+      expect(error).toHaveBeenCalledOnce();
       error.mockRestore();
     });
 
@@ -1025,6 +1184,8 @@ describe('ChannelsService', () => {
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1']);
       expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
       expect(String(error.mock.calls[0][0])).not.toContain(me);
+      channels.onModuleDestroy();
+      error.mockRestore();
     });
 
     it('leaves every user out of the new channel room when the project re-check fails', async () => {
@@ -1050,6 +1211,8 @@ describe('ChannelsService', () => {
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:ch-1']);
       expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:ch-1']);
       expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
+      channels.onModuleDestroy();
+      error.mockRestore();
     });
 
     it('takes sockets out of the given channel rooms', async () => {
@@ -1095,6 +1258,53 @@ describe('ChannelsService', () => {
       expect(rooms.join).not.toHaveBeenCalled();
       expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
       expect(String(error.mock.calls[0][0])).not.toContain(me);
+      channels.onModuleDestroy();
+      error.mockRestore();
+    });
+
+    it('retries a failed room re-check and restores the rooms of accessible channels', async () => {
+      vi.useFakeTimers();
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([[{ id: 'ch-1' }], [{ id: 'ch-1' }]]);
+      const select = fake.db.select.bind(fake.db);
+      let failNext = true;
+      Object.assign(fake.db, {
+        select: (...args: Parameters<Database['select']>) => {
+          if (failNext) {
+            failNext = false;
+            throw new DrizzleQueryError('select …', [], new Error('timeout'));
+          }
+          return select(...args);
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      try {
+        // A stale leave takes the sockets out, then the re-check fails.
+        await channels.leaveChannelRooms(me, ['ch-1', 'ch-2']);
+        expect(rooms.leave).toHaveBeenCalledWith(me, [
+          'chat:ch-1',
+          'chat:ch-2',
+        ]);
+        expect(rooms.join).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
+
+        // The membership is still there: the next check puts it back.
+        expect(rooms.join).toHaveBeenCalledWith([me], ['chat:ch-1']);
+        expect(error).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        channels.onModuleDestroy();
+        error.mockRestore();
+        vi.useRealTimers();
+      }
     });
   });
 });

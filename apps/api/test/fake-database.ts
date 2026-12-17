@@ -59,6 +59,10 @@ export function fakeDatabase(answers: unknown[][]) {
     insert: () => statement('insert'),
     update: () => statement('update'),
     delete: () => statement('delete'),
+    execute: (query: unknown) => {
+      queries.push({ kind: 'execute', args: { query } });
+      return Promise.resolve([]);
+    },
     transaction: <T>(run: (tx: typeof db) => Promise<T>) => run(db),
   };
   return { db: db as unknown as Database, queries };

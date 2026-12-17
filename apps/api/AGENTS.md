@@ -47,9 +47,11 @@ after a user leaves; channel membership follows project and workspace membership
 the same transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
 «Обсуждения» is created with a project; `ChannelsService.backfillDefaultChannels()` runs at API startup (after
 `app.init()` attaches the WebSocket server, before listening) for projects and members the previous API created after
-the migration, so `GET` stays read-only, and subscribes open sockets of a restored channel's project members; only
-`project_admin` creates channels and manages closed-channel members; a
-Project Admin sees every channel card but reads/writes a closed channel only after joining. System messages go through
+the migration, so `GET` stays read-only, and subscribes open sockets of a restored channel's project members. The
+startup attempt is bounded by a common budget (statement, lock and transaction timeouts) so a held workspace lock does
+not keep the HTTP port closed; failed or deferred workspaces and failed room re-checks are retried in the background
+with a pause. Only `project_admin` creates channels and manages closed-channel members; a Project Admin sees every
+channel card but reads/writes a closed channel only after joining. System messages go through
 `MessagesService.addSystemMessage(tx, ...)` in the event's transaction and are broadcast after commit with
 `RealtimeRooms.emitNewMessage()`.
 
