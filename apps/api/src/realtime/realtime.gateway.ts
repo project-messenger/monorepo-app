@@ -19,6 +19,7 @@ import type { Subscription } from 'rxjs';
 import { SessionEndings } from '../auth/session-endings.js';
 import { sessionDeadline } from '../auth/session-lifetime.js';
 import { DrizzleSessionStore } from '../auth/session.store.js';
+import { ChannelsService } from '../conversations/channels.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { MessagesService } from '../conversations/messages.service.js';
 import { describeDatabaseError } from '../database/database-error.js';
@@ -73,6 +74,7 @@ export class RealtimeGateway
     private readonly endings: SessionEndings,
     private readonly rooms: RealtimeRooms,
     private readonly conversations: ConversationsService,
+    private readonly channels: ChannelsService,
     private readonly messages: MessagesService,
   ) {}
 
@@ -200,8 +202,13 @@ export class RealtimeGateway
       const ids = await this.conversations.accessibleIds(userId);
       await socket.join(ids.map(chatRoom));
       const still = new Set(await this.conversations.accessibleIds(userId));
-      const lost = ids.filter((id) => !still.has(id)).map(chatRoom);
-      for (const room of lost) await socket.leave(room);
+      const lost = ids.filter((id) => !still.has(id));
+      // Reconciled through the channel service: it leaves the rooms and
+      // re-checks access again, so a membership restored meanwhile does not
+      // lose its room to this stale leave (ADR-0020).
+      if (lost.length > 0) {
+        await this.channels.leaveChannelRooms(userId, lost);
+      }
     } catch (err) {
       this.logger.warn(
         `Could not read the conversations of a new socket, closing it: ${describeDatabaseError(err)}`,

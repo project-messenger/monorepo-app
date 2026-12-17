@@ -773,44 +773,43 @@ describe('ChannelsService', () => {
   });
 
   describe('project and workspace hooks', () => {
-    it('backfills missing default channels with their project members', async () => {
+    it('backfills missing default channels under the workspace lock and inserts members from the database', async () => {
       const channels = service([
-        [{ id: projectId, workspaceId }],
-        [{ id: channelId }],
-        [{ userId: me }, { userId: other }],
+        [{ workspaceId }],
         [],
+        [workspace],
+        [{ id: projectId }],
+        [{ id: channelId }],
         [],
       ]);
 
       await channels.backfillDefaultChannels();
 
-      expect(writes().map((query) => query.args.values)).toEqual([
-        {
-          workspaceId,
-          kind: 'channel',
-          projectId,
-          name: DEFAULT_CHANNEL_NAME,
-          isPrivate: false,
-        },
-        [
-          { conversationId: channelId, userId: me },
-          { conversationId: channelId, userId: other },
-        ],
-      ]);
+      expect(queries.some((query) => query.args.for === 'update')).toBe(true);
+      const inserts = writes();
+      expect(inserts.map((query) => query.kind)).toEqual(['insert', 'insert']);
+      expect(inserts[0].args.values).toEqual({
+        workspaceId,
+        kind: 'channel',
+        projectId,
+        name: DEFAULT_CHANNEL_NAME,
+        isPrivate: false,
+      });
+      // Missing members are inserted with INSERT … SELECT, not a list of
+      // parameters whose count grows with the rows.
+      expect(inserts[1].args.select).toBeTypeOf('function');
+      expect(inserts[1].args.values).toBeUndefined();
     });
 
     it('adds missing project members to existing open channels', async () => {
-      const channels = service([
-        [],
-        [{ conversationId: channelId, userId: other }],
-        [],
-      ]);
+      const channels = service([[], [{ workspaceId }], [workspace], [], []]);
 
       await channels.backfillDefaultChannels();
 
-      expect(writes().map((query) => query.args.values)).toEqual([
-        [{ conversationId: channelId, userId: other }],
-      ]);
+      const inserts = writes();
+      expect(inserts).toHaveLength(1);
+      expect(inserts[0].kind).toBe('insert');
+      expect(inserts[0].args.select).toBeTypeOf('function');
     });
 
     it('writes nothing when default channels and open-channel members are complete', async () => {
@@ -825,13 +824,62 @@ describe('ChannelsService', () => {
       const warn = vi
         .spyOn(Logger.prototype, 'warn')
         .mockImplementation(() => undefined);
-      const channels = service([[{ id: projectId, workspaceId }], [], [], []]);
+      const channels = service([
+        [{ workspaceId }],
+        [],
+        [workspace],
+        [{ id: projectId }],
+        [],
+        [],
+        [],
+      ]);
 
       await channels.backfillDefaultChannels();
 
-      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(writes().map((query) => query.kind)).toEqual(['insert', 'insert']);
       expect(String(warn.mock.calls[0][0])).toContain(projectId);
       warn.mockRestore();
+    });
+
+    it('skips a workspace deleted before the backfill locks it', async () => {
+      const channels = service([[{ workspaceId }], [], []]);
+
+      await channels.backfillDefaultChannels();
+
+      expect(writes()).toEqual([]);
+    });
+
+    it('logs a failed workspace and still backfills the others', async () => {
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([
+        [{ workspaceId: 'ws-1' }, { workspaceId: 'ws-2' }],
+        [],
+        [workspace],
+        [],
+        [],
+      ]);
+      const originalTransaction = fake.db.transaction.bind(fake.db);
+      let transactions = 0;
+      Object.assign(fake.db, {
+        transaction: (run: (tx: Database) => Promise<unknown>) => {
+          transactions += 1;
+          return transactions === 1
+            ? Promise.reject(new Error('deadlock detected'))
+            : originalTransaction(run);
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      await expect(channels.backfillDefaultChannels()).resolves.toBeUndefined();
+      expect(transactions).toBe(2);
+      expect(String(error.mock.calls[0][0])).toContain('ws-1');
+      error.mockRestore();
     });
 
     it('creates the default open channel with all the given members', async () => {

@@ -18,6 +18,7 @@ import {
 } from './../src/conversations/conversations.table.js';
 import type { Database } from './../src/database/database.js';
 import { projectMembers, projects } from './../src/projects/projects.table.js';
+import { RealtimeRooms } from './../src/realtime/realtime-rooms.js';
 import { users } from './../src/users/users.table.js';
 import {
   workspaceMembers,
@@ -287,6 +288,29 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
   /** Lets the events of the last change reach every socket. */
   function settle(ms = 250) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Waits until the socket is no longer in the room on this instance, so the
+   * test does not rely on a fixed delay for the Redis leave to arrive.
+   */
+  async function waitForSocketToLeave(
+    instance: Instance,
+    socket: TestSocket,
+    room: string,
+  ): Promise<void> {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const rooms = instance.app.get(RealtimeRooms) as unknown as {
+        server?: {
+          sockets: { sockets: Map<string, { rooms: Set<string> }> };
+        };
+      };
+      const current = rooms.server?.sockets.sockets.get(socket.id)?.rooms;
+      if (current && !current.has(room)) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`Socket ${socket.id} did not leave ${room} in 2 s`);
   }
 
   it.each([
@@ -1231,6 +1255,7 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
           ),
         );
       const ownerTab = await socketOf(owner);
+      const leadTab = await socketOf(lead, second);
       const devTab = await socketOf(dev, second);
       await settle();
 
@@ -1243,8 +1268,13 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
         )
         .expect(204);
 
+      await waitForSocketToLeave(second, devTab, `chat:${general.id}`);
       await sent(ownerTab, general.id, 'After removal');
-      await settle();
+      const control = await sent(ownerTab, general.id, 'Control message');
+      expect(await leadTab.waitFor('message:new', 3)).toEqual(control);
+      expect(
+        (leadTab.received('message:new') as MessageBody[]).map((m) => m.text),
+      ).toEqual(['Before removal', 'After removal', 'Control message']);
       expect(
         (devTab.received('message:new') as MessageBody[]).map((m) => m.text),
       ).toEqual(['Before removal']);
@@ -1319,6 +1349,7 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
           ),
         );
       const ownerTab = await socketOf(owner);
+      const leadTab = await socketOf(lead, second);
       const devTab = await socketOf(dev, second);
       await settle();
 
@@ -1333,8 +1364,17 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
         .delete(`/api/workspaces/${workspaceId}/members/${dev.id}`)
         .expect(204);
 
+      await waitForSocketToLeave(second, devTab, `chat:${general.id}`);
       await sent(ownerTab, general.id, 'After workspace removal');
-      await settle();
+      const control = await sent(ownerTab, general.id, 'Control message');
+      expect(await leadTab.waitFor('message:new', 3)).toEqual(control);
+      expect(
+        (leadTab.received('message:new') as MessageBody[]).map((m) => m.text),
+      ).toEqual([
+        'Before workspace removal',
+        'After workspace removal',
+        'Control message',
+      ]);
       expect(
         (devTab.received('message:new') as MessageBody[]).map((m) => m.text),
       ).toEqual(['Before workspace removal']);

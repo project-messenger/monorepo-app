@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { AppModule } from './app.module.js';
@@ -6,6 +7,7 @@ import { connectWebSockets, setupApp } from './app.setup.js';
 import type { Env } from './config/env.schema.js';
 import { ChannelsService } from './conversations/channels.service.js';
 import { checkDatabaseConnection } from './database/check-connection.js';
+import { describeDatabaseError } from './database/database-error.js';
 import type { Database } from './database/database.js';
 
 async function bootstrap() {
@@ -17,10 +19,18 @@ async function bootstrap() {
     app.get<Database>(getDrizzleToken()),
     `${config.get('POSTGRES_HOST', { infer: true })}:${config.get('POSTGRES_PORT', { infer: true })}`,
   );
-  // After the previous API stopped and migrations ran, before opening traffic
-  // to this instance: projects created by the old API in that window get
-  // their default channel without a GET that writes (KAN-106, ADR-0013).
-  await app.get(ChannelsService).backfillDefaultChannels();
+  try {
+    // After the previous API stopped and migrations ran, before opening
+    // traffic to this instance: projects created by the old API in that
+    // window get their default channel without a GET that writes (KAN-106,
+    // ADR-0013). A backfill failure must not keep the API from starting.
+    await app.get(ChannelsService).backfillDefaultChannels();
+  } catch (err) {
+    Logger.error(
+      `Could not backfill project channels: ${describeDatabaseError(err)}`,
+      'Bootstrap',
+    );
+  }
   await connectWebSockets(app);
   await app.listen(config.get('PORT', { infer: true }));
 }
