@@ -5,6 +5,7 @@ import {
   ForgotPasswordRequest as ForgotPasswordRequestSchema,
   LoginRequest as LoginRequestSchema,
   RegisterRequest as RegisterRequestSchema,
+  ResetPasswordRequest as ResetPasswordRequestSchema,
   VerifyEmailRequest as VerifyEmailRequestSchema,
 } from "@/shared/api/generated/model";
 import { authErrorMessage } from "./error-messages";
@@ -23,6 +24,11 @@ const requiredText = (message: string) =>
 // Пароль не обрезаем — пробелы в нём значащие.
 const requiredPassword = (message: string) =>
   z.string().min(1, { error: message });
+
+// Новый пароль при регистрации и сбросе использует одну политику API.
+const newPasswordField = requiredPassword("Введите пароль").pipe(
+  RegisterRequestSchema.shape.password,
+);
 
 export const loginSchema = LoginRequestSchema.extend({
   email: requiredText("Введите email").pipe(LoginRequestSchema.shape.email),
@@ -53,12 +59,23 @@ export const forgotPasswordResolver = zodResolver(forgotPasswordSchema, {
   error: authErrorMessage,
 });
 
+export const newPasswordSchema = ResetPasswordRequestSchema.pick({
+  password: true,
+}).extend({
+  password: newPasswordField,
+});
+
+export type NewPasswordFormValues = z.input<typeof newPasswordSchema>;
+export type NewPasswordData = z.output<typeof newPasswordSchema>;
+
+export const newPasswordResolver = zodResolver(newPasswordSchema, {
+  error: authErrorMessage,
+});
+
 const registerFields = RegisterRequestSchema.extend({
   name: requiredText("Введите имя").pipe(RegisterRequestSchema.shape.name),
   email: requiredText("Введите email").pipe(RegisterRequestSchema.shape.email),
-  password: requiredPassword("Введите пароль").pipe(
-    RegisterRequestSchema.shape.password,
-  ),
+  password: newPasswordField,
   confirm: z.string().min(1, { error: "Повторите пароль" }),
 });
 

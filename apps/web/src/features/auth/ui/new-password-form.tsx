@@ -3,22 +3,29 @@ import { ArrowRight } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { FieldGroup } from "@/shared/ui/field";
 
+import { useNewPasswordForm } from "../model/use-new-password-form";
 import { PasswordField } from "./password-field";
 
 export function NewPasswordForm() {
-  return (
-    <FieldGroup>
-      <PasswordField
-        id="reset-password"
-        label="Новый пароль"
-        autoComplete="new-password"
-        placeholder="Введите новый пароль"
-      />
+  const { passwordField, passwordError, handleSubmit } = useNewPasswordForm();
 
-      <Button type="button" size="auth" className="w-full justify-between">
-        Сохранить пароль
-        <ArrowRight data-icon="inline-end" aria-hidden="true" />
-      </Button>
-    </FieldGroup>
+  return (
+    <form noValidate onSubmit={handleSubmit}>
+      <FieldGroup>
+        <PasswordField
+          id="reset-password"
+          label="Новый пароль"
+          autoComplete="new-password"
+          placeholder="Введите новый пароль"
+          error={passwordError}
+          {...passwordField}
+        />
+
+        <Button type="submit" size="auth" className="w-full justify-between">
+          Сохранить пароль
+          <ArrowRight data-icon="inline-end" aria-hidden="true" />
+        </Button>
+      </FieldGroup>
+    </form>
   );
 }
