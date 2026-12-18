@@ -121,7 +121,7 @@ describe("AuthForm", () => {
       screen.getByRole("link", {
         name: "Забыли пароль?",
       }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("href", "/forgot-password");
     expect(
       screen.queryByRole("checkbox", {
         name: "Запомнить меня",

@@ -8,7 +8,7 @@ import type { ForgotPasswordData, ForgotPasswordFormValues } from "./schemas";
 
 const RESEND_DELAY_SECONDS = 60;
 
-export function useForgotPassword() {
+export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
   const [requestAccepted, setRequestAccepted] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState(0);
   const {
@@ -32,7 +32,7 @@ export function useForgotPassword() {
 
   const handleSubmit = handleFormSubmit(() => {
     setRequestAccepted(true);
-    setSecondsRemaining(RESEND_DELAY_SECONDS);
+    setSecondsRemaining(resendDelaySeconds);
   });
 
   const emailField = register("email", {

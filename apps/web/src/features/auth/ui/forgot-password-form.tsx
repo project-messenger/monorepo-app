@@ -11,7 +11,13 @@ import { useForgotPassword } from "../model/use-forgot-password";
 import { AuthHeader } from "./auth-header";
 import { TextField } from "./text-field";
 
-export function ForgotPasswordForm() {
+type ForgotPasswordFormProps = {
+  resendDelaySeconds?: number;
+};
+
+export function ForgotPasswordForm({
+  resendDelaySeconds,
+}: ForgotPasswordFormProps) {
   const {
     requestAccepted,
     canRequest,
@@ -19,7 +25,7 @@ export function ForgotPasswordForm() {
     handleSubmit,
     emailField,
     emailError,
-  } = useForgotPassword();
+  } = useForgotPassword(resendDelaySeconds);
 
   return (
     <div className="mt-10 flex flex-col">
