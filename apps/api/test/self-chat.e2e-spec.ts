@@ -72,6 +72,7 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
   let second: Instance;
   let db: Database;
   const openSockets: TestSocket[] = [];
+  const apps: INestApplication<Server>[] = [];
   const userIds: string[] = [];
   const workspaceIds: string[] = [];
   let owner: TestUser;
@@ -85,9 +86,15 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       imports: [AppModule],
     }).compile();
     const app = moduleRef.createNestApplication<INestApplication<Server>>();
-    setupApp(app);
-    await connectWebSockets(app);
-    await app.listen(0, '127.0.0.1');
+    try {
+      setupApp(app);
+      await connectWebSockets(app);
+      await app.listen(0, '127.0.0.1');
+    } catch (err) {
+      await app.close();
+      throw err;
+    }
+    apps.push(app);
     const { port } = app.getHttpServer().address() as AddressInfo;
     return { app, port };
   }
@@ -119,11 +126,15 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
   });
 
   afterAll(async () => {
-    if (workspaceIds.length > 0) {
-      await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+    try {
+      if (!db) return;
+      if (workspaceIds.length > 0) {
+        await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+      }
+      await db.delete(users).where(inArray(users.id, userIds));
+    } finally {
+      await Promise.all(apps.map((app) => app.close()));
     }
-    await db.delete(users).where(inArray(users.id, userIds));
-    await Promise.all([first.app.close(), second.app.close()]);
   });
 
   async function createUser(name: string): Promise<TestUser> {
@@ -470,10 +481,25 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       const history = await http(ann)
         .get(`/api/conversations/${self.id}/messages`)
         .expect(200);
-      expect((history.body.messages as MessageBody[])[0]).toMatchObject({
+      const [copy] = history.body.messages as MessageBody[];
+      expect(copy).toMatchObject({
         id: saved.id,
         text: 'Still here',
         savedFrom: null,
+      });
+      // The cleared link is an edit of the copy: sync from the old number
+      // returns the copy with its new state.
+      expect(BigInt(copy.changeSeq)).toBeGreaterThan(BigInt(saved.changeSeq));
+      expect(
+        await annTab.emitWithAck('message:sync', {
+          conversationId: self.id,
+          afterChangeSeq: saved.changeSeq,
+        }),
+      ).toEqual({
+        ok: true,
+        messages: [copy],
+        hasMore: false,
+        lastChangeSeq: copy.changeSeq,
       });
     });
 
@@ -619,7 +645,8 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       const self = await openSelf(ann);
       const annTab = await socketOf(ann, second);
       const annOtherTab = await socketOf(ann);
-      await sent(annOtherTab, self.id, 'kept');
+      const kept = await sent(annOtherTab, self.id, 'kept');
+      expect(await annTab.waitFor('message:new')).toEqual(kept);
 
       await http(ann).post(`/api/workspaces/${workspaceId}/leave`).expect(204);
       const invitation = await http(owner)
@@ -631,10 +658,11 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
         .post(`/api/invitations/${invitation.body.id}/accept`)
         .expect(200);
 
-      // The socket opened before the removal, on the other instance, gets the
-      // message: the invitation hook put it back into the self chat room.
-      const message = await sent(annTab, self.id, 'back again');
-      expect(await annOtherTab.waitFor('message:new')).toEqual(message);
+      // The socket opened before the removal, on the other instance, gets a
+      // message sent from the first instance: the invitation hook put it back
+      // into the self chat room.
+      const message = await sent(annOtherTab, self.id, 'back again');
+      expect(await annTab.waitFor('message:new', 2)).toEqual(message);
       const restored = await openSelf(ann);
       expect(restored.id).toBe(self.id);
       const history = await http(ann)

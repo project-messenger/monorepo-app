@@ -397,11 +397,21 @@ describe('ConversationsService', () => {
 
   describe('leaveWorkspaceRooms', () => {
     it('takes the user’s sockets out of the rooms of the workspace’s direct conversations and self chats', async () => {
-      const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }]]);
+      const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }], []]);
 
       await conversations.leaveWorkspaceRooms(me, workspaceId);
 
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1', 'chat:c-2']);
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('puts them back when the user was invited again meanwhile', async () => {
+      const conversations = service([[{ id: 'c-1' }], [{ userId: me }]]);
+
+      await conversations.leaveWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
     });
 
     it('logs a failed query without its parameters and does not reject', async () => {

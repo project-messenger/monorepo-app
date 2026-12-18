@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 // Messages over WebSocket, ADR-0011 and ADR-0019 (KAN-96: direct messages).
 // The client sends `message:send` and `message:sync`, the server sends
@@ -6,7 +6,7 @@ import { z } from 'zod';
 // (OpenAPI), not here.
 
 /** The largest PostgreSQL `bigint`: a larger number fails in the database. */
-const MAX_BIGINT = BigInt('9223372036854775807');
+const MAX_BIGINT = BigInt("9223372036854775807");
 
 /**
  * A number from a conversation's counter (`seq`, `changeSeq`), as a decimal
@@ -18,9 +18,15 @@ export const SeqSchema = z
   .regex(/^(0|[1-9][0-9]{0,18})$/)
   // Zod runs this check even when the regex failed: `BigInt('1.5')` throws,
   // so only digits are converted (the regex already reported anything else).
-  .refine((value) => !/^[0-9]+$/.test(value) || BigInt(value) <= MAX_BIGINT, {
-    message: 'Too large',
-  });
+  // The length check keeps huge strings away from BigInt (it would parse the
+  // whole number first).
+  .refine(
+    (value) =>
+      !/^[0-9]+$/.test(value) ||
+      value.length > 19 ||
+      BigInt(value) <= MAX_BIGINT,
+    { message: "Too large" },
+  );
 export type Seq = z.infer<typeof SeqSchema>;
 
 /** Most characters a message may have (UTF-16 units, like `String.length`). */
@@ -35,8 +41,8 @@ export const MessageTextSchema = z
   .trim()
   .min(1)
   .max(MESSAGE_TEXT_MAX_LENGTH)
-  .refine((text) => !text.includes('\u0000'), {
-    message: 'Must not contain NUL characters',
+  .refine((text) => !text.includes("\u0000"), {
+    message: "Must not contain NUL characters",
   });
 
 // A UUID in lower case, as PostgreSQL returns it (see idSchema in apps/api).
@@ -47,12 +53,18 @@ const MessageIdSchema = z
   .string()
   .regex(/^[1-9][0-9]{0,18}$/)
   // Only digits reach BigInt: Zod runs refine even when the regex failed.
-  .refine((value) => !/^[0-9]+$/.test(value) || BigInt(value) <= MAX_BIGINT, {
-    message: 'Too large',
-  });
+  // The length check keeps huge strings away from BigInt (it would parse the
+  // whole number first).
+  .refine(
+    (value) =>
+      !/^[0-9]+$/.test(value) ||
+      value.length > 19 ||
+      BigInt(value) <= MAX_BIGINT,
+    { message: "Too large" },
+  );
 
 /** Who wrote a message: a user through `message:send`, or the server. */
-export const MessageKindSchema = z.enum(['user', 'system']);
+export const MessageKindSchema = z.enum(["user", "system"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /**
@@ -65,7 +77,7 @@ export const SavedFromSchema = z
     conversationId: IdSchema,
     messageId: MessageIdSchema,
   })
-  .meta({ id: 'SavedFrom' });
+  .meta({ id: "SavedFrom" });
 export type SavedFrom = z.infer<typeof SavedFromSchema>;
 
 /**
@@ -80,8 +92,8 @@ export const MessageSchema = z
     seq: SeqSchema,
     /**
      * Number of the message's last change in the conversation. Every change
-     * (now only a new message) takes the next number, without gaps
-     * (ADR-0011, "Номер клиента").
+     * (a new message, or a cleared `savedFrom` link) takes the next number,
+     * without gaps (ADR-0011, "Номер клиента").
      */
     changeSeq: SeqSchema,
     /** The id the sender's client made; match a pending message by it. */
@@ -95,7 +107,7 @@ export const MessageSchema = z
     savedFrom: SavedFromSchema.nullable(),
     createdAt: z.iso.datetime(),
   })
-  .meta({ id: 'Message' });
+  .meta({ id: "Message" });
 export type Message = z.infer<typeof MessageSchema>;
 
 /**
@@ -114,10 +126,10 @@ export type Message = z.infer<typeof MessageSchema>;
  *   same `clientId`: it never makes a duplicate.
  */
 export const MessageErrorSchema = z.enum([
-  'invalid_payload',
-  'not_found',
-  'read_only',
-  'unavailable',
+  "invalid_payload",
+  "not_found",
+  "read_only",
+  "unavailable",
 ]);
 export type MessageError = z.infer<typeof MessageErrorSchema>;
 
@@ -137,7 +149,7 @@ export type SendMessagePayload = z.infer<typeof SendMessagePayloadSchema>;
  * The answer to `message:send`. On a retry with the same `clientId` it is the
  * message saved the first time.
  */
-export const SendMessageAckSchema = z.discriminatedUnion('ok', [
+export const SendMessageAckSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), message: MessageSchema }),
   z.object({ ok: z.literal(false), error: MessageErrorSchema }),
 ]);
@@ -161,7 +173,7 @@ export type SyncMessagesPayload = z.infer<typeof SyncMessagesPayloadSchema>;
  * number becomes `lastChangeSeq`: the conversation's counter, read in the same
  * database snapshot as the messages.
  */
-export const SyncMessagesAckSchema = z.discriminatedUnion('ok', [
+export const SyncMessagesAckSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true),
     messages: z.array(MessageSchema),

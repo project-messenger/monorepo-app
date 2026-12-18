@@ -349,10 +349,12 @@ export class ConversationsService {
     workspaceId: string,
   ): Promise<void> {
     try {
-      this.rooms.leave(
-        userId,
-        await this.personalWorkspaceRooms(userId, workspaceId),
-      );
+      const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
+      if (rooms.length === 0) return;
+      this.rooms.leave(userId, rooms);
+      // Invited back between the removal and the leave: the invitation hook
+      // may have put the sockets into the rooms before they were taken out.
+      await this.joinIfMember([userId], workspaceId, rooms);
     } catch (err) {
       this.logger.error(
         `Could not take the sockets of a removed member out of the conversation rooms: ${describeDatabaseError(err)}`,
@@ -371,7 +373,38 @@ export class ConversationsService {
     workspaceId: string,
     rooms: string[],
   ): Promise<void> {
-    const members = await this.db
+    const members = await this.membersOf(userIds, workspaceId);
+    for (const userId of userIds) {
+      if (!members.some((member) => member.userId === userId)) {
+        this.rooms.leave(userId, rooms);
+      }
+    }
+  }
+
+  /**
+   * Reads the membership once more after a leave and puts those in the
+   * workspace again back into `rooms`: a removal and a new invitation can
+   * overlap, and the late leave must not undo the returning member's rooms.
+   */
+  private async joinIfMember(
+    userIds: string[],
+    workspaceId: string,
+    rooms: string[],
+  ): Promise<void> {
+    const members = await this.membersOf(userIds, workspaceId);
+    for (const userId of userIds) {
+      if (members.some((member) => member.userId === userId)) {
+        this.rooms.join([userId], rooms);
+      }
+    }
+  }
+
+  /** The given users' rows in the workspace membership table. */
+  private async membersOf(
+    userIds: string[],
+    workspaceId: string,
+  ): Promise<{ userId: string }[]> {
+    return this.db
       .select({ userId: workspaceMembers.userId })
       .from(workspaceMembers)
       .where(
@@ -380,11 +413,6 @@ export class ConversationsService {
           inArray(workspaceMembers.userId, userIds),
         ),
       );
-    for (const userId of userIds) {
-      if (!members.some((member) => member.userId === userId)) {
-        this.rooms.leave(userId, rooms);
-      }
-    }
   }
 
   /**

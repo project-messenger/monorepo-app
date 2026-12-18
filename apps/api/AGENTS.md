@@ -89,7 +89,10 @@ conversation is the sender's self chat. The server checks that the source conver
 and the source message belongs to it, then stores the two nullable columns (generic, so forwarding can allow other
 target kinds later without a migration). A composite FK `(saved_from_conversation_id, saved_from_message_id) →
 messages(conversation_id, id)` with `ON DELETE SET NULL` keeps the saved copy's text when the original message or
-conversation is deleted; losing access to the source never affects the copy. Leaving or being removed from the
+conversation is deleted; losing access to the source never affects the copy. Clearing the link goes through the
+trigger `messages_saved_from_clear`: it takes a new `changeSeq` from the copy conversation's `lastSeq` (same
+transaction), so `message:sync` returns the copy with `savedFrom: null`; the partial index
+`messages_saved_from_idx` serves the FK's lookup of copies. Leaving or being removed from the
 workspace keeps the self chat and its membership row, as for DMs, but access requires workspace membership, so the
 self chat disappears while the user is out and returns with the history when they are invited back. Workspace room
 hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm` and `self`, so the owner's sockets enter and leave

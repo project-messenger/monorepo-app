@@ -26,6 +26,7 @@ describe('SeqSchema', () => {
     ['a number', 1],
     ['more than a bigint', '9223372036854775808'],
     ['20 digits', '10000000000000000000'],
+    ['a huge string of digits', '1'.repeat(100000)],
   ])('refuses %s', (_, value) => {
     expect(SeqSchema.safeParse(value).success).toBe(false);
   });
@@ -100,6 +101,7 @@ describe('SendMessagePayloadSchema', () => {
       'a messageId above bigint',
       { conversationId, messageId: '9223372036854775808' },
     ],
+    ['a huge messageId', { conversationId, messageId: '1'.repeat(100000) }],
   ])('refuses savedFrom with %s', (_, savedFrom) => {
     expect(
       SendMessagePayloadSchema.safeParse({

@@ -231,12 +231,14 @@ export const messages = pgTable(
     // Place in the conversation, given once.
     seq: bigint('seq', { mode: 'string' }).notNull(),
     // Number of the last change; `message:sync` reads by it. Equal to `seq`
-    // until editing exists.
+    // until the message changes: editing or clearing a saved-from link.
     changeSeq: bigint('change_seq', { mode: 'string' }).notNull(),
     text: text('text').notNull(),
     // The original message of a saved copy (KAN-108, "Избранное"). Both set
     // together or both null. Deleting the source keeps the copy and clears
-    // the reference; it never deletes the saved text.
+    // the reference; it never deletes the saved text. The trigger
+    // `messages_saved_from_clear` gives the copy a new change_seq and the
+    // conversation a new last_seq, so message:sync delivers the cleared link.
     savedFromConversationId: uuid('saved_from_conversation_id'),
     savedFromMessageId: bigint('saved_from_message_id', { mode: 'string' }),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -266,6 +268,12 @@ export const messages = pgTable(
       columns: [t.savedFromConversationId, t.savedFromMessageId],
       foreignColumns: [t.conversationId, t.id],
     }).onDelete('set null'),
+    // Clearing links when a source message is deleted (ON DELETE SET NULL)
+    // looks copies up by this pair; partial, because most messages are not
+    // saved copies.
+    index('messages_saved_from_idx')
+      .on(t.savedFromConversationId, t.savedFromMessageId)
+      .where(sql`${t.savedFromConversationId} IS NOT NULL`),
     check(
       'messages_saved_from_pair',
       sql`(${t.savedFromConversationId} IS NULL) = (${t.savedFromMessageId} IS NULL)`,
