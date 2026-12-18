@@ -6,6 +6,7 @@ import { Button } from "@/shared/ui/button";
 import { Field, FieldError, FieldLabel } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { SingleSelect } from "@/shared/ui/single-select";
+import { Spinner } from "@/shared/ui/spinner";
 import { Typography } from "@/shared/ui/typography";
 
 import {
@@ -116,7 +117,14 @@ function InviteMemberForm(props: InviteMemberFormProps) {
         >
           {SUBMIT_ACTION_LABEL}
         </Typography>
-        <Button type="submit" size="app" className="h-12" disabled={isPending}>
+        {/* Фиксированная ширина, чтобы состояние отправки не меняло размер кнопки. */}
+        <Button
+          type="submit"
+          size="app"
+          className="h-12 w-40"
+          disabled={isPending}
+        >
+          {isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
           {isPending ? "Отправляем…" : "Отправить"}
         </Button>
       </div>

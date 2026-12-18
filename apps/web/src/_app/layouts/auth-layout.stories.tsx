@@ -4,8 +4,13 @@ import { ThemeProvider } from "next-themes";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { http, HttpResponse } from "msw";
 
-import { createMswLoader, mswLoader } from "../../../.storybook/msw-loader";
-import { EmailVerification, useEmailVerification } from "@/features/auth";
+import { createMswLoader } from "../../../.storybook/msw-loader";
+import {
+  AuthProvider,
+  EmailVerification,
+  useEmailVerification,
+} from "@/features/auth";
+import { sessionQueryKey } from "@/shared/api";
 import { Toaster } from "@/shared/ui/sonner";
 import { API_URL } from "@/shared/config";
 
@@ -14,6 +19,7 @@ import { AuthLayout } from "./auth-layout";
 const EMAIL = "anna@orbital.team";
 const VERIFY_URL = `${API_URL}/api/auth/verify-email`;
 const RESEND_URL = `${API_URL}/api/auth/verify-email/resend`;
+const ME_URL = `${API_URL}/api/auth/me`;
 
 const invalidCodeHandler = http.post(VERIFY_URL, () =>
   HttpResponse.json(
@@ -33,22 +39,37 @@ const resendErrorHandler = http.post(RESEND_URL, () =>
   HttpResponse.json({ message: "Server error" }, { status: 500 }),
 );
 
+const sessionHandler = http.get(ME_URL, () =>
+  HttpResponse.json(
+    { statusCode: 401, message: "Unauthorized" },
+    { status: 401 },
+  ),
+);
+
 function EmailVerificationPreview(props: { resendDelaySeconds?: number }) {
   const { resendDelaySeconds } = props;
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: { mutations: { retry: false } },
-      }),
-  );
+  const [queryClient] = useState(() => {
+    const client = new QueryClient({
+      defaultOptions: {
+        mutations: { retry: false },
+        queries: { retry: false, staleTime: Infinity },
+      },
+    });
+    // useSession выставляет staleTime 5 минут, поэтому рефетч возможен;
+    // MSW-обработчик GET /api/auth/me ответит 401, и гостевое состояние сохранится.
+    client.setQueryData(sessionQueryKey, null);
+    return client;
+  });
 
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
       <QueryClientProvider client={queryClient}>
-        <>
-          <VerificationStateContent resendDelaySeconds={resendDelaySeconds} />
-          <Toaster />
-        </>
+        <AuthProvider>
+          <>
+            <VerificationStateContent resendDelaySeconds={resendDelaySeconds} />
+            <Toaster />
+          </>
+        </AuthProvider>
       </QueryClientProvider>
     </ThemeProvider>
   );
@@ -79,17 +100,17 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = { loaders: [mswLoader] };
+export const Default: Story = { loaders: [createMswLoader(sessionHandler)] };
 
 export const InvalidCode: Story = {
-  loaders: [createMswLoader(invalidCodeHandler)],
+  loaders: [createMswLoader(sessionHandler, invalidCodeHandler)],
 };
 
 export const ExpiredCode: Story = {
-  loaders: [createMswLoader(expiredCodeHandler)],
+  loaders: [createMswLoader(sessionHandler, expiredCodeHandler)],
 };
 
 export const ResendError: Story = {
   args: { resendDelaySeconds: 0 },
-  loaders: [createMswLoader(resendErrorHandler)],
+  loaders: [createMswLoader(sessionHandler, resendErrorHandler)],
 };

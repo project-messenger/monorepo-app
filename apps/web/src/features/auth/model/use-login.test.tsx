@@ -1,12 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
 import { useLogin } from "./use-login";
+
+const navigation = vi.hoisted(() => ({ pathname: "/login" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => navigation.pathname,
+}));
 
 const loginUrl = `${API_URL}/api/auth/login`;
 
@@ -26,7 +31,7 @@ function setup() {
   const onAuthenticated = vi.fn();
   const onEmailNotVerified = vi.fn();
 
-  const { result } = renderHook(
+  const { result, rerender } = renderHook(
     () => useLogin({ onAuthenticated, onEmailNotVerified }),
     {
       wrapper: ({ children }) => (
@@ -37,10 +42,13 @@ function setup() {
     },
   );
 
-  return { onAuthenticated, onEmailNotVerified, result };
+  return { onAuthenticated, onEmailNotVerified, result, rerender };
 }
 
 describe("useLogin", () => {
+  beforeEach(() => {
+    navigation.pathname = "/login";
+  });
   it("при успехе зовёт onAuthenticated с пользователем из ответа", async () => {
     server.use(
       http.post(
@@ -162,6 +170,49 @@ describe("useLogin", () => {
     act(() => result.current.clearError());
 
     expect(result.current.error).toBeUndefined();
+    expect(onAuthenticated).not.toHaveBeenCalled();
+    expect(onEmailNotVerified).not.toHaveBeenCalled();
+  });
+
+  it("не записывает ошибку позднего ответа после сброса формы", async () => {
+    let releaseResponse: (() => void) | undefined;
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    let markRequestStarted: (() => void) | undefined;
+    const requestStarted = new Promise<void>((resolve) => {
+      markRequestStarted = resolve;
+    });
+    server.use(
+      http.post(loginUrl, async () => {
+        markRequestStarted?.();
+        await responseGate;
+        return new HttpResponse(
+          JSON.stringify({
+            statusCode: 401,
+            errorCode: "invalid_credentials",
+          }),
+          { status: 401 },
+        );
+      }),
+    );
+    const { onAuthenticated, onEmailNotVerified, result, rerender } = setup();
+
+    let submitPromise = Promise.resolve();
+    act(() => {
+      submitPromise = result.current.submit(loginData);
+    });
+    await requestStarted;
+
+    navigation.pathname = "/";
+    act(() => rerender());
+    await act(async () => {
+      releaseResponse?.();
+      await submitPromise;
+    });
+
+    expect(result.current.error).toBeUndefined();
+    expect(result.current.fieldErrors).toBeUndefined();
     expect(onAuthenticated).not.toHaveBeenCalled();
     expect(onEmailNotVerified).not.toHaveBeenCalled();
   });

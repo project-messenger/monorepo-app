@@ -32,7 +32,8 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
     for (const state of ["empty", "invitations", "workspaces"] as const) {
       mode = state;
       await page.goto("/overview");
-      // Developer tools can cover the profile; only the application is under test.
+      // Dev-оверлей Next.js может перекрывать профиль, скрываем его;
+      // тестируем только приложение.
       await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(
         "Соберите команду в одном месте",
@@ -149,6 +150,17 @@ test("accept, decline and logout use the API and refresh the overview", async ({
   await page.route("**/api/workspaces", (route) =>
     route.fulfill({ json: joined ? [workspace] : [] }),
   );
+  // Страница участников принятого пространства запрашивает само пространство,
+  // участников и приглашения — мокаем всё три запроса.
+  await page.route("**/api/workspaces/studio", (route) =>
+    route.fulfill({ json: workspace }),
+  );
+  await page.route("**/api/workspaces/studio/members", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/workspaces/studio/invitations", (route) =>
+    route.fulfill({ json: [] }),
+  );
   await page.route("**/api/invitations", (route) =>
     route.fulfill({ json: pending }),
   );
@@ -159,7 +171,7 @@ test("accept, decline and logout use the API and refresh the overview", async ({
     await route.fulfill({ json: workspace });
   });
   await page.route("**/api/invitations/second/decline", async (route) => {
-    pending = [];
+    pending = pending.filter((item) => item.id !== "second");
     await route.fulfill({ status: 204 });
   });
   await page.route("**/api/auth/logout", (route) =>
@@ -168,21 +180,24 @@ test("accept, decline and logout use the API and refresh the overview", async ({
   await page.goto("/overview");
   await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
   await page
-    .getByRole("button", { name: "Принять приглашение в Studio" })
-    .click();
-  await expect(page.getByRole("status")).toContainText("Приглашение принято");
-  await expect(
-    page.getByRole("button", { name: "Принять приглашение в Studio" }),
-  ).toHaveCount(0);
-  await expect(page).toHaveURL(/\/overview$/);
-  await page
     .getByRole("button", { name: "Отклонить приглашение в Orbital" })
     .click();
   await expect(
-    page.getByRole("button", { name: /Отклонить приглашение/ }),
+    page.getByRole("button", { name: "Отклонить приглашение в Orbital" }),
+  ).toHaveCount(0);
+  // Принятие приглашения уводит в принятое пространство — как на схеме путей пользователя.
+  await page
+    .getByRole("button", { name: "Принять приглашение в Studio" })
+    .click();
+  await expect(page).toHaveURL(/\/studio\/members$/);
+  await page.goto("/overview");
+  await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
+  await expect(
+    page.getByRole("button", { name: "Принять приглашение в Studio" }),
   ).toHaveCount(0);
   await page.getByText(user.name, { exact: true }).click();
   await page.getByRole("menuitem", { name: "Выйти" }).click();
+  // Явный выход ведёт на чистый /login без returnTo.
   await expect(page).toHaveURL(/\/login$/);
 });
 
@@ -196,6 +211,7 @@ test("missing session redirects to login without fetching private lists", async 
     return route.fulfill({ json: [] });
   });
   await page.goto("/overview");
-  await expect(page).toHaveURL(/\/login$/);
+  // Сессии нет изначально, guard всегда добавляет текущий путь в returnTo.
+  await expect(page).toHaveURL(/\/login\?returnTo=%2Foverview$/);
   expect(privateRequests).toBe(0);
 });

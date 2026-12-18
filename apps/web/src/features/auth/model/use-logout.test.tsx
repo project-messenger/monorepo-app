@@ -1,17 +1,41 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { sessionQueryKey } from "@/shared/api";
+import { ApiError, sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
-import { API_URL } from "@/shared/config";
+import { API_URL, ROUTES } from "@/shared/config";
 
+import { handleExpiredSession } from "./handle-expired-session";
+import { loginRedirectTarget } from "./logout-redirect";
 import { useLogout } from "./use-logout";
+
+const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace }),
+}));
+
+// По умолчанию очистка сессии настоящая; в отдельных тестах подменяем один вызов.
+vi.mock("./handle-expired-session", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./handle-expired-session")>();
+  return {
+    handleExpiredSession: vi.fn(
+      (...args: Parameters<typeof actual.handleExpiredSession>) =>
+        actual.handleExpiredSession(...args),
+    ),
+  };
+});
 
 const logoutUrl = `${API_URL}/api/auth/logout`;
 
-function setup() {
+beforeEach(() => {
+  replace.mockReset();
+  vi.mocked(handleExpiredSession).mockClear();
+});
+
+function setup(options?: Parameters<typeof useLogout>[0]) {
   const queryClient = new QueryClient();
   queryClient.setQueryData(sessionQueryKey, {
     id: "6f1c1c3e-0000-4000-8000-000000000000",
@@ -20,12 +44,12 @@ function setup() {
   });
   queryClient.setQueryData(["chats"], [{ id: 1, title: "Секретный чат" }]);
 
-  const { result } = renderHook(() => useLogout(), {
+  const { result } = renderHook(() => useLogout(options), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
   });
-  return { queryClient, result };
+  return { queryClient, replace, result };
 }
 
 describe("useLogout", () => {
@@ -38,11 +62,33 @@ describe("useLogout", () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const { queryClient, result } = setup();
+    const { queryClient, replace, result } = setup();
 
     await act(() => result.current.mutateAsync());
 
     expect(called).toBe(true);
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+    expect(queryClient.getQueryData(["chats"])).toBeUndefined();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+    expect(loginRedirectTarget("/overview")).toBe(ROUTES.LOGIN);
+  });
+
+  it("после выхода с redirectTo уводит на указанный адрес, а не на вход", async () => {
+    server.use(
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 204 })),
+    );
+    const { queryClient, replace, result } = setup({
+      redirectTo: "/invite/test-token",
+    });
+
+    await act(() => result.current.mutateAsync());
+
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/invite/test-token");
+    expect(loginRedirectTarget("/overview")).toBe(
+      "/login?returnTo=%2Foverview",
+    );
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
   });
@@ -56,11 +102,94 @@ describe("useLogout", () => {
         ),
       ),
     );
-    const { queryClient, result } = setup();
+    const { queryClient, replace, result } = setup();
 
     await act(() => result.current.mutateAsync().catch(() => undefined));
 
     expect(queryClient.getQueryData(sessionQueryKey)).not.toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeDefined();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("при 401 чистит сессию и кэш и редиректит на вход", async () => {
+    server.use(
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 401 })),
+    );
+    const { queryClient, replace, result } = setup();
+
+    await act(() => result.current.mutateAsync().catch(() => undefined));
+
+    expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+    expect(loginRedirectTarget("/overview")).toBe(ROUTES.LOGIN);
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+    expect(queryClient.getQueryData(["chats"])).toBeUndefined();
+  });
+
+  it("mutateAsync ждёт завершения очистки сессии", async () => {
+    server.use(
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 204 })),
+    );
+    let resolveCleanup: () => void = () => undefined;
+    const cleanup = new Promise<void>((resolve) => {
+      resolveCleanup = resolve;
+    });
+    vi.mocked(handleExpiredSession).mockImplementationOnce(() => cleanup);
+    const { result } = setup();
+
+    let settled = false;
+    let promise: Promise<void> | undefined;
+    await act(async () => {
+      promise = result.current.mutateAsync().then(() => {
+        settled = true;
+      });
+      await waitFor(() =>
+        expect(handleExpiredSession).toHaveBeenCalledTimes(1),
+      );
+    });
+    expect(settled).toBe(false);
+
+    await act(async () => {
+      resolveCleanup();
+      await promise;
+    });
+    expect(settled).toBe(true);
+  });
+
+  it("при 401 mutateAsync отклоняется после завершения очистки сессии", async () => {
+    server.use(
+      http.post(logoutUrl, () => new HttpResponse(null, { status: 401 })),
+    );
+    let resolveCleanup: () => void = () => undefined;
+    const cleanup = new Promise<void>((resolve) => {
+      resolveCleanup = resolve;
+    });
+    vi.mocked(handleExpiredSession).mockImplementationOnce(() => cleanup);
+    const { result } = setup();
+
+    let settled = false;
+    let error: unknown;
+    let promise: Promise<void> | undefined;
+    await act(async () => {
+      promise = result.current
+        .mutateAsync()
+        .catch((caught) => {
+          error = caught;
+        })
+        .then(() => {
+          settled = true;
+        });
+      await waitFor(() =>
+        expect(handleExpiredSession).toHaveBeenCalledTimes(1),
+      );
+    });
+    expect(settled).toBe(false);
+
+    await act(async () => {
+      resolveCleanup();
+      await promise;
+    });
+    expect(settled).toBe(true);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(401);
   });
 });

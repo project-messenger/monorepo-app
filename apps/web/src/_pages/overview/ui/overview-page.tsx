@@ -60,8 +60,8 @@ function OverviewPage() {
             <SpaceInvitations {...invitationState} />
             {showEmptyState && hasWorkspaces && (
               <Typography className="text-muted-foreground">
-                Список команд — в меню «Пространства». Переход в пространство
-                пока недоступен.
+                Список команд — в меню „Пространства“: выберите пространство,
+                чтобы перейти в него.
               </Typography>
             )}
             {showEmptyState && !hasWorkspaces && (

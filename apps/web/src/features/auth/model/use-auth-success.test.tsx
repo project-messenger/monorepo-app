@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
-import { API_URL } from "@/shared/config";
+import { API_URL, ROUTES } from "@/shared/config";
 
 import { useAuthSuccess } from "./use-auth-success";
 
@@ -71,15 +71,65 @@ describe("useAuthSuccess", () => {
     );
   });
 
-  it("без пространств переходит на главную", async () => {
+  it("без пространств переходит на экран создания пространства", async () => {
     server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
     const { queryClient, result } = setup();
 
     await act(() => result.current.finish(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith("/");
+    expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE);
   });
+
+  it("с returnTo возвращает на исходную страницу", async () => {
+    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+    const { queryClient, result } = setup();
+
+    await act(() =>
+      result.current.finish(user, { returnTo: "/abc/members?tab=x" }),
+    );
+
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith("/abc/members?tab=x");
+  });
+
+  it("с returnTo и непустым списком пространств возвращает на returnTo", async () => {
+    server.use(
+      http.get(workspacesUrl, () =>
+        HttpResponse.json([
+          {
+            id: "6f1c1c3e-1111-4111-8111-111111111111",
+            name: "Orbital",
+            role: "owner",
+          },
+        ]),
+      ),
+    );
+    const { queryClient, result } = setup();
+
+    await act(() => result.current.finish(user, { returnTo: "/abc/members" }));
+
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith("/abc/members");
+    expect(push).not.toHaveBeenCalledWith(
+      "/6f1c1c3e-1111-4111-8111-111111111111/members",
+    );
+  });
+
+  it.each(["/login", "//evil.com", "https://evil.com"])(
+    "небезопасный returnTo %s игнорируется",
+    async (returnTo) => {
+      server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+      const { queryClient, result } = setup();
+
+      await act(() => result.current.finish(user, { returnTo }));
+
+      expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+      expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE);
+    },
+  );
 
   it("при ошибке списка пространств всё равно уходит с экрана входа", async () => {
     server.use(http.get(workspacesUrl, () => HttpResponse.error()));
@@ -88,6 +138,6 @@ describe("useAuthSuccess", () => {
     await act(() => result.current.finish(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    expect(push).toHaveBeenCalledWith("/");
+    expect(push).toHaveBeenCalledWith(ROUTES.OVERVIEW);
   });
 });

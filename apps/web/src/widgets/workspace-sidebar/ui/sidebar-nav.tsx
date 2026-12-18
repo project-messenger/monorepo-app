@@ -1,21 +1,24 @@
-import { ChevronRightIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 
 import { ROUTES } from "@/shared/config";
 import { cn } from "@/shared/lib/utils";
 import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
-import {
-  SIDEBAR_NAV_SECTIONS,
-  type SidebarNavItem,
-  type SidebarNavSection,
-  type SidebarSectionAction,
+import type {
+  SidebarNavSection,
+  SidebarSectionAction,
 } from "../config/nav-sections";
+import {
+  useSidebarNavData,
+  type SidebarNavSectionData,
+} from "../model/use-sidebar-nav-data";
 
-type NavItemRowProps = {
-  item: SidebarNavItem;
-  nested?: boolean;
-};
+const LOADING_TEXT = "Загрузка…";
+const ERROR_TEXT = "Не удалось загрузить";
+const NAV_ITEM_CLASSNAME =
+  "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sidebar-item-foreground hover:bg-sidebar-accent";
+const STATUS_ROW_CLASSNAME = "px-2 py-1.5";
 
 type NavSectionLabelProps = {
   section: SidebarNavSection;
@@ -32,74 +35,16 @@ function sectionActionHref(
   return undefined;
 }
 
-// Действие в заголовке секции показываем только тем, кому оно доступно.
+// Действие в заголовке секции показываем тем, кому оно доступно,
+// независимо от загрузки списка.
 function visibleActionHref(
   section: SidebarNavSection,
   workspaceId: string,
-  canCreate: boolean,
+  canShowAction: boolean,
 ): string | undefined {
-  if (!canCreate) return undefined;
+  if (!canShowAction) return undefined;
   if (section.action === undefined) return undefined;
   return sectionActionHref(section.action, workspaceId);
-}
-
-// Разделы без бэкенда: пункты на месте, но отключены (docs/backlog/workspace-ui.md).
-function NavItemRow(props: NavItemRowProps) {
-  const { item, nested } = props;
-
-  return (
-    <>
-      <button
-        type="button"
-        disabled
-        aria-disabled="true"
-        className={cn(
-          "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sidebar-item-foreground",
-          nested && "pl-7",
-        )}
-      >
-        {item.avatar ? (
-          <span
-            aria-hidden
-            className="size-2 shrink-0 rounded-full bg-sidebar-item-foreground"
-          />
-        ) : null}
-        {item.children ? (
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "size-4 shrink-0 transition-transform",
-              item.expanded && "rotate-90",
-            )}
-          />
-        ) : null}
-        <Typography
-          as="span"
-          variant={nested ? "body-small" : "body"}
-          className="min-w-0 flex-1 truncate"
-        >
-          {item.label}
-        </Typography>
-        {item.count !== undefined ? (
-          <Typography
-            as="span"
-            variant="caption"
-            className="shrink-0 text-sidebar-primary tabular-nums"
-          >
-            {item.count}
-          </Typography>
-        ) : null}
-      </button>
-
-      {item.expanded && item.children ? (
-        <div className="flex flex-col">
-          {item.children.map((child) => (
-            <NavItemRow key={child.id} item={child} nested />
-          ))}
-        </div>
-      ) : null}
-    </>
-  );
 }
 
 function NavSectionLabel(props: NavSectionLabelProps) {
@@ -141,23 +86,68 @@ type SidebarNavProps = {
   canCreate: boolean;
 };
 
-/** Дерево разделов сайдбара из `config/nav-sections.ts`. */
+/** Разделы сайдбара из API: проекты и личные сообщения. */
 function SidebarNav(props: SidebarNavProps) {
   const { workspaceId, canCreate } = props;
+  const { projects, directMessages } = useSidebarNavData(workspaceId);
+  const sections = [projects, directMessages].filter(
+    (data): data is SidebarNavSectionData => data !== null,
+  );
 
   return (
     <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
-      {SIDEBAR_NAV_SECTIONS.map((section) => {
-        const actionHref = visibleActionHref(section, workspaceId, canCreate);
+      {sections.map((data) => {
+        const { section, status } = data;
+        const isLoading = status === "loading";
+        const isError = status === "error";
+        const isReady = status === "ready";
+        const canShowAction = canCreate;
+        const actionHref = visibleActionHref(
+          section,
+          workspaceId,
+          canShowAction,
+        );
+        const hasLabel = section.label !== undefined;
+        const hasItems = isReady && section.items.length > 0;
 
         return (
           <div key={section.id} className="flex flex-col">
-            {section.label ? (
+            {hasLabel && (
               <NavSectionLabel section={section} actionHref={actionHref} />
-            ) : null}
-            {section.items.map((item) => (
-              <NavItemRow key={item.id} item={item} />
-            ))}
+            )}
+            {isLoading && (
+              <Typography
+                variant="body-small"
+                className={`${STATUS_ROW_CLASSNAME} text-sidebar-muted-foreground`}
+              >
+                {LOADING_TEXT}
+              </Typography>
+            )}
+            {isError && (
+              <Typography
+                variant="body-small"
+                className={`${STATUS_ROW_CLASSNAME} text-destructive`}
+              >
+                {ERROR_TEXT}
+              </Typography>
+            )}
+            {hasItems &&
+              section.items.map((item) => (
+                <Link
+                  key={item.id}
+                  href={item.href}
+                  variant="sidebar"
+                  className={NAV_ITEM_CLASSNAME}
+                >
+                  <Typography
+                    as="span"
+                    variant="body"
+                    className="min-w-0 flex-1 truncate"
+                  >
+                    {item.label}
+                  </Typography>
+                </Link>
+              ))}
           </div>
         );
       })}

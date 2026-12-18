@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
+import { sessionQueryKey, type User } from "@/shared/api";
 import { API_URL } from "@/shared/config";
 import { createWorkspaceRequestNameMax } from "@/shared/api/generated/model";
 
@@ -18,11 +19,19 @@ const workspaceResponse = {
   role: "owner",
 };
 
+const push = vi.fn();
+const replace = vi.fn();
+
 vi.mock("sonner", () => ({
   toast: {
     error: vi.fn(),
     success: vi.fn(),
   },
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace }),
+  usePathname: () => "/create-workspace",
 }));
 
 import { toast } from "sonner";
@@ -40,6 +49,8 @@ function renderForm(
       <CreateWorkspaceForm />
     </QueryClientProvider>,
   );
+
+  return queryClient;
 }
 
 async function fillWorkspaceName(name = "Orbital") {
@@ -81,7 +92,7 @@ describe("CreateWorkspaceForm", () => {
 
     expect(
       screen.getByRole("link", { name: "Пропустить создание" }),
-    ).toHaveAttribute("href", "/");
+    ).toHaveAttribute("href", "/overview");
   });
 
   it("показывает ошибку загрузки приглашений и позволяет повторить запрос", async () => {
@@ -230,6 +241,7 @@ describe("CreateWorkspaceForm", () => {
       expect(toast.success).toHaveBeenCalledWith(
         "Пространство «Orbital» создано",
       );
+      expect(push).toHaveBeenCalledWith(`/${workspaceResponse.id}/members`);
     });
   });
 
@@ -252,6 +264,10 @@ describe("CreateWorkspaceForm", () => {
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith(
         "Войдите в аккаунт, чтобы создать пространство.",
+      );
+      expect(push).not.toHaveBeenCalled();
+      expect(replace).toHaveBeenCalledWith(
+        "/login?returnTo=%2Fcreate-workspace",
       );
     });
   });
@@ -276,6 +292,64 @@ describe("CreateWorkspaceForm", () => {
       expect(toast.error).toHaveBeenCalledWith(
         "Не удалось создать пространство. Попробуйте ещё раз.",
       );
+      expect(push).not.toHaveBeenCalled();
     });
+  });
+
+  it("ответ 401 по старой сессии не очищает новую сессию", async () => {
+    let notifyRequestStarted!: () => void;
+    let releaseResponse!: () => void;
+    const requestStarted = new Promise<void>((resolve) => {
+      notifyRequestStarted = resolve;
+    });
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    server.use(
+      http.post(createWorkspaceUrl, async () => {
+        notifyRequestStarted();
+        await responseGate;
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+    const queryClient = renderForm();
+    const oldSessionUser: User = {
+      id: "6f1c1c3e-0000-4000-8000-00000000000a",
+      email: "old@company.ru",
+      name: "Старый пользователь",
+    };
+    queryClient.setQueryData(sessionQueryKey, oldSessionUser);
+    const user = await fillWorkspaceName();
+
+    await user.click(
+      screen.getByRole("button", { name: "Создать пространство" }),
+    );
+    await requestStarted;
+
+    // Пока запрос в полёте, пользователь вошёл заново: сессия сменилась.
+    const newSessionUser: User = {
+      id: "6f1c1c3e-0000-4000-8000-00000000000b",
+      email: "new@company.ru",
+      name: "Новый пользователь",
+    };
+    queryClient.setQueryData(sessionQueryKey, newSessionUser);
+    releaseResponse();
+
+    // Дожидаемся, пока отправка завершится (кнопка снова активна),
+    // и только потом проверяем, что 401 не сработал.
+    await screen.findByRole("button", { name: "Создать пространство" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Создать пространство" }),
+      ).toBeEnabled();
+    });
+
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSessionUser);
   });
 });
