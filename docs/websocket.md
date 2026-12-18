@@ -114,7 +114,7 @@
 
 Сервер отклонил событие до обработчика; ack при этом не вызывается.
 
-- Если пришёл `exception` со `statusCode: 401`, обрабатывайте как `connect_error` `unauthorized`: проверить `GET /api/auth/me` и отправить пользователя на вход. Сокет сейчас закроется.
+- Если пришёл `exception` со `statusCode: 401`, обрабатывайте как `connect_error` `unauthorized`: проверить `GET /api/auth/me`. При 401 отправить пользователя на вход. При 200 переподключить сокет (`socket.connect()`), как описано в docs/adr/0013-auth-server-session.md. Сокет сейчас закроется.
 - У ack всегда должен быть таймаут: при отказе guard'а ack не придёт.
 
 **Payload — `SocketException`**

@@ -120,16 +120,20 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
   });
 
   beforeEach(async () => {
-    [owner, admin, ann, bob, carol, stranger] = await Promise.all(
-      [
-        'Olga Owner',
-        'Anton Admin',
-        'Ann Member',
-        'Bob Member',
-        'Carol Member',
-        'Sergey Stranger',
-      ].map(createUser),
-    );
+    // Explicit ids with a known order for the ownership tests: bob < ann <
+    // carol < owner < admin < stranger. A random prefix keeps users of
+    // different tests apart.
+    const prefix = randomUUID().slice(0, 8);
+    const userId = (order: number) =>
+      `00000000-0000-4000-8000-${prefix}${order.toString(16).padStart(4, '0')}`;
+    [owner, admin, ann, bob, carol, stranger] = await Promise.all([
+      createUser('Olga Owner', userId(0x40)),
+      createUser('Anton Admin', userId(0x50)),
+      createUser('Ann Member', userId(0x20)),
+      createUser('Bob Member', userId(0x10)),
+      createUser('Carol Member', userId(0x30)),
+      createUser('Sergey Stranger', userId(0x60)),
+    ]);
     const response = await http(owner)
       .post('/api/workspaces')
       .send({ name: 'Dev team' })
@@ -167,10 +171,11 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
     }
   });
 
-  async function createUser(name: string): Promise<TestUser> {
+  async function createUser(name: string, id?: string): Promise<TestUser> {
     const [user] = await db
       .insert(users)
       .values({
+        id,
         email: `groups-${randomUUID()}@example.test`,
         name,
         passwordHash: 'not-a-real-hash',
@@ -276,6 +281,37 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
     };
     if (!ack.ok) throw new Error(`Expected ok, got ${JSON.stringify(ack)}`);
     return ack.message;
+  }
+
+  /**
+   * Waits until `socket` has received a `message:new` matching `predicate`.
+   * Unlike `waitFor('message:new', count)` it does not depend on how many
+   * other messages arrived before.
+   */
+  async function waitForMessage(
+    socket: TestSocket,
+    predicate: (message: MessageBody) => boolean,
+    ms = 2000,
+  ): Promise<MessageBody> {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const found = (socket.received('message:new') as MessageBody[]).find(
+        predicate,
+      );
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`No matching message:new in ${ms} ms`);
+  }
+
+  /** Messages of one conversation the socket has received, oldest first. */
+  function receivedIn(
+    socket: TestSocket,
+    conversationId: string,
+  ): MessageBody[] {
+    return (socket.received('message:new') as MessageBody[]).filter(
+      (message) => message.conversationId === conversationId,
+    );
   }
 
   /** Lets the events of the last change reach every socket. */
@@ -666,28 +702,47 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
 
     it('lets the owner remove a participant: they lose access and their socket leaves; re-adding restores history', async () => {
       const group = await createGroup(owner, [ann.id, bob.id], 'Team');
+      // A group Bob keeps access to after removal from the first one: a
+      // control message there proves his socket still receives broadcasts.
+      const control = await createGroup(owner, [ann.id, bob.id], 'Control');
       const ownerTab = await socketOf(owner);
+      const annTab = await socketOf(ann, second);
       const bobTab = await socketOf(bob, second);
-      await settle();
       const before = await sent(ownerTab, group.id, 'Before removal');
-      expect(await bobTab.waitFor('message:new')).toEqual(before);
+      expect(
+        await waitForMessage(bobTab, (message) => message.id === before.id),
+      ).toEqual(before);
+      expect(
+        await waitForMessage(annTab, (message) => message.id === before.id),
+      ).toEqual(before);
 
       await http(owner)
         .delete(`${groupPath(group.id)}/members/${bob.id}`)
         .expect(204);
       await waitForSocketToLeave(second, bobTab, `chat:${group.id}`);
 
-      const excluded = await ownerTab.waitFor('message:new');
+      const excluded = await waitForMessage(
+        annTab,
+        (message) =>
+          message.kind === 'system' &&
+          message.text === 'Bob Member исключён из группы',
+      );
       expect(excluded).toMatchObject({
         kind: 'system',
         userId: null,
         text: 'Bob Member исключён из группы',
       });
+      expect(
+        await waitForMessage(ownerTab, (message) => message.id === excluded.id),
+      ).toEqual(excluded);
       expect(await groupMemberIds(group.id)).toEqual([owner.id, ann.id].sort());
 
       // Bob loses the card, list entry, history, sync and sending.
       await http(bob).get(groupPath(group.id)).expect(404);
-      expect((await http(bob).get(groupsPath()).expect(200)).body).toEqual([]);
+      const listed = await http(bob).get(groupsPath()).expect(200);
+      expect((listed.body as GroupBody[]).map((item) => item.id)).toEqual([
+        control.id,
+      ]);
       await history(bob, group.id).expect(404);
       expect(await send(bobTab, group.id, 'After removal')).toEqual({
         ok: false,
@@ -704,9 +759,24 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
         group.id,
         'After system message',
       );
-      await settle();
+      // The inspected message reached the remaining participant on the
+      // second instance, and a control message in another group reached
+      // Bob's socket there: a broadcast of the removed group would have too.
       expect(
-        (bobTab.received('message:new') as MessageBody[]).map((m) => m.text),
+        await waitForMessage(
+          annTab,
+          (message) => message.id === afterRemoval.id,
+        ),
+      ).toEqual(afterRemoval);
+      const controlMessage = await sent(ownerTab, control.id, 'Delivery check');
+      expect(
+        await waitForMessage(
+          bobTab,
+          (message) => message.id === controlMessage.id,
+        ),
+      ).toEqual(controlMessage);
+      expect(
+        receivedIn(bobTab, group.id).map((message) => message.text),
       ).toEqual(['Before removal']);
 
       // Adding Bob back shows the whole history and restores the room.
@@ -747,7 +817,9 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
 
     it('passes ownership to the earliest remaining participant when the owner leaves', async () => {
       const group = await createGroup(owner, [ann.id], 'Team');
-      // Bob joins later, so Ann is the earliest remaining participant.
+      // Bob joins later, so Ann is the earliest remaining participant. Bob has
+      // the lower id: this checks that joinedAt wins over the id tie-break.
+      expect(bob.id < ann.id).toBe(true);
       await http(owner)
         .post(`${groupPath(group.id)}/members`)
         .send({ userId: bob.id })
@@ -790,7 +862,9 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
 
     it('breaks an ownership tie between original participants by user id', async () => {
       // All participants of a new group share the same joinedAt; the lower id
-      // receives ownership when the owner leaves.
+      // receives ownership when the owner leaves. Ann has the higher id and is
+      // inserted first, so insertion order differs from the expected choice.
+      expect(ann.id > bob.id).toBe(true);
       const group = await createGroup(owner, [ann.id, bob.id], 'Team');
       expect(
         group.members.find((member) => member.userId === ann.id)?.joinedAt,
@@ -803,7 +877,7 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
         .expect(204);
 
       const card = await http(ann).get(groupPath(group.id)).expect(200);
-      expect(card.body.ownerId).toBe([ann.id, bob.id].sort()[0]);
+      expect(card.body.ownerId).toBe(bob.id);
     });
 
     it('lets a non-owner leave, and deletes the group when the last participant leaves', async () => {
@@ -870,12 +944,36 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
       // Ann owns a group with Olga and a group with Bob.
       const withOwner = await createGroup(ann, [owner.id], 'With owner');
       const withBob = await createGroup(ann, [bob.id], 'With Bob');
-      const ownerTab = await socketOf(owner);
+      // Another workspace with a group Ann stays in after leaving this one: a
+      // control message there proves her socket still receives broadcasts.
+      const otherWorkspace = await http(stranger)
+        .post('/api/workspaces')
+        .send({ name: 'Other team' })
+        .expect(201);
+      const otherWorkspaceId = otherWorkspace.body.id as string;
+      workspaceIds.push(otherWorkspaceId);
+      await db.insert(workspaceMembers).values({
+        workspaceId: otherWorkspaceId,
+        userId: ann.id,
+        role: 'member',
+      });
+      const controlResponse = await http(ann)
+        .post(`/api/workspaces/${otherWorkspaceId}/groups`)
+        .send({ participantIds: [stranger.id] })
+        .expect(201);
+      const control = controlResponse.body as GroupBody;
+      const ownerSender = await socketOf(owner);
+      const ownerTab = await socketOf(owner, second);
       const annTab = await socketOf(ann, second);
-      await settle();
+      const strangerTab = await socketOf(stranger);
 
-      const before = await sent(ownerTab, withOwner.id, 'Before removal');
-      expect(await annTab.waitFor('message:new')).toEqual(before);
+      const before = await sent(ownerSender, withOwner.id, 'Before removal');
+      expect(
+        await waitForMessage(annTab, (message) => message.id === before.id),
+      ).toEqual(before);
+      expect(
+        await waitForMessage(ownerTab, (message) => message.id === before.id),
+      ).toEqual(before);
 
       await http(owner)
         .delete(`/api/workspaces/${workspaceId}/members/${ann.id}`)
@@ -898,21 +996,49 @@ describe('Groups (e2e, PostgreSQL, Redis)', () => {
       expect(
         (page.body.messages as MessageBody[]).map((message) => message.text),
       ).toEqual(['Before removal']);
-      await sent(ownerTab, withOwner.id, 'After removal');
-      await settle();
+
+      // The inspected message reached the remaining participant's socket on
+      // the second instance; a control message in another workspace reached
+      // Ann's socket there. A broadcast of her former groups would have too.
+      const afterRemoval = await sent(
+        ownerSender,
+        withOwner.id,
+        'After removal',
+      );
       expect(
-        (annTab.received('message:new') as MessageBody[]).map((m) => m.text),
+        await waitForMessage(
+          ownerTab,
+          (message) => message.id === afterRemoval.id,
+        ),
+      ).toEqual(afterRemoval);
+      const controlMessage = await sent(
+        strangerTab,
+        control.id,
+        'Control message',
+      );
+      expect(
+        await waitForMessage(
+          annTab,
+          (message) => message.id === controlMessage.id,
+        ),
+      ).toEqual(controlMessage);
+      expect(
+        receivedIn(annTab, withOwner.id).map((message) => message.text),
       ).toEqual(['Before removal']);
+      expect(receivedIn(annTab, withBob.id)).toEqual([]);
     });
 
     it('breaks an ownership tie between original participants when the owner is removed from the workspace', async () => {
+      // Owner has the higher id and is inserted first: insertion order differs
+      // from the expected choice by the lower id.
+      expect(owner.id > bob.id).toBe(true);
       const group = await createGroup(ann, [owner.id, bob.id], 'Team');
       await http(owner)
         .delete(`/api/workspaces/${workspaceId}/members/${ann.id}`)
         .expect(204);
 
       const card = await http(owner).get(groupPath(group.id)).expect(200);
-      expect(card.body.ownerId).toBe([owner.id, bob.id].sort()[0]);
+      expect(card.body.ownerId).toBe(bob.id);
     });
 
     it('deletes a group whose last participant leaves the workspace themselves', async () => {

@@ -66,10 +66,12 @@ describe('GroupsService', () => {
   const rooms = { join: vi.fn(), leave: vi.fn(), emitNewMessage: vi.fn() };
 
   let queries: FakeQuery[];
+  let transactions: Record<string, string>[];
   let txDb: Database;
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
+    transactions = fake.transactions;
     txDb = fake.db;
     return new GroupsService(
       fake.db,
@@ -130,6 +132,9 @@ describe('GroupsService', () => {
       expect(list[1].members).toEqual([
         { userId: third, name: 'Bob', joinedAt: '2026-12-01T10:00:00.000Z' },
       ]);
+      expect(transactions).toEqual([
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ]);
     });
 
     it('answers 404 to a non-member of the workspace', async () => {
@@ -143,7 +148,7 @@ describe('GroupsService', () => {
   });
 
   describe('findOne', () => {
-    it('returns the card to a participant', async () => {
+    it('returns the card to a participant in one snapshot', async () => {
       const groups = service([
         [groupRow()],
         [memberRow(me, 'Me'), memberRow(other, 'Ann')],
@@ -157,6 +162,9 @@ describe('GroupsService', () => {
         lastMessageAt: null,
         createdAt: '2026-12-01T10:00:00.000Z',
       });
+      expect(transactions).toEqual([
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ]);
     });
 
     it('answers 404 to a non-participant or a stranger', async () => {

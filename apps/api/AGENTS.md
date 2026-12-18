@@ -65,8 +65,9 @@ Groups (`GroupsService`/`GroupsController`, `/api/workspaces/:id/groups`): any w
 creator becomes `owner_id` and a participant, and `participantIds` (0–99 other members of the same workspace) are
 added in the same transaction, so a group has 1–100 participants total. The name is optional (0–100 after trim,
 stored NULL when empty), not unique. Only participants read a group; only its owner renames it or adds/removes
-participants. Leaving or being removed deletes the `conversation_members` row, so access and rooms are lost
-completely, while message rows stay; adding the user back restores the whole history. The owner's departure passes
+participants. Leaving or being removed deletes the `conversation_members` row, so access is revoked in the database
+and the sockets leave the group room after commit like channels (the Redis outage caveat of ADR-0011 applies to
+groups too), while message rows stay; adding the user back restores the whole history. The owner's departure passes
 ownership to the earliest remaining participant (ordered by `conversation_members.created_at` then `user_id`;
 participants created together share a timestamp, so the tie is broken by the lower id); the last participant leaving
 deletes the conversation. Adding, leaving and removal write system messages

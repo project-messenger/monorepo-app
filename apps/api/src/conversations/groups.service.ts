@@ -31,6 +31,14 @@ import { MessagesService } from './messages.service.js';
 /** The largest number of participants in a group, the owner included (KAN-107). */
 export const GROUP_MAX_MEMBERS = 100;
 
+// A read only snapshot, as in MessagesService: the group row and its members
+// are read as of one moment, so an owner leaving meanwhile cannot disappear
+// from `members` while still being named in `ownerId` of the same answer.
+const SNAPSHOT = {
+  isolationLevel: 'repeatable read',
+  accessMode: 'read only',
+} as const;
+
 const groupColumns = {
   id: conversations.id,
   workspaceId: conversations.workspaceId,
@@ -83,44 +91,46 @@ export class GroupsService {
 
   /** The current user's groups in the workspace, latest message first. */
   async findAll(userId: string, workspaceId: string): Promise<Group[]> {
-    const [membership] = await this.db
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, workspaceId),
-          eq(workspaceMembers.userId, userId),
-        ),
-      );
-    if (!membership) throw workspaceNotFound();
+    return this.db.transaction(async (tx) => {
+      const [membership] = await tx
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId),
+          ),
+        );
+      if (!membership) throw workspaceNotFound();
 
-    const rows = await this.db
-      .select(groupColumns)
-      .from(conversations)
-      .innerJoin(
-        conversationMembers,
-        and(
-          eq(conversationMembers.conversationId, conversations.id),
-          eq(conversationMembers.userId, userId),
-        ),
-      )
-      .where(
-        and(
-          eq(conversations.workspaceId, workspaceId),
-          eq(conversations.kind, 'group'),
-        ),
-      )
-      .orderBy(
-        desc(
-          sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`,
-        ),
-        asc(conversations.id),
+      const rows = await tx
+        .select(groupColumns)
+        .from(conversations)
+        .innerJoin(
+          conversationMembers,
+          and(
+            eq(conversationMembers.conversationId, conversations.id),
+            eq(conversationMembers.userId, userId),
+          ),
+        )
+        .where(
+          and(
+            eq(conversations.workspaceId, workspaceId),
+            eq(conversations.kind, 'group'),
+          ),
+        )
+        .orderBy(
+          desc(
+            sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`,
+          ),
+          asc(conversations.id),
+        );
+      const members = await listGroupMembers(
+        tx,
+        rows.map((row) => row.id),
       );
-    const members = await listGroupMembers(
-      this.db,
-      rows.map((row) => row.id),
-    );
-    return rows.map((row) => toGroup(row, membersOf(members, row.id)));
+      return rows.map((row) => toGroup(row, membersOf(members, row.id)));
+    }, SNAPSHOT);
   }
 
   /** The group card; 404 for a non-member or a missing group. */
@@ -129,10 +139,12 @@ export class GroupsService {
     workspaceId: string,
     groupId: string,
   ): Promise<Group> {
-    const row = await findGroupForMember(this.db, userId, workspaceId, groupId);
-    if (!row) throw groupNotFound();
-    const members = await listGroupMembers(this.db, [groupId]);
-    return toGroup(row, membersOf(members, groupId));
+    return this.db.transaction(async (tx) => {
+      const row = await findGroupForMember(tx, userId, workspaceId, groupId);
+      if (!row) throw groupNotFound();
+      const members = await listGroupMembers(tx, [groupId]);
+      return toGroup(row, membersOf(members, groupId));
+    }, SNAPSHOT);
   }
 
   /**
