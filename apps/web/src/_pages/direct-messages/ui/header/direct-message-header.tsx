@@ -6,7 +6,7 @@ import { Typography } from "@/shared/ui/typography";
 
 import { DirectMessageBreadcrumbs } from "./direct-message-breadcrumbs";
 import { DirectMessageSearch } from "./direct-message-search";
-import { UserIdentity } from "./user-identity";
+import { UserIdentity } from "../user-identity/user-identity";
 
 type DirectMessageHeaderProps = {
   workspaceName?: string;

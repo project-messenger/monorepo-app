@@ -1,6 +1,6 @@
 import { Typography } from "@/shared/ui/typography";
 
-import { PAGE_TITLE } from "../config/page-title";
+import { PAGE_TITLE } from "../../config/page-title";
 
 type DirectMessageBreadcrumbsProps = {
   workspaceName?: string;

@@ -1,0 +1,24 @@
+import { MessageComposer } from "../message-composer/message-composer";
+import { MessageList } from "../messages/message-list";
+import { ThreadHeader } from "./thread-header";
+
+type ThreadPanelProps = {
+  onClose: () => void;
+};
+
+/** Панель ветки обсуждения. */
+function ThreadPanel(props: ThreadPanelProps) {
+  const { onClose } = props;
+
+  return (
+    <section className="flex min-h-0 w-94 shrink-0 flex-col gap-6 rounded-sm bg-surface p-6 text-surface-foreground">
+      <ThreadHeader onClose={onClose} />
+
+      <MessageList />
+
+      <MessageComposer variant="thread" placeholder="Ответить в ветке…" />
+    </section>
+  );
+}
+
+export { ThreadPanel };
