@@ -178,8 +178,10 @@ export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
   `min`/`max` там считаются по исходной строке. Сначала обрезайте пробелы и только потом передавайте значение в
   `.pipe(...)`: иначе, например, название группы из 100 букв с пробелами по краям сгенерированная схема отклонит,
   хотя API его примет. Для необязательного названия группы:
-  `z.string().trim().pipe(CreateGroupRequestSchema.shape.name)` (или `z.string().trim().nullable().pipe(...)`
-  для переименования). Не проверяйте длину до `trim()` и не переносите `trim()` после `.pipe(...)`.
+  `z.string().trim().optional().pipe(CreateGroupRequestSchema.shape.name)` (или
+  `z.string().trim().nullable().pipe(...)` для переименования). `.optional()` нужен до `.pipe(...)`: без него
+  `z.string()` отклонит отсутствующее имя, хотя API принимает создание группы без `name`. Не проверяйте длину до
+  `trim()` и не переносите `trim()` после `.pipe(...)`.
 
 ```ts
 import { z } from "zod";
