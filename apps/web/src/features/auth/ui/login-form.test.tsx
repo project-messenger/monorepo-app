@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import type { ReactNode } from "react";
+import { Activity, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
@@ -11,7 +11,7 @@ import { API_URL } from "@/shared/config";
 import { LoginForm } from "./login-form";
 
 // Имитируем pathname App Router: тест «ходит» на главную и обратно,
-// меняя поле объекта, чтобы useLogin сбросил ошибку сервера в render-фазе.
+// меняя поле объекта, чтобы useLogin сбросил ошибку сервера при смене pathname.
 const navigation = vi.hoisted(() => ({ pathname: "/login" }));
 
 vi.mock("next/navigation", () => ({
@@ -199,6 +199,54 @@ describe("LoginForm", () => {
         />
       </QueryClientProvider>,
     );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  it("сбрасывает ошибку сервера после скрытия и повторного показа страницы Activity", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(loginUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 401,
+            errorCode: "invalid_credentials",
+            message: "english",
+          },
+          { status: 401 },
+        ),
+      ),
+    );
+    const onAuthenticated = vi.fn();
+    const onEmailNotVerified = vi.fn();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const tree = (mode: "visible" | "hidden") => (
+      <QueryClientProvider client={queryClient}>
+        <Activity mode={mode}>
+          <LoginForm
+            onAuthenticated={onAuthenticated}
+            onEmailNotVerified={onEmailNotVerified}
+          />
+        </Activity>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(tree("visible"));
+
+    await user.type(screen.getByLabelText("Рабочая почта"), loggedInUser.email);
+    await user.type(screen.getByLabelText("Пароль"), "password123");
+    await user.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Неверный email или пароль",
+    );
+
+    rerender(tree("hidden"));
+    rerender(tree("visible"));
 
     await waitFor(() => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();

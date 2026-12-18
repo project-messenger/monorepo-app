@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
 
 import { useAuthControllerRegister } from "@/shared/api";
 
@@ -10,6 +9,7 @@ import {
   authStatusErrorMessage,
 } from "./auth-api-errors";
 import type { RegisterData } from "./schemas";
+import { useResetOnPageRestore } from "./use-reset-on-page-restore";
 import type { AuthFormFieldName } from "./types";
 
 type UseRegisterParams = {
@@ -26,7 +26,6 @@ type FieldErrors = NonNullable<ReturnType<typeof authServerFieldErrors>>;
  */
 export function useRegister(params: UseRegisterParams) {
   const register = useAuthControllerRegister();
-  const pathname = usePathname();
   const [error, setError] = useState<string | undefined>();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
   // Двойной сабмит: Enter в поле даёт implicit submit, disabled кнопки не спасает.
@@ -77,15 +76,10 @@ export function useRegister(params: UseRegisterParams) {
     });
   }, []);
 
-  // Экземпляр формы переживает soft-navigation: при возврате на страницу
-  // сбрасываем серверные ошибки прошлой попытки регистрации. Сброс выполняется
-  // во время рендера, а не в эффекте: setState внутри эффекта запрещает линт
-  // (react-hooks/set-state-in-effect); тот же приём — в use-email-verification.
-  const [lastPathname, setLastPathname] = useState(pathname);
-  if (lastPathname !== pathname) {
-    setLastPathname(pathname);
-    clearError();
-  }
+  // Экземпляр формы переживает soft-navigation и скрытие Activity: при
+  // возврате на страницу и восстановлении из Activity сбрасываем серверные
+  // ошибки прошлой попытки регистрации.
+  useResetOnPageRestore(clearError);
 
   return {
     submit,

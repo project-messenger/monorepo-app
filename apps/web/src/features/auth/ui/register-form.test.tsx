@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import type { ReactNode } from "react";
+import { Activity, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
@@ -11,7 +11,7 @@ import { API_URL } from "@/shared/config";
 import { RegisterForm } from "./register-form";
 
 // Имитируем pathname App Router: тест «ходит» на главную и обратно,
-// меняя поле объекта, чтобы useRegister сбросил ошибку сервера в render-фазе.
+// меняя поле объекта, чтобы useRegister сбросил ошибку сервера при смене pathname.
 const navigation = vi.hoisted(() => ({ pathname: "/register" }));
 
 vi.mock("next/navigation", () => ({
@@ -182,6 +182,46 @@ describe("RegisterForm", () => {
         <RegisterForm onAccepted={onAccepted} />
       </QueryClientProvider>,
     );
+
+    await waitFor(() => {
+      expect(screen.queryByText("Этот email уже занят")).toBeNull();
+    });
+  });
+
+  it("сбрасывает серверную ошибку поля после скрытия и повторного показа страницы Activity", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          { statusCode: 400, errorCode: "email_taken", message: "english" },
+          { status: 400 },
+        ),
+      ),
+    );
+    const onAccepted = vi.fn();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const tree = (mode: "visible" | "hidden") => (
+      <QueryClientProvider client={queryClient}>
+        <Activity mode={mode}>
+          <RegisterForm onAccepted={onAccepted} />
+        </Activity>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(tree("visible"));
+
+    await user.type(screen.getByLabelText("Имя"), "Иван");
+    await user.type(screen.getByLabelText("Рабочая почта"), "new@company.ru");
+    await user.type(screen.getByLabelText("Пароль"), "password123");
+    await user.type(screen.getByLabelText("Повторите пароль"), "password123");
+    await submit();
+
+    expect(await screen.findByText("Этот email уже занят")).toBeInTheDocument();
+
+    rerender(tree("hidden"));
+    rerender(tree("visible"));
 
     await waitFor(() => {
       expect(screen.queryByText("Этот email уже занят")).toBeNull();
