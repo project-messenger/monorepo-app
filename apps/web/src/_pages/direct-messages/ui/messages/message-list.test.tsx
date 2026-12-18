@@ -1,9 +1,27 @@
-import { render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import {
+  render as renderWithTestingLibrary,
+  screen,
+  within,
+} from "@testing-library/react";
+import { VirtuosoMockContext } from "react-virtuoso";
 import { describe, expect, it } from "vitest";
 
 import { MessageList, type MessageListEntry } from "./message-list";
 
 const createdAt = "2026-11-29T09:04:00.000Z";
+
+function render(element: ReactElement) {
+  return renderWithTestingLibrary(element, {
+    wrapper: ({ children }) => (
+      <VirtuosoMockContext.Provider
+        value={{ viewportHeight: 1000, itemHeight: 100 }}
+      >
+        {children}
+      </VirtuosoMockContext.Provider>
+    ),
+  });
+}
 
 describe("MessageList", () => {
   it("отображает пустой список при отсутствии сообщений", () => {
@@ -153,5 +171,13 @@ describe("MessageList", () => {
     expect(separator.compareDocumentPosition(replyMessage)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
+  });
+
+  it("отображает область подгрузки истории", () => {
+    render(
+      <MessageList header={<span>Загружаем более ранние сообщения…</span>} />,
+    );
+
+    expect(screen.getByText("Загружаем более ранние сообщения…")).toBeVisible();
   });
 });

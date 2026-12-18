@@ -1,21 +1,164 @@
+import type { ReactNode } from "react";
+
+import { ApiError, useSession, type DirectMessageUser } from "@/shared/api";
+import { Typography } from "@/shared/ui/typography";
+import { Button } from "@/shared/ui/button";
+
 import { MessageList } from "../messages/message-list";
 import { TypingIndicator } from "./typing-indicator";
 import { MessageComposer } from "../message-composer/message-composer";
-import { DIRECT_MESSAGE_DEMO_ENTRIES } from "../../config/demo-messages";
+import { DirectMessageQueryError } from "../errors/direct-message-query-error";
+import { buildMessageListEntries } from "../../lib/build-message-list-entries";
+import { useMessageHistory } from "../../model/use-message-history";
 
 type DirectMessagePanelProps = {
-  otherUserName: string;
+  conversationId: string;
+  otherUser: DirectMessageUser;
 };
 
 /** Основная панель личной переписки. */
 function DirectMessagePanel(props: DirectMessagePanelProps) {
-  const { otherUserName } = props;
+  const { conversationId, otherUser } = props;
+
+  const sessionQuery = useSession();
+  const currentUser = sessionQuery.data;
+
+  const historyQuery = useMessageHistory(conversationId, !!currentUser);
+
+  const entries =
+    currentUser && historyQuery.data
+      ? buildMessageListEntries(historyQuery.data.pages, currentUser, otherUser)
+      : [];
+
+  const historyErrorStatus =
+    historyQuery.error instanceof ApiError
+      ? historyQuery.error.status
+      : undefined;
+
+  const hasAccessError =
+    historyErrorStatus === 401 || historyErrorStatus === 404;
+
+  const isLoading =
+    sessionQuery.isPending || (!!currentUser && historyQuery.isPending);
+
+  let historyStatus: ReactNode = null;
+
+  if (isLoading) {
+    historyStatus = (
+      <Typography role="status" className="text-muted-foreground">
+        Загружаем сообщения…
+      </Typography>
+    );
+  } else if (sessionQuery.isError && !currentUser) {
+    historyStatus = (
+      <DirectMessageQueryError
+        title="Не удалось проверить сессию"
+        error={sessionQuery.error}
+        onRetry={() => void sessionQuery.refetch()}
+        isRetrying={sessionQuery.isFetching}
+      />
+    );
+  } else if (!currentUser) {
+    historyStatus = (
+      <Typography role="alert" className="text-muted-foreground">
+        Необходимо войти в аккаунт.
+      </Typography>
+    );
+  } else if (historyQuery.isError && (hasAccessError || entries.length === 0)) {
+    historyStatus = (
+      <DirectMessageQueryError
+        title="Не удалось загрузить сообщения"
+        error={historyQuery.error}
+        onRetry={() => void historyQuery.refetch()}
+        isRetrying={historyQuery.isFetching}
+      />
+    );
+  } else if (entries.length === 0) {
+    historyStatus = (
+      <Typography role="status" className="text-muted-foreground">
+        В этой переписке пока нет сообщений.
+      </Typography>
+    );
+  }
+
+  function handleLoadOlderMessages() {
+    if (!historyQuery.hasNextPage || historyQuery.isFetching) {
+      return;
+    }
+
+    void historyQuery.fetchNextPage({
+      cancelRefetch: false,
+    });
+  }
+
+  function handleStartReached() {
+    if (!historyQuery.isError) {
+      handleLoadOlderMessages();
+    }
+  }
+
+  let olderMessagesStatus: ReactNode = null;
+
+  if (historyQuery.isFetchingNextPage) {
+    olderMessagesStatus = (
+      <Typography role="status" className="text-muted-foreground">
+        Загружаем более ранние сообщения…
+      </Typography>
+    );
+  } else if (historyQuery.isFetchNextPageError) {
+    olderMessagesStatus = (
+      <DirectMessageQueryError
+        title="Не удалось загрузить более ранние сообщения"
+        error={historyQuery.error}
+        onRetry={handleLoadOlderMessages}
+        isRetrying={historyQuery.isFetching}
+      />
+    );
+  } else if (historyQuery.hasNextPage) {
+    olderMessagesStatus = (
+      <Button
+        type="button"
+        variant="link"
+        disabled={historyQuery.isFetching || historyQuery.isError}
+        onClick={handleLoadOlderMessages}
+      >
+        Загрузить более ранние сообщения
+      </Button>
+    );
+  }
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 rounded-sm bg-surface p-6 text-surface-foreground">
-      <MessageList entries={DIRECT_MESSAGE_DEMO_ENTRIES} />
-      <TypingIndicator name={otherUserName} />
-      <MessageComposer placeholder="Сообщение…" />
+      {historyStatus !== null ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
+          {historyStatus}
+        </div>
+      ) : (
+        <>
+          <MessageList
+            entries={entries}
+            startAtBottom
+            onStartReached={handleStartReached}
+            header={olderMessagesStatus}
+          />
+
+          {historyQuery.isError && !historyQuery.isFetchNextPageError && (
+            <DirectMessageQueryError
+              title="Не удалось обновить сообщения"
+              error={historyQuery.error}
+              onRetry={() => void historyQuery.refetch()}
+              isRetrying={historyQuery.isFetching}
+            />
+          )}
+        </>
+      )}
+
+      {currentUser && !hasAccessError && (
+        <>
+          <TypingIndicator name={otherUser.name} />
+          <MessageComposer placeholder="Сообщение…" />
+        </>
+      )}
     </div>
   );
 }

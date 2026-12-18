@@ -1,0 +1,141 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+
+import type { Message, MessagePage } from "@/shared/api";
+import { server } from "@/shared/api/mocks/node";
+import { API_URL } from "@/shared/config";
+
+import { useMessageHistory } from "./use-message-history";
+
+const conversationId = "6f1c1c3e-0000-4000-8000-000000000001";
+const messagesUrl = `${API_URL}/api/conversations/${conversationId}/messages`;
+
+function createMessage(seq: string): Message {
+  return {
+    id: `message-${seq}`,
+    conversationId,
+    seq,
+    changeSeq: seq,
+    clientId: crypto.randomUUID(),
+    userId: "6f1c1c3e-0000-4000-8000-000000000002",
+    text: `Сообщение ${seq}`,
+    createdAt: "2026-12-18T10:00:00.000Z",
+  };
+}
+
+const latestPage: MessagePage = {
+  messages: [createMessage("9007199254740993")],
+  hasMore: true,
+  lastChangeSeq: "9007199254740993",
+};
+
+const olderPage: MessagePage = {
+  messages: [createMessage("9007199254740992")],
+  hasMore: false,
+  lastChangeSeq: "9007199254740993",
+};
+
+function renderHistory(enabled = true) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  return renderHook(() => useMessageHistory(conversationId, enabled), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+}
+
+describe("useMessageHistory", () => {
+  it("загружает последнюю страницу и запрашивает старые сообщения по beforeSeq", async () => {
+    const cursors: (string | null)[] = [];
+
+    server.use(
+      http.get(messagesUrl, ({ request }) => {
+        const beforeSeq = new URL(request.url).searchParams.get("beforeSeq");
+
+        cursors.push(beforeSeq);
+
+        return HttpResponse.json(beforeSeq === null ? latestPage : olderPage);
+      }),
+    );
+
+    const { result } = renderHistory();
+
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true);
+    });
+
+    expect(result.current.data?.pages).toEqual([latestPage]);
+    expect(result.current.hasNextPage).toBe(true);
+
+    await act(async () => {
+      await result.current.fetchNextPage();
+    });
+
+    await waitFor(() => {
+      expect(result.current.hasNextPage).toBe(false);
+    });
+
+    expect(cursors).toEqual([null, "9007199254740993"]);
+    expect(result.current.data?.pages).toEqual([latestPage, olderPage]);
+  });
+
+  it("не выполняет запрос при отключённой загрузке", () => {
+    const { result } = renderHistory(false);
+
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it("сохраняет полученную историю после ошибки и позволяет повторить подгрузку", async () => {
+    let olderAttempts = 0;
+
+    server.use(
+      http.get(messagesUrl, ({ request }) => {
+        const beforeSeq = new URL(request.url).searchParams.get("beforeSeq");
+
+        if (beforeSeq === null) {
+          return HttpResponse.json(latestPage);
+        }
+
+        olderAttempts++;
+
+        return olderAttempts === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(olderPage);
+      }),
+    );
+
+    const { result } = renderHistory();
+
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true);
+    });
+
+    await act(async () => {
+      await result.current.fetchNextPage();
+    });
+
+    await waitFor(() => {
+      expect(result.current.isFetchNextPageError).toBe(true);
+    });
+
+    expect(result.current.data?.pages).toEqual([latestPage]);
+
+    await act(async () => {
+      await result.current.fetchNextPage();
+    });
+
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true);
+    });
+
+    expect(result.current.data?.pages).toEqual([latestPage, olderPage]);
+
+    expect(olderAttempts).toBe(2);
+  });
+});
