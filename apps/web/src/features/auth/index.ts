@@ -6,5 +6,6 @@ export { AuthFlow } from "./ui/auth-flow";
 export { EmailVerification } from "./ui/email-verification";
 export { ForgotPasswordForm } from "./ui/forgot-password-form";
 export { LoginForm } from "./ui/login-form";
+export { PasswordResetScreen } from "./ui/password-reset-screen";
 export { OAuthButtons } from "./ui/oauth-buttons";
 export { RegisterForm } from "./ui/register-form";
