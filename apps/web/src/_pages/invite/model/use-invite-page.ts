@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 
 import {
@@ -65,8 +65,37 @@ function errorCodeOf(error: unknown): string | undefined {
 
 // Состояния страницы /invite/[token]: то, что показывает UI, выводится из
 // preview-запроса, сессии и состояния мутаций.
+// Те же ключи кэша, что сбрасывает refresh на /overview: список пространств
+// и входящих приглашений меняется после принятия или регистрации по приглашению.
+async function invalidateFindMine(queryClient: QueryClient) {
+  await queryClient.invalidateQueries({
+    queryKey: getWorkspacesControllerFindMineQueryKey(),
+  });
+  await queryClient.invalidateQueries({
+    queryKey: getInvitationsControllerFindMineQueryKey(),
+  });
+}
+
+// 5xx мог прийти до commit — членство не создано, а приглашение действует;
+// совпадение email не гарантирует членство. При ошибке запроса неизвестно,
+// есть ли членство, поэтому возвращаем null, а не false.
+async function isWorkspaceMember(
+  queryClient: QueryClient,
+  workspaceId: string,
+): Promise<boolean | null> {
+  try {
+    const workspaces = await queryClient.fetchQuery(
+      getWorkspacesControllerFindMineQueryOptions(),
+    );
+    return workspaces.some((workspace) => workspace.id === workspaceId);
+  } catch {
+    return null;
+  }
+}
+
 type InvitePageView =
   | { status: "loading" }
+  | { status: "recovery-error" }
   | { status: "invalid-link" }
   | { status: "error" }
   | {
@@ -109,13 +138,14 @@ type InvitePageView =
  */
 export function useInvitePage(token: string) {
   const queryClient = useQueryClient();
-  const router = useRouter();
+  const { replace } = useRouter();
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const [registerError, setRegisterError] = useState<string | null>(null);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   // Ошибка регистрации форсит view входа, даже если preview.hasAccount=false.
   const [showLoginForm, setShowLoginForm] = useState(false);
   const [recovery, setRecovery] = useState<RegisterRecovery | null>(null);
+  const [recoveryError, setRecoveryError] = useState(false);
   // email приглашённого храним отдельно от recovery, чтобы экран несовпадения
   // пережил сброс recovery и preview 404.
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
@@ -125,35 +155,65 @@ export function useInvitePage(token: string) {
     query: { retry: false },
   });
   const session = useSession();
+  const isSessionReady = !session.isPending && !session.isError;
+  const currentUser = isSessionReady ? session.data : undefined;
 
   const acceptMutation = useInvitationsControllerAcceptByToken();
   const registerMutation = useInvitationsControllerRegisterByToken();
   const logout = useLogout({ redirectTo: ROUTES.invite(token) });
 
-  // Те же ключи кэша, что сбрасывает refresh на /overview: список пространств
-  // и входящих приглашений меняется после принятия или регистрации по приглашению.
-  async function invalidateFindMine() {
-    await queryClient.invalidateQueries({
-      queryKey: getWorkspacesControllerFindMineQueryKey(),
-    });
-    await queryClient.invalidateQueries({
-      queryKey: getInvitationsControllerFindMineQueryKey(),
-    });
-  }
+  const recoveryCheckRef = useRef<string | null>(null);
 
-  // 5xx мог прийти до commit — членство не создано, а приглашение действует;
-  // совпадение email не гарантирует членство; при ошибке запроса считаем,
-  // что членства нет.
-  async function isWorkspaceMember(workspaceId: string): Promise<boolean> {
-    try {
-      const workspaces = await queryClient.fetchQuery(
-        getWorkspacesControllerFindMineQueryOptions(),
-      );
-      return workspaces.some((workspace) => workspace.id === workspaceId);
-    } catch {
-      return false;
+  const clearRecovery = useCallback(() => {
+    recoveryCheckRef.current = null;
+    setRecoveryError(false);
+    setRecovery(null);
+  }, []);
+
+  // 5xx мог прийти до commit: email совпал, но членства могло не быть.
+  // Единая проверка для формы входа и сессии из другой вкладки; ключ в ref
+  // не даёт запустить её дважды. При ошибке запроса recovery сохраняем.
+  // onLoginAuthenticated не зовёт проверку напрямую — только эффект ниже,
+  // поэтому вход и обновление сессии в другой вкладке идут одним путём.
+  const completeRecovery = useCallback(
+    async (target: RegisterRecovery, user: User) => {
+      const checkKey = `${target.workspaceId}:${user.id}`;
+      if (recoveryCheckRef.current === checkKey) return;
+      recoveryCheckRef.current = checkKey;
+
+      const isMember = await isWorkspaceMember(queryClient, target.workspaceId);
+      if (recoveryCheckRef.current !== checkKey) return;
+
+      if (isMember === null) {
+        recoveryCheckRef.current = null;
+        setRecoveryError(true);
+        return;
+      }
+
+      if (!isMember) {
+        clearRecovery();
+        return;
+      }
+
+      // Членство уже создано (в т.ч. при 500 после создания), preview мог стать
+      // 404 — идём сразу в пространство.
+      await invalidateFindMine(queryClient);
+      replace(ROUTES.workspaceMembers(target.workspaceId));
+    },
+    [clearRecovery, queryClient, replace],
+  );
+
+  // Сессия могла обновиться в другой вкладке: подходящий currentUser запускает
+  // ту же проверку членства, не дожидаясь onLoginAuthenticated.
+  useEffect(() => {
+    if (recovery === null || currentUser == null) return;
+    if (currentUser.email.toLowerCase() !== recovery.email.toLowerCase()) {
+      return;
     }
-  }
+    queueMicrotask(() => {
+      void completeRecovery(recovery, currentUser);
+    });
+  }, [recovery, currentUser, completeRecovery]);
 
   function onAccept() {
     setAcceptError(null);
@@ -161,8 +221,8 @@ export function useInvitePage(token: string) {
       { token },
       {
         onSuccess: async (workspace) => {
-          await invalidateFindMine();
-          router.replace(ROUTES.workspaceMembers(workspace.id));
+          await invalidateFindMine(queryClient);
+          replace(ROUTES.workspaceMembers(workspace.id));
         },
         onError: (error) => {
           const code = errorCodeOf(error);
@@ -184,22 +244,11 @@ export function useInvitePage(token: string) {
     if (recovery === null) return;
     // В recovery-форме входа email можно изменить и войти другим аккаунтом:
     // сбрасываем recovery. invitedEmail переживает сброс, поэтому экран
-    // несовпадения покажется, даже если preview уже 404.
+    // несовпадения покажется, даже если preview уже 404. При совпадении
+    // проверку членства запустит эффект по новому currentUser.
     if (user.email.toLowerCase() !== recovery.email.toLowerCase()) {
-      setRecovery(null);
-      return;
+      clearRecovery();
     }
-    // 5xx мог прийти до commit: email совпал, но членства нет. Сбрасываем
-    // recovery — страница покажет принятие приглашения, если оно ещё действует.
-    const isMember = await isWorkspaceMember(recovery.workspaceId);
-    if (!isMember) {
-      setRecovery(null);
-      return;
-    }
-    // Членство уже создано (в т.ч. при 500 после создания), preview мог стать
-    // 404 — идём сразу в пространство.
-    await invalidateFindMine();
-    router.replace(ROUTES.workspaceMembers(recovery.workspaceId));
   }
 
   function onLoginEmailNotVerified() {
@@ -227,9 +276,9 @@ export function useInvitePage(token: string) {
       {
         onSuccess: async (user) => {
           await storeSessionUser(queryClient, user);
-          await invalidateFindMine();
+          await invalidateFindMine(queryClient);
           const workspaceId = previewQuery.data?.workspaceId;
-          if (workspaceId) router.replace(ROUTES.workspaceMembers(workspaceId));
+          if (workspaceId) replace(ROUTES.workspaceMembers(workspaceId));
         },
         onError: (error) => {
           const code = errorCodeOf(error);
@@ -243,6 +292,8 @@ export function useInvitePage(token: string) {
             // исчезнуть — станет 404), предлагаем войти или попробовать снова.
             const preview = previewQuery.data;
             if (preview) {
+              recoveryCheckRef.current = null;
+              setRecoveryError(false);
               setRecovery({
                 workspaceName: preview.workspaceName,
                 workspaceId: preview.workspaceId,
@@ -268,16 +319,20 @@ export function useInvitePage(token: string) {
   // Повторная попытка регистрации из recovery-формы входа: сбрасываем
   // восстановление и накопленные уведомления.
   function onRetryRegistration() {
-    setRecovery(null);
+    clearRecovery();
     setLoginNotice(null);
     setRegisterError(null);
+  }
+
+  function onRetryRecoveryCheck() {
+    if (recovery === null || currentUser == null) return;
+    setRecoveryError(false);
+    void completeRecovery(recovery, currentUser);
   }
 
   // Развилка из docs/auth-flows.md §1б. `session.data` — `User | null`
   // (`null` — анонимный пользователь, не ошибка), `undefined` — запрос ещё идёт.
   let view: InvitePageView;
-  const isSessionReady = !session.isPending && !session.isError;
-  const currentUser = isSessionReady ? session.data : undefined;
   const mismatchEmail = invitedEmail ?? recovery?.email ?? null;
   // Восстановление после неопределённого 5xx проверяем раньше preview:
   // даже если preview уже 404, анонимному пользователю показываем форму входа.
@@ -305,8 +360,9 @@ export function useInvitePage(token: string) {
       logoutError,
     };
   } else if (recovery !== null && isSessionReady) {
-    // Recovery с залогиненным пользователем: идёт проверка членства — loading.
-    view = { status: "loading" };
+    // Recovery с залогиненным пользователем: идёт проверка членства — loading,
+    // при ошибке запроса показываем повтор, не теряя recovery.
+    view = recoveryError ? { status: "recovery-error" } : { status: "loading" };
   } else if (previewQuery.isError) {
     // 404 — Nest-ответ по умолчанию, без errorCode: ссылка недействительна.
     view =
@@ -372,5 +428,6 @@ export function useInvitePage(token: string) {
     onRegister,
     clearRegisterError,
     onRetryRegistration,
+    onRetryRecoveryCheck,
   };
 }

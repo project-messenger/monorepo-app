@@ -433,6 +433,143 @@ describe("InviteScreen", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("ошибка проверки членства сохраняет восстановление и позволяет повторить проверку", async () => {
+    let invitationGone = false;
+    let membershipAvailable = false;
+    let workspacesRequests = 0;
+    server.use(
+      http.get(previewUrl, () =>
+        invitationGone
+          ? HttpResponse.json(
+              { statusCode: 404, message: "Invitation not found" },
+              { status: 404 },
+            )
+          : HttpResponse.json(PREVIEW),
+      ),
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+      http.post(loginUrl, () => HttpResponse.json(USER)),
+      http.get(workspacesUrl, () => {
+        workspacesRequests += 1;
+        if (!membershipAvailable) {
+          return HttpResponse.json(
+            { statusCode: 500, message: "Internal server error" },
+            { status: 500 },
+          );
+        }
+        return HttpResponse.json([
+          { id: WORKSPACE_ID, name: "Команда", role: "member" },
+        ]);
+      }),
+    );
+    const queryClient = renderScreen();
+
+    await userEvent.type(
+      await screen.findByLabelText("Имя"),
+      "Новый Пользователь",
+    );
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.type(
+      screen.getByLabelText("Подтверждение пароля"),
+      "secret-pass-1",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      REGISTER_ERROR_UNCERTAIN,
+    );
+    // Приглашение могло исчезнуть: recovery обязан пережить и ошибку проверки.
+    invitationGone = true;
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: getInvitationsControllerPreviewQueryKey(TOKEN),
+      }),
+    );
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Не удалось проверить доступ",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Проверить ещё раз" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Ссылка недействительна"),
+    ).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+    // Проверка членства запускается один раз, несмотря на эффект и вход.
+    expect(workspacesRequests).toBe(1);
+
+    membershipAvailable = true;
+    await userEvent.click(
+      screen.getByRole("button", { name: "Проверить ещё раз" }),
+    );
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        ROUTES.workspaceMembers(WORKSPACE_ID),
+      ),
+    );
+    expect(workspacesRequests).toBeGreaterThanOrEqual(2);
+  });
+
+  it("после 5xx сессия из другой вкладки проходит проверку членства", async () => {
+    let workspacesRequests = 0;
+    server.use(
+      http.get(previewUrl, () => HttpResponse.json(PREVIEW)),
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+      http.get(workspacesUrl, () => {
+        workspacesRequests += 1;
+        return HttpResponse.json([
+          { id: WORKSPACE_ID, name: "Команда", role: "member" },
+        ]);
+      }),
+    );
+    const queryClient = renderScreen();
+
+    await userEvent.type(
+      await screen.findByLabelText("Имя"),
+      "Новый Пользователь",
+    );
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.type(
+      screen.getByLabelText("Подтверждение пароля"),
+      "secret-pass-1",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      REGISTER_ERROR_UNCERTAIN,
+    );
+
+    await act(async () => {
+      queryClient.setQueryData(sessionQueryKey, USER);
+    });
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        ROUTES.workspaceMembers(WORKSPACE_ID),
+      ),
+    );
+    expect(workspacesRequests).toBe(1);
+  });
+
   it("возвращает к форме регистрации по кнопке повторной регистрации", async () => {
     server.use(
       http.get(previewUrl, () => HttpResponse.json(PREVIEW)),

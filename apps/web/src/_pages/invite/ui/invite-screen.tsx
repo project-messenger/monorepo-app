@@ -60,6 +60,7 @@ function InviteScreen(props: InviteScreenProps) {
     onLogout,
     onRegister,
     onRetryRegistration,
+    onRetryRecoveryCheck,
     clearRegisterError,
   } = useInvitePage(token);
 
@@ -73,6 +74,31 @@ function InviteScreen(props: InviteScreenProps) {
         >
           <Spinner aria-hidden="true" />
         </div>
+      </div>
+    );
+  }
+
+  if (view.status === "recovery-error") {
+    const title = "Не удалось проверить доступ";
+    const text =
+      "Не получилось проверить, есть ли у вас доступ к пространству. Попробуйте ещё раз.";
+    const retryLabel = "Проверить ещё раз";
+    return (
+      <div className="flex w-full flex-col gap-6">
+        <Typography as="h1" variant="heading-auth">
+          {title}
+        </Typography>
+        <Typography variant="body-landing" className="text-muted-foreground">
+          {text}
+        </Typography>
+        <Button
+          type="button"
+          size="auth"
+          className="justify-start"
+          onClick={onRetryRecoveryCheck}
+        >
+          {retryLabel}
+        </Button>
       </div>
     );
   }

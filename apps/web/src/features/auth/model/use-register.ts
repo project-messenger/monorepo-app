@@ -30,16 +30,22 @@ export function useRegister(params: UseRegisterParams) {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
   // Двойной сабмит: Enter в поле даёт implicit submit, disabled кнопки не спасает.
   const submitInFlight = useRef(false);
+  // Сброс формы при смене pathname/восстановлении Activity увеличивает
+  // поколение: поздний ответ запроса не должен писать ошибку в очищенную форму.
+  const resetGeneration = useRef(0);
 
   async function submit(data: RegisterData) {
     if (submitInFlight.current) return;
     submitInFlight.current = true;
+    const generation = resetGeneration.current;
     setError(undefined);
     setFieldErrors(undefined);
 
     try {
       await register.mutateAsync({ data });
     } catch (caught) {
+      if (generation !== resetGeneration.current) return;
+
       const serverFieldErrors = authServerFieldErrors(caught);
       if (serverFieldErrors) {
         setFieldErrors(serverFieldErrors);
@@ -76,10 +82,15 @@ export function useRegister(params: UseRegisterParams) {
     });
   }, []);
 
+  const resetOnRestore = useCallback(() => {
+    resetGeneration.current += 1;
+    clearError();
+  }, [clearError]);
+
   // Экземпляр формы переживает soft-navigation и скрытие Activity: при
   // возврате на страницу и восстановлении из Activity сбрасываем серверные
-  // ошибки прошлой попытки регистрации.
-  useResetOnPageRestore(clearError);
+  // ошибки прошлой попытки регистрации и отменяем запись позднего ответа.
+  useResetOnPageRestore(resetOnRestore);
 
   return {
     submit,

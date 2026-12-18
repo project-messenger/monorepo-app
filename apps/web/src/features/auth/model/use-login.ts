@@ -34,10 +34,14 @@ export function useLogin(params: UseLoginParams) {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
   // Двойной сабмит: Enter в поле даёт implicit submit, disabled кнопки не спасает.
   const submitInFlight = useRef(false);
+  // Сброс формы при смене pathname/восстановлении Activity увеличивает
+  // поколение: поздний ответ запроса не должен писать ошибку в очищенную форму.
+  const resetGeneration = useRef(0);
 
   async function submit(data: LoginData) {
     if (submitInFlight.current) return;
     submitInFlight.current = true;
+    const generation = resetGeneration.current;
     setError(undefined);
     setFieldErrors(undefined);
 
@@ -50,6 +54,8 @@ export function useLogin(params: UseLoginParams) {
         params.onEmailNotVerified(data.email, data.password);
         return;
       }
+
+      if (generation !== resetGeneration.current) return;
 
       const serverFieldErrors = authServerFieldErrors(caught);
       if (serverFieldErrors) {
@@ -87,10 +93,15 @@ export function useLogin(params: UseLoginParams) {
     });
   }, []);
 
+  const resetOnRestore = useCallback(() => {
+    resetGeneration.current += 1;
+    clearError();
+  }, [clearError]);
+
   // Экземпляр формы переживает soft-navigation и скрытие Activity: при
   // возврате на страницу и восстановлении из Activity сбрасываем серверные
-  // ошибки прошлой попытки.
-  useResetOnPageRestore(clearError);
+  // ошибки прошлой попытки и отменяем запись позднего ответа.
+  useResetOnPageRestore(resetOnRestore);
 
   return {
     submit,
