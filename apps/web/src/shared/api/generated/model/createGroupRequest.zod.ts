@@ -20,7 +20,10 @@ export const CreateGroupRequest = zod.object({
     .string()
     .min(createGroupRequestNameMin)
     .max(createGroupRequestNameMax)
-    .optional(),
+    .optional()
+    .describe(
+      "0–100 characters after trim. On the frontend, trim leading and trailing whitespace before checking the length with this schema.",
+    ),
   participantIds: zod
     .array(zod.uuid().regex(createGroupRequestParticipantIdsItemRegExp))
     .max(createGroupRequestParticipantIdsMax)

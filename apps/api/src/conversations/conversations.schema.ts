@@ -68,7 +68,9 @@ export type ChannelMember = z.infer<typeof ChannelMemberSchema>;
 
 // A group's name is optional: 0–100 after trim(), duplicates are allowed
 // (KAN-107). Both null and an empty string mean "no name".
-const GroupNameSchema = userTextSchema({ min: 0, max: 100 });
+const GroupNameSchema = userTextSchema({ min: 0, max: 100 }).describe(
+  '0–100 characters after trim. On the frontend, trim leading and trailing whitespace before checking the length with this schema.',
+);
 
 export const CreateGroupRequestSchema = z
   .object({

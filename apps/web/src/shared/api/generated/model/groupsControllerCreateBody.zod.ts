@@ -20,7 +20,10 @@ export const GroupsControllerCreateBody = zod.object({
     .string()
     .min(groupsControllerCreateBodyNameMin)
     .max(groupsControllerCreateBodyNameMax)
-    .optional(),
+    .optional()
+    .describe(
+      "0–100 characters after trim. On the frontend, trim leading and trailing whitespace before checking the length with this schema.",
+    ),
   participantIds: zod
     .array(zod.uuid().regex(groupsControllerCreateBodyParticipantIdsItemRegExp))
     .max(groupsControllerCreateBodyParticipantIdsMax)

@@ -14,7 +14,10 @@ export const GroupsControllerUpdateBody = zod.object({
     .string()
     .min(groupsControllerUpdateBodyNameMin)
     .max(groupsControllerUpdateBodyNameMax)
-    .nullable(),
+    .nullable()
+    .describe(
+      "0–100 characters after trim. On the frontend, trim leading and trailing whitespace before checking the length with this schema.",
+    ),
 });
 
 export type GroupsControllerUpdateBody = zod.input<

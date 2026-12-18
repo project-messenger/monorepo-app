@@ -14,7 +14,10 @@ export const UpdateGroupRequest = zod.object({
     .string()
     .min(updateGroupRequestNameMin)
     .max(updateGroupRequestNameMax)
-    .nullable(),
+    .nullable()
+    .describe(
+      "0–100 characters after trim. On the frontend, trim leading and trailing whitespace before checking the length with this schema.",
+    ),
 });
 
 export type UpdateGroupRequest = zod.input<typeof UpdateGroupRequest>;

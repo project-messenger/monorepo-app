@@ -4879,7 +4879,8 @@
           "name": {
             "type": "string",
             "minLength": 0,
-            "maxLength": 100
+            "maxLength": 100,
+            "description": "0–100 characters after trim. On the frontend, trim leading and trailing whitespace before checking the length with this schema."
           },
           "participantIds": {
             "default": [],
@@ -4900,7 +4901,8 @@
             "nullable": true,
             "type": "string",
             "minLength": 0,
-            "maxLength": 100
+            "maxLength": 100,
+            "description": "0–100 characters after trim. On the frontend, trim leading and trailing whitespace before checking the length with this schema."
           }
         },
         "required": [
