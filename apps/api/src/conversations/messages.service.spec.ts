@@ -16,8 +16,26 @@ describe('MessagesService', () => {
   const conversation = {
     id: conversationId,
     workspaceId: 'ws-1',
+    kind: 'dm',
     dmUserA: other,
     dmUserB: me,
+    lastSeq: '3',
+  };
+  const sourceConversationId = 'c-source';
+  const sourceConversation = {
+    id: sourceConversationId,
+    workspaceId: 'ws-1',
+    kind: 'dm',
+    dmUserA: other,
+    dmUserB: me,
+    lastSeq: '7',
+  };
+  const selfConversation = {
+    id: conversationId,
+    workspaceId: 'ws-1',
+    kind: 'self',
+    dmUserA: null,
+    dmUserB: null,
     lastSeq: '3',
   };
   const createdAt = new Date('2026-12-01T12:00:00Z');
@@ -30,11 +48,27 @@ describe('MessagesService', () => {
     kind: 'user' as const,
     userId: me,
     text: 'Hi',
+    savedFromConversationId: null as string | null,
+    savedFromMessageId: null as string | null,
     createdAt,
     ...overrides,
   });
   const asMessage = (r: ReturnType<typeof row>) => ({
-    ...r,
+    id: r.id,
+    conversationId: r.conversationId,
+    seq: r.seq,
+    changeSeq: r.changeSeq,
+    clientId: r.clientId,
+    kind: r.kind,
+    userId: r.userId,
+    text: r.text,
+    savedFrom:
+      r.savedFromConversationId !== null && r.savedFromMessageId !== null
+        ? {
+            conversationId: r.savedFromConversationId,
+            messageId: r.savedFromMessageId,
+          }
+        : null,
     createdAt: r.createdAt.toISOString(),
   });
 
@@ -111,7 +145,83 @@ describe('MessagesService', () => {
         seq: '4',
         changeSeq: '4',
         text: 'Hi',
+        savedFromConversationId: null,
+        savedFromMessageId: null,
       });
+    });
+
+    it('saves the source of a copy in the self chat', async () => {
+      const saved = row('4', {
+        clientId,
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([
+        [selfConversation],
+        [],
+        [sourceConversation],
+        [{ id: '7' }],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+      ]);
+
+      const ack = await messages.send(me, {
+        ...payload,
+        savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+      });
+
+      expect(ack).toEqual({
+        ok: true,
+        message: {
+          ...asMessage(saved),
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        },
+      });
+      expect(writes()[1].args.values).toMatchObject({
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+    });
+
+    it('refuses savedFrom outside the self chat', async () => {
+      const messages = service([[conversation], []]);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'invalid_payload' });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers not_found when the source conversation is not accessible', async () => {
+      const messages = service([[selfConversation], [], []]);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers not_found when the source message is not in that conversation', async () => {
+      const messages = service([
+        [selfConversation],
+        [],
+        [sourceConversation],
+        [],
+      ]);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+      expect(writes()).toEqual([]);
     });
 
     describe('when the same clientId was saved at the same moment', () => {
@@ -155,6 +265,23 @@ describe('MessagesService', () => {
           'connection refused',
         );
       });
+    });
+
+    it('answers not_found when the saved source was deleted before the insert', async () => {
+      const cause = new DatabaseError('foreign key violation', 0, 'error');
+      cause.code = '23503';
+      cause.constraint = 'messages_saved_from_fk';
+      const err = new DrizzleQueryError('insert …', [], cause);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, { transaction: () => Promise.reject(err) });
+      const messages = new MessagesService(fake.db);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
     });
   });
 
@@ -223,6 +350,7 @@ describe('MessagesService', () => {
         kind: 'system',
         userId: null,
         text: 'Ann присоединился',
+        savedFrom: null,
         createdAt: createdAt.toISOString(),
       });
       const [update, insert] = fake.queries;

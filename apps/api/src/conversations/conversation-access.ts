@@ -6,13 +6,20 @@ import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import { conversationMembers, conversations } from './conversations.table.js';
 
 // Who may read and send in a conversation (ADR-0019, ADR-0025). A direct
-// conversation and a group need a conversation_members row; a channel needs a
+// conversation, a group and a self chat need a conversation_members row; a
+// self chat also needs the caller to be its owner (workspace and project
+// roles never give access to somebody else's "Избранное"). A channel needs a
 // project membership and, when it is closed, a channel membership. Every kind
 // also needs a workspace membership: leaving the workspace takes all access.
-function accessibilityFilter() {
+function accessibilityFilter(userId: string) {
   return or(
     and(eq(conversations.kind, 'dm'), isNotNull(conversationMembers.userId)),
     and(eq(conversations.kind, 'group'), isNotNull(conversationMembers.userId)),
+    and(
+      eq(conversations.kind, 'self'),
+      eq(conversations.ownerId, userId),
+      isNotNull(conversationMembers.userId),
+    ),
     and(
       eq(conversations.kind, 'channel'),
       isNotNull(projectMembers.userId),
@@ -74,7 +81,9 @@ export async function findAccessibleConversation(
         eq(projectMembers.userId, userId),
       ),
     )
-    .where(and(eq(conversations.id, conversationId), accessibilityFilter()));
+    .where(
+      and(eq(conversations.id, conversationId), accessibilityFilter(userId)),
+    );
   const [row] = lock
     ? await query.for('update', { of: conversations })
     : await query;
@@ -120,7 +129,7 @@ export async function findAccessibleConversationIds(
         workspaceId === undefined
           ? undefined
           : eq(conversations.workspaceId, workspaceId),
-        accessibilityFilter(),
+        accessibilityFilter(userId),
       ),
     );
   return rows.map((row) => row.id);

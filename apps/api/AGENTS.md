@@ -36,12 +36,14 @@ Projects (`src/projects/`): projects and their members (contract KAN-71, impleme
 answers 404 to whoever may not see it; changes start with `lockMembership()` like the workspace ones.
 `project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a workspace
 takes the user out of its projects without code in `MembersService`.
-Conversations (KAN-96, KAN-106, KAN-107, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md),
+Conversations (KAN-96, KAN-106, KAN-107, KAN-108, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md),
 [ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
-(`dm`, `channel`, `group`), `conversation_members`, `messages` (`kind` user/system, nullable author for system
-messages). Read or write a conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the
+(`dm`, `channel`, `group`, `self`), `conversation_members`, `messages` (`kind` user/system, nullable author for system
+messages; nullable `saved_from_conversation_id` and `saved_from_message_id` for a saved copy). Read or write a
+conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the
 user is still in its workspace and either in `conversation_members` for a dm or group, in the project of an open
-channel, or both in the project and in `conversation_members` for a closed channel; otherwise answer
+channel, both in the project and in `conversation_members` for a closed channel, or its owner (and in
+`conversation_members`) for a self chat; otherwise answer
 `conversationNotFound()` (404 / `not_found`). Direct-message membership rows stay
 after a user leaves; group membership is removed when a user leaves or is removed from their workspace; channel
 membership follows project and workspace membership (`ChannelsService`/`GroupsService` hooks called in the same
@@ -77,6 +79,23 @@ user from all groups without system messages, passes ownership on, deletes group
 returns all group ids whose sockets must leave the rooms after commit (`ChannelsService.leaveChannelRooms()`). Group
 room joins/leaves use the same post-commit re-checks as channels (`ChannelsService.joinChannelRooms()` /
 `leaveChannelRooms()`).
+Self chats (`ConversationsService.openSelfChat`, `GET /api/workspaces/:id/self-chat`, KAN-108): one personal
+conversation with oneself per user in a workspace, created lazily on the first `GET` and idempotently (the partial
+unique index `conversations_self_unique` keeps one row per workspace and owner when requests race). The owner is
+`owner_id` and the only `conversation_members` row. Only the owner reads and writes it; Workspace and Project roles
+give no access to somebody else's self chat. Messages use the same history endpoint and WebSocket events/rooms as
+other conversations; `message:send` accepts optional `savedFrom { conversationId, messageId }` only when the target
+conversation is the sender's self chat. The server checks that the source conversation is accessible to the sender
+and the source message belongs to it, then stores the two nullable columns (generic, so forwarding can allow other
+target kinds later without a migration). A composite FK `(saved_from_conversation_id, saved_from_message_id) →
+messages(conversation_id, id)` with `ON DELETE SET NULL` keeps the saved copy's text when the original message or
+conversation is deleted; losing access to the source never affects the copy. Leaving or being removed from the
+workspace keeps the self chat and its membership row, as for DMs, but access requires workspace membership, so the
+self chat disappears while the user is out and returns with the history when they are invited back. Workspace room
+hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm` and `self`, so the owner's sockets enter and leave
+the self chat room with the workspace. Account deletion is not implemented yet (ADR-0016/KAN-90); when it is, it
+must delete the self conversation and its messages in the same transaction (the `owner_id` FK already cascades on a
+hard user delete, and workspace deletion cascades conversations and messages).
 
 ### Database
 
@@ -88,7 +107,7 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
   `src/database/schema.ts`, otherwise drizzle-kit doesn't see it.
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
   `drizzle-kit push`. After merging main — `db:check`.
-- Unique violations — only `isUniqueViolation(err, constraint)` (`src/database/unique-violation.ts`).
+- Constraint violations — only `isUniqueViolation(err, constraint)` and `isForeignKeyViolation(err, constraint)` (`src/database/constraint-violation.ts`).
 - Log a failed query with `describeDatabaseError(err)` (`src/database/database-error.ts`), never the error itself:
   its message and parameters may hold private message text.
 - Races ([ADR-0020](../../docs/adr/0020-check-then-act-races.md)): a few-ms window between a permission check and

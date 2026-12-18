@@ -76,6 +76,40 @@ describe('SendMessagePayloadSchema', () => {
       }).success,
     ).toBe(false);
   });
+
+  it('takes a savedFrom pair, lower-casing the conversation id', () => {
+    expect(
+      SendMessagePayloadSchema.parse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        savedFrom: { conversationId, messageId: '42' },
+      }).savedFrom,
+    ).toEqual({
+      conversationId: conversationId.toLowerCase(),
+      messageId: '42',
+    });
+  });
+
+  it.each([
+    ['a missing messageId', { conversationId }],
+    ['a missing conversationId', { messageId: '42' }],
+    ['a non-numeric messageId', { conversationId, messageId: 'm-42' }],
+    ['zero as messageId', { conversationId, messageId: '0' }],
+    [
+      'a messageId above bigint',
+      { conversationId, messageId: '9223372036854775808' },
+    ],
+  ])('refuses savedFrom with %s', (_, savedFrom) => {
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        savedFrom,
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe('SyncMessagesPayloadSchema', () => {

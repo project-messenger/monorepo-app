@@ -21,9 +21,9 @@ import { ConversationKindSchema } from './conversations.schema.js';
 
 /**
  * What a conversation is. One table for every kind (ADR-0019): messages,
- * their counter and later threads and reactions refer to one place. `dm` and
- * project channels (`channel`) exist now; groups and "Избранное" add their
- * kind here.
+ * their counter and later threads and reactions refer to one place. `dm`,
+ * project channels (`channel`), groups (`group`) and personal self chats
+ * (`self`, "Избранное", KAN-108).
  */
 export const conversationKind = pgEnum(
   'conversation_kind',
@@ -34,9 +34,10 @@ export const conversationKind = pgEnum(
 export const messageKind = pgEnum('message_kind', MessageKindSchema.enum);
 
 /**
- * A conversation of a workspace: a direct message or a project channel
- * (KAN-96, KAN-106). Who is in it — conversation_members. ConversationsService,
- * ChannelsService and MessagesService change it.
+ * A conversation of a workspace: a direct message, project channel, group or
+ * self chat (KAN-96, KAN-106, KAN-107, KAN-108). Who is in it —
+ * conversation_members. ConversationsService, ChannelsService, GroupsService
+ * and MessagesService change it.
  */
 export const conversations = pgTable(
   'conversations',
@@ -50,8 +51,9 @@ export const conversations = pgTable(
     // regard to case across public and private channels; or a group's optional
     // name (0–100, no uniqueness). Null for other kinds and unnamed groups.
     name: text('name'),
-    // The owner of a group; null for every other kind (KAN-107). Always one of
-    // the group's conversation_members.
+    // The owner of a group or of a personal self chat; null for every other
+    // kind (KAN-107, KAN-108). Always one of the conversation's
+    // conversation_members.
     ownerId: uuid('owner_id'),
     // `false`: public, every member of the project is in it. `true`: closed,
     // only its members read it; a Project Admin sees its name and manages it.
@@ -126,9 +128,9 @@ export const conversations = pgTable(
           AND ${t.isPrivate} IS NULL)`,
     ),
     check(
-      'conversations_group_fields',
-      sql`(${t.kind}::text = 'group' AND ${t.ownerId} IS NOT NULL)
-        OR (${t.kind}::text <> 'group' AND ${t.ownerId} IS NULL)`,
+      'conversations_owner_fields',
+      sql`(${t.kind}::text IN ('group', 'self') AND ${t.ownerId} IS NOT NULL)
+        OR (${t.kind}::text NOT IN ('group', 'self') AND ${t.ownerId} IS NULL)`,
     ),
     check(
       'conversations_group_name_only',
@@ -162,13 +164,19 @@ export const conversations = pgTable(
     ),
     // "Channels of a project", the list.
     index('conversations_project_id_idx').on(t.projectId),
+    // One self chat per user in a workspace (KAN-108). Groups and other kinds
+    // are outside the predicate, so a user may own many groups.
+    uniqueIndex('conversations_self_unique')
+      .on(t.workspaceId, t.ownerId)
+      .where(sql`${t.kind} = 'self'`),
   ],
 );
 
 /**
  * Who is in a conversation. For a direct one, both people, for good: leaving
  * the workspace does not delete the row (the conversation stays, read-only for
- * the other person, ADR-0019). Access also needs workspace membership.
+ * the other person, ADR-0019). A self chat keeps its owner's row the same
+ * way. Access also needs workspace membership.
  */
 export const conversationMembers = pgTable(
   'conversation_members',
@@ -226,6 +234,11 @@ export const messages = pgTable(
     // until editing exists.
     changeSeq: bigint('change_seq', { mode: 'string' }).notNull(),
     text: text('text').notNull(),
+    // The original message of a saved copy (KAN-108, "Избранное"). Both set
+    // together or both null. Deleting the source keeps the copy and clears
+    // the reference; it never deletes the saved text.
+    savedFromConversationId: uuid('saved_from_conversation_id'),
+    savedFromMessageId: bigint('saved_from_message_id', { mode: 'string' }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -243,6 +256,20 @@ export const messages = pgTable(
     }).onDelete('cascade'),
     // No duplicate on a retry, even through another instance (ADR-0011).
     uniqueIndex('messages_user_client_id_unique').on(t.userId, t.clientId),
+    // The pair from the source: the message must belong to the conversation.
+    uniqueIndex('messages_conversation_id_id_unique').on(
+      t.conversationId,
+      t.id,
+    ),
+    foreignKey({
+      name: 'messages_saved_from_fk',
+      columns: [t.savedFromConversationId, t.savedFromMessageId],
+      foreignColumns: [t.conversationId, t.id],
+    }).onDelete('set null'),
+    check(
+      'messages_saved_from_pair',
+      sql`(${t.savedFromConversationId} IS NULL) = (${t.savedFromMessageId} IS NULL)`,
+    ),
     // A user message has an author; a system message has none.
     check(
       'messages_author_by_kind',

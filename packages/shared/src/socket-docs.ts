@@ -56,8 +56,9 @@ type ServerEventDoc<K extends keyof ServerToClientEvents> = {
 /** Shared by every event whose ack can fail with `MessageError`. */
 export const messageErrorDescriptions = {
   invalid_payload:
-    'Payload не прошёл схему или `clientId` уже занят в другой переписке. Ошибка клиента, не повторять.',
-  not_found: 'Переписки нет или пользователь не в ней (в том числе уже не в её пространстве).',
+    'Payload не прошёл схему, `clientId` уже занят в другой переписке или `savedFrom` отправлен не в своё «Избранное». Ошибка клиента, не повторять.',
+  not_found:
+    'Переписки нет или пользователь не в ней (в том числе уже не в её пространстве); или `savedFrom` указывает на недоступную пользователю переписку или сообщение.',
   read_only: 'Собеседник вышел из пространства: переписку можно читать, но не писать.',
   unavailable:
     'Сервер не смог выполнить запрос (например, база недоступна). Повторить с тем же `clientId`.',
@@ -67,6 +68,8 @@ export const messageErrorDescriptions = {
 export const syncMessageErrorDescriptions = {
   ...messageErrorDescriptions,
   invalid_payload: 'Payload не прошёл схему. Ошибка клиента, не повторять.',
+  not_found:
+    'Переписки нет или пользователь не в ней (в том числе уже не в её пространстве).',
   unavailable:
     'Сервер не смог выполнить запрос (например, база недоступна). Повторить `message:sync` с тем же `afterChangeSeq`.',
 } satisfies Record<MessageError, string>;
@@ -79,6 +82,7 @@ export const clientToServerEventDocs = {
       'Ack с `ok: true` тоже содержит изменение: если `message.changeSeq` больше номера клиента + 1 (например, у клиента №5, пропущено №6, а своё №7 пришло в ack), нужно вызвать `message:sync` с номером клиента (№5). Старый или повторный номер (меньше или равен номеру клиента) пропуском не считается.',
       'Повтор с тем же `clientId` не создаёт дубль: сервер вернёт уже сохранённое сообщение (и разошлёт `message:new` ещё раз).',
       'Ack может не прийти, если пропала связь: вызывайте `socket.timeout(ms).emitWithAck(...)` и при таймауте или `unavailable` повторяйте с тем же `clientId`.',
+      '`savedFrom` — ссылка на исходное сообщение при сохранении в своё «Избранное» (`conversationId` и `messageId` вместе). Сервер проверяет доступ к источнику в момент отправки; после отправки ссылка доступ к источнику не даёт, а копия текста остаётся.',
     ],
     payload: {
       schema: SendMessagePayloadSchema,
@@ -87,6 +91,8 @@ export const clientToServerEventDocs = {
         conversationId: 'Id переписки.',
         clientId: 'UUID, созданный клиентом (`crypto.randomUUID()`).',
         text: 'Текст сообщения; сервер обрежет пробелы по краям. Запрещён символ `U+0000`.',
+        savedFrom:
+          'Необязательно, только в своём «Избранном»: `{ conversationId, messageId }` — исходная переписка и сообщение. `messageId` — десятичная строка.',
       },
     },
     ack: {
@@ -148,6 +154,8 @@ export const serverToClientEventDocs = {
         kind: '`user` — написал человек, `system` — создал сервер.',
         userId: 'Автор сообщения; `null` для системного.',
         text: 'Текст сообщения.',
+        savedFrom:
+          'Источник сохранённой копии `{ conversationId, messageId }` или `null`. Ссылка не даёт доступа к оригиналу; если оригинал недоступен или удалён, копия текста остаётся.',
         createdAt: 'Время создания, ISO 8601.',
       },
     },

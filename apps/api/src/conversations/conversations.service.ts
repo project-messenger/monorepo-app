@@ -7,6 +7,7 @@ import {
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { ValidationErrorResponse } from '../common/error.schema.js';
+import { isForeignKeyViolation } from '../database/constraint-violation.js';
 import { describeDatabaseError } from '../database/database-error.js';
 import type { Database } from '../database/database.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
@@ -15,16 +16,26 @@ import { users } from '../users/users.table.js';
 import { workspaceNotFound } from '../workspaces/workspace-locks.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import { findAccessibleConversationIds } from './conversation-access.js';
-import type { DirectMessage } from './conversations.schema.js';
+import type { DirectMessage, SelfChat } from './conversations.schema.js';
 import { conversationMembers, conversations } from './conversations.table.js';
 
+const selfChatColumns = {
+  id: conversations.id,
+  workspaceId: conversations.workspaceId,
+  lastSeq: conversations.lastSeq,
+  lastMessageAt: conversations.lastMessageAt,
+  createdAt: conversations.createdAt,
+};
+
 /**
- * Direct conversations of a workspace (KAN-96, ADR-0019) and the rooms of
- * their sockets. Messages are in MessagesService.
+ * Direct conversations (KAN-96, ADR-0019), personal self chats (KAN-108,
+ * "Избранное") and the rooms of their sockets. Messages are in
+ * MessagesService.
  *
  * Who may see a conversation: its members who are still members of its
  * workspace. Leaving the workspace keeps the conversation_members row, so the
- * conversation comes back if they are invited again.
+ * conversation comes back if they are invited again (for a self chat the row
+ * stays as well; only its owner can see it).
  */
 @Injectable()
 export class ConversationsService {
@@ -126,6 +137,86 @@ export class ConversationsService {
   }
 
   /**
+   * The current user's self chat ("Избранное") in the workspace: the existing
+   * one, or a new one without messages (KAN-108). Calling again returns the
+   * same conversation. 404 for a non-member.
+   */
+  async openSelfChat(userId: string, workspaceId: string): Promise<SelfChat> {
+    const [membership] = await this.db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, userId),
+        ),
+      );
+    if (!membership) throw workspaceNotFound();
+
+    const conversation = await this.db
+      .transaction(async (tx) => {
+        // Two requests at once: the partial unique index lets one INSERT through,
+        // the second waits for its commit, does nothing, and the SELECT finds
+        // the row.
+        const [created] = await tx
+          .insert(conversations)
+          .values({ workspaceId, kind: 'self', ownerId: userId })
+          .onConflictDoNothing({
+            target: [conversations.workspaceId, conversations.ownerId],
+            where: sql`${conversations.kind} = 'self'`,
+          })
+          .returning(selfChatColumns);
+        if (created) {
+          await tx.insert(conversationMembers).values({
+            conversationId: created.id,
+            userId,
+          });
+          return created;
+        }
+        const [found] = await tx
+          .select(selfChatColumns)
+          .from(conversations)
+          .where(
+            and(
+              eq(conversations.workspaceId, workspaceId),
+              eq(conversations.ownerId, userId),
+              eq(conversations.kind, 'self'),
+            ),
+          );
+        // The row the INSERT stumbled on was deleted before this SELECT: its
+        // workspace or owner was deleted (FK cascade).
+        if (!found) throw workspaceNotFound();
+        return found;
+      })
+      .catch((err: unknown) => {
+        // The workspace or the user was deleted between the membership read
+        // and the INSERT.
+        if (
+          isForeignKeyViolation(err, 'conversations_workspace_id_fk') ||
+          isForeignKeyViolation(err, 'conversations_owner_id_fk')
+        ) {
+          throw workspaceNotFound();
+        }
+        throw err;
+      });
+
+    // After the commit, so a socket that joins can already read it. Only the
+    // owner's sockets join the room.
+    const room = [chatRoom(conversation.id)];
+    this.rooms.join([userId], room);
+    // Removed between the first read and the join: the removal may have taken
+    // the sockets out before they came in (ADR-0020).
+    await this.leaveIfRemoved([userId], workspaceId, room);
+    return {
+      id: conversation.id,
+      workspaceId: conversation.workspaceId,
+      lastChangeSeq: conversation.lastSeq,
+      lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
+      createdAt: conversation.createdAt.toISOString(),
+    };
+  }
+
+  /**
    * The current user's direct conversations in the workspace, the latest
    * message first (a conversation without messages by when it was opened).
    * 404 for a non-member.
@@ -219,17 +310,18 @@ export class ConversationsService {
   }
 
   /**
-   * Puts the user's sockets into the rooms of their direct conversations in
-   * the workspace, on every instance. Call it after the commit that made them
-   * a member again (an accepted invitation): the conversations they had before
-   * a removal are open to them again (ADR-0019). Project channels are restored
-   * by `ChannelsService` when project or channel membership is added: a
-   * channel needs a project membership too, which this check does not see
-   * (KAN-106). Never rejects, like leaveWorkspaceRooms.
+   * Puts the user's sockets into the rooms of their direct conversations and
+   * self chats in the workspace, on every instance. Call it after the commit
+   * that made them a member again (an accepted invitation): the conversations
+   * they had before a removal are open to them again (ADR-0019; a self chat
+   * returns too, KAN-108). Project channels are restored by `ChannelsService`
+   * when project or channel membership is added: a channel needs a project
+   * membership too, which this check does not see (KAN-106). Never rejects,
+   * like leaveWorkspaceRooms.
    */
   async joinWorkspaceRooms(userId: string, workspaceId: string): Promise<void> {
     try {
-      const rooms = await this.directWorkspaceRooms(userId, workspaceId);
+      const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
       if (rooms.length === 0) return;
       this.rooms.join([userId], rooms);
       // Removed again between the commit and the join: the removal may have
@@ -243,14 +335,14 @@ export class ConversationsService {
   }
 
   /**
-   * Takes the user's sockets out of the rooms of their direct conversations in
-   * the workspace, on every instance. Call it after the commit that removed
-   * them from the workspace, so a socket connecting meanwhile does not join
-   * them again (see RealtimeGateway). Channel rooms are moved by
-   * `ChannelsService.leaveChannelRooms()`, which reconciles them with the
-   * current access. Never rejects: the removal is already done, and the rooms
-   * only decide where `message:new` goes; access to messages is checked in
-   * the database anyway.
+   * Takes the user's sockets out of the rooms of their direct conversations
+   * and self chats in the workspace, on every instance. Call it after the
+   * commit that removed them from the workspace, so a socket connecting
+   * meanwhile does not join them again (see RealtimeGateway). Channel rooms
+   * are moved by `ChannelsService.leaveChannelRooms()`, which reconciles them
+   * with the current access. Never rejects: the removal is already done, and
+   * the rooms only decide where `message:new` goes; access to messages is
+   * checked in the database anyway.
    */
   async leaveWorkspaceRooms(
     userId: string,
@@ -259,7 +351,7 @@ export class ConversationsService {
     try {
       this.rooms.leave(
         userId,
-        await this.directWorkspaceRooms(userId, workspaceId),
+        await this.personalWorkspaceRooms(userId, workspaceId),
       );
     } catch (err) {
       this.logger.error(
@@ -295,8 +387,11 @@ export class ConversationsService {
     }
   }
 
-  /** Rooms of every direct conversation row the user is in, in the workspace. */
-  private async directWorkspaceRooms(
+  /**
+   * Rooms of every direct conversation and self chat row the user is in, in
+   * the workspace.
+   */
+  private async personalWorkspaceRooms(
     userId: string,
     workspaceId: string,
   ): Promise<string[]> {
@@ -311,7 +406,7 @@ export class ConversationsService {
         and(
           eq(conversationMembers.userId, userId),
           eq(conversations.workspaceId, workspaceId),
-          eq(conversations.kind, 'dm'),
+          inArray(conversations.kind, ['dm', 'self']),
         ),
       );
     return rows.map((row) => chatRoom(row.id));

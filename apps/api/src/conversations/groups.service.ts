@@ -10,7 +10,7 @@ import type { Message } from '@app/shared';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { ValidationErrorResponse } from '../common/error.schema.js';
 import type { Database, Transaction } from '../database/database.js';
-import { isUniqueViolation } from '../database/unique-violation.js';
+import { isUniqueViolation } from '../database/constraint-violation.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { users } from '../users/users.table.js';
 import {

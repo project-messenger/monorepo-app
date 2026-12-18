@@ -1,0 +1,342 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "d9911886-8fec-4e7a-bf03-9f3888e0cb43",
+  "prevIds": [
+    "76d04130-465a-4745-ae7f-407b998e3a24"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "conversation_kind"
+      ],
+      "writes": [
+        "s|enum|public.conversation_kind"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "rename_constraint",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|ck|public.conversations.conversations_group_fields",
+        "n|ck|public.conversations.conversations_group_fields",
+        "n|con|public.conversations.conversations_group_fields",
+        "s|ck|public.conversations.conversations_owner_fields",
+        "n|ck|public.conversations.conversations_owner_fields",
+        "n|con|public.conversations.conversations_owner_fields"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "e|col|public.conversations.kind",
+        "e|col|public.conversations.owner_id"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "messages",
+        "saved_from_conversation_id"
+      ],
+      "writes": [
+        "s|col|public.messages.saved_from_conversation_id",
+        "n|col|public.messages.saved_from_conversation_id",
+        "e|col|public.messages.saved_from_conversation_id"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "messages",
+        "saved_from_message_id"
+      ],
+      "writes": [
+        "s|col|public.messages.saved_from_message_id",
+        "n|col|public.messages.saved_from_message_id",
+        "e|col|public.messages.saved_from_message_id"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "conversations",
+        "conversations_self_unique"
+      ],
+      "writes": [
+        "s|idx|public.conversations_self_unique",
+        "n|idx|public.conversations_self_unique",
+        "e|idx|public.conversations_self_unique",
+        "n|rel|public.conversations_self_unique"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.workspace_id",
+        "n|col|public.conversations.owner_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "messages",
+        "messages_conversation_id_id_unique"
+      ],
+      "writes": [
+        "s|idx|public.messages_conversation_id_id_unique",
+        "n|idx|public.messages_conversation_id_id_unique",
+        "e|idx|public.messages_conversation_id_id_unique",
+        "n|rel|public.messages_conversation_id_id_unique"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "messages"
+      ],
+      "writes": [
+        "s|fk|public.messages.messages_saved_from_fk",
+        "n|fk|public.messages.messages_saved_from_fk",
+        "e|fk|public.messages.messages_saved_from_fk",
+        "n|con|public.messages.messages_saved_from_fk"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.messages.saved_from_conversation_id",
+        "n|col|public.messages.saved_from_message_id",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id",
+        "e|uniqueness|public.messages.conversation_id.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "messages"
+      ],
+      "writes": [
+        "s|ck|public.messages.messages_saved_from_pair",
+        "n|ck|public.messages.messages_saved_from_pair",
+        "e|ck|public.messages.messages_saved_from_pair",
+        "n|con|public.messages.messages_saved_from_pair"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.messages.saved_from_conversation_id",
+        "n|col|public.messages.saved_from_message_id"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|ck|public.conversations.conversations_owner_fields"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.kind",
+        "n|col|public.conversations.owner_id",
+        "e|col|public.conversations.kind",
+        "e|col|public.conversations.owner_id"
+      ],
+      "sqlHash": "666d8c85f28cecd7"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "rename",
+      "key": "checks\u0000[\"public\",\"conversations\",\"conversations_group_fields\"]",
+      "set": {
+        "name": "conversations_owner_fields"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "saved_from_conversation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "saved_from_message_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_self_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "workspace_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "owner_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"kind\" = 'self'",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "messages_conversation_id_id_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "conversation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "messages_saved_from_fk",
+        "nameExplicit": true,
+        "columns": [
+          "saved_from_conversation_id",
+          "saved_from_message_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "messages",
+        "columnsTo": [
+          "conversation_id",
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "messages_saved_from_pair",
+        "value": "(\"saved_from_conversation_id\" IS NULL) = (\"saved_from_message_id\" IS NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"conversation_kind\"]",
+      "set": {
+        "values": [
+          "dm",
+          "channel",
+          "group",
+          "self"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"conversations\",\"conversations_owner_fields\"]",
+      "set": {
+        "value": "(\"kind\"::text IN ('group', 'self') AND \"owner_id\" IS NOT NULL)\n        OR (\"kind\"::text NOT IN ('group', 'self') AND \"owner_id\" IS NULL)"
+      }
+    }
+  ]
+}

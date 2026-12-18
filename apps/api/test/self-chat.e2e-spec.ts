@@ -1,0 +1,648 @@
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { SessionService } from '@nestjs/authentication';
+import { getDrizzleToken } from '@nestjs/drizzle';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { and, eq, inArray } from 'drizzle-orm';
+import request from 'supertest';
+import type { Server } from 'node:http';
+import { AppModule } from './../src/app.module.js';
+import { connectWebSockets, setupApp } from './../src/app.setup.js';
+import {
+  conversationMembers,
+  conversations,
+  messages,
+} from './../src/conversations/conversations.table.js';
+import type { Database } from './../src/database/database.js';
+import { users } from './../src/users/users.table.js';
+import {
+  workspaceMembers,
+  workspaces,
+} from './../src/workspaces/workspaces.table.js';
+import { connectSocket, type TestSocket } from './socket-client.js';
+
+// Personal self conversations / "Избранное" end to end (KAN-108): lazy
+// creation over HTTP, messages and rooms over WebSocket on two backend
+// instances with the Redis adapter, saved-from references, workspace
+// membership. Needs PostgreSQL with migrations and Redis (`pnpm infra:up`,
+// `pnpm --filter api db:migrate`).
+
+const MISSING_ID = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
+
+interface Instance {
+  app: INestApplication<Server>;
+  port: number;
+}
+
+interface TestUser {
+  id: string;
+  email: string;
+  /** `name=value` for the Cookie header. */
+  cookie: string;
+}
+
+interface SelfChatBody {
+  id: string;
+  workspaceId: string;
+  lastChangeSeq: string;
+  lastMessageAt: string | null;
+  createdAt: string;
+}
+
+interface MessageBody {
+  id: string;
+  conversationId: string;
+  seq: string;
+  changeSeq: string;
+  clientId: string;
+  userId: string;
+  text: string;
+  savedFrom: { conversationId: string; messageId: string } | null;
+}
+
+interface SavedFrom {
+  conversationId: string;
+  messageId: string;
+}
+
+describe('Self chat (e2e, PostgreSQL, Redis)', () => {
+  const origin = 'http://localhost:3000';
+  let first: Instance;
+  let second: Instance;
+  let db: Database;
+  const openSockets: TestSocket[] = [];
+  const userIds: string[] = [];
+  const workspaceIds: string[] = [];
+  let owner: TestUser;
+  let ann: TestUser;
+  let bob: TestUser;
+  let stranger: TestUser;
+  let workspaceId: string;
+
+  async function startInstance(): Promise<Instance> {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    const app = moduleRef.createNestApplication<INestApplication<Server>>();
+    setupApp(app);
+    await connectWebSockets(app);
+    await app.listen(0, '127.0.0.1');
+    const { port } = app.getHttpServer().address() as AddressInfo;
+    return { app, port };
+  }
+
+  beforeAll(async () => {
+    first = await startInstance();
+    second = await startInstance();
+    db = first.app.get<Database>(getDrizzleToken());
+  });
+
+  beforeEach(async () => {
+    [owner, ann, bob, stranger] = await Promise.all(
+      ['Olga Owner', 'Ann', 'Bob', 'Sergey Stranger'].map(createUser),
+    );
+    const response = await http(owner)
+      .post('/api/workspaces')
+      .send({ name: 'Dev team' })
+      .expect(201);
+    workspaceId = response.body.id as string;
+    workspaceIds.push(workspaceId);
+    await db.insert(workspaceMembers).values([
+      { workspaceId, userId: ann.id, role: 'member' },
+      { workspaceId, userId: bob.id, role: 'member' },
+    ]);
+  });
+
+  afterEach(() => {
+    for (const socket of openSockets.splice(0)) socket.close();
+  });
+
+  afterAll(async () => {
+    if (workspaceIds.length > 0) {
+      await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+    }
+    await db.delete(users).where(inArray(users.id, userIds));
+    await Promise.all([first.app.close(), second.app.close()]);
+  });
+
+  async function createUser(name: string): Promise<TestUser> {
+    const email = `self-${randomUUID()}@example.test`;
+    const [user] = await db
+      .insert(users)
+      .values({
+        email,
+        name,
+        passwordHash: 'not-a-real-hash',
+      })
+      .returning({ id: users.id });
+    userIds.push(user.id);
+    const issued = await first.app.get(SessionService).create(user.id);
+    return { id: user.id, email, cookie: issued.cookie.split(';')[0] };
+  }
+
+  function http(user: TestUser) {
+    return request.agent(first.app.getHttpServer()).set('Cookie', user.cookie);
+  }
+
+  async function socketOf(
+    user: TestUser,
+    instance: Instance = first,
+  ): Promise<TestSocket> {
+    const result = await connectSocket(instance.port, {
+      cookie: user.cookie,
+      origin,
+    });
+    if (!result.connected) {
+      throw new Error(`Expected a connection, got "${result.error}"`);
+    }
+    openSockets.push(result.socket);
+    await result.socket.emitWithAck('message:sync', {
+      conversationId: randomUUID(),
+      afterChangeSeq: null,
+    });
+    return result.socket;
+  }
+
+  async function openSelf(
+    user: TestUser,
+    workspace: string = workspaceId,
+  ): Promise<SelfChatBody> {
+    const response = await http(user)
+      .get(`/api/workspaces/${workspace}/self-chat`)
+      .expect(200);
+    return response.body as SelfChatBody;
+  }
+
+  async function openDm(
+    user: TestUser,
+    other: { id: string },
+  ): Promise<{ id: string }> {
+    const response = await http(user)
+      .post(`/api/workspaces/${workspaceId}/direct-messages`)
+      .send({ userId: other.id })
+      .expect(200);
+    return response.body as { id: string };
+  }
+
+  async function createGroup(
+    user: TestUser,
+    participantIds: string[],
+  ): Promise<{ id: string }> {
+    const response = await http(user)
+      .post(`/api/workspaces/${workspaceId}/groups`)
+      .send({ participantIds })
+      .expect(201);
+    return response.body as { id: string };
+  }
+
+  function send(
+    socket: TestSocket,
+    conversationId: string,
+    text: string,
+    savedFrom?: SavedFrom,
+  ) {
+    return socket.emitWithAck('message:send', {
+      conversationId,
+      clientId: randomUUID(),
+      text,
+      ...(savedFrom ? { savedFrom } : {}),
+    });
+  }
+
+  async function sent(
+    socket: TestSocket,
+    conversationId: string,
+    text: string,
+    savedFrom?: SavedFrom,
+  ): Promise<MessageBody> {
+    const ack = (await send(socket, conversationId, text, savedFrom)) as {
+      ok: boolean;
+      message: MessageBody;
+    };
+    if (!ack.ok) throw new Error(`Expected ok, got ${JSON.stringify(ack)}`);
+    return ack.message;
+  }
+
+  function settle(ms = 200) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function selfChatRows(userId: string) {
+    return db
+      .select()
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.workspaceId, workspaceId),
+          eq(conversations.kind, 'self'),
+          eq(conversations.ownerId, userId),
+        ),
+      );
+  }
+
+  describe('GET /workspaces/:id/self-chat', () => {
+    it('creates the self chat once and returns the same conversation again', async () => {
+      const created = await openSelf(ann);
+      const again = await openSelf(ann);
+
+      expect(created).toMatchObject({
+        workspaceId,
+        lastChangeSeq: '0',
+        lastMessageAt: null,
+      });
+      expect(again.id).toBe(created.id);
+      const rows = await selfChatRows(ann.id);
+      expect(rows).toHaveLength(1);
+      const members = await db
+        .select({ userId: conversationMembers.userId })
+        .from(conversationMembers)
+        .where(eq(conversationMembers.conversationId, created.id));
+      expect(members).toEqual([{ userId: ann.id }]);
+      const direct = await http(ann)
+        .get(`/api/workspaces/${workspaceId}/direct-messages`)
+        .expect(200);
+      expect(direct.body).toEqual([]);
+    });
+
+    it('creates one conversation when the same user asks at the same moment', async () => {
+      const [a, b] = await Promise.all([openSelf(ann), openSelf(ann)]);
+
+      expect(a.id).toBe(b.id);
+      expect(await selfChatRows(ann.id)).toHaveLength(1);
+    });
+
+    it('gives every member their own self chat', async () => {
+      const annChat = await openSelf(ann);
+      const bobChat = await openSelf(bob);
+      const ownerChat = await openSelf(owner);
+
+      expect(new Set([annChat.id, bobChat.id, ownerChat.id]).size).toBe(3);
+      expect(await selfChatRows(ann.id)).toHaveLength(1);
+      expect(await selfChatRows(bob.id)).toHaveLength(1);
+      expect(await selfChatRows(owner.id)).toHaveLength(1);
+    });
+
+    it('answers 404 to a non-member and creates nothing', async () => {
+      await http(stranger)
+        .get(`/api/workspaces/${workspaceId}/self-chat`)
+        .expect(404);
+      await http(ann)
+        .get(`/api/workspaces/${MISSING_ID}/self-chat`)
+        .expect(404);
+
+      expect(await selfChatRows(stranger.id)).toHaveLength(0);
+    });
+  });
+
+  describe('messages and rooms', () => {
+    it('sends, pages history and syncs, reaching the owner’s other tabs on another instance', async () => {
+      const annTab = await socketOf(ann);
+      const annSecondTab = await socketOf(ann, second);
+      const ownerTab = await socketOf(owner, second);
+      const self = await openSelf(ann);
+
+      const message = await sent(annTab, self.id, '  my note  ');
+
+      expect(message).toMatchObject({
+        conversationId: self.id,
+        seq: '1',
+        changeSeq: '1',
+        userId: ann.id,
+        text: 'my note',
+        savedFrom: null,
+      });
+      expect(await annSecondTab.waitFor('message:new')).toEqual(message);
+      await settle();
+      expect(annTab.received('message:new')).toEqual([]);
+      expect(ownerTab.received('message:new')).toEqual([]);
+
+      const history = await http(ann)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(200);
+      expect(history.body).toMatchObject({
+        hasMore: false,
+        lastChangeSeq: '1',
+        messages: [message],
+      });
+      expect(
+        await annTab.emitWithAck('message:sync', {
+          conversationId: self.id,
+          afterChangeSeq: null,
+        }),
+      ).toEqual({
+        ok: true,
+        messages: [message],
+        hasMore: false,
+        lastChangeSeq: '1',
+      });
+    });
+
+    it('keeps the owner in the self chat room when a new socket connects', async () => {
+      const self = await openSelf(ann);
+      const senderTab = await socketOf(ann);
+      const newTab = await socketOf(ann, second);
+
+      const message = await sent(senderTab, self.id, 'from a new tab');
+
+      expect(await newTab.waitFor('message:new')).toEqual(message);
+    });
+
+    it('keeps the self chat closed to other members of the workspace', async () => {
+      const self = await openSelf(ann);
+      const annTab = await socketOf(ann);
+      const ownerTab = await socketOf(owner);
+      const bobTab = await socketOf(bob, second);
+      await sent(annTab, self.id, 'private');
+      await settle();
+      expect(ownerTab.received('message:new')).toEqual([]);
+      expect(bobTab.received('message:new')).toEqual([]);
+
+      await http(owner)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(404);
+      await http(bob).get(`/api/conversations/${self.id}/messages`).expect(404);
+      expect(await send(ownerTab, self.id, 'not mine')).toEqual({
+        ok: false,
+        error: 'not_found',
+      });
+      expect(await send(bobTab, self.id, 'not mine')).toEqual({
+        ok: false,
+        error: 'not_found',
+      });
+      for (const tab of [ownerTab, bobTab]) {
+        expect(
+          await tab.emitWithAck('message:sync', {
+            conversationId: self.id,
+            afterChangeSeq: null,
+          }),
+        ).toEqual({ ok: false, error: 'not_found' });
+      }
+    });
+  });
+
+  describe('savedFrom', () => {
+    it('stores the source of a saved copy and returns it in the ack, history and sync', async () => {
+      const dm = await openDm(ann, bob);
+      const bobTab = await socketOf(bob, second);
+      const original = await sent(bobTab, dm.id, 'Original text');
+      const self = await openSelf(ann);
+      const annTab = await socketOf(ann);
+      const savedFrom = { conversationId: dm.id, messageId: original.id };
+
+      const saved = await sent(annTab, self.id, 'Saved copy', savedFrom);
+
+      expect(saved).toMatchObject({
+        conversationId: self.id,
+        text: 'Saved copy',
+        savedFrom,
+      });
+      const [row] = await db
+        .select({
+          savedFromConversationId: messages.savedFromConversationId,
+          savedFromMessageId: messages.savedFromMessageId,
+        })
+        .from(messages)
+        .where(eq(messages.id, saved.id));
+      expect(row).toEqual({
+        savedFromConversationId: dm.id,
+        savedFromMessageId: original.id,
+      });
+      const history = await http(ann)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(200);
+      expect(history.body.messages).toEqual([saved]);
+      expect(
+        await annTab.emitWithAck('message:sync', {
+          conversationId: self.id,
+          afterChangeSeq: null,
+        }),
+      ).toMatchObject({ ok: true, messages: [saved] });
+    });
+
+    it('keeps the saved text when access to the source group is lost', async () => {
+      const group = await createGroup(owner, [ann.id]);
+      const ownerTab = await socketOf(owner);
+      const original = await sent(ownerTab, group.id, 'From the group');
+      const self = await openSelf(ann);
+      const annTab = await socketOf(ann);
+      const savedFrom = { conversationId: group.id, messageId: original.id };
+      const saved = await sent(annTab, self.id, 'My copy', savedFrom);
+
+      await http(owner)
+        .delete(
+          `/api/workspaces/${workspaceId}/groups/${group.id}/members/${ann.id}`,
+        )
+        .expect(204);
+
+      await http(ann)
+        .get(`/api/conversations/${group.id}/messages`)
+        .expect(404);
+      const history = await http(ann)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(200);
+      expect(history.body.messages).toEqual([saved]);
+      expect((history.body.messages as MessageBody[])[0]).toMatchObject({
+        id: saved.id,
+        text: 'My copy',
+        savedFrom,
+      });
+    });
+
+    it('keeps the copy and clears the link when the source group is deleted', async () => {
+      const group = await createGroup(ann, []);
+      const annTab = await socketOf(ann);
+      const original = await sent(annTab, group.id, 'Only in the group');
+      const self = await openSelf(ann);
+      const saved = await sent(annTab, self.id, 'Still here', {
+        conversationId: group.id,
+        messageId: original.id,
+      });
+      expect(saved.savedFrom).toEqual({
+        conversationId: group.id,
+        messageId: original.id,
+      });
+
+      await http(ann)
+        .post(`/api/workspaces/${workspaceId}/groups/${group.id}/leave`)
+        .expect(204);
+
+      const history = await http(ann)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(200);
+      expect((history.body.messages as MessageBody[])[0]).toMatchObject({
+        id: saved.id,
+        text: 'Still here',
+        savedFrom: null,
+      });
+    });
+
+    it('refuses savedFrom outside the self chat', async () => {
+      const dm = await openDm(ann, bob);
+      const bobTab = await socketOf(bob, second);
+      const original = await sent(bobTab, dm.id, 'Original');
+      const annTab = await socketOf(ann);
+
+      expect(
+        await send(annTab, dm.id, 'Copy', {
+          conversationId: dm.id,
+          messageId: original.id,
+        }),
+      ).toEqual({ ok: false, error: 'invalid_payload' });
+      const rows = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.conversationId, dm.id));
+      expect(rows).toHaveLength(1);
+    });
+
+    it('refuses a source the sender cannot read or a missing source message', async () => {
+      const dm = await openDm(ann, bob);
+      const bobTab = await socketOf(bob, second);
+      const original = await sent(bobTab, dm.id, 'Secret');
+
+      // A person outside this workspace has their own self chat elsewhere but
+      // cannot read the source conversation.
+      const otherWorkspace = await http(stranger)
+        .post('/api/workspaces')
+        .send({ name: 'Other team' })
+        .expect(201);
+      const otherWorkspaceId = otherWorkspace.body.id as string;
+      workspaceIds.push(otherWorkspaceId);
+      const strangerSelf = await openSelf(stranger, otherWorkspaceId);
+      const strangerTab = await socketOf(stranger);
+      expect(
+        await send(strangerTab, strangerSelf.id, 'Copy', {
+          conversationId: dm.id,
+          messageId: original.id,
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+
+      // The Workspace Owner is in the same workspace, but not in the source
+      // DM: no role gives access to a conversation the user is not in.
+      const ownerSelf = await openSelf(owner);
+      const ownerTab = await socketOf(owner);
+      expect(
+        await send(ownerTab, ownerSelf.id, 'Copy', {
+          conversationId: dm.id,
+          messageId: original.id,
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+
+      const annSelf = await openSelf(ann);
+      const annTab = await socketOf(ann);
+      // A missing numeric messageId in a readable conversation.
+      expect(
+        await send(annTab, annSelf.id, 'Copy', {
+          conversationId: dm.id,
+          messageId: '9223372036854775807',
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+      // A missing source conversation.
+      expect(
+        await send(annTab, annSelf.id, 'Copy', {
+          conversationId: MISSING_ID,
+          messageId: original.id,
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+      // A real message of another conversation than the one named.
+      const own = await sent(annTab, annSelf.id, 'Own message');
+      expect(
+        await send(annTab, annSelf.id, 'Copy', {
+          conversationId: dm.id,
+          messageId: own.id,
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+
+      const rows = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(inArray(messages.conversationId, [annSelf.id, strangerSelf.id]));
+      expect(rows).toEqual([{ id: own.id }]);
+    });
+  });
+
+  describe('workspace membership', () => {
+    it('closes the self chat on leaving the workspace and takes open sockets out of its room', async () => {
+      const self = await openSelf(ann);
+      const annTab = await socketOf(ann, second);
+      const annFirstTab = await socketOf(ann);
+      const firstMessage = await sent(annFirstTab, self.id, 'before leaving');
+      expect(await annTab.waitFor('message:new')).toEqual(firstMessage);
+
+      await http(ann).post(`/api/workspaces/${workspaceId}/leave`).expect(204);
+
+      await http(ann)
+        .get(`/api/workspaces/${workspaceId}/self-chat`)
+        .expect(404);
+      await http(ann).get(`/api/conversations/${self.id}/messages`).expect(404);
+      expect(await send(annTab, self.id, 'while out')).toEqual({
+        ok: false,
+        error: 'not_found',
+      });
+      expect(
+        await annTab.emitWithAck('message:sync', {
+          conversationId: self.id,
+          afterChangeSeq: null,
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+      // The conversation stays in the database for the return.
+      expect(await selfChatRows(ann.id)).toHaveLength(1);
+
+      // Back in the workspace straight in the database: the old sockets were
+      // not put back into the room, a new socket joins it.
+      await db.insert(workspaceMembers).values({
+        workspaceId,
+        userId: ann.id,
+        role: 'member',
+      });
+      const history = await http(ann)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(200);
+      expect(history.body.messages).toEqual([firstMessage]);
+
+      const newTab = await socketOf(ann, second);
+      const secondMessage = await sent(newTab, self.id, 'after returning');
+      await settle();
+      expect(annTab.received('message:new')).toEqual([firstMessage]);
+      expect(annFirstTab.received('message:new')).toEqual([]);
+      const all = await http(ann)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(200);
+      expect(
+        (all.body.messages as MessageBody[]).map((message) => message.text),
+      ).toEqual(['before leaving', 'after returning']);
+      expect(secondMessage.text).toBe('after returning');
+    });
+
+    it('restores the same self chat and open sockets when the user accepts a new invitation', async () => {
+      const self = await openSelf(ann);
+      const annTab = await socketOf(ann, second);
+      const annOtherTab = await socketOf(ann);
+      await sent(annOtherTab, self.id, 'kept');
+
+      await http(ann).post(`/api/workspaces/${workspaceId}/leave`).expect(204);
+      const invitation = await http(owner)
+        .post(`/api/workspaces/${workspaceId}/invitations`)
+        .send({ email: ann.email, role: 'member' })
+        .expect(201);
+
+      await http(ann)
+        .post(`/api/invitations/${invitation.body.id}/accept`)
+        .expect(200);
+
+      // The socket opened before the removal, on the other instance, gets the
+      // message: the invitation hook put it back into the self chat room.
+      const message = await sent(annTab, self.id, 'back again');
+      expect(await annOtherTab.waitFor('message:new')).toEqual(message);
+      const restored = await openSelf(ann);
+      expect(restored.id).toBe(self.id);
+      const history = await http(ann)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(200);
+      expect(
+        (history.body.messages as MessageBody[]).map((item) => item.text),
+      ).toEqual(['kept', 'back again']);
+    });
+  });
+});

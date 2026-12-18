@@ -1,5 +1,6 @@
 import { HttpException, Logger } from '@nestjs/common';
 import { DrizzleQueryError } from 'drizzle-orm';
+import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { ConversationsService } from './conversations.service.js';
@@ -19,6 +20,13 @@ describe('ConversationsService', () => {
     kind: 'dm',
     dmUserA: other,
     dmUserB: me,
+    lastSeq: '0',
+    lastMessageAt: null,
+    createdAt,
+  };
+  const selfConversation = {
+    id: 's-1',
+    workspaceId,
     lastSeq: '0',
     lastMessageAt: null,
     createdAt,
@@ -181,6 +189,108 @@ describe('ConversationsService', () => {
     });
   });
 
+  describe('openSelfChat', () => {
+    it('answers 404 when the caller is not a member of the workspace', async () => {
+      const conversations = service([[]]);
+
+      expect(await statusOf(conversations.openSelfChat(me, workspaceId))).toBe(
+        404,
+      );
+      expect(writes()).toEqual([]);
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('creates the self chat with the owner as its only member', async () => {
+      const conversations = service([
+        [{ userId: me }],
+        [selfConversation],
+        [],
+        [{ userId: me }],
+      ]);
+
+      const result = await conversations.openSelfChat(me, workspaceId);
+
+      expect(writes().map((query) => query.args.values)).toEqual([
+        { workspaceId, kind: 'self', ownerId: me },
+        { conversationId: 's-1', userId: me },
+      ]);
+      expect(result).toEqual({
+        id: 's-1',
+        workspaceId,
+        lastChangeSeq: '0',
+        lastMessageAt: null,
+        createdAt: '2026-12-01T10:00:00.000Z',
+      });
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:s-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('returns the existing self chat without adding a member again', async () => {
+      const existing = {
+        ...selfConversation,
+        lastSeq: '7',
+        lastMessageAt: new Date('2026-12-01T11:00:00Z'),
+      };
+      const conversations = service([
+        [{ userId: me }],
+        [],
+        [existing],
+        [{ userId: me }],
+      ]);
+
+      const result = await conversations.openSelfChat(me, workspaceId);
+
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(result).toMatchObject({
+        id: 's-1',
+        lastChangeSeq: '7',
+        lastMessageAt: '2026-12-01T11:00:00.000Z',
+      });
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:s-1']);
+    });
+
+    it('answers 404 and moves no sockets when the existing row is gone', async () => {
+      const conversations = service([[{ userId: me }], [], []]);
+
+      expect(await statusOf(conversations.openSelfChat(me, workspaceId))).toBe(
+        404,
+      );
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 when the workspace is deleted before the insert', async () => {
+      const cause = new DatabaseError('foreign key violation', 0, 'error');
+      cause.code = '23503';
+      cause.constraint = 'conversations_workspace_id_fk';
+      const err = new DrizzleQueryError('insert …', [], cause);
+      const fake = fakeDatabase([[{ userId: me }]]);
+      Object.assign(fake.db, { transaction: () => Promise.reject(err) });
+      const conversations = new ConversationsService(
+        fake.db,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      expect(await statusOf(conversations.openSelfChat(me, workspaceId))).toBe(
+        404,
+      );
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('takes the owner out again when they were removed meanwhile', async () => {
+      const conversations = service([
+        [{ userId: me }],
+        [selfConversation],
+        [],
+        [],
+      ]);
+
+      await conversations.openSelfChat(me, workspaceId);
+
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:s-1']);
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:s-1']);
+    });
+  });
+
   describe('findDirectMessages', () => {
     it('answers 404 to a non-member', async () => {
       const conversations = service([[]]);
@@ -234,7 +344,7 @@ describe('ConversationsService', () => {
   });
 
   describe('joinWorkspaceRooms', () => {
-    it('puts the user’s sockets into the rooms of the workspace’s direct conversations', async () => {
+    it('puts the user’s sockets into the rooms of the workspace’s direct conversations and self chats', async () => {
       const conversations = service([[{ id: 'c-1' }], [{ userId: me }]]);
 
       await conversations.joinWorkspaceRooms(me, workspaceId);
@@ -286,7 +396,7 @@ describe('ConversationsService', () => {
   });
 
   describe('leaveWorkspaceRooms', () => {
-    it('takes the user’s sockets out of the rooms of the workspace’s direct conversations', async () => {
+    it('takes the user’s sockets out of the rooms of the workspace’s direct conversations and self chats', async () => {
       const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }]]);
 
       await conversations.leaveWorkspaceRooms(me, workspaceId);

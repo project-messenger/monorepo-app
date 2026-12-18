@@ -42,9 +42,31 @@ export const MessageTextSchema = z
 // A UUID in lower case, as PostgreSQL returns it (see idSchema in apps/api).
 const IdSchema = z.uuid().toLowerCase();
 
+// Messages have a positive bigint `id`, sent as a decimal string.
+const MessageIdSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,18}$/)
+  // Only digits reach BigInt: Zod runs refine even when the regex failed.
+  .refine((value) => !/^[0-9]+$/.test(value) || BigInt(value) <= MAX_BIGINT, {
+    message: 'Too large',
+  });
+
 /** Who wrote a message: a user through `message:send`, or the server. */
 export const MessageKindSchema = z.enum(['user', 'system']);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
+
+/**
+ * The original message a saved copy came from (KAN-108). A reference only:
+ * it grants no access to the source; the saved text stays readable when the
+ * source is no longer accessible.
+ */
+export const SavedFromSchema = z
+  .object({
+    conversationId: IdSchema,
+    messageId: MessageIdSchema,
+  })
+  .meta({ id: 'SavedFrom' });
+export type SavedFrom = z.infer<typeof SavedFromSchema>;
 
 /**
  * A message as both sides see it. `id` names it in generated schemas
@@ -69,6 +91,8 @@ export const MessageSchema = z
     /** The author. `null` for a system message. */
     userId: z.uuid().nullable(),
     text: z.string(),
+    /** The source of a saved copy; `null` for an ordinary message. */
+    savedFrom: SavedFromSchema.nullable(),
     createdAt: z.iso.datetime(),
   })
   .meta({ id: 'Message' });
@@ -77,11 +101,13 @@ export type Message = z.infer<typeof MessageSchema>;
 /**
  * Why the server did not do what the client asked:
  *
- * - `invalid_payload`: the payload failed its schema, or the `clientId` was
- *   already used for a message in another conversation. A bug in the client;
- *   don't retry.
+ * - `invalid_payload`: the payload failed its schema, the `clientId` was
+ *   already used for a message in another conversation, or `savedFrom` was
+ *   sent to a conversation other than the user's own self chat. A bug in the
+ *   client; don't retry.
  * - `not_found`: no such conversation, or the user is not in it or no longer
- *   in its workspace. One answer for both.
+ *   in its workspace; or `savedFrom` points to a source conversation or
+ *   message the user cannot read. One answer for all.
  * - `read_only`: the other person has left the workspace; the conversation
  *   can be read, not written to.
  * - `unavailable`: the server failed (the database is down). Retry with the
@@ -95,11 +121,15 @@ export const MessageErrorSchema = z.enum([
 ]);
 export type MessageError = z.infer<typeof MessageErrorSchema>;
 
-/** `message:send`: the client makes `clientId` with `crypto.randomUUID()`. */
+/**
+ * `message:send`: the client makes `clientId` with `crypto.randomUUID()`.
+ * `savedFrom` is allowed only in the user's own self chat ("Избранное").
+ */
 export const SendMessagePayloadSchema = z.object({
   conversationId: IdSchema,
   clientId: IdSchema,
   text: MessageTextSchema,
+  savedFrom: SavedFromSchema.optional(),
 });
 export type SendMessagePayload = z.infer<typeof SendMessagePayloadSchema>;
 

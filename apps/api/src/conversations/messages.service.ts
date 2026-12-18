@@ -10,7 +10,10 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
-import { isUniqueViolation } from '../database/unique-violation.js';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from '../database/constraint-violation.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import {
   conversationNotFound,
@@ -34,6 +37,8 @@ const messageColumns = {
   kind: messages.kind,
   userId: messages.userId,
   text: messages.text,
+  savedFromConversationId: messages.savedFromConversationId,
+  savedFromMessageId: messages.savedFromMessageId,
   createdAt: messages.createdAt,
 };
 
@@ -67,6 +72,12 @@ export class MessagesService {
         this.sendInTransaction(tx, userId, payload),
       );
     } catch (err) {
+      // The source of a saved copy was deleted between the check and the
+      // INSERT: the FK points nowhere, so the copy cannot be saved. The text
+      // is saved only when the source existed at send time.
+      if (isForeignKeyViolation(err, 'messages_saved_from_fk')) {
+        return { ok: false, error: 'not_found' };
+      }
       // The same `clientId` in another conversation at the same moment: the
       // conversation locks don't make them wait for each other, the unique
       // index does.
@@ -197,7 +208,7 @@ export class MessagesService {
   private async sendInTransaction(
     tx: Transaction,
     userId: string,
-    { conversationId, clientId, text }: SendMessagePayload,
+    { conversationId, clientId, text, savedFrom }: SendMessagePayload,
   ): Promise<SendMessageAck> {
     // Locked first: sends to one conversation take numbers one at a time, in
     // the order they commit, and a retry waits for the first try to finish.
@@ -215,6 +226,31 @@ export class MessagesService {
       return existing.conversationId === conversationId
         ? { ok: true, message: existing }
         : { ok: false, error: 'invalid_payload' };
+    }
+
+    // Saving a copy is allowed only in the personal self chat (KAN-108); the
+    // source must exist and be readable by the sender right now. The stored
+    // columns stay generic, so forwarding can allow other target kinds later.
+    if (savedFrom) {
+      if (conversation.kind !== 'self') {
+        return { ok: false, error: 'invalid_payload' };
+      }
+      const source = await findAccessibleConversation(
+        tx,
+        userId,
+        savedFrom.conversationId,
+      );
+      if (!source) return { ok: false, error: 'not_found' };
+      const [sourceMessage] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, savedFrom.messageId),
+            eq(messages.conversationId, savedFrom.conversationId),
+          ),
+        );
+      if (!sourceMessage) return { ok: false, error: 'not_found' };
     }
 
     // A direct conversation is read-only once the other person has left the
@@ -259,6 +295,8 @@ export class MessagesService {
         seq: lastSeq,
         changeSeq: lastSeq,
         text,
+        savedFromConversationId: savedFrom?.conversationId ?? null,
+        savedFromMessageId: savedFrom?.messageId ?? null,
         // Set just above, so never null here.
         createdAt: lastMessageAt ?? undefined,
       })
@@ -279,7 +317,8 @@ export class MessagesService {
   }
 }
 
-// The database gives a Date; the contract has an ISO string.
+// The database gives a Date; the contract has an ISO string. The two source
+// columns become one nullable `savedFrom` object (never leak the raw columns).
 function toMessage(row: {
   id: string;
   conversationId: string;
@@ -289,7 +328,26 @@ function toMessage(row: {
   kind: 'user' | 'system';
   userId: string | null;
   text: string;
+  savedFromConversationId: string | null;
+  savedFromMessageId: string | null;
   createdAt: Date;
 }): Message {
-  return { ...row, createdAt: row.createdAt.toISOString() };
+  return {
+    id: row.id,
+    conversationId: row.conversationId,
+    seq: row.seq,
+    changeSeq: row.changeSeq,
+    clientId: row.clientId,
+    kind: row.kind,
+    userId: row.userId,
+    text: row.text,
+    savedFrom:
+      row.savedFromConversationId && row.savedFromMessageId
+        ? {
+            conversationId: row.savedFromConversationId,
+            messageId: row.savedFromMessageId,
+          }
+        : null,
+    createdAt: row.createdAt.toISOString(),
+  };
 }
