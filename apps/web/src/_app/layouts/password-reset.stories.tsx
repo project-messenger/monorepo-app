@@ -5,13 +5,17 @@ import { PasswordResetScreen } from "@/features/auth";
 
 import { AuthLayout } from "./auth-layout";
 
-function PasswordResetPreview(props: {
-  state: "new-password" | "invalid-link";
-}) {
+function PasswordResetPreview(
+  props: { state: "new-password"; token: string } | { state: "invalid-link" },
+) {
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
       <AuthLayout params={Promise.resolve({})}>
-        <PasswordResetScreen state={props.state} />
+        {props.state === "new-password" ? (
+          <PasswordResetScreen state={props.state} token={props.token} />
+        ) : (
+          <PasswordResetScreen state={props.state} />
+        )}
       </AuthLayout>
     </ThemeProvider>
   );
@@ -26,5 +30,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const NewPassword: Story = { args: { state: "new-password" } };
+export const NewPassword: Story = {
+  args: { state: "new-password", token: "storybook-token" },
+};
 export const InvalidLink: Story = { args: { state: "invalid-link" } };

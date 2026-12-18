@@ -7,11 +7,11 @@ import { AuthHeader } from "./auth-header";
 import { InvalidResetLinkContent } from "./invalid-reset-link-content";
 import { NewPasswordForm } from "./new-password-form";
 
-type PasswordResetScreenProps = {
-  state: "new-password" | "invalid-link";
-};
+type PasswordResetScreenProps =
+  { state: "invalid-link" } | { state: "new-password"; token: string };
 
-export function PasswordResetScreen({ state }: PasswordResetScreenProps) {
+export function PasswordResetScreen(props: PasswordResetScreenProps) {
+  const { state } = props;
   const title =
     state === "invalid-link" ? "Ссылка недействительна" : "Новый пароль";
 
@@ -29,7 +29,7 @@ export function PasswordResetScreen({ state }: PasswordResetScreenProps) {
       {state === "invalid-link" ? (
         <InvalidResetLinkContent />
       ) : (
-        <NewPasswordForm />
+        <NewPasswordForm token={props.token} />
       )}
 
       <Link

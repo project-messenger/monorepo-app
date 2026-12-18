@@ -21,7 +21,7 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
   const submitInFlight = useRef(false);
   const {
     register,
-    handleSubmit: handleFormSubmit,
+    handleSubmit: validateForm,
     setError,
     clearErrors,
     formState: { errors },
@@ -40,7 +40,7 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
     return () => window.clearTimeout(timeoutId);
   }, [requestAccepted, secondsRemaining]);
 
-  const submitForm = handleFormSubmit(async (data) => {
+  const submitValidatedForm = validateForm(async (data) => {
     clearErrors("email");
 
     try {
@@ -60,14 +60,14 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
     }
   });
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const onFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     if (submitInFlight.current) {
       event.preventDefault();
       return;
     }
 
     submitInFlight.current = true;
-    void submitForm(event).finally(() => {
+    void submitValidatedForm(event).finally(() => {
       submitInFlight.current = false;
     });
   };
@@ -90,6 +90,6 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
     timeLabel,
     emailField,
     emailError: errors.email,
-    handleSubmit,
+    onFormSubmit,
   };
 }

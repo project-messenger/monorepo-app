@@ -23,7 +23,7 @@ export function ForgotPasswordForm({
     canRequest,
     isPending,
     timeLabel,
-    handleSubmit,
+    onFormSubmit,
     emailField,
     emailError,
   } = useForgotPassword(resendDelaySeconds);
@@ -46,7 +46,7 @@ export function ForgotPasswordForm({
         }
       />
 
-      <form noValidate onSubmit={handleSubmit}>
+      <form noValidate onSubmit={onFormSubmit}>
         <FieldGroup>
           <TextField
             id="forgot-password-email"

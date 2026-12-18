@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -5,7 +6,12 @@ import { PasswordResetScreen } from "./password-reset-screen";
 
 describe("PasswordResetScreen", () => {
   it("renders the new-password form with the shared return-to-login link", () => {
-    render(<PasswordResetScreen state="new-password" />);
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PasswordResetScreen state="new-password" token="test-token" />
+      </QueryClientProvider>,
+    );
 
     expect(
       screen.getByRole("heading", { name: "Новый пароль" }),

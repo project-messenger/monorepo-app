@@ -6,8 +6,9 @@ import { FieldGroup } from "@/shared/ui/field";
 import { useNewPasswordForm } from "../model/use-new-password-form";
 import { PasswordField } from "./password-field";
 
-export function NewPasswordForm() {
-  const { passwordField, passwordError, handleSubmit } = useNewPasswordForm();
+export function NewPasswordForm({ token }: { token: string }) {
+  const { passwordField, passwordError, handleSubmit } =
+    useNewPasswordForm(token);
 
   return (
     <form noValidate onSubmit={handleSubmit}>
