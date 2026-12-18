@@ -1,19 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 
+import { useAuthControllerForgotPassword } from "@/shared/api";
+
+import { authErrorCodeOf, authServerFieldErrors } from "./auth-api-errors";
 import { forgotPasswordResolver } from "./schemas";
 import type { ForgotPasswordData, ForgotPasswordFormValues } from "./schemas";
 
 const RESEND_DELAY_SECONDS = 60;
+const SEND_ERROR_MESSAGE = "Не удалось отправить письмо. Попробуйте ещё раз";
+const TOAST_OPTIONS = { duration: 5000, closeButton: true } as const;
 
 export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
   const [requestAccepted, setRequestAccepted] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState(0);
+  const forgotPassword = useAuthControllerForgotPassword();
+  const submitInFlight = useRef(false);
   const {
     register,
     handleSubmit: handleFormSubmit,
+    setError,
+    clearErrors,
     formState: { errors },
   } = useForm<ForgotPasswordFormValues, unknown, ForgotPasswordData>({
     resolver: forgotPasswordResolver,
@@ -30,15 +40,43 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
     return () => window.clearTimeout(timeoutId);
   }, [requestAccepted, secondsRemaining]);
 
-  const handleSubmit = handleFormSubmit(() => {
-    setRequestAccepted(true);
-    setSecondsRemaining(resendDelaySeconds);
+  const submitForm = handleFormSubmit(async (data) => {
+    clearErrors("email");
+
+    try {
+      await forgotPassword.mutateAsync({ data });
+      setRequestAccepted(true);
+      setSecondsRemaining(resendDelaySeconds);
+    } catch (caught) {
+      if (authErrorCodeOf(caught) === "validation_failed") {
+        const fieldErrors = authServerFieldErrors(caught);
+        if (fieldErrors?.email) {
+          setError("email", { type: "server", message: fieldErrors.email });
+          return;
+        }
+      }
+
+      toast.error(SEND_ERROR_MESSAGE, TOAST_OPTIONS);
+    }
   });
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    if (submitInFlight.current) {
+      event.preventDefault();
+      return;
+    }
+
+    submitInFlight.current = true;
+    void submitForm(event).finally(() => {
+      submitInFlight.current = false;
+    });
+  };
 
   const emailField = register("email", {
     onChange: () => {
       setRequestAccepted(false);
       setSecondsRemaining(0);
+      clearErrors("email");
     },
   });
 
@@ -48,6 +86,7 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
   return {
     requestAccepted,
     canRequest,
+    isPending: forgotPassword.isPending,
     timeLabel,
     emailField,
     emailError: errors.email,

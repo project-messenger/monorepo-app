@@ -1,13 +1,36 @@
-import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it, vi } from "vitest";
+
+import { server } from "@/shared/api/mocks/node";
+import { API_URL } from "@/shared/config";
 
 import { ForgotPasswordForm } from "./forgot-password-form";
+
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
+
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
+
+const forgotPasswordUrl = `${API_URL}/api/auth/forgot-password`;
+
+function renderForm(props: { resendDelaySeconds?: number } = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ForgotPasswordForm {...props} />
+    </QueryClientProvider>,
+  );
+}
 
 describe("ForgotPasswordForm", () => {
   it("shows inline validation for empty and malformed email", async () => {
     const user = userEvent.setup();
-    render(<ForgotPasswordForm />);
+    renderForm();
 
     expect(
       screen.getByRole("link", { name: "Вернуться ко входу" }),
@@ -23,7 +46,16 @@ describe("ForgotPasswordForm", () => {
 
   it("keeps email after submission and re-enables the same button after cooldown", async () => {
     const user = userEvent.setup();
-    render(<ForgotPasswordForm resendDelaySeconds={1} />);
+    const request = vi.fn();
+    const requestBodies: unknown[] = [];
+    server.use(
+      http.post(forgotPasswordUrl, async ({ request: apiRequest }) => {
+        request();
+        requestBodies.push(await apiRequest.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderForm({ resendDelaySeconds: 1 });
 
     const emailInput = screen.getByRole("textbox", { name: "Email" });
     await user.type(emailInput, "you@company.ru");
@@ -46,11 +78,22 @@ describe("ForgotPasswordForm", () => {
     expect(
       screen.getByText("Отправить ещё раз через 00:01"),
     ).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(requestBodies).toEqual([
+      { email: "you@company.ru" },
+      { email: "you@company.ru" },
+    ]);
   });
 
   it("starts the default 60-second countdown and resets it when the email changes", async () => {
     const user = userEvent.setup();
-    render(<ForgotPasswordForm />);
+    server.use(
+      http.post(
+        forgotPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    renderForm();
 
     const emailInput = screen.getByRole("textbox", { name: "Email" });
     await user.type(emailInput, "you@company.ru");
@@ -70,5 +113,114 @@ describe("ForgotPasswordForm", () => {
     expect(
       screen.getByRole("button", { name: "Отправить ссылку" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows server validation errors next to the email field", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(forgotPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            errorCode: "validation_failed",
+            message: "Internal validation details",
+            errors: [{ path: "email", code: "invalid_format" }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderForm();
+
+    const emailInput = screen.getByRole("textbox", { name: "Email" });
+    await user.type(emailInput, "you@company.ru");
+    await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
+
+    expect(await screen.findByText("Некорректный email")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Internal validation details"),
+    ).not.toBeInTheDocument();
+    expect(emailInput).toHaveValue("you@company.ru");
+    expect(
+      screen.queryByText("Не удалось отправить письмо. Попробуйте ещё раз"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the same generic toast for forbidden-origin and network failures", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(forgotPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 403,
+            errorCode: "origin_refused",
+            message: "Trusted origin configuration details",
+          },
+          { status: 403 },
+        ),
+      ),
+    );
+    renderForm();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Email" }),
+      "you@company.ru",
+    );
+    await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Не удалось отправить письмо. Попробуйте ещё раз",
+        { duration: 5000, closeButton: true },
+      ),
+    );
+    expect(
+      screen.queryByText("Trusted origin configuration details"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Отправить ссылку" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByText(/Отправить ещё раз через/),
+    ).not.toBeInTheDocument();
+
+    server.use(http.post(forgotPasswordUrl, () => HttpResponse.error()));
+    await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
+  });
+
+  it("disables the input and submit button while the request is pending", async () => {
+    const user = userEvent.setup();
+    let releaseRequest: () => void = () => {};
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    server.use(
+      http.post(forgotPasswordUrl, async () => {
+        await requestGate;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderForm();
+
+    const emailInput = screen.getByRole("textbox", { name: "Email" });
+    await user.type(emailInput, "you@company.ru");
+    await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
+
+    const pendingButton = await screen.findByRole("button", {
+      name: "Отправляем…",
+    });
+    expect(emailInput).toBeDisabled();
+    expect(pendingButton).toBeDisabled();
+
+    releaseRequest();
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "Если аккаунт с таким email зарегистрирован, мы отправили на него ссылку для сброса пароля.",
+        ),
+      ).toBeInTheDocument();
+    });
   });
 });

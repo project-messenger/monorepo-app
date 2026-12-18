@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/shared/ui/button";
 import { FieldGroup } from "@/shared/ui/field";
@@ -21,6 +21,7 @@ export function ForgotPasswordForm({
   const {
     requestAccepted,
     canRequest,
+    isPending,
     timeLabel,
     handleSubmit,
     emailField,
@@ -53,6 +54,7 @@ export function ForgotPasswordForm({
             type="email"
             autoComplete="email"
             placeholder="name@example.com"
+            disabled={isPending}
             error={emailError}
             {...emailField}
           />
@@ -62,9 +64,18 @@ export function ForgotPasswordForm({
               type="submit"
               size="auth"
               className="w-full justify-between"
+              disabled={isPending}
             >
-              Отправить ссылку
-              <ArrowRight data-icon="inline-end" aria-hidden="true" />
+              {isPending ? "Отправляем…" : "Отправить ссылку"}
+              {isPending ? (
+                <LoaderCircle
+                  data-icon="inline-end"
+                  className="animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <ArrowRight data-icon="inline-end" aria-hidden="true" />
+              )}
             </Button>
           ) : (
             <Typography variant="body-small" className="text-muted-foreground">
