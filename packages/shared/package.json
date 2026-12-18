@@ -6,7 +6,10 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test scripts/generate-socket-docs.test.ts",
+    "docs:generate": "node scripts/generate-socket-docs.ts",
+    "docs:check": "node scripts/generate-socket-docs.ts --check"
   },
   "dependencies": {
     "zod": "^4.6.7"

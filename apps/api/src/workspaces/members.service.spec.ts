@@ -2,6 +2,7 @@ import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { ChannelsService } from '../conversations/channels.service.js';
 import type { ConversationsService } from '../conversations/conversations.service.js';
+import type { GroupsService } from '../conversations/groups.service.js';
 import { MembersService } from './members.service.js';
 import type { WorkspaceRole } from './workspaces.schema.js';
 
@@ -26,6 +27,10 @@ describe('MembersService', () => {
     removeFromWorkspaceChannels,
     leaveChannelRooms,
   };
+  const removeFromWorkspaceGroups = vi.fn(() =>
+    Promise.resolve([] as string[]),
+  );
+  const groups = { removeFromWorkspaceGroups };
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
@@ -34,6 +39,7 @@ describe('MembersService', () => {
       fake.db,
       { leaveWorkspaceRooms } as unknown as ConversationsService,
       channels as unknown as ChannelsService,
+      groups as unknown as GroupsService,
     );
   }
 
@@ -41,6 +47,7 @@ describe('MembersService', () => {
     leaveWorkspaceRooms.mockClear();
     removeFromWorkspaceChannels.mockClear();
     leaveChannelRooms.mockClear();
+    removeFromWorkspaceGroups.mockClear();
   });
   const writes = () => queries.filter((query) => query.kind !== 'select');
 
@@ -138,7 +145,21 @@ describe('MembersService', () => {
 
       await members.remove(me, workspace.id, other);
 
+      expect(removeFromWorkspaceGroups).toHaveBeenCalledWith(
+        expect.anything(),
+        workspace.id,
+        other,
+      );
       expect(leaveChannelRooms).toHaveBeenCalledWith(other, ['ch-1', 'ch-2']);
+    });
+
+    it('removes the member from workspace groups and their rooms too', async () => {
+      removeFromWorkspaceGroups.mockResolvedValueOnce(['g-1']);
+      const members = service([...signedInAs('owner'), target('member'), []]);
+
+      await members.remove(me, workspace.id, other);
+
+      expect(leaveChannelRooms).toHaveBeenCalledWith(other, ['g-1']);
     });
   });
 
@@ -173,7 +194,21 @@ describe('MembersService', () => {
 
       await members.leave(me, workspace.id);
 
+      expect(removeFromWorkspaceGroups).toHaveBeenCalledWith(
+        expect.anything(),
+        workspace.id,
+        me,
+      );
       expect(leaveChannelRooms).toHaveBeenCalledWith(me, ['ch-1']);
+    });
+
+    it('takes a member who left out of their group rooms too', async () => {
+      removeFromWorkspaceGroups.mockResolvedValueOnce(['g-1']);
+      const members = service([...signedInAs('member'), []]);
+
+      await members.leave(me, workspace.id);
+
+      expect(leaveChannelRooms).toHaveBeenCalledWith(me, ['g-1']);
     });
   });
 

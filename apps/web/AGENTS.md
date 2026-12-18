@@ -41,7 +41,9 @@ In addition to the root criteria:
 
 - Hardcode API field limits (`minLength`, `maxLength`, `pattern`) or re-declare contract checks. Build form schemas by
   `extend`-ing the generated model and piping its field checks: `.pipe(Model.shape.<field>)`, model value from
-  `@/shared/api/generated/model`, types from `@/shared/api`. Rules only the UI has (required, password repeat, `terms`)
+  `@/shared/api/generated/model`, types from `@/shared/api`. Trim text fields that the API trims (e.g. names) before
+  piping: `z.string().trim().pipe(Model.shape.name)`; the generated `min`/`max` checks run after trim on the server,
+  but count surrounding spaces if checked before trimming. Rules only the UI has (required, password repeat, `terms`)
   stay in `features/*/model/schemas.ts`; texts for contract errors — in `features/*/model/error-messages.ts`.
 - Edit `src/shared/api/generated/**` — Orval output, regenerate with `pnpm --filter web generate-api`.
 - Write `src/shared/ui` components from scratch or edit Base UI logic — see "Design system".

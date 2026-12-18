@@ -132,14 +132,19 @@ jobs:
             echo "✅ openapi.json and the Orval client are up to date."
           fi
 
-      - name: 9. Run unit tests
-        # turbo запускает скрипт test в каждом пакете, где он есть (api, web).
+      - name: 9. Verify WebSocket docs are up to date
+        # docs/websocket.md генерируется из @app/shared. Если файл в git отличается от свежего — его забыли
+        # пересоздать и закоммитить.
+        run: pnpm --filter @app/shared docs:check
+
+      - name: 10. Run unit tests
+        # turbo запускает скрипт test в каждом пакете, где он есть (shared, api, web).
         run: pnpm test
 
-      - name: 10. Apply database migrations
+      - name: 11. Apply database migrations
         run: pnpm --filter api db:migrate
 
-      - name: 11. Run API e2e tests
+      - name: 12. Run API e2e tests
         run: pnpm --filter api test:e2e
 
       - name: Set up Docker Buildx

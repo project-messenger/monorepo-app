@@ -10,6 +10,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import type { ValidationErrorResponse } from '../common/error.schema.js';
 import { ChannelsService } from '../conversations/channels.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import { GroupsService } from '../conversations/groups.service.js';
 import type { Database, Transaction } from '../database/database.js';
 import { users } from '../users/users.table.js';
 import type {
@@ -51,6 +52,7 @@ export class MembersService {
     @InjectDrizzle() private readonly db: Database,
     private readonly conversations: ConversationsService,
     private readonly channels: ChannelsService,
+    private readonly groups: GroupsService,
   ) {}
 
   /** Every member may see the list (404 for a non-member). Oldest first. */
@@ -101,6 +103,7 @@ export class MembersService {
     targetId: string,
   ): Promise<void> {
     let channelIds: string[] = [];
+    let groupIds: string[] = [];
     await this.db.transaction(async (tx) => {
       const actor = await lockMembership(tx, userId, workspaceId);
       const target = await lockMember(tx, workspaceId, targetId);
@@ -118,6 +121,13 @@ export class MembersService {
         workspaceId,
         targetId,
       );
+      // Groups need the same cleanup: a removed workspace member cannot stay
+      // in its groups; ownership passes on and empty groups are deleted.
+      groupIds = await this.groups.removeFromWorkspaceGroups(
+        tx,
+        workspaceId,
+        targetId,
+      );
       // Only the membership: the user, their messages and tasks stay
       // (docs/permissions.md, "Исключение пользователя и сохранение
       // истории"). Messages keep their author (ADR-0019); tasks don't
@@ -129,14 +139,16 @@ export class MembersService {
     // After the commit: their open sockets stop getting the messages of the
     // workspace's conversations (ADR-0019).
     await this.conversations.leaveWorkspaceRooms(targetId, workspaceId);
-    if (channelIds.length > 0) {
-      await this.channels.leaveChannelRooms(targetId, channelIds);
+    const roomIds = [...channelIds, ...groupIds];
+    if (roomIds.length > 0) {
+      await this.channels.leaveChannelRooms(targetId, roomIds);
     }
   }
 
   /** Any member except the Owner (409 `owner_cannot_leave`). */
   async leave(userId: string, workspaceId: string): Promise<void> {
     let channelIds: string[] = [];
+    let groupIds: string[] = [];
     await this.db.transaction(async (tx) => {
       const { role } = await lockMembership(tx, userId, workspaceId);
       if (!canLeaveWorkspace(role)) {
@@ -152,11 +164,17 @@ export class MembersService {
         workspaceId,
         userId,
       );
+      groupIds = await this.groups.removeFromWorkspaceGroups(
+        tx,
+        workspaceId,
+        userId,
+      );
       await tx.delete(workspaceMembers).where(membership(workspaceId, userId));
     });
     await this.conversations.leaveWorkspaceRooms(userId, workspaceId);
-    if (channelIds.length > 0) {
-      await this.channels.leaveChannelRooms(userId, channelIds);
+    const roomIds = [...channelIds, ...groupIds];
+    if (roomIds.length > 0) {
+      await this.channels.leaveChannelRooms(userId, roomIds);
     }
   }
 

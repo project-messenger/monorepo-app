@@ -47,8 +47,12 @@ export const conversations = pgTable(
     // The project of a channel; null for every other kind (ADR-0019).
     projectId: uuid('project_id'),
     // A channel's name (1–100 after trim), unique in its project without
-    // regard to case across public and private channels. Null for other kinds.
+    // regard to case across public and private channels; or a group's optional
+    // name (0–100, no uniqueness). Null for other kinds and unnamed groups.
     name: text('name'),
+    // The owner of a group; null for every other kind (KAN-107). Always one of
+    // the group's conversation_members.
+    ownerId: uuid('owner_id'),
     // `false`: public, every member of the project is in it. `true`: closed,
     // only its members read it; a Project Admin sees its name and manages it.
     isPrivate: boolean('is_private'),
@@ -94,6 +98,13 @@ export const conversations = pgTable(
       columns: [t.dmUserB],
       foreignColumns: [users.id],
     }).onDelete('cascade'),
+    // Deleting the owner's user row removes their groups, like a direct
+    // conversation when one of its two people is deleted.
+    foreignKey({
+      name: 'conversations_owner_id_fk',
+      columns: [t.ownerId],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
     // A direct conversation has both people, in order and not the same one;
     // other kinds have neither. `IS NOT NULL` is spelled out: a CHECK passes
     // when its result is NULL, and `<` with a NULL gives NULL.
@@ -104,18 +115,35 @@ export const conversations = pgTable(
         OR (${t.kind} <> 'dm' AND ${t.dmUserA} IS NULL AND ${t.dmUserB} IS NULL)`,
     ),
     // A channel belongs to a project and has a name and a visibility; other
-    // kinds have none of these. `kind::text` keeps the comparison independent
-    // of the enum type (the migration rebuilds that type).
+    // kinds have none of these. A group has no project, visibility or DM pair,
+    // but may have a name and has an owner. `kind::text` keeps comparisons
+    // independent of the enum type (the migration rebuilds that type).
     check(
       'conversations_channel_fields',
       sql`(${t.kind}::text = 'channel' AND ${t.projectId} IS NOT NULL
           AND ${t.name} IS NOT NULL AND ${t.isPrivate} IS NOT NULL)
         OR (${t.kind}::text <> 'channel' AND ${t.projectId} IS NULL
-          AND ${t.name} IS NULL AND ${t.isPrivate} IS NULL)`,
+          AND ${t.isPrivate} IS NULL)`,
+    ),
+    check(
+      'conversations_group_fields',
+      sql`(${t.kind}::text = 'group' AND ${t.ownerId} IS NOT NULL)
+        OR (${t.kind}::text <> 'group' AND ${t.ownerId} IS NULL)`,
+    ),
+    check(
+      'conversations_group_name_only',
+      sql`${t.name} IS NULL OR ${t.kind}::text IN ('channel', 'group')`,
     ),
     check(
       'conversations_channel_name_length',
       sql`${t.name} IS NULL OR char_length(${t.name}) BETWEEN 1 AND 100`,
+    ),
+    // A channel always has a non-empty name (the input schema trims and
+    // refuses empty ones); a group may have none. Groups with an empty input
+    // name store NULL.
+    check(
+      'conversations_channel_has_name',
+      sql`${t.kind}::text <> 'channel' OR ${t.name} IS NOT NULL`,
     ),
     // One direct conversation per pair in a workspace, decided by the database
     // even when both people open it at the same moment. Its first column also

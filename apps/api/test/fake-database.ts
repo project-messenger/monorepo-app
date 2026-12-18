@@ -12,7 +12,8 @@ export interface FakeQuery {
  * A stand-in for Drizzle in unit specs of services. Each statement
  * (`db.select().from().where()…`, `tx.update().set()…`) resolves to the next
  * answer of `answers`, in the order the service awaits them, and is recorded
- * in `queries`. `transaction(run)` just runs `run` with the same object.
+ * in `queries`. `transaction(run, options)` just runs `run` with the same
+ * object and records its options in `transactions`.
  *
  * What the SQL itself does (WHERE, locks, unique indexes) is not here: e2e
  * tests in test/ check it against real PostgreSQL. A spec checks what the
@@ -20,6 +21,7 @@ export interface FakeQuery {
  */
 export function fakeDatabase(answers: unknown[][]) {
   const queries: FakeQuery[] = [];
+  const transactions: Record<string, string>[] = [];
 
   function statement(kind: string): object {
     const query: FakeQuery = { kind, args: {} };
@@ -63,7 +65,13 @@ export function fakeDatabase(answers: unknown[][]) {
       queries.push({ kind: 'execute', args: { query } });
       return Promise.resolve([]);
     },
-    transaction: <T>(run: (tx: typeof db) => Promise<T>) => run(db),
+    transaction: <T>(
+      run: (tx: typeof db) => Promise<T>,
+      options?: Record<string, string>,
+    ) => {
+      transactions.push(options ?? {});
+      return run(db);
+    },
   };
-  return { db: db as unknown as Database, queries };
+  return { db: db as unknown as Database, queries, transactions };
 }

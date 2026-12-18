@@ -61,8 +61,9 @@ export interface ClientToServerEvents {
 /** Events the server sends. */
 export interface ServerToClientEvents {
   /**
-   * A new message in a conversation the user is in. If its `changeSeq` is not
-   * the client's number + 1, a change was missed: call `message:sync`.
+   * A new message in a conversation the user is in. If its `changeSeq` is
+   * greater than the client's number + 1, a change was missed: call
+   * `message:sync`. An older or repeated number is not a gap.
    */
   'message:new': (message: Message) => void;
   /** See `SocketExceptionSchema`. */
