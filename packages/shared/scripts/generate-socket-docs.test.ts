@@ -7,6 +7,7 @@ import {
   clientToServerEventDocs,
   messageErrorDescriptions,
   serverToClientEventDocs,
+  syncMessageErrorDescriptions,
 } from '../src/socket-docs.ts';
 import { WEBSOCKET_DOCS_PATH, renderSocketDocs } from './generate-socket-docs.ts';
 
@@ -27,6 +28,10 @@ test('describes every message error code', () => {
   for (const [code, description] of Object.entries(messageErrorDescriptions)) {
     assert.ok(markdown.includes(`\`${code}\``), `missing error code ${code}`);
     assert.ok(markdown.includes(description), `missing description of ${code}`);
+  }
+  for (const [code, description] of Object.entries(syncMessageErrorDescriptions)) {
+    assert.ok(markdown.includes(`\`${code}\``), `missing sync error code ${code}`);
+    assert.ok(markdown.includes(description), `missing sync description of ${code}`);
   }
 });
 

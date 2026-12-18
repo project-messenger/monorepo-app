@@ -63,6 +63,14 @@ export const messageErrorDescriptions = {
     'Сервер не смог выполнить запрос (например, база недоступна). Повторить с тем же `clientId`.',
 } satisfies Record<MessageError, string>;
 
+/** `message:sync` has no `clientId`: the same error codes need their own retry text. */
+export const syncMessageErrorDescriptions = {
+  ...messageErrorDescriptions,
+  invalid_payload: 'Payload не прошёл схему. Ошибка клиента, не повторять.',
+  unavailable:
+    'Сервер не смог выполнить запрос (например, база недоступна). Повторить `message:sync` с тем же `afterChangeSeq`.',
+} satisfies Record<MessageError, string>;
+
 export const clientToServerEventDocs = {
   'message:send': {
     summary: 'Отправить сообщение в переписку. Ack — сохранённое сообщение или ошибка.',
@@ -115,7 +123,7 @@ export const clientToServerEventDocs = {
         hasMore: 'Есть ли ещё порции.',
         lastChangeSeq: 'Счётчик изменений переписки на момент чтения.',
       },
-      errorDescriptions: messageErrorDescriptions,
+      errorDescriptions: syncMessageErrorDescriptions,
     },
   },
 } satisfies { [K in keyof ClientToServerEvents]: ClientEventDoc<K> };
@@ -146,7 +154,7 @@ export const serverToClientEventDocs = {
   exception: {
     summary: 'Сервер отклонил событие до обработчика; ack при этом не вызывается.',
     notes: [
-      'Если пришёл `exception` со `statusCode: 401`, обрабатывайте как `connect_error` `unauthorized`: проверить `GET /api/auth/me`. При 401 отправить пользователя на вход. При 200 переподключить сокет по docs/adr/0013-auth-server-session.md: если сокет уже отключён — вызвать `socket.connect()`; если ещё подключён — дождаться события `disconnect` не дольше заданного таймаута и затем вызвать `socket.connect()`, а по истечении таймаута вызвать `socket.disconnect()`, затем `socket.connect()`. Сервер обычно закрывает старый сокет сразу, но при потере межсерверного сообщения это может занять до проверки таймера сессии.',
+      'Если пришёл `exception` со `statusCode: 401`, обрабатывайте как `connect_error` `unauthorized`: проверить `GET /api/auth/me`. При 401 отправить пользователя на вход. При 200 переподключить сокет по docs/adr/0013-auth-server-session.md: если сокет уже отключён — вызвать `socket.connect()`; если ещё подключён — дождаться события `disconnect` не дольше заданного таймаута и затем вызвать `socket.connect()`, а по истечении таймаута вызвать `socket.disconnect()`, затем `socket.connect()`. Если проверка не дала 401 или 200 (сетевая ошибка или 5xx), повторить её с паузой до 401 или 200. Восстановление после `exception` привязывайте к соединению, в котором он пришёл (или объедините с обработкой `disconnect`), чтобы устаревший таймаут не отключил уже новое соединение. Сервер обычно закрывает старый сокет сразу, но при потере межсерверного сообщения это может занять до проверки таймера сессии.',
       'У ack всегда должен быть таймаут: при отказе guard\'а ack не придёт.',
     ],
     payload: {
