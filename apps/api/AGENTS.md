@@ -110,13 +110,16 @@ after the commit cannot delay the removal; the re-check restores rooms if the us
 Channel and group room revocation starts alongside that hook and does not wait for personal room reconciliation.
 `RealtimeRooms.leave()` removes local sockets synchronously; other instances process the Redis `socketsLeave`
 without confirmation and may still receive an in-flight `message:new` until they handle it. The hooks reconcile rooms
-against the current membership repeatedly; if the membership keeps changing or a re-check fails after joining, the
-joined rooms are left at once (fail closed) and a background retry is queued after a race or failed read. A
-successful reconciliation schedules nothing more: a single delayed pass was rejected because after a successful
-transition it could join again after a later removal; a late `socketsLeave` published by another instance can leave a
-DM socket out of `chat:<id>` until it reconnects or the chat is opened again (`message:sync` catches up), while in a
-self chat `message:send` additionally broadcasts `message:new` only for `kind = 'self'` to the sender's `user:<id>`
-room using the conversation kind read with the save (no query after commit). The sender is the only recipient there, so the owner's open tabs get new messages even if the `chat:<id>`
+against the current membership repeatedly; a failed re-check after joining keeps the join and queues a background
+retry (as the invitation handler did before, so a read failure does not take delivery from an active member), while
+exhausted attempts to stabilize the membership leave the joined rooms at once (fail closed). A successful
+reconciliation schedules nothing more: a single delayed pass was rejected because after a successful transition it
+could join again after a later removal; a late `socketsLeave` published by another instance can leave a DM socket out
+of `chat:<id>` until it reconnects or the chat is opened again (`message:sync` catches up), while in a self chat
+`message:send` additionally broadcasts `message:new` only for `kind = 'self'` to the sender's `user:<id>` room using
+the conversation kind read with the save (no query after commit). An already-authorized self-chat send can still reach
+the owner's other tabs through that user room after a local leave from `chat:<id>` (the ADR-0020 check-then-act
+window); it reveals nothing to other users and new requests are refused. The sender is the only recipient there, so the owner's open tabs get new messages even if the `chat:<id>`
 subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
 only to `chat:<id>`. Account deletion is not implemented yet
 (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the

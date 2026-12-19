@@ -702,7 +702,7 @@ describe('ConversationsService', () => {
       }
     });
 
-    it('leaves the rooms it joined when the after-join re-check fails', async () => {
+    it('keeps the rooms it joined when the after-join re-check fails and retries', async () => {
       vi.useFakeTimers();
       const error = vi
         .spyOn(Logger.prototype, 'error')
@@ -731,7 +731,7 @@ describe('ConversationsService', () => {
         ).resolves.toBeUndefined();
 
         expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
-        expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+        expect(rooms.leave).not.toHaveBeenCalled();
         expect(vi.getTimerCount()).toBe(1);
       } finally {
         error.mockRestore();

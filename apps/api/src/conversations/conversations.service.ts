@@ -406,11 +406,13 @@ export class ConversationsService implements OnModuleDestroy {
    * window, but after a successful change it gives a delayed action the
    * right to join again, so a later removal can be undone if its re-check
    * fails or the process stops (ADR-0026). A failed re-check after joining
-   * fails closed: the rooms joined in this pass are left at once instead of
-   * relying on the in-memory retry queue, which a stopped process would
-   * lose. With `leaveFirst` the sockets are taken out before the first
-   * membership read, so a failed read cannot delay a removal; the read then
-   * only decides whether to join them back.
+   * keeps the join and relies on the background retry, as the invitation
+   * handler did before, so a read failure does not take delivery from a
+   * member who is still in the workspace; only exhausted attempts to
+   * stabilize the membership take the joined rooms out (fail closed). With
+   * `leaveFirst` the sockets are taken out before the first membership read,
+   * so a failed read cannot delay a removal; the read then only decides
+   * whether to join them back.
    */
   private async reconcileRooms(
     userIds: string[],
@@ -424,40 +426,36 @@ export class ConversationsService implements OnModuleDestroy {
         this.rooms.leave(userId, rooms);
       }
     }
-    // Users this pass put into the rooms and has not taken out again. If a
-    // check fails, take them out immediately: the retry queue lives only in
-    // this process.
+    // Users this pass put into the rooms and has not taken out again. If the
+    // membership never stabilizes, take them out rather than leave an unknown
+    // join to the background retry. A failed read keeps the applied joins and
+    // throws to the caller, which queues the retry.
     const joined = new Set<string>();
     const leaveJoined = () => {
       for (const userId of joined) this.rooms.leave(userId, rooms);
       joined.clear();
     };
-    try {
-      let present = await this.presenceOf(userIds, workspaceId);
-      for (let attempt = 0; attempt < ROOM_RECONCILE_ATTEMPTS; attempt += 1) {
-        const inWorkspace = userIds.filter((userId) => present.has(userId));
-        const absent = userIds.filter((userId) => !present.has(userId));
-        if (inWorkspace.length > 0) {
-          this.rooms.join(inWorkspace, rooms);
-          for (const userId of inWorkspace) joined.add(userId);
-        }
-        for (const userId of absent) {
-          // The first pass with `leaveFirst` already took the sockets out right
-          // after the commit, before the membership read above; a later pass
-          // repeats it to undo a stale join.
-          if (!leaveFirst || attempt > 0) this.rooms.leave(userId, rooms);
-          joined.delete(userId);
-        }
-        const after = await this.presenceOf(userIds, workspaceId);
-        if (userIds.every((id) => present.has(id) === after.has(id))) {
-          joined.clear();
-          return;
-        }
-        present = after;
+    let present = await this.presenceOf(userIds, workspaceId);
+    for (let attempt = 0; attempt < ROOM_RECONCILE_ATTEMPTS; attempt += 1) {
+      const inWorkspace = userIds.filter((userId) => present.has(userId));
+      const absent = userIds.filter((userId) => !present.has(userId));
+      if (inWorkspace.length > 0) {
+        this.rooms.join(inWorkspace, rooms);
+        for (const userId of inWorkspace) joined.add(userId);
       }
-    } catch (err) {
-      leaveJoined();
-      throw err;
+      for (const userId of absent) {
+        // The first pass with `leaveFirst` already took the sockets out right
+        // after the commit, before the membership read above; a later pass
+        // repeats it to undo a stale join.
+        if (!leaveFirst || attempt > 0) this.rooms.leave(userId, rooms);
+        joined.delete(userId);
+      }
+      const after = await this.presenceOf(userIds, workspaceId);
+      if (userIds.every((id) => present.has(id) === after.has(id))) {
+        joined.clear();
+        return;
+      }
+      present = after;
     }
     // The membership kept changing between the reads: take the sockets out
     // now rather than leave a possibly stale join to the background retry.
