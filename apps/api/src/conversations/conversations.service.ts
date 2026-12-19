@@ -49,7 +49,7 @@ export class ConversationsService implements OnModuleDestroy {
   private roomReconcileTimer?: NodeJS.Timeout;
   private readonly pendingRoomReconciles = new Map<
     string,
-    { userId: string; workspaceId: string }
+    { userId: string; workspaceId: string; verifyOnly: boolean }
   >();
   private destroyed = false;
 
@@ -370,12 +370,16 @@ export class ConversationsService implements OnModuleDestroy {
    * meanwhile: a late leave must not undo a new invitation, and a late join
    * must not leave a removed user in the room. When the membership keeps
    * changing or a read fails, the reconciliation is retried in the
-   * background, so a race cannot leave a wrong room forever.
+   * background, so a race cannot leave a wrong room forever. Even after a
+   * clean pass, a delayed verification runs once more: the Redis adapter
+   * publishes `socketsLeave` without confirmation, and a leave sent by
+   * another instance can arrive after this instance’s join.
    */
   private async reconcileRooms(
     userIds: string[],
     workspaceId: string,
     rooms: string[],
+    verifyOnly = false,
   ): Promise<void> {
     let present = await this.presenceOf(userIds, workspaceId);
     for (let attempt = 0; attempt < ROOM_RECONCILE_ATTEMPTS; attempt += 1) {
@@ -386,7 +390,14 @@ export class ConversationsService implements OnModuleDestroy {
         this.rooms.leave(userId, rooms);
       }
       const after = await this.presenceOf(userIds, workspaceId);
-      if (userIds.every((id) => present.has(id) === after.has(id))) return;
+      if (userIds.every((id) => present.has(id) === after.has(id))) {
+        if (!verifyOnly) {
+          for (const userId of userIds) {
+            this.queueRoomReconciliation(userId, workspaceId, true);
+          }
+        }
+        return;
+      }
       present = after;
     }
     for (const userId of userIds) {
@@ -398,11 +409,12 @@ export class ConversationsService implements OnModuleDestroy {
     userId: string,
     workspaceId: string,
     errorMessage: string,
+    verifyOnly = false,
   ): Promise<void> {
     try {
       const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
       if (rooms.length > 0) {
-        await this.reconcileRooms([userId], workspaceId, rooms);
+        await this.reconcileRooms([userId], workspaceId, rooms, verifyOnly);
       }
     } catch (err) {
       this.logger.error(`${errorMessage}: ${describeDatabaseError(err)}`);
@@ -435,11 +447,20 @@ export class ConversationsService implements OnModuleDestroy {
     return new Set(members.map((member) => member.userId));
   }
 
-  private queueRoomReconciliation(userId: string, workspaceId: string): void {
+  private queueRoomReconciliation(
+    userId: string,
+    workspaceId: string,
+    verifyOnly = false,
+  ): void {
     if (this.destroyed) return;
-    this.pendingRoomReconciles.set(`${workspaceId}:${userId}`, {
+    const key = `${workspaceId}:${userId}`;
+    const existing = this.pendingRoomReconciles.get(key);
+    this.pendingRoomReconciles.set(key, {
       userId,
       workspaceId,
+      // A pending retry after a race or failure is stronger than a
+      // verification pass, so it must not be downgraded.
+      verifyOnly: existing ? existing.verifyOnly && verifyOnly : verifyOnly,
     });
     if (this.roomReconcileTimer) return;
     this.roomReconcileTimer = setTimeout(() => {
@@ -452,11 +473,12 @@ export class ConversationsService implements OnModuleDestroy {
   private async reconcilePendingRooms(): Promise<void> {
     const pending = [...this.pendingRoomReconciles.values()];
     this.pendingRoomReconciles.clear();
-    for (const { userId, workspaceId } of pending) {
+    for (const { userId, workspaceId, verifyOnly } of pending) {
       await this.reconcilePersonalRooms(
         userId,
         workspaceId,
         'Could not reconcile the conversation rooms of a member',
+        verifyOnly,
       );
     }
   }

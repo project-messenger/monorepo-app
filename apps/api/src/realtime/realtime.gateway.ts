@@ -151,8 +151,15 @@ export class RealtimeGateway
       return { ok: false, error: 'unavailable' };
     }
     if (ack.ok) {
+      // The sender’s own room covers their other tabs even if a room
+      // subscription was lost or a delayed leave arrived: in a self chat
+      // (“Избранное”, KAN-108) the sender is the only recipient. Socket.IO
+      // sends to the union of the rooms, so a socket in both gets one copy.
       socket
-        .to(chatRoom(ack.message.conversationId))
+        .to([
+          chatRoom(ack.message.conversationId),
+          userRoom(socket.data.userId),
+        ])
         .emit('message:new', ack.message);
     }
     return ack;

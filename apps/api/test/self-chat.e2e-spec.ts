@@ -16,6 +16,8 @@ import {
 } from './../src/conversations/conversations.table.js';
 import { MessagesService } from './../src/conversations/messages.service.js';
 import type { Database } from './../src/database/database.js';
+import { RealtimeRooms } from './../src/realtime/realtime-rooms.js';
+import { chatRoom } from './../src/realtime/rooms.js';
 import { users } from './../src/users/users.table.js';
 import {
   workspaceMembers,
@@ -453,6 +455,20 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       expect(await newTab.waitFor('message:new')).toEqual(message);
     });
 
+    it('delivers a self-chat message to the owner’s tab even after it lost the chat room', async () => {
+      const self = await openSelf(ann);
+      const senderTab = await socketOf(ann);
+      const receiverTab = await socketOf(ann, second);
+      // Simulate a room subscription that was lost or a delayed leave from
+      // another instance: the owner’s socket is no longer in chat:<self>.
+      second.app.get(RealtimeRooms).leave(ann.id, [chatRoom(self.id)]);
+      await settle();
+
+      const message = await sent(senderTab, self.id, 'still delivered');
+
+      expect(await receiverTab.waitFor('message:new')).toEqual(message);
+    });
+
     it('keeps the self chat closed to other members of the workspace', async () => {
       const self = await openSelf(ann);
       const annTab = await socketOf(ann);
@@ -881,8 +897,9 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       // The conversation stays in the database for the return.
       expect(await selfChatRows(ann.id)).toHaveLength(1);
 
-      // Back in the workspace straight in the database: the old sockets were
-      // not put back into the room, a new socket joins it.
+      // Back in the workspace straight in the database: the old sockets are
+      // not put back into the chat room, but the owner’s user room still
+      // delivers the self chat message; a new socket joins the chat room too.
       await db.insert(workspaceMembers).values({
         workspaceId,
         userId: ann.id,
@@ -896,8 +913,11 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       const newTab = await socketOf(ann, second);
       const secondMessage = await sent(newTab, self.id, 'after returning');
       await settle();
-      expect(annTab.received('message:new')).toEqual([firstMessage]);
-      expect(annFirstTab.received('message:new')).toEqual([]);
+      expect(annTab.received('message:new')).toEqual([
+        firstMessage,
+        secondMessage,
+      ]);
+      expect(annFirstTab.received('message:new')).toEqual([secondMessage]);
       const all = await http(ann)
         .get(`/api/conversations/${self.id}/messages`)
         .expect(200);

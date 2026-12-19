@@ -36,11 +36,17 @@ describe('ConversationsService', () => {
   };
 
   const rooms = { join: vi.fn(), leave: vi.fn() };
+  const instances: ConversationsService[] = [];
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new ConversationsService(fake.db, rooms as unknown as RealtimeRooms);
+    const conversations = new ConversationsService(
+      fake.db,
+      rooms as unknown as RealtimeRooms,
+    );
+    instances.push(conversations);
+    return conversations;
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
 
@@ -55,6 +61,12 @@ describe('ConversationsService', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+  });
+
+  afterEach(() => {
+    for (const conversations of instances.splice(0)) {
+      conversations.onModuleDestroy();
+    }
   });
 
   describe('openDirectMessage', () => {
@@ -537,6 +549,38 @@ describe('ConversationsService', () => {
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
     });
 
+    it('runs a delayed verification after a successful reconciliation so a late remote leave is undone', async () => {
+      vi.useFakeTimers();
+      const conversations = service([
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [{ userId: me }],
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
+
+      try {
+        await conversations.leaveWorkspaceRooms(me, workspaceId);
+
+        expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+        expect(vi.getTimerCount()).toBe(1);
+        rooms.join.mockClear();
+
+        // The delayed pass runs once even when the membership is unchanged;
+        // it puts the sockets back after a leave command from another
+        // instance arrived after the reconciliation above.
+        await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
+
+        expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+        expect(rooms.leave).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        conversations.onModuleDestroy();
+        vi.useRealTimers();
+      }
+    });
+
     it('retries a reconciliation in the background when the membership keeps changing', async () => {
       vi.useFakeTimers();
       const conversations = service([
@@ -545,6 +589,9 @@ describe('ConversationsService', () => {
         [],
         [{ userId: me }],
         [],
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [{ userId: me }],
         [{ id: 'c-1' }],
         [{ userId: me }],
         [{ userId: me }],
@@ -561,6 +608,12 @@ describe('ConversationsService', () => {
 
         expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:c-1']);
         expect(rooms.join).toHaveBeenCalledTimes(3);
+        // The successful background retry schedules the delayed verification.
+        expect(vi.getTimerCount()).toBe(1);
+
+        await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
+
+        expect(rooms.join).toHaveBeenCalledTimes(4);
         expect(vi.getTimerCount()).toBe(0);
       } finally {
         conversations.onModuleDestroy();

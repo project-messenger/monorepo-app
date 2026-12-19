@@ -103,9 +103,13 @@ safe. Leaving or being removed from the workspace keeps the self chat and its me
 access requires workspace membership, so the self chat disappears while the user is out and returns with the
 history when they are invited back. Workspace room hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm`
 and `self`, so the owner's sockets enter and leave the self chat room with the workspace; they reconcile rooms
-against the current membership repeatedly and retry in the background after a race or failed read. Account deletion is not implemented yet (ADR-0016/KAN-90); when it is, it
-must delete the self conversation and its messages in the same transaction (the `owner_id` FK already cascades on a
-hard user delete, and workspace deletion cascades conversations and messages).
+against the current membership repeatedly, retry in the background after a race or failed read, and schedule one
+delayed verification pass after a successful reconciliation so a late `socketsLeave` published by another instance
+cannot leave a socket out. `message:send` also broadcasts `message:new` to the sender's `user:<id>` room: in a self
+chat the sender is the only recipient, so the owner's open tabs get new messages even if the `chat:<id>` subscription
+is lost or delayed, and `message:sync` recovers anything missed. Account deletion is not implemented yet
+(ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
+`owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
 ### Database
 
@@ -175,7 +179,10 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
   by the socket's rooms) and returns the ack. Events of one kind (e.g. `message:send`) from one socket are handled
   one at a time (`IO_ADAPTER_OPTIONS` in `redis-io.adapter.ts`); events of different kinds may run in parallel.
 - To move sockets in or out of a room after a commit, use `RealtimeRooms` (`src/realtime/realtime-rooms.ts`): it
-  moves this instance's sockets directly and the other instances' through the Redis adapter.
+  moves this instance's sockets directly and the other instances' through the Redis adapter. The adapter publishes
+  `socketsJoin`/`socketsLeave` without confirmation and delivery order across publishers is not guaranteed, so a
+  reconciliation schedules a delayed verification pass; never rely on a single room command for a self chat's
+  `message:new` (the sender's `user:<id>` room is included in `message:send` broadcasts for that reason).
 
 ## Commands
 

@@ -339,7 +339,7 @@ describe('RealtimeGateway', () => {
       return socket;
     }
 
-    it('saves the message, answers the ack and sends it to the others in the room', async () => {
+    it('saves the message, answers the ack and sends it to the room and the sender’s other tabs', async () => {
       const socket = await connected();
       send.mockResolvedValue({ ok: true, message });
 
@@ -350,7 +350,10 @@ describe('RealtimeGateway', () => {
 
       expect(ack).toEqual({ ok: true, message });
       expect(send).toHaveBeenCalledWith('user-1', payload);
-      expect(socket.to).toHaveBeenCalledWith(`chat:${payload.conversationId}`);
+      expect(socket.to).toHaveBeenCalledWith([
+        `chat:${payload.conversationId}`,
+        'user:user-1',
+      ]);
       expect(socket.emit).toHaveBeenCalledWith('message:new', message);
     });
 
