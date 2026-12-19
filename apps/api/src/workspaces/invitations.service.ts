@@ -342,8 +342,9 @@ export class InvitationsService {
     { name, password }: RegisterByInvitationRequest,
   ): Promise<PublicUser> {
     // Before the transaction: hashing takes ~100 ms, and no lock should wait
-    // for it. A known limit until `@nestjs/throttler` (docs/backlog/auth.md):
-    // the route is public, so a made-up token costs us a hash before its 404.
+    // for it. The route is public, so a made-up token costs us a hash before
+    // its 404; the per-IP rate limit (KAN-124, src/rate-limit/) bounds how
+    // many such requests one client can send.
     const passwordHash = await this.passwords.hash(password);
     const user = await this.db.transaction(async (tx) => {
       const invitation = await takeInvitation(

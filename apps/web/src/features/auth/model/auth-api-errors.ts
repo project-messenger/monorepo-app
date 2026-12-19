@@ -56,6 +56,8 @@ export function authStatusErrorMessage(error: unknown): string | undefined {
     case "invalid_credentials":
     case "missing_credentials":
       return "Неверный email или пароль";
+    case "rate_limited":
+      return "Слишком много попыток, попробуйте позже";
     case "email_not_verified":
       return undefined;
     case "validation_failed":
