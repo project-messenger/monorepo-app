@@ -10,7 +10,7 @@ import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { ValidationErrorResponse } from '../common/error.schema.js';
 import { isForeignKeyViolation } from '../database/constraint-violation.js';
 import { describeDatabaseError } from '../database/database-error.js';
-import type { Database } from '../database/database.js';
+import type { Database, Transaction } from '../database/database.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { chatRoom } from '../realtime/rooms.js';
 import { users } from '../users/users.table.js';
@@ -49,7 +49,7 @@ export class ConversationsService implements OnModuleDestroy {
   private roomReconcileTimer?: NodeJS.Timeout;
   private readonly pendingRoomReconciles = new Map<
     string,
-    { userId: string; workspaceId: string; verifyOnly: boolean }
+    { userId: string; workspaceId: string }
   >();
   private destroyed = false;
 
@@ -346,19 +346,25 @@ export class ConversationsService implements OnModuleDestroy {
    * Takes the user's sockets out of the rooms of their direct conversations
    * and self chats in the workspace, on every instance. Call it after the
    * commit that removed them from the workspace, so a socket connecting
-   * meanwhile does not join them again (see RealtimeGateway). The sockets are
-   * taken out right after the rooms are read, before any membership re-check,
-   * so a failed read cannot delay the first removal (ADR-0020): the re-check
-   * only restores the rooms if the user was invited back meanwhile. Channel
-   * rooms are moved by `ChannelsService.leaveChannelRooms()`, which reconciles
-   * them with the current access. Never rejects: the removal is already done,
-   * and the rooms only decide where `message:new` goes; access to messages is
-   * checked in the database anyway.
+   * meanwhile does not join them again (see RealtimeGateway). `knownRooms`,
+   * read inside the removal transaction before the membership row was deleted,
+   * are left at once: a failed read after the commit does not delay the first
+   * removal (ADR-0020). `RealtimeRooms.leave()` removes local sockets
+   * synchronously; other instances process the Redis `socketsLeave` without
+   * confirmation and may still receive an in-flight `message:new` until they
+   * handle it. After the immediate leave, the membership re-check restores
+   * the rooms only if the user was invited back meanwhile. Channel rooms are
+   * moved by `ChannelsService.leaveChannelRooms()`, which reconciles them with
+   * the current access. Never rejects: the removal is already done, and the
+   * rooms only decide where `message:new` goes; access to messages is checked
+   * in the database anyway.
    */
   async leaveWorkspaceRooms(
     userId: string,
     workspaceId: string,
+    knownRooms: readonly string[] = [],
   ): Promise<void> {
+    if (knownRooms.length > 0) this.rooms.leave(userId, knownRooms);
     await this.reconcilePersonalRooms(
       userId,
       workspaceId,
@@ -368,54 +374,108 @@ export class ConversationsService implements OnModuleDestroy {
   }
 
   /**
+   * Whether the conversation is a personal self chat (KAN-108). The gateway
+   * uses it to add the sender's `user:<id>` room to `message:new` only for
+   * "Избранное"; other conversation kinds keep the room-only broadcast.
+   */
+  async isSelfChat(conversationId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.id, conversationId),
+          eq(conversations.kind, 'self'),
+        ),
+      );
+    return row !== undefined;
+  }
+
+  /**
+   * Rooms of the user's direct conversations and self chats in the workspace,
+   * read inside the caller's transaction before the membership row is deleted
+   * (`MembersService`): the immediate leave then does not depend on a read
+   * after the commit.
+   */
+  async workspaceRoomNames(
+    tx: Transaction,
+    workspaceId: string,
+    userId: string,
+  ): Promise<string[]> {
+    return this.personalRoomsIn(tx, userId, workspaceId);
+  }
+
+  /**
    * Moves the sockets after an open or a workspace membership change to the
    * state the database holds now, and re-checks until the membership stops
    * changing between the read and the move (ADR-0020). Another hook may act
    * meanwhile: a late leave must not undo a new invitation, and a late join
    * must not leave a removed user in the room. When the membership keeps
    * changing or a read fails, the reconciliation is retried in the
-   * background, so a race cannot leave a wrong room forever. Even after a
-   * clean pass, a delayed verification runs once more: the Redis adapter
-   * publishes `socketsLeave` without confirmation, and a leave sent by
-   * another instance can arrive after this instance’s join. With `leaveFirst`
-   * the sockets are taken out before the first membership read, so a failed
-   * read cannot delay a removal; the read then only decides whether to join
-   * them back.
+   * background, so a race cannot leave a wrong room forever.
+   *
+   * A successful pass schedules nothing more. A `socketsLeave` published by
+   * another instance through Redis without confirmation can still arrive
+   * after this instance’s join and take a socket out of `chat:<id>`: in a DM
+   * that can miss incoming `message:new` until the socket reconnects or the
+   * chat is opened again (`message:sync` catches up the changes); in a self
+   * chat the sender’s `user:<id>` broadcast delivers `message:new` meanwhile
+   * (KAN-108). A failed re-check after joining fails closed: the rooms joined
+   * in this pass are left at once instead of relying on the in-memory retry
+   * queue, which a stopped process would lose. With `leaveFirst` the sockets
+   * are taken out before the first membership read, so a failed read cannot
+   * delay a removal; the read then only decides whether to join them back.
    */
   private async reconcileRooms(
     userIds: string[],
     workspaceId: string,
     rooms: string[],
-    options: { verifyOnly?: boolean; leaveFirst?: boolean } = {},
+    options: { leaveFirst?: boolean } = {},
   ): Promise<void> {
-    const { verifyOnly = false, leaveFirst = false } = options;
+    const { leaveFirst = false } = options;
     if (leaveFirst) {
       for (const userId of userIds) {
         this.rooms.leave(userId, rooms);
       }
     }
-    let present = await this.presenceOf(userIds, workspaceId);
-    for (let attempt = 0; attempt < ROOM_RECONCILE_ATTEMPTS; attempt += 1) {
-      const inWorkspace = userIds.filter((userId) => present.has(userId));
-      const absent = userIds.filter((userId) => !present.has(userId));
-      if (inWorkspace.length > 0) this.rooms.join(inWorkspace, rooms);
-      for (const userId of absent) {
-        // The first pass with `leaveFirst` already took the sockets out right
-        // after the commit, before the membership read above; a later pass
-        // repeats it to undo a stale join.
-        if (!leaveFirst || attempt > 0) this.rooms.leave(userId, rooms);
-      }
-      const after = await this.presenceOf(userIds, workspaceId);
-      if (userIds.every((id) => present.has(id) === after.has(id))) {
-        if (!verifyOnly) {
-          for (const userId of userIds) {
-            this.queueRoomReconciliation(userId, workspaceId, true);
-          }
+    // Users this pass put into the rooms and has not taken out again. If a
+    // check fails, take them out immediately: the retry queue lives only in
+    // this process.
+    const joined = new Set<string>();
+    const leaveJoined = () => {
+      for (const userId of joined) this.rooms.leave(userId, rooms);
+      joined.clear();
+    };
+    try {
+      let present = await this.presenceOf(userIds, workspaceId);
+      for (let attempt = 0; attempt < ROOM_RECONCILE_ATTEMPTS; attempt += 1) {
+        const inWorkspace = userIds.filter((userId) => present.has(userId));
+        const absent = userIds.filter((userId) => !present.has(userId));
+        if (inWorkspace.length > 0) {
+          this.rooms.join(inWorkspace, rooms);
+          for (const userId of inWorkspace) joined.add(userId);
         }
-        return;
+        for (const userId of absent) {
+          // The first pass with `leaveFirst` already took the sockets out right
+          // after the commit, before the membership read above; a later pass
+          // repeats it to undo a stale join.
+          if (!leaveFirst || attempt > 0) this.rooms.leave(userId, rooms);
+          joined.delete(userId);
+        }
+        const after = await this.presenceOf(userIds, workspaceId);
+        if (userIds.every((id) => present.has(id) === after.has(id))) {
+          joined.clear();
+          return;
+        }
+        present = after;
       }
-      present = after;
+    } catch (err) {
+      leaveJoined();
+      throw err;
     }
+    // The membership kept changing between the reads: take the sockets out
+    // now rather than leave a possibly stale join to the background retry.
+    leaveJoined();
     for (const userId of userIds) {
       this.queueRoomReconciliation(userId, workspaceId);
     }
@@ -425,7 +485,7 @@ export class ConversationsService implements OnModuleDestroy {
     userId: string,
     workspaceId: string,
     errorMessage: string,
-    options: { verifyOnly?: boolean; leaveFirst?: boolean } = {},
+    options: { leaveFirst?: boolean } = {},
   ): Promise<void> {
     try {
       const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
@@ -463,21 +523,10 @@ export class ConversationsService implements OnModuleDestroy {
     return new Set(members.map((member) => member.userId));
   }
 
-  private queueRoomReconciliation(
-    userId: string,
-    workspaceId: string,
-    verifyOnly = false,
-  ): void {
+  private queueRoomReconciliation(userId: string, workspaceId: string): void {
     if (this.destroyed) return;
     const key = `${workspaceId}:${userId}`;
-    const existing = this.pendingRoomReconciles.get(key);
-    this.pendingRoomReconciles.set(key, {
-      userId,
-      workspaceId,
-      // A pending retry after a race or failure is stronger than a
-      // verification pass, so it must not be downgraded.
-      verifyOnly: existing ? existing.verifyOnly && verifyOnly : verifyOnly,
-    });
+    this.pendingRoomReconciles.set(key, { userId, workspaceId });
     if (this.roomReconcileTimer) return;
     this.roomReconcileTimer = setTimeout(() => {
       this.roomReconcileTimer = undefined;
@@ -489,12 +538,11 @@ export class ConversationsService implements OnModuleDestroy {
   private async reconcilePendingRooms(): Promise<void> {
     const pending = [...this.pendingRoomReconciles.values()];
     this.pendingRoomReconciles.clear();
-    for (const { userId, workspaceId, verifyOnly } of pending) {
+    for (const { userId, workspaceId } of pending) {
       await this.reconcilePersonalRooms(
         userId,
         workspaceId,
         'Could not reconcile the conversation rooms of a member',
-        { verifyOnly },
       );
     }
   }
@@ -523,7 +571,15 @@ export class ConversationsService implements OnModuleDestroy {
     userId: string,
     workspaceId: string,
   ): Promise<string[]> {
-    const rows = await this.db
+    return this.personalRoomsIn(this.db, userId, workspaceId);
+  }
+
+  private async personalRoomsIn(
+    db: Database | Transaction,
+    userId: string,
+    workspaceId: string,
+  ): Promise<string[]> {
+    const rows = await db
       .select({ id: conversations.id })
       .from(conversationMembers)
       .innerJoin(

@@ -105,10 +105,12 @@ export class MembersService {
   ): Promise<void> {
     let channelIds: string[] = [];
     let groupIds: string[] = [];
+    let personalRooms: string[] = [];
     await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         channelIds = [];
         groupIds = [];
+        personalRooms = [];
         const actor = await lockMembership(tx, userId, workspaceId);
         const target = await lockMember(tx, workspaceId, targetId);
         if (!target) throw memberNotFound();
@@ -132,6 +134,14 @@ export class MembersService {
           workspaceId,
           targetId,
         );
+        // Before the membership row: the rooms are passed to the hook after
+        // the commit, so its immediate leave does not depend on a later read
+        // of the user's conversations (KAN-108).
+        personalRooms = await this.conversations.workspaceRoomNames(
+          tx,
+          workspaceId,
+          targetId,
+        );
         // Only the membership: the user, their messages and tasks stay
         // (docs/permissions.md, "Исключение пользователя и сохранение
         // истории"). Messages keep their author (ADR-0019); tasks don't
@@ -142,22 +152,31 @@ export class MembersService {
       }),
     );
     // After the commit: their open sockets stop getting the messages of the
-    // workspace's conversations (ADR-0019).
-    await this.conversations.leaveWorkspaceRooms(targetId, workspaceId);
+    // workspace's conversations (ADR-0019). Channel and group revocation starts
+    // alongside the personal rooms and does not wait for their reconciliation.
     const roomIds = [...channelIds, ...groupIds];
-    if (roomIds.length > 0) {
-      await this.channels.leaveChannelRooms(targetId, roomIds);
-    }
+    const channelLeave =
+      roomIds.length > 0
+        ? this.channels.leaveChannelRooms(targetId, roomIds)
+        : Promise.resolve();
+    const personalLeave = this.conversations.leaveWorkspaceRooms(
+      targetId,
+      workspaceId,
+      personalRooms,
+    );
+    await Promise.all([channelLeave, personalLeave]);
   }
 
   /** Any member except the Owner (409 `owner_cannot_leave`). */
   async leave(userId: string, workspaceId: string): Promise<void> {
     let channelIds: string[] = [];
     let groupIds: string[] = [];
+    let personalRooms: string[] = [];
     await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         channelIds = [];
         groupIds = [];
+        personalRooms = [];
         const { role } = await lockMembership(tx, userId, workspaceId);
         if (!canLeaveWorkspace(role)) {
           throw new ConflictException(
@@ -177,16 +196,27 @@ export class MembersService {
           workspaceId,
           userId,
         );
+        personalRooms = await this.conversations.workspaceRoomNames(
+          tx,
+          workspaceId,
+          userId,
+        );
         await tx
           .delete(workspaceMembers)
           .where(membership(workspaceId, userId));
       }),
     );
-    await this.conversations.leaveWorkspaceRooms(userId, workspaceId);
     const roomIds = [...channelIds, ...groupIds];
-    if (roomIds.length > 0) {
-      await this.channels.leaveChannelRooms(userId, roomIds);
-    }
+    const channelLeave =
+      roomIds.length > 0
+        ? this.channels.leaveChannelRooms(userId, roomIds)
+        : Promise.resolve();
+    const personalLeave = this.conversations.leaveWorkspaceRooms(
+      userId,
+      workspaceId,
+      personalRooms,
+    );
+    await Promise.all([channelLeave, personalLeave]);
   }
 
   /**

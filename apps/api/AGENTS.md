@@ -103,14 +103,21 @@ retries a deadlock victim up to three times; a rolled-back transaction leaves no
 safe. Leaving or being removed from the workspace keeps the self chat and its membership row, as for DMs, but
 access requires workspace membership, so the self chat disappears while the user is out and returns with the
 history when they are invited back. Workspace room hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm`
-and `self`, so the owner's sockets enter and leave the self chat room with the workspace. `leaveWorkspaceRooms`
-takes the sockets out immediately after reading the rooms, before the membership re-check, so a failed check cannot
-delay the removal; the re-check restores rooms if the user was invited back meanwhile. The hooks reconcile rooms
-against the current membership repeatedly, retry in the background after a race or failed read, and schedule one
-delayed verification pass after a successful reconciliation so a late `socketsLeave` published by another instance
-cannot leave a socket out. `message:send` also broadcasts `message:new` to the sender's `user:<id>` room: in a self
-chat the sender is the only recipient, so the owner's open tabs get new messages even if the `chat:<id>` subscription
-is lost or delayed, and `message:sync` recovers anything missed. Account deletion is not implemented yet
+and `self`, so the owner's sockets enter and leave the self chat room with the workspace. `MembersService` reads the
+personal room names in the same transaction as the membership deletion (`workspaceRoomNames()`) and passes them to
+`leaveWorkspaceRooms()`, which takes local sockets out immediately before the membership re-check, so a failed read
+after the commit cannot delay the removal; the re-check restores rooms if the user was invited back meanwhile.
+Channel and group room revocation starts alongside that hook and does not wait for personal room reconciliation.
+`RealtimeRooms.leave()` removes local sockets synchronously; other instances process the Redis `socketsLeave`
+without confirmation and may still receive an in-flight `message:new` until they handle it. The hooks reconcile rooms
+against the current membership repeatedly; if the membership keeps changing or a re-check fails after joining, the
+joined rooms are left at once (fail closed) and a background retry is queued after a race or failed read. A
+successful reconciliation schedules nothing more: a late `socketsLeave` published by another instance can leave a
+DM socket out of `chat:<id>` until it reconnects or the chat is opened again (`message:sync` catches up), while in a
+self chat `message:send` additionally broadcasts `message:new` only for `kind = 'self'` to the sender's `user:<id>`
+room. The sender is the only recipient there, so the owner's open tabs get new messages even if the `chat:<id>`
+subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
+only to `chat:<id>`. Account deletion is not implemented yet
 (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
 `owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
@@ -130,7 +137,9 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
   callback must have no effects outside the database (or reset its local state inside the callback). The saved-from
   FK and its trigger update copy conversations and counters in another workspace, so workspace, project, member and
   group deletion plus saved-copy sends use it (ADR-0026). Do not try to keep a single global lock order across
-  workspaces for this.
+  workspaces for this. After an API-only rollback to a version before KAN-108 the old API does not retry these
+  deletions, so two concurrent workspace deletions with mutual saved copies can fail with `40P01`; stagger them or
+  return a compatible API with retries (see `deploy/OPERATIONS.md`).
 - Log a failed query with `describeDatabaseError(err)` (`src/database/database-error.ts`), never the error itself:
   its message and parameters may hold private message text.
 - Races ([ADR-0020](../../docs/adr/0020-check-then-act-races.md)): a few-ms window between a permission check and
@@ -184,8 +193,10 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
 - To move sockets in or out of a room after a commit, use `RealtimeRooms` (`src/realtime/realtime-rooms.ts`): it
   moves this instance's sockets directly and the other instances' through the Redis adapter. The adapter publishes
   `socketsJoin`/`socketsLeave` without confirmation and delivery order across publishers is not guaranteed, so a
-  reconciliation schedules a delayed verification pass; never rely on a single room command for a self chat's
-  `message:new` (the sender's `user:<id>` room is included in `message:send` broadcasts for that reason).
+  clean reconciliation schedules no delayed pass: a late remote leave can leave a DM socket out until reconnect or
+  reopening, and a failed re-check after joining fails closed. Never rely on a single room command for a self chat's
+  `message:new` (the sender's `user:<id>` room is added to `message:send` broadcasts only for `kind = 'self'` for
+  that reason; other kinds use only their conversation room).
 
 ## Commands
 

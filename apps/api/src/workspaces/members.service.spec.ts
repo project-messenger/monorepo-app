@@ -19,6 +19,7 @@ describe('MembersService', () => {
   const target = (role?: WorkspaceRole) => (role ? [{ role }] : []);
 
   const leaveWorkspaceRooms = vi.fn(() => Promise.resolve());
+  const workspaceRoomNames = vi.fn(() => Promise.resolve([] as string[]));
   const removeFromWorkspaceChannels = vi.fn(() =>
     Promise.resolve([] as string[]),
   );
@@ -37,7 +38,10 @@ describe('MembersService', () => {
     queries = fake.queries;
     return new MembersService(
       fake.db,
-      { leaveWorkspaceRooms } as unknown as ConversationsService,
+      {
+        leaveWorkspaceRooms,
+        workspaceRoomNames,
+      } as unknown as ConversationsService,
       channels as unknown as ChannelsService,
       groups as unknown as GroupsService,
     );
@@ -45,6 +49,7 @@ describe('MembersService', () => {
 
   beforeEach(() => {
     leaveWorkspaceRooms.mockClear();
+    workspaceRoomNames.mockClear();
     removeFromWorkspaceChannels.mockClear();
     leaveChannelRooms.mockClear();
     removeFromWorkspaceGroups.mockClear();
@@ -130,7 +135,7 @@ describe('MembersService', () => {
       await members.remove(me, workspace.id, other);
 
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
-      expect(leaveWorkspaceRooms).toHaveBeenCalledWith(other, workspace.id);
+      expect(leaveWorkspaceRooms).toHaveBeenCalledWith(other, workspace.id, []);
       expect(removeFromWorkspaceChannels).toHaveBeenCalledWith(
         expect.anything(),
         workspace.id,
@@ -161,6 +166,36 @@ describe('MembersService', () => {
 
       expect(leaveChannelRooms).toHaveBeenCalledWith(other, ['g-1']);
     });
+
+    it('passes the personal rooms read before the deletion and starts channel removal without waiting for the personal reconciliation', async () => {
+      workspaceRoomNames.mockResolvedValueOnce(['chat:c-1', 'chat:s-1']);
+      removeFromWorkspaceChannels.mockResolvedValueOnce(['ch-1']);
+      let finishPersonal!: () => void;
+      leaveWorkspaceRooms.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishPersonal = resolve;
+          }),
+      );
+      const members = service([...signedInAs('owner'), target('member'), []]);
+
+      const removing = members.remove(me, workspace.id, other);
+      await vi.waitFor(() => expect(leaveWorkspaceRooms).toHaveBeenCalled());
+
+      expect(workspaceRoomNames).toHaveBeenCalledWith(
+        expect.anything(),
+        workspace.id,
+        other,
+      );
+      expect(leaveWorkspaceRooms).toHaveBeenCalledWith(other, workspace.id, [
+        'chat:c-1',
+        'chat:s-1',
+      ]);
+      expect(leaveChannelRooms).toHaveBeenCalledWith(other, ['ch-1']);
+
+      finishPersonal();
+      await removing;
+    });
   });
 
   describe('leave', () => {
@@ -180,7 +215,7 @@ describe('MembersService', () => {
 
       await members.leave(me, workspace.id);
 
-      expect(leaveWorkspaceRooms).toHaveBeenCalledWith(me, workspace.id);
+      expect(leaveWorkspaceRooms).toHaveBeenCalledWith(me, workspace.id, []);
       expect(removeFromWorkspaceChannels).toHaveBeenCalledWith(
         expect.anything(),
         workspace.id,
@@ -209,6 +244,35 @@ describe('MembersService', () => {
       await members.leave(me, workspace.id);
 
       expect(leaveChannelRooms).toHaveBeenCalledWith(me, ['g-1']);
+    });
+
+    it('passes the personal rooms read before the deletion and starts channel removal without waiting for the personal reconciliation', async () => {
+      workspaceRoomNames.mockResolvedValueOnce(['chat:s-1']);
+      removeFromWorkspaceGroups.mockResolvedValueOnce(['g-1']);
+      let finishPersonal!: () => void;
+      leaveWorkspaceRooms.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishPersonal = resolve;
+          }),
+      );
+      const members = service([...signedInAs('member'), []]);
+
+      const leaving = members.leave(me, workspace.id);
+      await vi.waitFor(() => expect(leaveWorkspaceRooms).toHaveBeenCalled());
+
+      expect(workspaceRoomNames).toHaveBeenCalledWith(
+        expect.anything(),
+        workspace.id,
+        me,
+      );
+      expect(leaveWorkspaceRooms).toHaveBeenCalledWith(me, workspace.id, [
+        'chat:s-1',
+      ]);
+      expect(leaveChannelRooms).toHaveBeenCalledWith(me, ['g-1']);
+
+      finishPersonal();
+      await leaving;
     });
   });
 

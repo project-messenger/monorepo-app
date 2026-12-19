@@ -24,6 +24,7 @@ describe('RealtimeGateway', () => {
   const getSession = vi.fn();
   const authenticateConnection = vi.fn();
   const accessibleIds = vi.fn();
+  const isSelfChat = vi.fn();
   const leaveChannelRooms = vi.fn();
   const send = vi.fn();
   const sync = vi.fn();
@@ -87,6 +88,7 @@ describe('RealtimeGateway', () => {
     vi.useFakeTimers({ now });
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     accessibleIds.mockResolvedValue([]);
+    isSelfChat.mockResolvedValue(false);
     leaveChannelRooms.mockResolvedValue(undefined);
     endings = new SessionEndings();
     rooms = new RealtimeRooms();
@@ -96,7 +98,7 @@ describe('RealtimeGateway', () => {
       { getSession } as unknown as DrizzleSessionStore,
       endings,
       rooms,
-      { accessibleIds } as unknown as ConversationsService,
+      { accessibleIds, isSelfChat } as unknown as ConversationsService,
       { leaveChannelRooms } as unknown as ChannelsService,
       { send, sync } as unknown as MessagesService,
     );
@@ -339,7 +341,27 @@ describe('RealtimeGateway', () => {
       return socket;
     }
 
-    it('saves the message, answers the ack and sends it to the room and the sender’s other tabs', async () => {
+    it('saves the message, answers the ack and sends it to the room and the sender’s other tabs in a self chat', async () => {
+      const socket = await connected();
+      send.mockResolvedValue({ ok: true, message });
+      isSelfChat.mockResolvedValueOnce(true);
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: true, message });
+      expect(send).toHaveBeenCalledWith('user-1', payload);
+      expect(isSelfChat).toHaveBeenCalledWith(payload.conversationId);
+      expect(socket.to).toHaveBeenCalledWith([
+        `chat:${payload.conversationId}`,
+        'user:user-1',
+      ]);
+      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+    });
+
+    it('sends a message of another conversation kind only to the conversation room', async () => {
       const socket = await connected();
       send.mockResolvedValue({ ok: true, message });
 
@@ -349,10 +371,25 @@ describe('RealtimeGateway', () => {
       );
 
       expect(ack).toEqual({ ok: true, message });
-      expect(send).toHaveBeenCalledWith('user-1', payload);
       expect(socket.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
-        'user:user-1',
+      ]);
+      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+    });
+
+    it('still sends to the conversation room when the self-chat check fails', async () => {
+      const socket = await connected();
+      send.mockResolvedValue({ ok: true, message });
+      isSelfChat.mockRejectedValueOnce(new Error('connection refused'));
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: true, message });
+      expect(socket.to).toHaveBeenCalledWith([
+        `chat:${payload.conversationId}`,
       ]);
       expect(socket.emit).toHaveBeenCalledWith('message:new', message);
     });

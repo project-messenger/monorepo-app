@@ -2,6 +2,7 @@ import { HttpException, Logger } from '@nestjs/common';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { Transaction } from '../database/database.js';
 import type { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import {
   ConversationsService,
@@ -494,6 +495,32 @@ describe('ConversationsService', () => {
     });
   });
 
+  describe('isSelfChat', () => {
+    it('is true only for a conversation with kind self', async () => {
+      expect(await service([[{ id: 's-1' }]]).isSelfChat('s-1')).toBe(true);
+      expect(await service([[]]).isSelfChat('c-1')).toBe(false);
+    });
+  });
+
+  describe('workspaceRoomNames', () => {
+    it('gives the rooms of the user’s direct conversations and self chats', async () => {
+      const fake = fakeDatabase([[{ id: 'c-1' }, { id: 's-1' }]]);
+      const conversations = new ConversationsService(
+        fake.db,
+        rooms as unknown as RealtimeRooms,
+      );
+      instances.push(conversations);
+
+      expect(
+        await conversations.workspaceRoomNames(
+          fake.db as unknown as Transaction,
+          workspaceId,
+          me,
+        ),
+      ).toEqual(['chat:c-1', 'chat:s-1']);
+    });
+  });
+
   describe('leaveWorkspaceRooms', () => {
     it('takes the user’s sockets out of the rooms of the workspace’s direct conversations and self chats', async () => {
       const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }], [], []]);
@@ -552,12 +579,9 @@ describe('ConversationsService', () => {
       expect(rooms.leave).toHaveBeenNthCalledWith(2, me, ['chat:c-1']);
     });
 
-    it('runs a delayed verification after a successful reconciliation so a late remote leave is undone', async () => {
+    it('does not schedule another pass after a successful reconciliation', async () => {
       vi.useFakeTimers();
       const conversations = service([
-        [{ id: 'c-1' }],
-        [{ userId: me }],
-        [{ userId: me }],
         [{ id: 'c-1' }],
         [{ userId: me }],
         [{ userId: me }],
@@ -568,20 +592,41 @@ describe('ConversationsService', () => {
 
         expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
         expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
-        expect(vi.getTimerCount()).toBe(1);
-        rooms.join.mockClear();
-        rooms.leave.mockClear();
-
-        // The delayed pass runs once even when the membership is unchanged;
-        // it puts the sockets back after a leave command from another
-        // instance arrived after the reconciliation above.
-        await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
-
-        expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
-        expect(rooms.leave).not.toHaveBeenCalled();
         expect(vi.getTimerCount()).toBe(0);
       } finally {
         conversations.onModuleDestroy();
+        vi.useRealTimers();
+      }
+    });
+
+    it('takes the known rooms out immediately when the room read fails', async () => {
+      vi.useFakeTimers();
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, {
+        select: () => {
+          throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+        },
+      });
+      const failing = new ConversationsService(
+        fake.db,
+        rooms as unknown as RealtimeRooms,
+      );
+      instances.push(failing);
+
+      try {
+        await expect(
+          failing.leaveWorkspaceRooms(me, workspaceId, ['chat:c-1']),
+        ).resolves.toBeUndefined();
+
+        expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+        expect(rooms.leave).toHaveBeenCalledOnce();
+        expect(rooms.join).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(1);
+      } finally {
+        error.mockRestore();
         vi.useRealTimers();
       }
     });
@@ -605,20 +650,16 @@ describe('ConversationsService', () => {
       try {
         await conversations.leaveWorkspaceRooms(me, workspaceId);
 
+        // After the attempts ran out the sockets are taken out again rather
+        // than left joined until the background retry.
         expect(rooms.join).toHaveBeenCalledTimes(2);
-        expect(rooms.leave).toHaveBeenCalledTimes(2);
+        expect(rooms.leave).toHaveBeenCalledTimes(3);
         expect(vi.getTimerCount()).toBe(1);
 
         await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
 
         expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:c-1']);
         expect(rooms.join).toHaveBeenCalledTimes(3);
-        // The successful background retry schedules the delayed verification.
-        expect(vi.getTimerCount()).toBe(1);
-
-        await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
-
-        expect(rooms.join).toHaveBeenCalledTimes(4);
         expect(vi.getTimerCount()).toBe(0);
       } finally {
         conversations.onModuleDestroy();
@@ -661,6 +702,43 @@ describe('ConversationsService', () => {
           'Query failed: timeout',
         );
         expect(String(error.mock.calls[0][0])).not.toContain(me);
+        expect(vi.getTimerCount()).toBe(1);
+      } finally {
+        error.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves the rooms it joined when the after-join re-check fails', async () => {
+      vi.useFakeTimers();
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([[{ id: 'c-1' }], [{ userId: me }]]);
+      const select = fake.db.select.bind(fake.db);
+      let reads = 0;
+      Object.assign(fake.db, {
+        select: () => {
+          reads += 1;
+          if (reads > 2) {
+            throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+          }
+          return select();
+        },
+      });
+      const conversations = new ConversationsService(
+        fake.db,
+        rooms as unknown as RealtimeRooms,
+      );
+      instances.push(conversations);
+
+      try {
+        await expect(
+          conversations.joinWorkspaceRooms(me, workspaceId),
+        ).resolves.toBeUndefined();
+
+        expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+        expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
         expect(vi.getTimerCount()).toBe(1);
       } finally {
         error.mockRestore();

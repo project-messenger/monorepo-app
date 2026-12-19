@@ -151,16 +151,24 @@ export class RealtimeGateway
       return { ok: false, error: 'unavailable' };
     }
     if (ack.ok) {
-      // The sender’s own room covers their other tabs even if a room
-      // subscription was lost or a delayed leave arrived: in a self chat
-      // (“Избранное”, KAN-108) the sender is the only recipient. Socket.IO
-      // sends to the union of the rooms, so a socket in both gets one copy.
-      socket
-        .to([
-          chatRoom(ack.message.conversationId),
-          userRoom(socket.data.userId),
-        ])
-        .emit('message:new', ack.message);
+      // In a self chat (“Избранное”, KAN-108) the sender is the only
+      // recipient, so the sender’s own room covers their other tabs even if
+      // the chat room subscription was lost or a delayed leave arrived. Only
+      // the conversation room is used for other kinds: a socket removed from
+      // the room meanwhile must not get the event through its user room.
+      const rooms = [chatRoom(ack.message.conversationId)];
+      try {
+        if (await this.conversations.isSelfChat(ack.message.conversationId)) {
+          rooms.push(userRoom(socket.data.userId));
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Could not check whether the conversation is a self chat: ${describeDatabaseError(err)}`,
+        );
+      }
+      // Socket.IO sends to the union of the rooms, so a socket in both gets
+      // one copy.
+      socket.to(rooms).emit('message:new', ack.message);
     }
     return ack;
   }
