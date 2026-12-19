@@ -87,7 +87,8 @@ row per workspace and owner when requests race). The owner is
 give no access to somebody else's self chat. Messages use the same history endpoint and WebSocket events/rooms as
 other conversations; `message:send` accepts optional `savedFrom { conversationId, messageId }` only when the target
 conversation is the sender's self chat. The server checks that the source conversation is accessible to the sender
-and the source message belongs to it, then stores the two nullable columns (generic, so forwarding can allow other
+and the source message belongs to it, then copies the source message's text from the database (not from the client
+`text` payload) and stores the two nullable columns (generic, so forwarding can allow other
 target kinds later without a migration). A composite FK `(saved_from_conversation_id, saved_from_message_id) →
 messages(conversation_id, id)` with `ON DELETE SET NULL` keeps the saved copy's text when the original message or
 conversation is deleted; losing access to the source never affects the copy. Clearing the link goes through the

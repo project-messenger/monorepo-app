@@ -511,11 +511,16 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       const annTab = await socketOf(ann);
       const savedFrom = { conversationId: dm.id, messageId: original.id };
 
-      const saved = await sent(annTab, self.id, 'Saved copy', savedFrom);
+      const saved = await sent(
+        annTab,
+        self.id,
+        'Client text is ignored',
+        savedFrom,
+      );
 
       expect(saved).toMatchObject({
         conversationId: self.id,
-        text: 'Saved copy',
+        text: 'Original text',
         savedFrom,
       });
       const [row] = await db
@@ -548,7 +553,12 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       const self = await openSelf(ann);
       const annTab = await socketOf(ann);
       const savedFrom = { conversationId: group.id, messageId: original.id };
-      const saved = await sent(annTab, self.id, 'My copy', savedFrom);
+      const saved = await sent(
+        annTab,
+        self.id,
+        'Ignored client copy',
+        savedFrom,
+      );
 
       await http(owner)
         .delete(
@@ -565,7 +575,7 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       expect(history.body.messages).toEqual([saved]);
       expect((history.body.messages as MessageBody[])[0]).toMatchObject({
         id: saved.id,
-        text: 'My copy',
+        text: 'From the group',
         savedFrom,
       });
     });
@@ -575,7 +585,7 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       const annTab = await socketOf(ann);
       const original = await sent(annTab, group.id, 'Only in the group');
       const self = await openSelf(ann);
-      const saved = await sent(annTab, self.id, 'Still here', {
+      const saved = await sent(annTab, self.id, 'Ignored client copy', {
         conversationId: group.id,
         messageId: original.id,
       });
@@ -594,7 +604,7 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
       const [copy] = history.body.messages as MessageBody[];
       expect(copy).toMatchObject({
         id: saved.id,
-        text: 'Still here',
+        text: 'Only in the group',
         savedFrom: null,
       });
       // The cleared link is an edit of the copy: sync from the old number
@@ -706,7 +716,7 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
         if (sendAck.ok) {
           expect(sendAck).toMatchObject({
             ok: true,
-            message: { text: 'Copy' },
+            message: { text: 'Source' },
           });
         } else {
           expect(sendAck).toEqual({ ok: false, error: 'not_found' });

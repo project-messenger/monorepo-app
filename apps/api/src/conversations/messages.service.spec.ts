@@ -150,16 +150,17 @@ describe('MessagesService', () => {
       });
     });
 
-    it('saves the source of a copy in the self chat', async () => {
+    it('saves the source and the source text of a copy in the self chat', async () => {
       const saved = row('4', {
         clientId,
+        text: 'Original text',
         savedFromConversationId: sourceConversationId,
         savedFromMessageId: '7',
       });
       const messages = service([
         [selfConversation],
         [sourceConversation],
-        [{ id: '7' }],
+        [{ id: '7', text: 'Original text' }],
         [selfConversation],
         [],
         [{ lastSeq: '4', lastMessageAt: createdAt }],
@@ -168,6 +169,7 @@ describe('MessagesService', () => {
 
       const ack = await messages.send(me, {
         ...payload,
+        text: 'Ignored client text',
         savedFrom: { conversationId: sourceConversationId, messageId: '7' },
       });
 
@@ -179,6 +181,7 @@ describe('MessagesService', () => {
         },
       });
       expect(writes()[1].args.values).toMatchObject({
+        text: 'Original text',
         savedFromConversationId: sourceConversationId,
         savedFromMessageId: '7',
       });

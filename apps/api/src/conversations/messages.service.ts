@@ -258,6 +258,7 @@ export class MessagesService {
     // the copy conversation's counter, so locking the self chat first would
     // let a deletion and a copy send wait for each other. The stored columns
     // stay generic, so forwarding can allow other target kinds later.
+    let savedText: string | undefined;
     if (savedFrom) {
       const target = await findAccessibleConversation(
         tx,
@@ -283,9 +284,11 @@ export class MessagesService {
       }
       // FOR KEY SHARE makes a concurrent source deletion finish first (its
       // ON DELETE SET NULL and trigger update wait for nothing here), then
-      // this check finds no row and answers not_found.
+      // this check finds no row and answers not_found. The copy's text comes
+      // from the source row, not from the client payload, so the server
+      // guarantees the saved copy matches the original.
       const [sourceMessage] = await tx
-        .select({ id: messages.id })
+        .select({ id: messages.id, text: messages.text })
         .from(messages)
         .where(
           and(
@@ -302,6 +305,7 @@ export class MessagesService {
           conversationId,
         );
       }
+      savedText = sourceMessage.text;
     }
 
     // Locked first: sends to one conversation take numbers one at a time, in
@@ -361,7 +365,7 @@ export class MessagesService {
         clientId,
         seq: lastSeq,
         changeSeq: lastSeq,
-        text,
+        text: savedText ?? text,
         savedFromConversationId: savedFrom?.conversationId ?? null,
         savedFromMessageId: savedFrom?.messageId ?? null,
         // Set just above, so never null here.
