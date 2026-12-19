@@ -140,6 +140,23 @@ only to `chat:<id>`. Account deletion is not implemented yet
 (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
 `owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
+Threads (`MessagesService`, KAN-123): one-level replies. `messages.parent_id` points at a root user message
+(`parent_id IS NULL`, `kind = 'user'`) of the same conversation. A composite FK
+`(conversation_id, parent_id) → messages(conversation_id, id)` and the check `parent_id <> id` keep it in the
+same conversation and not to itself, with no `ON DELETE` action; partial indexes `messages_thread_replies_idx`
+and `messages_root_history_idx` serve thread pages and root-only history. A reply is an ordinary message with
+`parentId`: same `seq`/`changeSeq` counter, same `chat:<id>` room (a self chat still also goes to the owner's
+`user:<id>` room), same access and `clientId` idempotency; there is no separate thread room and no
+`message:updated` for the root. `message:send` accepts optional `parentId`; it is validated inside the
+conversation transaction after the retry lookup by `clientId` and before taking the next `seq`, and a
+missing/non-root/system/foreign message returns `invalid_payload` (a retry returns the saved message with its own
+`parentId` and current summary). The root summary (`replyCount`, `lastReplyAt`, `replyParticipantIds` ordered by
+each author's latest reply, latest first) is computed in the same snapshot for a page, `message:sync` or retry,
+never stored, and does not change the root's `changeSeq`; replies always carry the empty summary.
+`GET /api/conversations/:id/messages` returns only roots; `GET /api/conversations/:id/messages/:messageId/replies`
+pages one root's replies (404 without access or for a message that is not a root user message of the
+conversation); `message:sync` returns changed roots and replies. System messages are never replies.
+
 ### Database
 
 Drizzle v1 RC (`1.0.0-rc.6`, pinned), `pg` driver, `@nestjs/drizzle`; conventions — [ADR-0012](../../docs/adr/0012-orm-drizzle.md).

@@ -58,6 +58,7 @@ export function fakeDatabase(answers: unknown[][]) {
 
   const db = {
     select: () => statement('select'),
+    selectDistinctOn: () => statement('select'),
     insert: () => statement('insert'),
     update: () => statement('update'),
     delete: () => statement('delete'),

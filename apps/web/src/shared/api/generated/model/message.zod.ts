@@ -23,6 +23,16 @@ export const messageSavedFromOneConversationIdRegExp = new RegExp(
 export const messageSavedFromOneMessageIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
+export const messageParentIdRegExp = new RegExp("^[1-9][0-9]{0,18}$");
+export const messageReplyCountMin = 0;
+export const messageReplyCountMax = 9007199254740991;
+
+export const messageLastReplyAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const messageReplyParticipantIdsItemRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
 export const messageCreatedAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
@@ -43,6 +53,15 @@ export const Message = zod.object({
     }),
     zod.null(),
   ]),
+  parentId: zod.string().regex(messageParentIdRegExp).nullable(),
+  replyCount: zod.int().min(messageReplyCountMin).max(messageReplyCountMax),
+  lastReplyAt: zod.iso
+    .datetime({ offset: true })
+    .regex(messageLastReplyAtRegExp)
+    .nullable(),
+  replyParticipantIds: zod.array(
+    zod.uuid().regex(messageReplyParticipantIdsItemRegExp),
+  ),
   createdAt: zod.iso.datetime({ offset: true }).regex(messageCreatedAtRegExp),
 });
 
