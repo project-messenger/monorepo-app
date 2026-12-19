@@ -158,9 +158,10 @@ describe('MessagesService', () => {
       });
       const messages = service([
         [selfConversation],
-        [],
         [sourceConversation],
         [{ id: '7' }],
+        [selfConversation],
+        [],
         [{ lastSeq: '4', lastMessageAt: createdAt }],
         [saved],
       ]);
@@ -184,7 +185,7 @@ describe('MessagesService', () => {
     });
 
     it('refuses savedFrom outside the self chat', async () => {
-      const messages = service([[conversation], []]);
+      const messages = service([[conversation]]);
 
       expect(
         await messages.send(me, {
@@ -210,8 +211,8 @@ describe('MessagesService', () => {
     it('answers not_found when the source message is not in that conversation', async () => {
       const messages = service([
         [selfConversation],
-        [],
         [sourceConversation],
+        [],
         [],
       ]);
 
@@ -221,6 +222,25 @@ describe('MessagesService', () => {
           savedFrom: { conversationId: sourceConversationId, messageId: '7' },
         }),
       ).toEqual({ ok: false, error: 'not_found' });
+      expect(writes()).toEqual([]);
+    });
+
+    it('returns the saved copy on a retry after the source is gone', async () => {
+      const savedFrom = {
+        conversationId: sourceConversationId,
+        messageId: '7',
+      };
+      const saved = row('4', {
+        clientId,
+        savedFromConversationId: savedFrom.conversationId,
+        savedFromMessageId: savedFrom.messageId,
+      });
+      const messages = service([[selfConversation], [], [saved]]);
+
+      expect(await messages.send(me, { ...payload, savedFrom })).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
       expect(writes()).toEqual([]);
     });
 

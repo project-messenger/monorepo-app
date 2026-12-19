@@ -210,6 +210,48 @@ export class MessagesService {
     userId: string,
     { conversationId, clientId, text, savedFrom }: SendMessagePayload,
   ): Promise<SendMessageAck> {
+    // Saving a copy is allowed only in the personal self chat (KAN-108). The
+    // source message is checked and locked FOR KEY SHARE before the self chat
+    // row: deleting the source clears existing copies and its trigger updates
+    // the copy conversation's counter, so locking the self chat first would
+    // let a deletion and a copy send wait for each other. The stored columns
+    // stay generic, so forwarding can allow other target kinds later.
+    if (savedFrom) {
+      const target = await findAccessibleConversation(
+        tx,
+        userId,
+        conversationId,
+      );
+      if (!target) return { ok: false, error: 'not_found' };
+      if (target.kind !== 'self') {
+        return { ok: false, error: 'invalid_payload' };
+      }
+      const source = await findAccessibleConversation(
+        tx,
+        userId,
+        savedFrom.conversationId,
+      );
+      if (!source) {
+        return this.retryOrNotFound(tx, userId, clientId, conversationId);
+      }
+      // FOR KEY SHARE makes a concurrent source deletion finish first (its
+      // ON DELETE SET NULL and trigger update wait for nothing here), then
+      // this check finds no row and answers not_found.
+      const [sourceMessage] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, savedFrom.messageId),
+            eq(messages.conversationId, savedFrom.conversationId),
+          ),
+        )
+        .for('key share');
+      if (!sourceMessage) {
+        return this.retryOrNotFound(tx, userId, clientId, conversationId);
+      }
+    }
+
     // Locked first: sends to one conversation take numbers one at a time, in
     // the order they commit, and a retry waits for the first try to finish.
     const conversation = await findAccessibleConversation(
@@ -222,36 +264,7 @@ export class MessagesService {
 
     // A retry: the first try is committed, the lock above waited for it.
     const existing = await this.findByClientId(tx, userId, clientId);
-    if (existing) {
-      return existing.conversationId === conversationId
-        ? { ok: true, message: existing }
-        : { ok: false, error: 'invalid_payload' };
-    }
-
-    // Saving a copy is allowed only in the personal self chat (KAN-108); the
-    // source must exist and be readable by the sender right now. The stored
-    // columns stay generic, so forwarding can allow other target kinds later.
-    if (savedFrom) {
-      if (conversation.kind !== 'self') {
-        return { ok: false, error: 'invalid_payload' };
-      }
-      const source = await findAccessibleConversation(
-        tx,
-        userId,
-        savedFrom.conversationId,
-      );
-      if (!source) return { ok: false, error: 'not_found' };
-      const [sourceMessage] = await tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(
-          and(
-            eq(messages.id, savedFrom.messageId),
-            eq(messages.conversationId, savedFrom.conversationId),
-          ),
-        );
-      if (!sourceMessage) return { ok: false, error: 'not_found' };
-    }
+    if (existing) return retryAnswer(existing, conversationId);
 
     // A direct conversation is read-only once the other person has left the
     // workspace (ADR-0019).
@@ -304,6 +317,22 @@ export class MessagesService {
     return { ok: true, message: toMessage(row) };
   }
 
+  /**
+   * The saved copy with this `clientId` may have committed between the first
+   * read and the source check: return it, or `not_found` when there is none.
+   */
+  private async retryOrNotFound(
+    tx: Transaction,
+    userId: string,
+    clientId: string,
+    conversationId: string,
+  ): Promise<SendMessageAck> {
+    const existing = await this.findByClientId(tx, userId, clientId);
+    return existing
+      ? retryAnswer(existing, conversationId)
+      : { ok: false, error: 'not_found' };
+  }
+
   private async findByClientId(
     db: Database | Transaction,
     userId: string,
@@ -315,6 +344,15 @@ export class MessagesService {
       .where(and(eq(messages.userId, userId), eq(messages.clientId, clientId)));
     return row && toMessage(row);
   }
+}
+
+function retryAnswer(
+  existing: Message,
+  conversationId: string,
+): SendMessageAck {
+  return existing.conversationId === conversationId
+    ? { ok: true, message: existing }
+    : { ok: false, error: 'invalid_payload' };
 }
 
 // The database gives a Date; the contract has an ISO string. The two source

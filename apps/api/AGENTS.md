@@ -92,7 +92,8 @@ messages(conversation_id, id)` with `ON DELETE SET NULL` keeps the saved copy's 
 conversation is deleted; losing access to the source never affects the copy. Clearing the link goes through the
 trigger `messages_saved_from_clear`: it takes a new `changeSeq` from the copy conversation's `lastSeq` (same
 transaction), so `message:sync` returns the copy with `savedFrom: null`; the partial index
-`messages_saved_from_idx` serves the FK's lookup of copies. Leaving or being removed from the
+`messages_saved_from_idx` serves the FK's lookup of copies. A copy send locks the source message `FOR KEY SHARE`
+before locking the self chat row, so a concurrent source deletion and send do not deadlock. Leaving or being removed from the
 workspace keeps the self chat and its membership row, as for DMs, but access requires workspace membership, so the
 self chat disappears while the user is out and returns with the history when they are invited back. Workspace room
 hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm` and `self`, so the owner's sockets enter and leave

@@ -366,7 +366,9 @@ export class ConversationsService {
    * Reads the membership once more after a join and takes those no longer in
    * the workspace out of `rooms` again, as on connection (RealtimeGateway).
    * Otherwise a removal at that moment would leave their sockets in the
-   * rooms until they reconnect (ADR-0020).
+   * rooms until they reconnect (ADR-0020). Someone invited back after the
+   * read is joined again (with its own re-check), so a late leave does not
+   * cancel the new membership.
    */
   private async leaveIfRemoved(
     userIds: string[],
@@ -374,17 +376,22 @@ export class ConversationsService {
     rooms: string[],
   ): Promise<void> {
     const members = await this.membersOf(userIds, workspaceId);
-    for (const userId of userIds) {
-      if (!members.some((member) => member.userId === userId)) {
-        this.rooms.leave(userId, rooms);
-      }
+    const removed = userIds.filter(
+      (userId) => !members.some((member) => member.userId === userId),
+    );
+    for (const userId of removed) {
+      this.rooms.leave(userId, rooms);
+    }
+    if (removed.length > 0) {
+      await this.joinIfMember(removed, workspaceId, rooms);
     }
   }
 
   /**
-   * Reads the membership once more after a leave and puts those in the
-   * workspace again back into `rooms`: a removal and a new invitation can
-   * overlap, and the late leave must not undo the returning member's rooms.
+   * Reads the membership and puts those in the workspace into `rooms`: a
+   * removal and a new invitation can overlap, and a late leave must not undo
+   * the returning member's rooms. After joining, reads the membership once
+   * more and takes out those removed between the read and the join.
    */
   private async joinIfMember(
     userIds: string[],
@@ -392,9 +399,17 @@ export class ConversationsService {
     rooms: string[],
   ): Promise<void> {
     const members = await this.membersOf(userIds, workspaceId);
-    for (const userId of userIds) {
-      if (members.some((member) => member.userId === userId)) {
-        this.rooms.join([userId], rooms);
+    const present = userIds.filter((userId) =>
+      members.some((member) => member.userId === userId),
+    );
+    if (present.length === 0) return;
+    for (const userId of present) {
+      this.rooms.join([userId], rooms);
+    }
+    const still = await this.membersOf(present, workspaceId);
+    for (const userId of present) {
+      if (!still.some((member) => member.userId === userId)) {
+        this.rooms.leave(userId, rooms);
       }
     }
   }

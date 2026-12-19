@@ -169,6 +169,7 @@ describe('ConversationsService', () => {
         [],
         [conversation],
         [{ userId: me }],
+        [],
       ]);
 
       await conversations.openDirectMessage(me, workspaceId, other);
@@ -176,6 +177,7 @@ describe('ConversationsService', () => {
       expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:c-1']);
       expect(rooms.leave).toHaveBeenCalledOnce();
       expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:c-1']);
+      expect(rooms.join).toHaveBeenCalledOnce();
     });
 
     it('moves no sockets when the transaction fails', async () => {
@@ -282,12 +284,31 @@ describe('ConversationsService', () => {
         [selfConversation],
         [],
         [],
+        [],
       ]);
 
       await conversations.openSelfChat(me, workspaceId);
 
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:s-1']);
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:s-1']);
+    });
+
+    it('puts the owner back when invited again before the compensating join', async () => {
+      const conversations = service([
+        [{ userId: me }],
+        [selfConversation],
+        [],
+        [],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
+
+      await conversations.openSelfChat(me, workspaceId);
+
+      expect(rooms.leave).toHaveBeenCalledOnce();
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:s-1']);
+      expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:s-1']);
+      expect(rooms.join).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -354,12 +375,27 @@ describe('ConversationsService', () => {
     });
 
     it('takes them out again when the user was removed meanwhile', async () => {
-      const conversations = service([[{ id: 'c-1' }], []]);
+      const conversations = service([[{ id: 'c-1' }], [], []]);
 
       await conversations.joinWorkspaceRooms(me, workspaceId);
 
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+    });
+
+    it('puts them back when the user returned while the removal was finishing', async () => {
+      const conversations = service([
+        [{ id: 'c-1' }],
+        [],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
+
+      await conversations.joinWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+      expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:c-1']);
+      expect(rooms.join).toHaveBeenCalledTimes(2);
     });
 
     it('does nothing without conversations', async () => {
@@ -406,12 +442,26 @@ describe('ConversationsService', () => {
     });
 
     it('puts them back when the user was invited again meanwhile', async () => {
-      const conversations = service([[{ id: 'c-1' }], [{ userId: me }]]);
+      const conversations = service([
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
 
       await conversations.leaveWorkspaceRooms(me, workspaceId);
 
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+    });
+
+    it('takes them out again when the user was removed while the join was checked', async () => {
+      const conversations = service([[{ id: 'c-1' }], [{ userId: me }], []]);
+
+      await conversations.leaveWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledTimes(2);
     });
 
     it('logs a failed query without its parameters and does not reject', async () => {

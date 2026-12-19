@@ -4,7 +4,7 @@ import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import request from 'supertest';
 import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
@@ -14,6 +14,7 @@ import {
   conversations,
   messages,
 } from './../src/conversations/conversations.table.js';
+import { MessagesService } from './../src/conversations/messages.service.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
 import {
@@ -237,6 +238,23 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
 
   function settle(ms = 200) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /** Waits until some backend is blocked by the transaction of `pid`. */
+  async function waitForBlockedBy(pid: number): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const rows = (await db.execute(
+        sql`
+          select count(*)::int as count
+          from pg_stat_activity
+          where ${pid} = any(pg_blocking_pids(pid))
+        `,
+        'objects',
+      )) as { count: number }[];
+      if ((rows[0]?.count ?? 0) > 0) return;
+      await settle(20);
+    }
+    throw new Error(`Nobody is waiting for the transaction ${pid}`);
   }
 
   async function selfChatRows(userId: string) {
@@ -501,6 +519,63 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
         hasMore: false,
         lastChangeSeq: copy.changeSeq,
       });
+    });
+
+    it('waits for a concurrent source deletion instead of deadlocking', async () => {
+      const group = await createGroup(owner, [ann.id]);
+      const ownerTab = await socketOf(owner);
+      const original = await sent(ownerTab, group.id, 'Source');
+      const self = await openSelf(ann);
+      const annTab = await socketOf(ann);
+      const savedFrom = { conversationId: group.id, messageId: original.id };
+      await sent(annTab, self.id, 'First copy', savedFrom);
+
+      let sourceLocked!: (pid: number) => void;
+      let allowDelete!: () => void;
+      const locked = new Promise<number>((resolve) => {
+        sourceLocked = resolve;
+      });
+      const mayDelete = new Promise<void>((resolve) => {
+        allowDelete = resolve;
+      });
+      const deleting = db.transaction(async (tx) => {
+        const rows = (await tx.execute(
+          sql`select pg_backend_pid() as pid`,
+          'objects',
+        )) as { pid: number }[];
+        await tx
+          .select({ id: messages.id })
+          .from(messages)
+          .where(eq(messages.id, original.id))
+          .for('update');
+        sourceLocked(rows[0].pid);
+        await mayDelete;
+        await tx.delete(messages).where(eq(messages.id, original.id));
+      });
+      const pid = await locked;
+
+      const sending = first.app.get(MessagesService).send(ann.id, {
+        conversationId: self.id,
+        clientId: randomUUID(),
+        text: 'Second copy',
+        savedFrom,
+      });
+      try {
+        // The send must wait for the deletion while holding no lock of the
+        // self chat: otherwise the deletion's trigger update of the self chat
+        // waits for the send and PostgreSQL aborts one of them.
+        await waitForBlockedBy(pid);
+      } finally {
+        allowDelete();
+      }
+      const [ack] = await Promise.all([sending, deleting]);
+
+      expect(ack).toEqual({ ok: false, error: 'not_found' });
+      const copies = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.conversationId, self.id));
+      expect(copies).toHaveLength(1);
     });
 
     it('refuses savedFrom outside the self chat', async () => {
