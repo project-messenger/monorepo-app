@@ -197,22 +197,10 @@ describe('MessagesService', () => {
     });
 
     it('answers not_found when the source conversation is not accessible', async () => {
-      const messages = service([[selfConversation], [], []]);
-
-      expect(
-        await messages.send(me, {
-          ...payload,
-          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
-        }),
-      ).toEqual({ ok: false, error: 'not_found' });
-      expect(writes()).toEqual([]);
-    });
-
-    it('answers not_found when the source message is not in that conversation', async () => {
       const messages = service([
         [selfConversation],
-        [sourceConversation],
         [],
+        [selfConversation],
         [],
       ]);
 
@@ -223,9 +211,31 @@ describe('MessagesService', () => {
         }),
       ).toEqual({ ok: false, error: 'not_found' });
       expect(writes()).toEqual([]);
+      // The fallback locks the target before reading the retry: a first send
+      // already holding it must commit before this lookup.
+      expect(queries[2].args.for).toBe('update');
     });
 
-    it('returns the saved copy on a retry after the source is gone', async () => {
+    it('answers not_found when the source message is not in that conversation', async () => {
+      const messages = service([
+        [selfConversation],
+        [sourceConversation],
+        [],
+        [selfConversation],
+        [],
+      ]);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+      expect(writes()).toEqual([]);
+      expect(queries[3].args.for).toBe('update');
+    });
+
+    it('returns the saved copy on a retry after the source conversation is gone', async () => {
       const savedFrom = {
         conversationId: sourceConversationId,
         messageId: '7',
@@ -235,7 +245,37 @@ describe('MessagesService', () => {
         savedFromConversationId: savedFrom.conversationId,
         savedFromMessageId: savedFrom.messageId,
       });
-      const messages = service([[selfConversation], [], [saved]]);
+      const messages = service([
+        [selfConversation],
+        [],
+        [selfConversation],
+        [saved],
+      ]);
+
+      expect(await messages.send(me, { ...payload, savedFrom })).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('returns the saved copy on a retry after the source message is gone', async () => {
+      const savedFrom = {
+        conversationId: sourceConversationId,
+        messageId: '7',
+      };
+      const saved = row('4', {
+        clientId,
+        savedFromConversationId: savedFrom.conversationId,
+        savedFromMessageId: savedFrom.messageId,
+      });
+      const messages = service([
+        [selfConversation],
+        [sourceConversation],
+        [],
+        [selfConversation],
+        [saved],
+      ]);
 
       expect(await messages.send(me, { ...payload, savedFrom })).toEqual({
         ok: true,
@@ -285,6 +325,36 @@ describe('MessagesService', () => {
           'connection refused',
         );
       });
+    });
+
+    it('retries the transaction after a PostgreSQL deadlock', async () => {
+      const cause = new DatabaseError('deadlock detected', 0, 'error');
+      cause.code = '40P01';
+      const deadlock = new DrizzleQueryError('insert …', [], cause);
+      const saved = row('4', { clientId });
+      const fake = fakeDatabase([
+        [conversation],
+        [],
+        [{ userId: other }],
+        [{ lastSeq: '4' }],
+        [saved],
+      ]);
+      const transaction = fake.db.transaction.bind(fake.db);
+      let attempts = 0;
+      Object.assign(fake.db, {
+        transaction: (...args: Parameters<typeof transaction>) => {
+          attempts += 1;
+          if (attempts === 1) return Promise.reject(deadlock);
+          return transaction(...args);
+        },
+      });
+      const messages = new MessagesService(fake.db);
+
+      expect(await messages.send(me, payload)).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
+      expect(attempts).toBe(2);
     });
 
     it('answers not_found when the saved source was deleted before the insert', async () => {

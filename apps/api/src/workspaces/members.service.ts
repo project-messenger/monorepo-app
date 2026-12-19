@@ -12,6 +12,7 @@ import { ChannelsService } from '../conversations/channels.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { GroupsService } from '../conversations/groups.service.js';
 import type { Database, Transaction } from '../database/database.js';
+import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import { users } from '../users/users.table.js';
 import type {
   AssignableWorkspaceRole,
@@ -104,38 +105,42 @@ export class MembersService {
   ): Promise<void> {
     let channelIds: string[] = [];
     let groupIds: string[] = [];
-    await this.db.transaction(async (tx) => {
-      const actor = await lockMembership(tx, userId, workspaceId);
-      const target = await lockMember(tx, workspaceId, targetId);
-      if (!target) throw memberNotFound();
-      if (!canRemoveMember(actor.role, target.role)) {
-        throw new ForbiddenException('Not allowed to remove this member');
-      }
-      // Before the membership row: project_members still has the user's
-      // projects, which the hook needs to find open channels without a
-      // conversation_members row (KAN-106). Project membership cascades, but a
-      // closed channel is not a project membership: leave every channel of
-      // the workspace explicitly too.
-      channelIds = await this.channels.removeFromWorkspaceChannels(
-        tx,
-        workspaceId,
-        targetId,
-      );
-      // Groups need the same cleanup: a removed workspace member cannot stay
-      // in its groups; ownership passes on and empty groups are deleted.
-      groupIds = await this.groups.removeFromWorkspaceGroups(
-        tx,
-        workspaceId,
-        targetId,
-      );
-      // Only the membership: the user, their messages and tasks stay
-      // (docs/permissions.md, "Исключение пользователя и сохранение
-      // истории"). Messages keep their author (ADR-0019); tasks don't
-      // exist yet, and their tasks will lose the assignee here.
-      await tx
-        .delete(workspaceMembers)
-        .where(membership(workspaceId, targetId));
-    });
+    await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        channelIds = [];
+        groupIds = [];
+        const actor = await lockMembership(tx, userId, workspaceId);
+        const target = await lockMember(tx, workspaceId, targetId);
+        if (!target) throw memberNotFound();
+        if (!canRemoveMember(actor.role, target.role)) {
+          throw new ForbiddenException('Not allowed to remove this member');
+        }
+        // Before the membership row: project_members still has the user's
+        // projects, which the hook needs to find open channels without a
+        // conversation_members row (KAN-106). Project membership cascades, but a
+        // closed channel is not a project membership: leave every channel of
+        // the workspace explicitly too.
+        channelIds = await this.channels.removeFromWorkspaceChannels(
+          tx,
+          workspaceId,
+          targetId,
+        );
+        // Groups need the same cleanup: a removed workspace member cannot stay
+        // in its groups; ownership passes on and empty groups are deleted.
+        groupIds = await this.groups.removeFromWorkspaceGroups(
+          tx,
+          workspaceId,
+          targetId,
+        );
+        // Only the membership: the user, their messages and tasks stay
+        // (docs/permissions.md, "Исключение пользователя и сохранение
+        // истории"). Messages keep their author (ADR-0019); tasks don't
+        // exist yet, and their tasks will lose the assignee here.
+        await tx
+          .delete(workspaceMembers)
+          .where(membership(workspaceId, targetId));
+      }),
+    );
     // After the commit: their open sockets stop getting the messages of the
     // workspace's conversations (ADR-0019).
     await this.conversations.leaveWorkspaceRooms(targetId, workspaceId);
@@ -149,28 +154,34 @@ export class MembersService {
   async leave(userId: string, workspaceId: string): Promise<void> {
     let channelIds: string[] = [];
     let groupIds: string[] = [];
-    await this.db.transaction(async (tx) => {
-      const { role } = await lockMembership(tx, userId, workspaceId);
-      if (!canLeaveWorkspace(role)) {
-        throw new ConflictException(
-          'The Owner must transfer ownership or delete the workspace first',
-          { errorCode: 'owner_cannot_leave' },
+    await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        channelIds = [];
+        groupIds = [];
+        const { role } = await lockMembership(tx, userId, workspaceId);
+        if (!canLeaveWorkspace(role)) {
+          throw new ConflictException(
+            'The Owner must transfer ownership or delete the workspace first',
+            { errorCode: 'owner_cannot_leave' },
+          );
+        }
+        // Before the membership row: see remove(). Project membership cascades;
+        // channel membership rows need this hook.
+        channelIds = await this.channels.removeFromWorkspaceChannels(
+          tx,
+          workspaceId,
+          userId,
         );
-      }
-      // Before the membership row: see remove(). Project membership cascades;
-      // channel membership rows need this hook.
-      channelIds = await this.channels.removeFromWorkspaceChannels(
-        tx,
-        workspaceId,
-        userId,
-      );
-      groupIds = await this.groups.removeFromWorkspaceGroups(
-        tx,
-        workspaceId,
-        userId,
-      );
-      await tx.delete(workspaceMembers).where(membership(workspaceId, userId));
-    });
+        groupIds = await this.groups.removeFromWorkspaceGroups(
+          tx,
+          workspaceId,
+          userId,
+        );
+        await tx
+          .delete(workspaceMembers)
+          .where(membership(workspaceId, userId));
+      }),
+    );
     await this.conversations.leaveWorkspaceRooms(userId, workspaceId);
     const roomIds = [...channelIds, ...groupIds];
     if (roomIds.length > 0) {

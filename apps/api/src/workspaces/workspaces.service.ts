@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
+import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import { lockMembership, workspaceNotFound } from './workspace-locks.js';
 import {
   canDeleteWorkspace,
@@ -87,12 +88,16 @@ export class WorkspacesService {
    * with the workspace (ON DELETE CASCADE).
    */
   async remove(userId: string, id: string): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const { role } = await lockMembership(tx, userId, id);
-      if (!canDeleteWorkspace(role)) {
-        throw new ForbiddenException('Only the Owner may delete the workspace');
-      }
-      await tx.delete(workspaces).where(eq(workspaces.id, id));
-    });
+    await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const { role } = await lockMembership(tx, userId, id);
+        if (!canDeleteWorkspace(role)) {
+          throw new ForbiddenException(
+            'Only the Owner may delete the workspace',
+          );
+        }
+        await tx.delete(workspaces).where(eq(workspaces.id, id));
+      }),
+    );
   }
 }

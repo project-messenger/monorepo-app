@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
@@ -18,6 +19,11 @@ import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import { findAccessibleConversationIds } from './conversation-access.js';
 import type { DirectMessage, SelfChat } from './conversations.schema.js';
 import { conversationMembers, conversations } from './conversations.table.js';
+
+/** Immediate membership re-checks while moving rooms before a retry is queued. */
+export const ROOM_RECONCILE_ATTEMPTS = 3;
+/** Pause before retrying a room reconciliation that hit a race or a failure. */
+export const ROOM_RECONCILE_RETRY_MS = 5_000;
 
 const selfChatColumns = {
   id: conversations.id,
@@ -38,13 +44,26 @@ const selfChatColumns = {
  * stays as well; only its owner can see it).
  */
 @Injectable()
-export class ConversationsService {
+export class ConversationsService implements OnModuleDestroy {
   private readonly logger = new Logger(ConversationsService.name);
+  private roomReconcileTimer?: NodeJS.Timeout;
+  private readonly pendingRoomReconciles = new Map<
+    string,
+    { userId: string; workspaceId: string }
+  >();
+  private destroyed = false;
 
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly rooms: RealtimeRooms,
   ) {}
+
+  onModuleDestroy(): void {
+    this.destroyed = true;
+    if (this.roomReconcileTimer) clearTimeout(this.roomReconcileTimer);
+    this.roomReconcileTimer = undefined;
+    this.pendingRoomReconciles.clear();
+  }
 
   /**
    * The direct conversation of the current user with `otherId` in the
@@ -121,11 +140,9 @@ export class ConversationsService {
 
     // After the commit, so a socket that joins can already read it. Also for
     // a conversation that existed: joining twice does nothing.
-    const room = [chatRoom(conversation.id)];
-    this.rooms.join([userId, otherId], room);
-    // Removed between the first read and the join: the removal may have taken
-    // the sockets out before they came in (ADR-0020).
-    await this.leaveIfRemoved([userId, otherId], workspaceId, room);
+    await this.reconcileOpenedRoom([userId, otherId], workspaceId, [
+      chatRoom(conversation.id),
+    ]);
     return {
       id: conversation.id,
       workspaceId: conversation.workspaceId,
@@ -202,11 +219,9 @@ export class ConversationsService {
 
     // After the commit, so a socket that joins can already read it. Only the
     // owner's sockets join the room.
-    const room = [chatRoom(conversation.id)];
-    this.rooms.join([userId], room);
-    // Removed between the first read and the join: the removal may have taken
-    // the sockets out before they came in (ADR-0020).
-    await this.leaveIfRemoved([userId], workspaceId, room);
+    await this.reconcileOpenedRoom([userId], workspaceId, [
+      chatRoom(conversation.id),
+    ]);
     return {
       id: conversation.id,
       workspaceId: conversation.workspaceId,
@@ -320,18 +335,11 @@ export class ConversationsService {
    * like leaveWorkspaceRooms.
    */
   async joinWorkspaceRooms(userId: string, workspaceId: string): Promise<void> {
-    try {
-      const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
-      if (rooms.length === 0) return;
-      this.rooms.join([userId], rooms);
-      // Removed again between the commit and the join: the removal may have
-      // taken the sockets out before they came in.
-      await this.leaveIfRemoved([userId], workspaceId, rooms);
-    } catch (err) {
-      this.logger.error(
-        `Could not put the sockets of a returning member into the conversation rooms: ${describeDatabaseError(err)}`,
-      );
-    }
+    await this.reconcilePersonalRooms(
+      userId,
+      workspaceId,
+      'Could not put the sockets of a returning member into the conversation rooms',
+    );
   }
 
   /**
@@ -348,69 +356,108 @@ export class ConversationsService {
     userId: string,
     workspaceId: string,
   ): Promise<void> {
-    try {
-      const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
-      if (rooms.length === 0) return;
-      this.rooms.leave(userId, rooms);
-      // Invited back between the removal and the leave: the invitation hook
-      // may have put the sockets into the rooms before they were taken out.
-      await this.joinIfMember([userId], workspaceId, rooms);
-    } catch (err) {
-      this.logger.error(
-        `Could not take the sockets of a removed member out of the conversation rooms: ${describeDatabaseError(err)}`,
-      );
-    }
+    await this.reconcilePersonalRooms(
+      userId,
+      workspaceId,
+      'Could not take the sockets of a removed member out of the conversation rooms',
+    );
   }
 
   /**
-   * Reads the membership once more after a join and takes those no longer in
-   * the workspace out of `rooms` again, as on connection (RealtimeGateway).
-   * Otherwise a removal at that moment would leave their sockets in the
-   * rooms until they reconnect (ADR-0020). Someone invited back after the
-   * read is joined again (with its own re-check), so a late leave does not
-   * cancel the new membership.
+   * Moves the sockets after an open or a workspace membership change to the
+   * state the database holds now, and re-checks until the membership stops
+   * changing between the read and the move (ADR-0020). Another hook may act
+   * meanwhile: a late leave must not undo a new invitation, and a late join
+   * must not leave a removed user in the room. When the membership keeps
+   * changing or a read fails, the reconciliation is retried in the
+   * background, so a race cannot leave a wrong room forever.
    */
-  private async leaveIfRemoved(
+  private async reconcileRooms(
     userIds: string[],
     workspaceId: string,
     rooms: string[],
   ): Promise<void> {
-    const members = await this.membersOf(userIds, workspaceId);
-    const removed = userIds.filter(
-      (userId) => !members.some((member) => member.userId === userId),
-    );
-    for (const userId of removed) {
-      this.rooms.leave(userId, rooms);
-    }
-    if (removed.length > 0) {
-      await this.joinIfMember(removed, workspaceId, rooms);
-    }
-  }
-
-  /**
-   * Reads the membership and puts those in the workspace into `rooms`: a
-   * removal and a new invitation can overlap, and a late leave must not undo
-   * the returning member's rooms. After joining, reads the membership once
-   * more and takes out those removed between the read and the join.
-   */
-  private async joinIfMember(
-    userIds: string[],
-    workspaceId: string,
-    rooms: string[],
-  ): Promise<void> {
-    const members = await this.membersOf(userIds, workspaceId);
-    const present = userIds.filter((userId) =>
-      members.some((member) => member.userId === userId),
-    );
-    if (present.length === 0) return;
-    for (const userId of present) {
-      this.rooms.join([userId], rooms);
-    }
-    const still = await this.membersOf(present, workspaceId);
-    for (const userId of present) {
-      if (!still.some((member) => member.userId === userId)) {
+    let present = await this.presenceOf(userIds, workspaceId);
+    for (let attempt = 0; attempt < ROOM_RECONCILE_ATTEMPTS; attempt += 1) {
+      const inWorkspace = userIds.filter((userId) => present.has(userId));
+      const absent = userIds.filter((userId) => !present.has(userId));
+      if (inWorkspace.length > 0) this.rooms.join(inWorkspace, rooms);
+      for (const userId of absent) {
         this.rooms.leave(userId, rooms);
       }
+      const after = await this.presenceOf(userIds, workspaceId);
+      if (userIds.every((id) => present.has(id) === after.has(id))) return;
+      present = after;
+    }
+    for (const userId of userIds) {
+      this.queueRoomReconciliation(userId, workspaceId);
+    }
+  }
+
+  private async reconcilePersonalRooms(
+    userId: string,
+    workspaceId: string,
+    errorMessage: string,
+  ): Promise<void> {
+    try {
+      const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
+      if (rooms.length > 0) {
+        await this.reconcileRooms([userId], workspaceId, rooms);
+      }
+    } catch (err) {
+      this.logger.error(`${errorMessage}: ${describeDatabaseError(err)}`);
+      this.queueRoomReconciliation(userId, workspaceId);
+    }
+  }
+
+  private async reconcileOpenedRoom(
+    userIds: string[],
+    workspaceId: string,
+    rooms: string[],
+  ): Promise<void> {
+    try {
+      await this.reconcileRooms(userIds, workspaceId, rooms);
+    } catch (err) {
+      this.logger.error(
+        `Could not reconcile the conversation rooms after opening: ${describeDatabaseError(err)}`,
+      );
+      for (const userId of userIds) {
+        this.queueRoomReconciliation(userId, workspaceId);
+      }
+    }
+  }
+
+  private async presenceOf(
+    userIds: string[],
+    workspaceId: string,
+  ): Promise<Set<string>> {
+    const members = await this.membersOf(userIds, workspaceId);
+    return new Set(members.map((member) => member.userId));
+  }
+
+  private queueRoomReconciliation(userId: string, workspaceId: string): void {
+    if (this.destroyed) return;
+    this.pendingRoomReconciles.set(`${workspaceId}:${userId}`, {
+      userId,
+      workspaceId,
+    });
+    if (this.roomReconcileTimer) return;
+    this.roomReconcileTimer = setTimeout(() => {
+      this.roomReconcileTimer = undefined;
+      void this.reconcilePendingRooms();
+    }, ROOM_RECONCILE_RETRY_MS);
+    this.roomReconcileTimer.unref();
+  }
+
+  private async reconcilePendingRooms(): Promise<void> {
+    const pending = [...this.pendingRoomReconciles.values()];
+    this.pendingRoomReconciles.clear();
+    for (const { userId, workspaceId } of pending) {
+      await this.reconcilePersonalRooms(
+        userId,
+        workspaceId,
+        'Could not reconcile the conversation rooms of a member',
+      );
     }
   }
 

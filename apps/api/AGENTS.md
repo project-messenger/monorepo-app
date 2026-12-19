@@ -93,11 +93,17 @@ conversation is deleted; losing access to the source never affects the copy. Cle
 trigger `messages_saved_from_clear`: it takes a new `changeSeq` from the copy conversation's `lastSeq` (same
 transaction), so `message:sync` returns the copy with `savedFrom: null`; the partial index
 `messages_saved_from_idx` serves the FK's lookup of copies. A copy send locks the source message `FOR KEY SHARE`
-before locking the self chat row, so a concurrent source deletion and send do not deadlock. Leaving or being removed from the
-workspace keeps the self chat and its membership row, as for DMs, but access requires workspace membership, so the
-self chat disappears while the user is out and returns with the history when they are invited back. Workspace room
-hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm` and `self`, so the owner's sockets enter and leave
-the self chat room with the workspace. Account deletion is not implemented yet (ADR-0016/KAN-90); when it is, it
+before locking the self chat row, so a concurrent source deletion and send do not deadlock. This order does not
+cover every deletion path: workspace deletion and two workspaces with saved copies of each other can still lock
+saved-from rows, copy conversations and their counters in another order, so PostgreSQL may abort one transaction
+with `40P01`. Those operations (`MessagesService.send`, workspace/project removal, workspace member removal/leaving
+and group leaving) wrap the whole transaction in `withDeadlockRetry()` (`src/database/deadlock-retry.ts`), which
+retries a deadlock victim up to three times; a rolled-back transaction leaves no changes, so repeated attempts are
+safe. Leaving or being removed from the workspace keeps the self chat and its membership row, as for DMs, but
+access requires workspace membership, so the self chat disappears while the user is out and returns with the
+history when they are invited back. Workspace room hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm`
+and `self`, so the owner's sockets enter and leave the self chat room with the workspace; they reconcile rooms
+against the current membership repeatedly and retry in the background after a race or failed read. Account deletion is not implemented yet (ADR-0016/KAN-90); when it is, it
 must delete the self conversation and its messages in the same transaction (the `owner_id` FK already cascades on a
 hard user delete, and workspace deletion cascades conversations and messages).
 
@@ -112,6 +118,12 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
   `drizzle-kit push`. After merging main — `db:check`.
 - Constraint violations — only `isUniqueViolation(err, constraint)` and `isForeignKeyViolation(err, constraint)` (`src/database/constraint-violation.ts`).
+- Deadlocks (`40P01`) — retry a transaction that can lock rows across workspaces or messages with
+  `withDeadlockRetry()` (`src/database/deadlock-retry.ts`): a deadlock rolls the whole transaction back, so the
+  callback must have no effects outside the database (or reset its local state inside the callback). The saved-from
+  FK and its trigger update copy conversations and counters in another workspace, so workspace, project, member and
+  group deletion plus saved-copy sends use it (ADR-0025). Do not try to keep a single global lock order across
+  workspaces for this.
 - Log a failed query with `describeDatabaseError(err)` (`src/database/database-error.ts`), never the error itself:
   its message and parameters may hold private message text.
 - Races ([ADR-0020](../../docs/adr/0020-check-then-act-races.md)): a few-ms window between a permission check and

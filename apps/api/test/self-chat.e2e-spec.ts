@@ -208,6 +208,57 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
     return response.body as { id: string };
   }
 
+  async function deadlockCount(): Promise<number> {
+    const rows = (await db.execute(
+      sql`
+        select deadlocks::int as count
+        from pg_stat_database
+        where datname = current_database()
+      `,
+      'objects',
+    )) as { count: number }[];
+    return rows[0]?.count ?? 0;
+  }
+
+  /**
+   * Holds a row lock on a conversation until `release()`, for making two
+   * real transactions overlap in a chosen order.
+   */
+  async function lockConversation(conversationId: string) {
+    let locked!: (pid: number) => void;
+    let allowCommit!: () => void;
+    const ready = new Promise<number>((resolve) => {
+      locked = resolve;
+    });
+    const mayCommit = new Promise<void>((resolve) => {
+      allowCommit = resolve;
+    });
+    const transaction = db.transaction(async (tx) => {
+      const rows = (await tx.execute(
+        sql`select pg_backend_pid() as pid`,
+        'objects',
+      )) as { pid: number }[];
+      await tx
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(eq(conversations.id, conversationId))
+        .for('update');
+      locked(rows[0].pid);
+      await mayCommit;
+    });
+    const pid = await ready;
+    let released = false;
+    return {
+      pid,
+      async release() {
+        if (released) return;
+        released = true;
+        allowCommit();
+        await transaction;
+      },
+    };
+  }
+
   function send(
     socket: TestSocket,
     conversationId: string,
@@ -240,21 +291,46 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  /** Waits until some backend is blocked by the transaction of `pid`. */
-  async function waitForBlockedBy(pid: number): Promise<void> {
+  async function ignoreFailure(request: Promise<unknown> | undefined) {
+    if (request) await request.catch(() => undefined);
+  }
+
+  /**
+   * Waits until `count` backends are blocked (directly or through other
+   * waiting backends) by the transaction of `pid`.
+   */
+  async function waitForBlockedBy(pid: number, count = 1): Promise<void> {
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const rows = (await db.execute(
         sql`
-          select count(*)::int as count
+          select pid, pg_blocking_pids(pid) as blockers
           from pg_stat_activity
-          where ${pid} = any(pg_blocking_pids(pid))
+          where datname = current_database()
+            and pid <> pg_backend_pid()
+            and cardinality(pg_blocking_pids(pid)) > 0
         `,
         'objects',
-      )) as { count: number }[];
-      if ((rows[0]?.count ?? 0) > 0) return;
+      )) as { pid: number; blockers: number[] }[];
+      const blocked = new Set<number>([pid]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const row of rows) {
+          if (
+            !blocked.has(row.pid) &&
+            row.blockers.some((blocker) => blocked.has(blocker))
+          ) {
+            blocked.add(row.pid);
+            grew = true;
+          }
+        }
+      }
+      if (blocked.size - 1 >= count) return;
       await settle(20);
     }
-    throw new Error(`Nobody is waiting for the transaction ${pid}`);
+    throw new Error(
+      `Fewer than ${count} backends wait for the transaction ${pid}`,
+    );
   }
 
   async function selfChatRows(userId: string) {
@@ -576,6 +652,121 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
         .from(messages)
         .where(eq(messages.conversationId, self.id));
       expect(copies).toHaveLength(1);
+    });
+
+    it('retries a deadlock between a copy send and workspace deletion', async () => {
+      const annTab = await socketOf(ann);
+      const self = await openSelf(ann);
+      const original = await sent(annTab, self.id, 'Source');
+      const locked = await lockConversation(self.id);
+      const deadlocksBefore = await deadlockCount();
+      let deleting: Promise<{ status: number }> | undefined;
+      let sending: Promise<unknown> | undefined;
+      try {
+        // The delete locks the workspace's conversations and waits on the
+        // locked self chat before deleting messages. The send takes the
+        // source message FOR KEY SHARE and then waits on the same self chat:
+        // releasing the row lock lets the delete and the send close a cycle.
+        deleting = http(owner)
+          .delete(`/api/workspaces/${workspaceId}`)
+          .then((response) => response);
+        await waitForBlockedBy(locked.pid);
+        sending = first.app.get(MessagesService).send(ann.id, {
+          conversationId: self.id,
+          clientId: randomUUID(),
+          text: 'Copy',
+          savedFrom: { conversationId: self.id, messageId: original.id },
+        });
+        await waitForBlockedBy(locked.pid, 2);
+        await locked.release();
+        const [deleted, ack] = await Promise.all([deleting, sending]);
+
+        expect(deleted.status).toBe(204);
+        const sendAck = ack as {
+          ok: boolean;
+          message?: { text: string };
+          error?: string;
+        };
+        if (sendAck.ok) {
+          expect(sendAck).toMatchObject({
+            ok: true,
+            message: { text: 'Copy' },
+          });
+        } else {
+          expect(sendAck).toEqual({ ok: false, error: 'not_found' });
+        }
+        expect(await deadlockCount()).toBeGreaterThan(deadlocksBefore);
+      } finally {
+        await locked.release();
+        await ignoreFailure(deleting);
+        await ignoreFailure(sending);
+      }
+    });
+
+    it('deletes two workspaces that hold saved copies of each other concurrently', async () => {
+      const secondWorkspace = await http(owner)
+        .post('/api/workspaces')
+        .send({ name: 'Second team' })
+        .expect(201);
+      const secondWorkspaceId = secondWorkspace.body.id as string;
+      workspaceIds.push(secondWorkspaceId);
+
+      const ownerTab = await socketOf(owner);
+      const firstSelf = await openSelf(owner);
+      const secondSelf = await openSelf(owner, secondWorkspaceId);
+      const firstSource = await sent(ownerTab, firstSelf.id, 'First source');
+      const secondSource = await sent(ownerTab, secondSelf.id, 'Second source');
+      const firstCopy = await sent(ownerTab, firstSelf.id, 'Copy of second', {
+        conversationId: secondSelf.id,
+        messageId: secondSource.id,
+      });
+      const secondCopy = await sent(ownerTab, secondSelf.id, 'Copy of first', {
+        conversationId: firstSelf.id,
+        messageId: firstSource.id,
+      });
+      expect(firstCopy.savedFrom).not.toBeNull();
+      expect(secondCopy.savedFrom).not.toBeNull();
+
+      const firstLock = await lockConversation(firstSelf.id);
+      const secondLock = await lockConversation(secondSelf.id);
+      const deadlocksBefore = await deadlockCount();
+      let deletingFirst: Promise<{ status: number }> | undefined;
+      let deletingSecond: Promise<{ status: number }> | undefined;
+      try {
+        // Each delete locks its own self chat first. Releasing the first lock
+        // makes its delete clear the copy in the second workspace (waiting on
+        // the second lock); releasing the second then makes both cascade
+        // deletes wait for the other's rows and close a deadlock cycle.
+        deletingFirst = http(owner)
+          .delete(`/api/workspaces/${workspaceId}`)
+          .then((response) => response);
+        await waitForBlockedBy(firstLock.pid);
+        deletingSecond = http(owner)
+          .delete(`/api/workspaces/${secondWorkspaceId}`)
+          .then((response) => response);
+        await waitForBlockedBy(secondLock.pid);
+        await firstLock.release();
+        await waitForBlockedBy(secondLock.pid, 2);
+        await secondLock.release();
+        const [firstDeleted, secondDeleted] = await Promise.all([
+          deletingFirst,
+          deletingSecond,
+        ]);
+
+        expect(firstDeleted.status).toBe(204);
+        expect(secondDeleted.status).toBe(204);
+        expect(await deadlockCount()).toBeGreaterThan(deadlocksBefore);
+        expect(
+          await db
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(inArray(workspaces.id, [workspaceId, secondWorkspaceId])),
+        ).toEqual([]);
+      } finally {
+        await Promise.all([firstLock.release(), secondLock.release()]);
+        await ignoreFailure(deletingFirst);
+        await ignoreFailure(deletingSecond);
+      }
     });
 
     it('refuses savedFrom outside the self chat', async () => {

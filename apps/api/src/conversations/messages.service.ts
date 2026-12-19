@@ -10,6 +10,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
+import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import {
   isForeignKeyViolation,
   isUniqueViolation,
@@ -68,8 +69,10 @@ export class MessagesService {
     payload: SendMessagePayload,
   ): Promise<SendMessageAck> {
     try {
-      return await this.db.transaction((tx) =>
-        this.sendInTransaction(tx, userId, payload),
+      return await withDeadlockRetry(() =>
+        this.db.transaction((tx) =>
+          this.sendInTransaction(tx, userId, payload),
+        ),
       );
     } catch (err) {
       // The source of a saved copy was deleted between the check and the
@@ -232,7 +235,12 @@ export class MessagesService {
         savedFrom.conversationId,
       );
       if (!source) {
-        return this.retryOrNotFound(tx, userId, clientId, conversationId);
+        return this.retryAfterSourceUnavailable(
+          tx,
+          userId,
+          clientId,
+          conversationId,
+        );
       }
       // FOR KEY SHARE makes a concurrent source deletion finish first (its
       // ON DELETE SET NULL and trigger update wait for nothing here), then
@@ -248,7 +256,12 @@ export class MessagesService {
         )
         .for('key share');
       if (!sourceMessage) {
-        return this.retryOrNotFound(tx, userId, clientId, conversationId);
+        return this.retryAfterSourceUnavailable(
+          tx,
+          userId,
+          clientId,
+          conversationId,
+        );
       }
     }
 
@@ -318,15 +331,25 @@ export class MessagesService {
   }
 
   /**
-   * The saved copy with this `clientId` may have committed between the first
-   * read and the source check: return it, or `not_found` when there is none.
+   * The source is inaccessible or gone. A first send may already hold the
+   * target lock and still be about to commit the same `clientId`: lock the
+   * target first so the retry waits for it and returns the saved copy. The
+   * normal path keeps source → target, which avoids a deadlock with source
+   * deletion; only here there is no source lock to wait on.
    */
-  private async retryOrNotFound(
+  private async retryAfterSourceUnavailable(
     tx: Transaction,
     userId: string,
     clientId: string,
     conversationId: string,
   ): Promise<SendMessageAck> {
+    const target = await findAccessibleConversation(
+      tx,
+      userId,
+      conversationId,
+      { lock: true },
+    );
+    if (!target) return { ok: false, error: 'not_found' };
     const existing = await this.findByClientId(tx, userId, clientId);
     return existing
       ? retryAnswer(existing, conversationId)

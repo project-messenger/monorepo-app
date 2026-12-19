@@ -3,7 +3,10 @@ import { DrizzleQueryError } from 'drizzle-orm';
 import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { RealtimeRooms } from '../realtime/realtime-rooms.js';
-import { ConversationsService } from './conversations.service.js';
+import {
+  ConversationsService,
+  ROOM_RECONCILE_RETRY_MS,
+} from './conversations.service.js';
 
 // The database is fake (test/fake-database.ts): what the queries find, the
 // unique index of the pair and the rooms of real sockets are checked in
@@ -97,7 +100,13 @@ describe('ConversationsService', () => {
     });
 
     it('creates the conversation with the pair in order and both members', async () => {
-      const conversations = service([people, [conversation], [], stillIn]);
+      const conversations = service([
+        people,
+        [conversation],
+        [],
+        stillIn,
+        stillIn,
+      ]);
 
       const result = await conversations.openDirectMessage(
         me,
@@ -128,7 +137,7 @@ describe('ConversationsService', () => {
         lastSeq: '7',
         lastMessageAt: new Date('2026-12-01T11:00:00Z'),
       };
-      const conversations = service([people, [], [existing], stillIn]);
+      const conversations = service([people, [], [existing], stillIn, stillIn]);
 
       const result = await conversations.openDirectMessage(
         me,
@@ -155,7 +164,13 @@ describe('ConversationsService', () => {
     });
 
     it('puts the sockets of both people into its room after the commit', async () => {
-      const conversations = service([people, [], [conversation], stillIn]);
+      const conversations = service([
+        people,
+        [],
+        [conversation],
+        stillIn,
+        stillIn,
+      ]);
 
       await conversations.openDirectMessage(me, workspaceId, other);
 
@@ -168,16 +183,35 @@ describe('ConversationsService', () => {
         people,
         [],
         [conversation],
+        stillIn,
         [{ userId: me }],
-        [],
+        [{ userId: me }],
       ]);
 
       await conversations.openDirectMessage(me, workspaceId, other);
 
-      expect(rooms.join).toHaveBeenCalledWith([me, other], ['chat:c-1']);
+      expect(rooms.join).toHaveBeenNthCalledWith(1, [me, other], ['chat:c-1']);
+      expect(rooms.join).toHaveBeenNthCalledWith(2, [me], ['chat:c-1']);
+      expect(rooms.join).toHaveBeenCalledTimes(2);
       expect(rooms.leave).toHaveBeenCalledOnce();
       expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:c-1']);
+    });
+
+    it('does not join a user already removed before the check', async () => {
+      const conversations = service([
+        people,
+        [],
+        [conversation],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
+
+      await conversations.openDirectMessage(me, workspaceId, other);
+
       expect(rooms.join).toHaveBeenCalledOnce();
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledOnce();
+      expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:c-1']);
     });
 
     it('moves no sockets when the transaction fails', async () => {
@@ -208,6 +242,7 @@ describe('ConversationsService', () => {
         [selfConversation],
         [],
         [{ userId: me }],
+        [{ userId: me }],
       ]);
 
       const result = await conversations.openSelfChat(me, workspaceId);
@@ -237,6 +272,7 @@ describe('ConversationsService', () => {
         [{ userId: me }],
         [],
         [existing],
+        [{ userId: me }],
         [{ userId: me }],
       ]);
 
@@ -278,7 +314,7 @@ describe('ConversationsService', () => {
       expect(rooms.join).not.toHaveBeenCalled();
     });
 
-    it('takes the owner out again when they were removed meanwhile', async () => {
+    it('keeps the owner out when they were removed meanwhile', async () => {
       const conversations = service([
         [{ userId: me }],
         [selfConversation],
@@ -289,11 +325,11 @@ describe('ConversationsService', () => {
 
       await conversations.openSelfChat(me, workspaceId);
 
-      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:s-1']);
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:s-1']);
+      expect(rooms.join).not.toHaveBeenCalled();
     });
 
-    it('puts the owner back when invited again before the compensating join', async () => {
+    it('puts the owner back when invited again while the rooms were checked', async () => {
       const conversations = service([
         [{ userId: me }],
         [selfConversation],
@@ -307,8 +343,8 @@ describe('ConversationsService', () => {
 
       expect(rooms.leave).toHaveBeenCalledOnce();
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:s-1']);
-      expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:s-1']);
-      expect(rooms.join).toHaveBeenCalledTimes(2);
+      expect(rooms.join).toHaveBeenCalledOnce();
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:s-1']);
     });
   });
 
@@ -366,7 +402,11 @@ describe('ConversationsService', () => {
 
   describe('joinWorkspaceRooms', () => {
     it('puts the user’s sockets into the rooms of the workspace’s direct conversations and self chats', async () => {
-      const conversations = service([[{ id: 'c-1' }], [{ userId: me }]]);
+      const conversations = service([
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
 
       await conversations.joinWorkspaceRooms(me, workspaceId);
 
@@ -375,7 +415,12 @@ describe('ConversationsService', () => {
     });
 
     it('takes them out again when the user was removed meanwhile', async () => {
-      const conversations = service([[{ id: 'c-1' }], [], []]);
+      const conversations = service([
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [],
+        [],
+      ]);
 
       await conversations.joinWorkspaceRooms(me, workspaceId);
 
@@ -394,8 +439,8 @@ describe('ConversationsService', () => {
       await conversations.joinWorkspaceRooms(me, workspaceId);
 
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
-      expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:c-1']);
-      expect(rooms.join).toHaveBeenCalledTimes(2);
+      expect(rooms.join).toHaveBeenCalledOnce();
+      expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
     });
 
     it('does nothing without conversations', async () => {
@@ -422,18 +467,24 @@ describe('ConversationsService', () => {
         rooms as unknown as RealtimeRooms,
       );
 
-      await expect(
-        failing.joinWorkspaceRooms(me, workspaceId),
-      ).resolves.toBeUndefined();
-      expect(rooms.join).not.toHaveBeenCalled();
-      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
-      expect(String(error.mock.calls[0][0])).not.toContain(me);
+      try {
+        await expect(
+          failing.joinWorkspaceRooms(me, workspaceId),
+        ).resolves.toBeUndefined();
+        expect(rooms.join).not.toHaveBeenCalled();
+        expect(String(error.mock.calls[0][0])).toContain(
+          'Query failed: timeout',
+        );
+        expect(String(error.mock.calls[0][0])).not.toContain(me);
+      } finally {
+        failing.onModuleDestroy();
+      }
     });
   });
 
   describe('leaveWorkspaceRooms', () => {
     it('takes the user’s sockets out of the rooms of the workspace’s direct conversations and self chats', async () => {
-      const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }], []]);
+      const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }], [], []]);
 
       await conversations.leaveWorkspaceRooms(me, workspaceId);
 
@@ -441,7 +492,7 @@ describe('ConversationsService', () => {
       expect(rooms.join).not.toHaveBeenCalled();
     });
 
-    it('puts them back when the user was invited again meanwhile', async () => {
+    it('keeps them when the user was invited again before the leave', async () => {
       const conversations = service([
         [{ id: 'c-1' }],
         [{ userId: me }],
@@ -450,18 +501,71 @@ describe('ConversationsService', () => {
 
       await conversations.leaveWorkspaceRooms(me, workspaceId);
 
-      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
+      expect(rooms.leave).not.toHaveBeenCalled();
     });
 
     it('takes them out again when the user was removed while the join was checked', async () => {
-      const conversations = service([[{ id: 'c-1' }], [{ userId: me }], []]);
+      const conversations = service([
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [],
+        [],
+      ]);
 
       await conversations.leaveWorkspaceRooms(me, workspaceId);
 
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
-      expect(rooms.leave).toHaveBeenCalledTimes(2);
+      expect(rooms.leave).toHaveBeenCalledOnce();
+    });
+
+    it('re-checks the membership when a late leave meets a new invitation', async () => {
+      const conversations = service([
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
+
+      await conversations.leaveWorkspaceRooms(me, workspaceId);
+
+      expect(rooms.join).toHaveBeenCalledTimes(2);
+      expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledOnce();
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+    });
+
+    it('retries a reconciliation in the background when the membership keeps changing', async () => {
+      vi.useFakeTimers();
+      const conversations = service([
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [],
+        [{ userId: me }],
+        [],
+        [{ id: 'c-1' }],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
+
+      try {
+        await conversations.leaveWorkspaceRooms(me, workspaceId);
+
+        expect(rooms.join).toHaveBeenCalledTimes(2);
+        expect(rooms.leave).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(1);
+
+        await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
+
+        expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:c-1']);
+        expect(rooms.join).toHaveBeenCalledTimes(3);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        conversations.onModuleDestroy();
+        vi.useRealTimers();
+      }
     });
 
     it('logs a failed query without its parameters and does not reject', async () => {
@@ -479,12 +583,18 @@ describe('ConversationsService', () => {
         rooms as unknown as RealtimeRooms,
       );
 
-      await expect(
-        failing.leaveWorkspaceRooms(me, workspaceId),
-      ).resolves.toBeUndefined();
-      expect(rooms.leave).not.toHaveBeenCalled();
-      expect(String(error.mock.calls[0][0])).toContain('Query failed: timeout');
-      expect(String(error.mock.calls[0][0])).not.toContain(me);
+      try {
+        await expect(
+          failing.leaveWorkspaceRooms(me, workspaceId),
+        ).resolves.toBeUndefined();
+        expect(rooms.leave).not.toHaveBeenCalled();
+        expect(String(error.mock.calls[0][0])).toContain(
+          'Query failed: timeout',
+        );
+        expect(String(error.mock.calls[0][0])).not.toContain(me);
+      } finally {
+        failing.onModuleDestroy();
+      }
     });
   });
 });
