@@ -578,6 +578,10 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
         text: 'From the group',
         savedFrom,
       });
+      // A new copy from the same source is refused now that access is gone.
+      expect(
+        await send(annTab, self.id, 'Ignored client copy', savedFrom),
+      ).toEqual({ ok: false, error: 'not_found' });
     });
 
     it('keeps the copy and clears the link when the source group is deleted', async () => {

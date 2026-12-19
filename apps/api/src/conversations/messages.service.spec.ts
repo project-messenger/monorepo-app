@@ -22,14 +22,6 @@ describe('MessagesService', () => {
     lastSeq: '3',
   };
   const sourceConversationId = 'c-source';
-  const sourceConversation = {
-    id: sourceConversationId,
-    workspaceId: 'ws-1',
-    kind: 'dm',
-    dmUserA: other,
-    dmUserB: me,
-    lastSeq: '7',
-  };
   const selfConversation = {
     id: conversationId,
     workspaceId: 'ws-1',
@@ -159,7 +151,6 @@ describe('MessagesService', () => {
       });
       const messages = service([
         [selfConversation],
-        [sourceConversation],
         [{ id: '7', text: 'Original text' }],
         [selfConversation],
         [],
@@ -214,15 +205,15 @@ describe('MessagesService', () => {
         }),
       ).toEqual({ ok: false, error: 'not_found' });
       expect(writes()).toEqual([]);
-      // The fallback locks the target before reading the retry: a first send
-      // already holding it must commit before this lookup.
+      // The source access check and message read are one query; the fallback
+      // then locks the target before reading the retry: a first send already
+      // holding it must commit before this lookup.
       expect(queries[2].args.for).toBe('update');
     });
 
     it('answers not_found when the source message is not in that conversation', async () => {
       const messages = service([
         [selfConversation],
-        [sourceConversation],
         [],
         [selfConversation],
         [],
@@ -235,7 +226,7 @@ describe('MessagesService', () => {
         }),
       ).toEqual({ ok: false, error: 'not_found' });
       expect(writes()).toEqual([]);
-      expect(queries[3].args.for).toBe('update');
+      expect(queries[2].args.for).toBe('update');
     });
 
     it('returns the saved copy on a retry after the source conversation is gone', async () => {
@@ -274,7 +265,6 @@ describe('MessagesService', () => {
       });
       const messages = service([
         [selfConversation],
-        [sourceConversation],
         [],
         [selfConversation],
         [saved],

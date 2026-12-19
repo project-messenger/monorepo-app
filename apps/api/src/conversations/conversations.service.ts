@@ -3,7 +3,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  type OnModuleDestroy,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
@@ -20,10 +19,8 @@ import { findAccessibleConversationIds } from './conversation-access.js';
 import type { DirectMessage, SelfChat } from './conversations.schema.js';
 import { conversationMembers, conversations } from './conversations.table.js';
 
-/** Immediate membership re-checks while moving rooms before a retry is queued. */
+/** Immediate membership re-checks while moving rooms before failing closed. */
 export const ROOM_RECONCILE_ATTEMPTS = 3;
-/** Pause before retrying a room reconciliation that hit a race or a failure. */
-export const ROOM_RECONCILE_RETRY_MS = 5_000;
 
 const selfChatColumns = {
   id: conversations.id,
@@ -44,26 +41,13 @@ const selfChatColumns = {
  * stays as well; only its owner can see it).
  */
 @Injectable()
-export class ConversationsService implements OnModuleDestroy {
+export class ConversationsService {
   private readonly logger = new Logger(ConversationsService.name);
-  private roomReconcileTimer?: NodeJS.Timeout;
-  private readonly pendingRoomReconciles = new Map<
-    string,
-    { userId: string; workspaceId: string }
-  >();
-  private destroyed = false;
 
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly rooms: RealtimeRooms,
   ) {}
-
-  onModuleDestroy(): void {
-    this.destroyed = true;
-    if (this.roomReconcileTimer) clearTimeout(this.roomReconcileTimer);
-    this.roomReconcileTimer = undefined;
-    this.pendingRoomReconciles.clear();
-  }
 
   /**
    * The direct conversation of the current user with `otherId` in the
@@ -392,28 +376,25 @@ export class ConversationsService implements OnModuleDestroy {
    * state the database holds now, and re-checks until the membership stops
    * changing between the read and the move (ADR-0020). Another hook may act
    * meanwhile: a late leave must not undo a new invitation, and a late join
-   * must not leave a removed user in the room. When the membership keeps
-   * changing or a read fails, the reconciliation is retried in the
-   * background, so a race cannot leave a wrong room forever.
+   * must not leave a removed user in the room. A failed read or a membership
+   * that keeps changing fails closed: the rooms joined in this pass are left
+   * at once (or the sockets were already taken out by `leaveFirst`). Nothing
+   * is retried in the background: a delayed task could read a membership
+   * after a return and join after the next removal's leave, leaving an
+   * excluded socket in the room if the process stops before its re-check
+   * (ADR-0026). A member who is still in the workspace may miss events until
+   * reconnecting or opening the chat (`message:sync` catches up).
    *
-   * A successful pass schedules nothing more. A `socketsLeave` published by
-   * another instance through Redis without confirmation can still arrive
-   * after this instance’s join and take a socket out of `chat:<id>`: in a DM
-   * that can miss incoming `message:new` until the socket reconnects or the
-   * chat is opened again (`message:sync` catches up the changes); in a self
-   * chat the sender’s `user:<id>` broadcast delivers `message:new` meanwhile
-   * (KAN-108). A delayed verification pass was rejected: it narrows that
-   * window, but after a successful change it gives a delayed action the
-   * right to join again, so a later removal can be undone if its re-check
-   * fails or the process stops (ADR-0026). A failed re-check after joining
-   * fails closed: the rooms joined in this pass are left at once instead of
-   * relying on the in-memory retry queue, which a stopped process would
-   * lose. A member who is still in the workspace may miss events until the
-   * queued retry, reconnecting or opening the chat (`message:sync` catches
-   * up); keeping the join could leave a removed member in the room. With
-   * `leaveFirst` the sockets are taken out before the first membership read,
-   * so a failed read cannot delay a removal; the read then only decides
-   * whether to join them back.
+   * A `socketsLeave` published by another instance through Redis without
+   * confirmation can still arrive after this instance’s join and take a
+   * socket out of `chat:<id>`: in a DM that can miss incoming `message:new`
+   * until the socket reconnects or the chat is opened again (`message:sync`
+   * catches up the changes); in a self chat the sender’s `user:<id>`
+   * broadcast delivers `message:new` meanwhile (KAN-108). A delayed
+   * verification pass was rejected for the same reason as the background
+   * retry. With `leaveFirst` the sockets are taken out before the first
+   * membership read, so a failed read cannot delay a removal; the read then
+   * only decides whether to join them back.
    */
   private async reconcileRooms(
     userIds: string[],
@@ -428,9 +409,9 @@ export class ConversationsService implements OnModuleDestroy {
       }
     }
     // Users this pass put into the rooms and has not taken out again. If a
-    // check fails, take them out immediately: the retry queue lives only in
-    // this process. This also undoes a join based on a stale first read that
-    // happened after a removal's leave.
+    // check fails, take them out immediately without waiting for anything
+    // else. This also undoes a join based on a stale first read that happened
+    // after a removal's leave.
     const joined = new Set<string>();
     const leaveJoined = () => {
       for (const userId of joined) this.rooms.leave(userId, rooms);
@@ -464,11 +445,8 @@ export class ConversationsService implements OnModuleDestroy {
       throw err;
     }
     // The membership kept changing between the reads: take the sockets out
-    // now rather than leave a possibly stale join to the background retry.
+    // now rather than leave a possibly stale join behind.
     leaveJoined();
-    for (const userId of userIds) {
-      this.queueRoomReconciliation(userId, workspaceId);
-    }
   }
 
   private async reconcilePersonalRooms(
@@ -484,7 +462,6 @@ export class ConversationsService implements OnModuleDestroy {
       }
     } catch (err) {
       this.logger.error(`${errorMessage}: ${describeDatabaseError(err)}`);
-      this.queueRoomReconciliation(userId, workspaceId);
     }
   }
 
@@ -499,9 +476,6 @@ export class ConversationsService implements OnModuleDestroy {
       this.logger.error(
         `Could not reconcile the conversation rooms after opening: ${describeDatabaseError(err)}`,
       );
-      for (const userId of userIds) {
-        this.queueRoomReconciliation(userId, workspaceId);
-      }
     }
   }
 
@@ -511,30 +485,6 @@ export class ConversationsService implements OnModuleDestroy {
   ): Promise<Set<string>> {
     const members = await this.membersOf(userIds, workspaceId);
     return new Set(members.map((member) => member.userId));
-  }
-
-  private queueRoomReconciliation(userId: string, workspaceId: string): void {
-    if (this.destroyed) return;
-    const key = `${workspaceId}:${userId}`;
-    this.pendingRoomReconciles.set(key, { userId, workspaceId });
-    if (this.roomReconcileTimer) return;
-    this.roomReconcileTimer = setTimeout(() => {
-      this.roomReconcileTimer = undefined;
-      void this.reconcilePendingRooms();
-    }, ROOM_RECONCILE_RETRY_MS);
-    this.roomReconcileTimer.unref();
-  }
-
-  private async reconcilePendingRooms(): Promise<void> {
-    const pending = [...this.pendingRoomReconciles.values()];
-    this.pendingRoomReconciles.clear();
-    for (const { userId, workspaceId } of pending) {
-      await this.reconcilePersonalRooms(
-        userId,
-        workspaceId,
-        'Could not reconcile the conversation rooms of a member',
-      );
-    }
   }
 
   /** The given users' rows in the workspace membership table. */

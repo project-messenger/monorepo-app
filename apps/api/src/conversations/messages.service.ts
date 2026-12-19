@@ -20,6 +20,7 @@ import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import {
   conversationNotFound,
   findAccessibleConversation,
+  findAccessibleMessage,
 } from './conversation-access.js';
 import type {
   ConversationKind,
@@ -269,34 +270,22 @@ export class MessagesService {
       if (target.kind !== 'self') {
         return { ok: false, error: 'invalid_payload' };
       }
-      const source = await findAccessibleConversation(
+      // Access to the source and its message are checked in one statement,
+      // against one snapshot, and locked FOR KEY SHARE before the target: a
+      // concurrent source deletion finishes first (its ON DELETE SET NULL and
+      // trigger update wait for nothing here), then this check finds no row
+      // and answers not_found. It also cannot copy a message that became
+      // visible only after access to the source was revoked (READ COMMITTED
+      // would give a second SELECT a newer snapshot). The copy's text comes
+      // from the source row, not from the client payload, so the server
+      // guarantees the saved copy matches the original.
+      const sourceMessage = await findAccessibleMessage(
         tx,
         userId,
         savedFrom.conversationId,
+        savedFrom.messageId,
+        { lock: true },
       );
-      if (!source) {
-        return this.retryAfterSourceUnavailable(
-          tx,
-          userId,
-          clientId,
-          conversationId,
-        );
-      }
-      // FOR KEY SHARE makes a concurrent source deletion finish first (its
-      // ON DELETE SET NULL and trigger update wait for nothing here), then
-      // this check finds no row and answers not_found. The copy's text comes
-      // from the source row, not from the client payload, so the server
-      // guarantees the saved copy matches the original.
-      const [sourceMessage] = await tx
-        .select({ id: messages.id, text: messages.text })
-        .from(messages)
-        .where(
-          and(
-            eq(messages.id, savedFrom.messageId),
-            eq(messages.conversationId, savedFrom.conversationId),
-          ),
-        )
-        .for('key share');
       if (!sourceMessage) {
         return this.retryAfterSourceUnavailable(
           tx,

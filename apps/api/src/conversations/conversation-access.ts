@@ -3,7 +3,11 @@ import { and, eq, isNotNull, or } from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
 import { projectMembers } from '../projects/projects.table.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
-import { conversationMembers, conversations } from './conversations.table.js';
+import {
+  conversationMembers,
+  conversations,
+  messages,
+} from './conversations.table.js';
 
 // Who may read and send in a conversation (ADR-0019, ADR-0025). A direct
 // conversation, a group and a self chat need a conversation_members row; a
@@ -86,6 +90,59 @@ export async function findAccessibleConversation(
     );
   const [row] = lock
     ? await query.for('update', { of: conversations })
+    : await query;
+  return row;
+}
+
+/**
+ * The message, if `userId` may read its conversation now. The same
+ * accessibility filter as findAccessibleConversation() is part of this one
+ * statement, so the access check and the message read see one snapshot
+ * (KAN-108): a message that became visible only after access was lost cannot
+ * pass this check. `lock`: `FOR KEY SHARE` of the message row only, to keep
+ * it from being deleted until the caller writes its copy.
+ */
+export async function findAccessibleMessage(
+  db: Database | Transaction,
+  userId: string,
+  conversationId: string,
+  messageId: string,
+  { lock = false }: { lock?: boolean } = {},
+) {
+  const query = db
+    .select({ id: messages.id, text: messages.text })
+    .from(messages)
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, conversations.workspaceId),
+        eq(workspaceMembers.userId, userId),
+      ),
+    )
+    .leftJoin(
+      conversationMembers,
+      and(
+        eq(conversationMembers.conversationId, conversations.id),
+        eq(conversationMembers.userId, userId),
+      ),
+    )
+    .leftJoin(
+      projectMembers,
+      and(
+        eq(projectMembers.projectId, conversations.projectId),
+        eq(projectMembers.userId, userId),
+      ),
+    )
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.id, messageId),
+        accessibilityFilter(userId),
+      ),
+    );
+  const [row] = lock
+    ? await query.for('key share', { of: messages })
     : await query;
   return row;
 }

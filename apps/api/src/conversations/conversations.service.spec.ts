@@ -4,10 +4,7 @@ import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { Transaction } from '../database/database.js';
 import type { RealtimeRooms } from '../realtime/realtime-rooms.js';
-import {
-  ConversationsService,
-  ROOM_RECONCILE_RETRY_MS,
-} from './conversations.service.js';
+import { ConversationsService } from './conversations.service.js';
 
 // The database is fake (test/fake-database.ts): what the queries find, the
 // unique index of the pair and the rooms of real sockets are checked in
@@ -37,17 +34,11 @@ describe('ConversationsService', () => {
   };
 
   const rooms = { join: vi.fn(), leave: vi.fn() };
-  const instances: ConversationsService[] = [];
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    const conversations = new ConversationsService(
-      fake.db,
-      rooms as unknown as RealtimeRooms,
-    );
-    instances.push(conversations);
-    return conversations;
+    return new ConversationsService(fake.db, rooms as unknown as RealtimeRooms);
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
 
@@ -62,12 +53,6 @@ describe('ConversationsService', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-  });
-
-  afterEach(() => {
-    for (const conversations of instances.splice(0)) {
-      conversations.onModuleDestroy();
-    }
   });
 
   describe('openDirectMessage', () => {
@@ -490,7 +475,7 @@ describe('ConversationsService', () => {
         );
         expect(String(error.mock.calls[0][0])).not.toContain(me);
       } finally {
-        failing.onModuleDestroy();
+        error.mockRestore();
       }
     });
   });
@@ -502,7 +487,6 @@ describe('ConversationsService', () => {
         fake.db,
         rooms as unknown as RealtimeRooms,
       );
-      instances.push(conversations);
 
       expect(
         await conversations.workspaceRoomNames(
@@ -587,7 +571,6 @@ describe('ConversationsService', () => {
         expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
         expect(vi.getTimerCount()).toBe(0);
       } finally {
-        conversations.onModuleDestroy();
         vi.useRealTimers();
       }
     });
@@ -607,7 +590,6 @@ describe('ConversationsService', () => {
         fake.db,
         rooms as unknown as RealtimeRooms,
       );
-      instances.push(failing);
 
       try {
         await expect(
@@ -617,14 +599,14 @@ describe('ConversationsService', () => {
         expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
         expect(rooms.leave).toHaveBeenCalledOnce();
         expect(rooms.join).not.toHaveBeenCalled();
-        expect(vi.getTimerCount()).toBe(1);
+        expect(vi.getTimerCount()).toBe(0);
       } finally {
         error.mockRestore();
         vi.useRealTimers();
       }
     });
 
-    it('retries a reconciliation in the background when the membership keeps changing', async () => {
+    it('fails closed without a background retry when the membership keeps changing', async () => {
       vi.useFakeTimers();
       const conversations = service([
         [{ id: 'c-1' }],
@@ -632,30 +614,17 @@ describe('ConversationsService', () => {
         [],
         [{ userId: me }],
         [],
-        [{ id: 'c-1' }],
-        [{ userId: me }],
-        [{ userId: me }],
-        [{ id: 'c-1' }],
-        [{ userId: me }],
-        [{ userId: me }],
       ]);
 
       try {
         await conversations.leaveWorkspaceRooms(me, workspaceId);
 
-        // After the attempts ran out the sockets are taken out again rather
-        // than left joined until the background retry.
+        // After the attempts ran out the sockets are taken out again and no
+        // delayed task is left to join them to a removed member's room.
         expect(rooms.join).toHaveBeenCalledTimes(2);
         expect(rooms.leave).toHaveBeenCalledTimes(3);
-        expect(vi.getTimerCount()).toBe(1);
-
-        await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
-
-        expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:c-1']);
-        expect(rooms.join).toHaveBeenCalledTimes(3);
         expect(vi.getTimerCount()).toBe(0);
       } finally {
-        conversations.onModuleDestroy();
         vi.useRealTimers();
       }
     });
@@ -681,7 +650,6 @@ describe('ConversationsService', () => {
         fake.db,
         rooms as unknown as RealtimeRooms,
       );
-      instances.push(conversations);
 
       try {
         await expect(
@@ -695,14 +663,14 @@ describe('ConversationsService', () => {
           'Query failed: timeout',
         );
         expect(String(error.mock.calls[0][0])).not.toContain(me);
-        expect(vi.getTimerCount()).toBe(1);
+        expect(vi.getTimerCount()).toBe(0);
       } finally {
         error.mockRestore();
         vi.useRealTimers();
       }
     });
 
-    it('leaves the rooms it joined when the after-join re-check fails and retries', async () => {
+    it('leaves the rooms it joined when the after-join re-check fails without retrying', async () => {
       vi.useFakeTimers();
       const error = vi
         .spyOn(Logger.prototype, 'error')
@@ -723,7 +691,6 @@ describe('ConversationsService', () => {
         fake.db,
         rooms as unknown as RealtimeRooms,
       );
-      instances.push(conversations);
 
       try {
         await expect(
@@ -732,7 +699,7 @@ describe('ConversationsService', () => {
 
         expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
         expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
-        expect(vi.getTimerCount()).toBe(1);
+        expect(vi.getTimerCount()).toBe(0);
       } finally {
         error.mockRestore();
         vi.useRealTimers();
@@ -764,7 +731,7 @@ describe('ConversationsService', () => {
         );
         expect(String(error.mock.calls[0][0])).not.toContain(me);
       } finally {
-        failing.onModuleDestroy();
+        error.mockRestore();
       }
     });
   });
