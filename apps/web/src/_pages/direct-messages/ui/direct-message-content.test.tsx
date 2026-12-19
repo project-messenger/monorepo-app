@@ -59,6 +59,7 @@ function createPage(id: string, text: string): MessagePage {
         seq: "1",
         changeSeq: "1",
         clientId: crypto.randomUUID(),
+        kind: "user",
         userId: currentUser.id,
         text,
         createdAt: "2026-12-18T10:00:00.000Z",

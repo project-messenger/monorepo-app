@@ -31,6 +31,7 @@ function createMessage(seq: string, userId: string, date: Date): Message {
     seq,
     changeSeq: seq,
     clientId: `client-${seq}`,
+    kind: "user",
     userId,
     text: `Сообщение ${seq}`,
     createdAt: date.toISOString(),

@@ -19,6 +19,7 @@ function createMessage(seq: string): Message {
     seq,
     changeSeq: seq,
     clientId: crypto.randomUUID(),
+    kind: "user",
     userId: "6f1c1c3e-0000-4000-8000-000000000002",
     text: `Сообщение ${seq}`,
     createdAt: "2026-12-18T10:00:00.000Z",

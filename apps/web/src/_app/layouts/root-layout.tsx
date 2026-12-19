@@ -7,6 +7,7 @@ import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { Toaster } from "@/shared/ui/sonner";
 import { QueryProvider } from "../api/query-provider";
+import { RealtimeConnection } from "../api/realtime/realtime-connection";
 
 const inter = Inter({
   subsets: ["latin", "cyrillic"],
@@ -51,7 +52,10 @@ export function RootLayout({ children }: LayoutProps<"/">) {
           disableTransitionOnChange
         >
           <NuqsAdapter>
-            <QueryProvider>{children}</QueryProvider>
+            <QueryProvider>
+              <RealtimeConnection />
+              {children}
+            </QueryProvider>
           </NuqsAdapter>
           <Toaster />
         </ThemeProvider>

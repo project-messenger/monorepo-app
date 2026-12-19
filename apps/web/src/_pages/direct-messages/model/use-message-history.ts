@@ -2,18 +2,8 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 
-import {
-  conversationsControllerFindMessages,
-  getConversationsControllerFindMessagesQueryKey,
-} from "@/shared/api";
-
-/** Ключ кэша истории конкретной переписки. */
-function getMessageHistoryQueryKey(conversationId: string) {
-  return [
-    ...getConversationsControllerFindMessagesQueryKey(conversationId),
-    "infinite",
-  ] as const;
-}
+import { getMessageHistoryQueryKey } from "@/entities/conversation";
+import { conversationsControllerFindMessages } from "@/shared/api";
 
 /** Получение истории сообщений с возможностью загрузки старых сообщений. */
 function useMessageHistory(conversationId: string, enabled = true) {
@@ -34,4 +24,4 @@ function useMessageHistory(conversationId: string, enabled = true) {
   });
 }
 
-export { useMessageHistory, getMessageHistoryQueryKey };
+export { useMessageHistory };
