@@ -123,11 +123,15 @@ opening the chat (`message:sync` catches up). Two remote orderings are possible:
   `message:sync` catches up. In a self chat `message:send` additionally broadcasts `message:new` only for
   `kind = 'self'` to the sender's `user:<id>` room using the conversation kind read with the save (no query after
   commit).
-- A late `socketsJoin` after a removal's `socketsLeave` is possible only in the short window between a synchronous
-  join and its re-check if the process stops there (ADR-0020; same window as before KAN-108). Once the user is
-  removed, `openDirectMessage()`/`openSelfChat()` return 404 before any room reconciliation, so opening the chat does
-  not remove that subscription; reconnecting the socket does (the old connection closes and the new one gets only
-  current rooms). History, send and `message:sync` still check access in the DB, not in the room.
+- A late `socketsJoin` after a removal's `socketsLeave` can happen while all processes stay alive, not only in
+  the short window between a synchronous join and its re-check if the process stops (ADR-0020): the Redis adapter
+  publishes `socketsJoin` without confirmation and does not guarantee cross-instance delivery order, so a join
+  emitted before the removal can reach the socket's instance after the removal's leave and re-subscribe the
+  socket. No background task can repeat a join after a completed removal; this ordering existed for
+  `joinWorkspaceRooms()` and `openDirectMessage()` before KAN-108. Once the user is removed,
+  `openDirectMessage()`/`openSelfChat()` return 404 before any room reconciliation, so opening the chat does
+  not remove that subscription; reconnecting the socket does (the old connection closes and the new one gets
+  only current rooms). History, send and `message:sync` still check access in the DB, not in the room.
 An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
 from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
 The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
@@ -213,7 +217,8 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
   moves this instance's sockets directly and the other instances' through the Redis adapter. The adapter publishes
   `socketsJoin`/`socketsLeave` without confirmation and delivery order across publishers is not guaranteed, so a
   clean reconciliation schedules no delayed pass: a late remote leave can leave a DM socket out until reconnect or
-  reopening, and a failed re-check after joining fails closed. Never rely on a single room command for a self chat's
+  reopening, a late remote join from before a removal can leave an excluded socket in the room until reconnect, and
+  a failed re-check after joining fails closed. Never rely on a single room command for a self chat's
   `message:new` (the sender's `user:<id>` room is added to `message:send` broadcasts only for `kind = 'self'` for
   that reason; other kinds use only their conversation room).
 

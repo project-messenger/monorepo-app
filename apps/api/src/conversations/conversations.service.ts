@@ -390,7 +390,9 @@ export class ConversationsService {
    * socket out of `chat:<id>`: in a DM that can miss incoming `message:new`
    * until the socket reconnects or the chat is opened again (`message:sync`
    * catches up the changes); in a self chat the sender’s `user:<id>`
-   * broadcast delivers `message:new` meanwhile (KAN-108). A delayed
+   * broadcast delivers `message:new` meanwhile (KAN-108). A late remote
+   * `socketsJoin` from this pass can arrive after a later removal’s
+   * `socketsLeave` and re-subscribe the room until reconnect; a delayed
    * verification pass was rejected for the same reason as the background
    * retry. With `leaveFirst` the sockets are taken out before the first
    * membership read, so a failed read cannot delay a removal; the read then
