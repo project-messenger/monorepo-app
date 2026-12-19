@@ -213,8 +213,10 @@ test.describe("auth guard e2e (KAN-104)", () => {
       page.getByRole("heading", { level: 1, name: "Подтвердите почту" }),
     ).toBeVisible();
     const code = await waitForVerificationCode(UNIQUE_EMAIL);
-    // Код отправляется автоматически при 6 цифрах, клик не нужен.
-    await page.getByLabel("Код из письма", { exact: true }).fill(code);
+    await page.getByLabel("Шестизначный код", { exact: true }).fill(code);
+    await page
+      .getByRole("button", { name: "Подтвердить почту", exact: true })
+      .click();
 
     await expect(page).toHaveURL(/\/create-workspace$/);
     await expect(
