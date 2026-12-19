@@ -61,6 +61,8 @@ export * from "./registerRequest.zod.ts";
 export * from "./registerResponse.zod.ts";
 export * from "./resendVerificationCodeRequest.zod.ts";
 export * from "./resetPasswordRequest.zod.ts";
+export * from "./savedFrom.zod.ts";
+export * from "./selfChat.zod.ts";
 export * from "./transferOwnershipRequest.zod.ts";
 export * from "./unavailableStatus.zod.ts";
 export * from "./updateGroupRequest.zod.ts";

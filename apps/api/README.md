@@ -16,7 +16,7 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 через Drizzle (см. [«База данных»](#база-данных)). Для писем есть `MailService` из
 [`src/mail/`](./src/mail/), SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)); пока его никто не вызывает. WebSocket — socket.io на том же порту, путь
 `/socket.io`, только транспорт `websocket`; между инстансами — через Redis ([`src/realtime/`](./src/realtime/),
-[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Личные и групповые переписки и каналы проектов — HTTP и события
+[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Личные и групповые переписки, «Избранное» и каналы проектов — HTTP и события
 `message:*` ([`src/conversations/`](./src/conversations/), [ADR-0019](../../docs/adr/0019-direct-messages.md),
 [ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)). Без Redis API не запускается, как и без PostgreSQL. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
 
@@ -83,7 +83,7 @@ PostgreSQL через Drizzle v1 (`1.0.0-rc.6`) и `@nestjs/drizzle`. Почем
 [ADR-0012](../../docs/adr/0012-orm-drizzle.md). Это RC, поэтому сверяйтесь с
 [документацией v1](https://orm.drizzle.team/docs/overview), а не с примерами для 0.x.
 
-- [`src/database/`](./src/database/) — подключение (`DatabaseModule`), тип `Database`, `isUniqueViolation`.
+- [`src/database/`](./src/database/) — подключение (`DatabaseModule`), тип `Database`, `isUniqueViolation`, `isForeignKeyViolation`.
 - `src/<домен>/<домен>.table.ts` — таблицы домена. Каждый такой файл добавьте в
   [`src/database/schema.ts`](./src/database/schema.ts), иначе `drizzle-kit` его не увидит.
 - [`migrations/`](./migrations/) — миграции, по папке на каждую. Настройки `drizzle-kit` —

@@ -1,0 +1,64 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "d22b4129-123e-4105-a670-b92cc218fb97",
+  "prevIds": [
+    "d9911886-8fec-4e7a-bf03-9f3888e0cb43"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "messages",
+        "messages_saved_from_idx"
+      ],
+      "writes": [
+        "s|idx|public.messages_saved_from_idx",
+        "n|idx|public.messages_saved_from_idx",
+        "e|idx|public.messages_saved_from_idx",
+        "n|rel|public.messages_saved_from_idx"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.messages.saved_from_conversation_id",
+        "n|col|public.messages.saved_from_message_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "messages_saved_from_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "saved_from_conversation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "saved_from_message_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"saved_from_conversation_id\" IS NOT NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

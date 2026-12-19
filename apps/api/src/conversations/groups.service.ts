@@ -10,7 +10,8 @@ import type { Message } from '@app/shared';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { ValidationErrorResponse } from '../common/error.schema.js';
 import type { Database, Transaction } from '../database/database.js';
-import { isUniqueViolation } from '../database/unique-violation.js';
+import { withDeadlockRetry } from '../database/deadlock-retry.js';
+import { isUniqueViolation } from '../database/constraint-violation.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { users } from '../users/users.table.js';
 import {
@@ -381,51 +382,58 @@ export class GroupsService {
     workspaceId: string,
     groupId: string,
   ): Promise<void> {
-    const result = await this.db.transaction(async (tx) => {
-      await lockMembership(tx, userId, workspaceId);
-      const group = await lockGroupForMember(tx, userId, workspaceId, groupId);
-      const [person] = await tx
-        .select({ name: users.name })
-        .from(users)
-        .where(eq(users.id, userId));
-      const remaining = await tx
-        .select({ userId: conversationMembers.userId })
-        .from(conversationMembers)
-        .where(
-          and(
-            eq(conversationMembers.conversationId, groupId),
-            ne(conversationMembers.userId, userId),
-          ),
-        )
-        .orderBy(
-          asc(conversationMembers.createdAt),
-          asc(conversationMembers.userId),
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        await lockMembership(tx, userId, workspaceId);
+        const group = await lockGroupForMember(
+          tx,
+          userId,
+          workspaceId,
+          groupId,
         );
-      await tx
-        .delete(conversationMembers)
-        .where(
-          and(
-            eq(conversationMembers.conversationId, groupId),
-            eq(conversationMembers.userId, userId),
-          ),
-        );
-      if (remaining.length === 0) {
-        await tx.delete(conversations).where(eq(conversations.id, groupId));
-        return { message: undefined };
-      }
-      if (group.ownerId === userId) {
+        const [person] = await tx
+          .select({ name: users.name })
+          .from(users)
+          .where(eq(users.id, userId));
+        const remaining = await tx
+          .select({ userId: conversationMembers.userId })
+          .from(conversationMembers)
+          .where(
+            and(
+              eq(conversationMembers.conversationId, groupId),
+              ne(conversationMembers.userId, userId),
+            ),
+          )
+          .orderBy(
+            asc(conversationMembers.createdAt),
+            asc(conversationMembers.userId),
+          );
         await tx
-          .update(conversations)
-          .set({ ownerId: remaining[0].userId })
-          .where(eq(conversations.id, groupId));
-      }
-      const message = await this.messages.addSystemMessage(
-        tx,
-        groupId,
-        `${person.name} покинул группу`,
-      );
-      return { message };
-    });
+          .delete(conversationMembers)
+          .where(
+            and(
+              eq(conversationMembers.conversationId, groupId),
+              eq(conversationMembers.userId, userId),
+            ),
+          );
+        if (remaining.length === 0) {
+          await tx.delete(conversations).where(eq(conversations.id, groupId));
+          return { message: undefined };
+        }
+        if (group.ownerId === userId) {
+          await tx
+            .update(conversations)
+            .set({ ownerId: remaining[0].userId })
+            .where(eq(conversations.id, groupId));
+        }
+        const message = await this.messages.addSystemMessage(
+          tx,
+          groupId,
+          `${person.name} покинул группу`,
+        );
+        return { message };
+      }),
+    );
     await this.channels.leaveChannelRooms(userId, [groupId]);
     if (result.message) this.rooms.emitNewMessage(groupId, result.message);
   }
