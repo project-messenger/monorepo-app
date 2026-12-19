@@ -1,5 +1,6 @@
+import type { Message } from '@app/shared';
 import { Injectable, Module } from '@nestjs/common';
-import { userRoom } from './rooms.js';
+import { chatRoom, userRoom } from './rooms.js';
 import type { AppServer } from './socket.types.js';
 
 /**
@@ -40,6 +41,16 @@ export class RealtimeRooms {
     const from = userRoom(userId);
     this.server.local.in(from).socketsLeave([...rooms]);
     this.server.in(from).socketsLeave([...rooms]);
+  }
+
+  /**
+   * Sends `message:new` to every socket in the conversation's room, here and
+   * on other instances. System messages have no sending socket to exclude, so
+   * services broadcast them with this after the commit (KAN-106).
+   */
+  emitNewMessage(conversationId: string, message: Message): void {
+    if (!this.server) return;
+    this.server.to(chatRoom(conversationId)).emit('message:new', message);
   }
 }
 

@@ -16,8 +16,18 @@ describe('MessagesService', () => {
   const conversation = {
     id: conversationId,
     workspaceId: 'ws-1',
+    kind: 'dm',
     dmUserA: other,
     dmUserB: me,
+    lastSeq: '3',
+  };
+  const sourceConversationId = 'c-source';
+  const selfConversation = {
+    id: conversationId,
+    workspaceId: 'ws-1',
+    kind: 'self',
+    dmUserA: null,
+    dmUserB: null,
     lastSeq: '3',
   };
   const createdAt = new Date('2026-12-01T12:00:00Z');
@@ -27,13 +37,30 @@ describe('MessagesService', () => {
     seq,
     changeSeq: seq,
     clientId: `client-${seq}`,
+    kind: 'user' as const,
     userId: me,
     text: 'Hi',
+    savedFromConversationId: null as string | null,
+    savedFromMessageId: null as string | null,
     createdAt,
     ...overrides,
   });
   const asMessage = (r: ReturnType<typeof row>) => ({
-    ...r,
+    id: r.id,
+    conversationId: r.conversationId,
+    seq: r.seq,
+    changeSeq: r.changeSeq,
+    clientId: r.clientId,
+    kind: r.kind,
+    userId: r.userId,
+    text: r.text,
+    savedFrom:
+      r.savedFromConversationId !== null && r.savedFromMessageId !== null
+        ? {
+            conversationId: r.savedFromConversationId,
+            messageId: r.savedFromMessageId,
+          }
+        : null,
     createdAt: r.createdAt.toISOString(),
   });
 
@@ -110,6 +137,172 @@ describe('MessagesService', () => {
         seq: '4',
         changeSeq: '4',
         text: 'Hi',
+        savedFromConversationId: null,
+        savedFromMessageId: null,
+      });
+    });
+
+    it('saves the source and the source text of a copy in the self chat', async () => {
+      const saved = row('4', {
+        clientId,
+        text: 'Original text',
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([
+        [selfConversation],
+        [{ id: '7', text: 'Original text' }],
+        [selfConversation],
+        [],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+      ]);
+
+      const ack = await messages.send(me, {
+        ...payload,
+        text: 'Ignored client text',
+        savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+      });
+
+      expect(ack).toEqual({
+        ok: true,
+        message: {
+          ...asMessage(saved),
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        },
+      });
+      expect(writes()[1].args.values).toMatchObject({
+        text: 'Original text',
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+    });
+
+    it('refuses savedFrom outside the self chat', async () => {
+      const messages = service([[conversation]]);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'invalid_payload' });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers not_found when the source conversation is not accessible', async () => {
+      const messages = service([
+        [selfConversation],
+        [],
+        [selfConversation],
+        [],
+      ]);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+      expect(writes()).toEqual([]);
+      // The source access check and message read are one query; the fallback
+      // then locks the target before reading the retry: a first send already
+      // holding it must commit before this lookup.
+      expect(queries[2].args.for).toBe('update');
+    });
+
+    it('answers not_found when the source message is not in that conversation', async () => {
+      const messages = service([
+        [selfConversation],
+        [],
+        [selfConversation],
+        [],
+      ]);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+      expect(writes()).toEqual([]);
+      expect(queries[2].args.for).toBe('update');
+    });
+
+    it('returns the saved copy on a retry after the source conversation is gone', async () => {
+      const savedFrom = {
+        conversationId: sourceConversationId,
+        messageId: '7',
+      };
+      const saved = row('4', {
+        clientId,
+        savedFromConversationId: savedFrom.conversationId,
+        savedFromMessageId: savedFrom.messageId,
+      });
+      const messages = service([
+        [selfConversation],
+        [],
+        [selfConversation],
+        [saved],
+      ]);
+
+      expect(await messages.send(me, { ...payload, savedFrom })).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('returns the saved copy on a retry after the source message is gone', async () => {
+      const savedFrom = {
+        conversationId: sourceConversationId,
+        messageId: '7',
+      };
+      const saved = row('4', {
+        clientId,
+        savedFromConversationId: savedFrom.conversationId,
+        savedFromMessageId: savedFrom.messageId,
+      });
+      const messages = service([
+        [selfConversation],
+        [],
+        [selfConversation],
+        [saved],
+      ]);
+
+      expect(await messages.send(me, { ...payload, savedFrom })).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('reports the target conversation kind from the save for the gateway', async () => {
+      const saved = row('4', { clientId });
+      const dm = service([
+        [conversation],
+        [],
+        [{ userId: other }],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+      ]);
+      expect(await dm.sendWithKind(me, payload)).toEqual({
+        ok: true,
+        message: asMessage(saved),
+        conversationKind: 'dm',
+      });
+
+      const selfSaved = row('4', { clientId });
+      const self = service([
+        [selfConversation],
+        [],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [selfSaved],
+      ]);
+      expect(await self.sendWithKind(me, payload)).toEqual({
+        ok: true,
+        message: asMessage(selfSaved),
+        conversationKind: 'self',
       });
     });
 
@@ -129,17 +322,25 @@ describe('MessagesService', () => {
 
       it('returns the message saved by the other try', async () => {
         const saved = row('4', { clientId });
-        const messages = racing([[saved]], uniqueViolation());
+        const messages = racing(
+          [[saved], [{ kind: 'dm' }], [saved], [{ kind: 'dm' }]],
+          uniqueViolation(),
+        );
 
         expect(await messages.send(me, payload)).toEqual({
           ok: true,
           message: asMessage(saved),
         });
+        expect(await messages.sendWithKind(me, payload)).toEqual({
+          ok: true,
+          message: asMessage(saved),
+          conversationKind: 'dm',
+        });
       });
 
       it('refuses it when that message is in another conversation', async () => {
         const saved = row('4', { clientId, conversationId: 'c-2' });
-        const messages = racing([[saved]], uniqueViolation());
+        const messages = racing([[saved], [{ kind: 'dm' }]], uniqueViolation());
 
         expect(await messages.send(me, payload)).toEqual({
           ok: false,
@@ -154,6 +355,53 @@ describe('MessagesService', () => {
           'connection refused',
         );
       });
+    });
+
+    it('retries the transaction after a PostgreSQL deadlock', async () => {
+      const cause = new DatabaseError('deadlock detected', 0, 'error');
+      cause.code = '40P01';
+      const deadlock = new DrizzleQueryError('insert …', [], cause);
+      const saved = row('4', { clientId });
+      const fake = fakeDatabase([
+        [conversation],
+        [],
+        [{ userId: other }],
+        [{ lastSeq: '4' }],
+        [saved],
+      ]);
+      const transaction = fake.db.transaction.bind(fake.db);
+      let attempts = 0;
+      Object.assign(fake.db, {
+        transaction: (...args: Parameters<typeof transaction>) => {
+          attempts += 1;
+          if (attempts === 1) return Promise.reject(deadlock);
+          return transaction(...args);
+        },
+      });
+      const messages = new MessagesService(fake.db);
+
+      expect(await messages.send(me, payload)).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
+      expect(attempts).toBe(2);
+    });
+
+    it('answers not_found when the saved source was deleted before the insert', async () => {
+      const cause = new DatabaseError('foreign key violation', 0, 'error');
+      cause.code = '23503';
+      cause.constraint = 'messages_saved_from_fk';
+      const err = new DrizzleQueryError('insert …', [], cause);
+      const fake = fakeDatabase([]);
+      Object.assign(fake.db, { transaction: () => Promise.reject(err) });
+      const messages = new MessagesService(fake.db);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
     });
   });
 
@@ -190,6 +438,54 @@ describe('MessagesService', () => {
 
       expect(ack).toMatchObject({ ok: true, hasMore: true });
       expect(ack.ok && ack.messages).toHaveLength(SYNC_PAGE_SIZE);
+    });
+  });
+
+  describe('addSystemMessage', () => {
+    it('takes the next seq and writes a system message without an author', async () => {
+      const fake = fakeDatabase([
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [
+          row('4', {
+            kind: 'system',
+            userId: null,
+            clientId: '00000000-0000-4000-8000-000000000001',
+            text: 'Ann присоединился',
+          }),
+        ],
+      ]);
+      const messages = new MessagesService(fake.db);
+
+      const message = await messages.addSystemMessage(
+        fake.db as never,
+        conversationId,
+        'Ann присоединился',
+      );
+
+      expect(message).toMatchObject({
+        id: 'm-4',
+        conversationId,
+        seq: '4',
+        changeSeq: '4',
+        kind: 'system',
+        userId: null,
+        text: 'Ann присоединился',
+        savedFrom: null,
+        createdAt: createdAt.toISOString(),
+      });
+      const [update, insert] = fake.queries;
+      expect(update.kind).toBe('update');
+      expect(insert.kind).toBe('insert');
+      expect(insert.args.values).toMatchObject({
+        conversationId,
+        kind: 'system',
+        userId: null,
+        seq: '4',
+        changeSeq: '4',
+        text: 'Ann присоединился',
+        createdAt,
+      });
+      expect(insert.args.values).toHaveProperty('clientId');
     });
   });
 

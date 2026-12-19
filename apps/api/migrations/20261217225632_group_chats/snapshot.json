@@ -1,0 +1,236 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "76d04130-465a-4745-ae7f-407b998e3a24",
+  "prevIds": [
+    "4191e0a7-a584-44fc-8f7c-02fce2e0e9ed"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "conversation_kind"
+      ],
+      "writes": [
+        "s|enum|public.conversation_kind"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "conversations",
+        "owner_id"
+      ],
+      "writes": [
+        "s|col|public.conversations.owner_id",
+        "n|col|public.conversations.owner_id",
+        "e|col|public.conversations.owner_id"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|fk|public.conversations.conversations_owner_id_fk",
+        "n|fk|public.conversations.conversations_owner_id_fk",
+        "e|fk|public.conversations.conversations_owner_id_fk",
+        "n|con|public.conversations.conversations_owner_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.conversations.owner_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|ck|public.conversations.conversations_group_fields",
+        "n|ck|public.conversations.conversations_group_fields",
+        "e|ck|public.conversations.conversations_group_fields",
+        "n|con|public.conversations.conversations_group_fields"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.kind",
+        "n|col|public.conversations.owner_id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|ck|public.conversations.conversations_group_name_only",
+        "n|ck|public.conversations.conversations_group_name_only",
+        "e|ck|public.conversations.conversations_group_name_only",
+        "n|con|public.conversations.conversations_group_name_only"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.name",
+        "n|col|public.conversations.kind"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|ck|public.conversations.conversations_channel_has_name",
+        "n|ck|public.conversations.conversations_channel_has_name",
+        "e|ck|public.conversations.conversations_channel_has_name",
+        "n|con|public.conversations.conversations_channel_has_name"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.kind",
+        "n|col|public.conversations.name"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|ck|public.conversations.conversations_channel_fields"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.kind",
+        "n|col|public.conversations.project_id",
+        "n|col|public.conversations.name",
+        "n|col|public.conversations.is_private",
+        "e|col|public.conversations.kind",
+        "e|col|public.conversations.project_id",
+        "e|col|public.conversations.name",
+        "e|col|public.conversations.is_private"
+      ],
+      "sqlHash": "2c8a9b87a71bc80b"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "owner_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_owner_id_fk",
+        "nameExplicit": true,
+        "columns": [
+          "owner_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_group_fields",
+        "value": "(\"kind\"::text = 'group' AND \"owner_id\" IS NOT NULL)\n        OR (\"kind\"::text <> 'group' AND \"owner_id\" IS NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_group_name_only",
+        "value": "\"name\" IS NULL OR \"kind\"::text IN ('channel', 'group')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_channel_has_name",
+        "value": "\"kind\"::text <> 'channel' OR \"name\" IS NOT NULL",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"conversation_kind\"]",
+      "set": {
+        "values": [
+          "dm",
+          "channel",
+          "group"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"conversations\",\"conversations_channel_fields\"]",
+      "set": {
+        "value": "(\"kind\"::text = 'channel' AND \"project_id\" IS NOT NULL\n          AND \"name\" IS NOT NULL AND \"is_private\" IS NOT NULL)\n        OR (\"kind\"::text <> 'channel' AND \"project_id\" IS NULL\n          AND \"is_private\" IS NULL)"
+      }
+    }
+  ]
+}

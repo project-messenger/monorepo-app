@@ -7,23 +7,38 @@ import {
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { ValidationErrorResponse } from '../common/error.schema.js';
+import { isForeignKeyViolation } from '../database/constraint-violation.js';
 import { describeDatabaseError } from '../database/database-error.js';
-import type { Database } from '../database/database.js';
+import type { Database, Transaction } from '../database/database.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { chatRoom } from '../realtime/rooms.js';
 import { users } from '../users/users.table.js';
 import { workspaceNotFound } from '../workspaces/workspace-locks.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
-import type { DirectMessage } from './conversations.schema.js';
+import { findAccessibleConversationIds } from './conversation-access.js';
+import type { DirectMessage, SelfChat } from './conversations.schema.js';
 import { conversationMembers, conversations } from './conversations.table.js';
 
+/** Immediate membership re-checks while moving rooms before failing closed. */
+export const ROOM_RECONCILE_ATTEMPTS = 3;
+
+const selfChatColumns = {
+  id: conversations.id,
+  workspaceId: conversations.workspaceId,
+  lastSeq: conversations.lastSeq,
+  lastMessageAt: conversations.lastMessageAt,
+  createdAt: conversations.createdAt,
+};
+
 /**
- * Direct conversations of a workspace (KAN-96, ADR-0019) and the rooms of
- * their sockets. Messages are in MessagesService.
+ * Direct conversations (KAN-96, ADR-0019), personal self chats (KAN-108,
+ * "Избранное") and the rooms of their sockets. Messages are in
+ * MessagesService.
  *
  * Who may see a conversation: its members who are still members of its
  * workspace. Leaving the workspace keeps the conversation_members row, so the
- * conversation comes back if they are invited again.
+ * conversation comes back if they are invited again (for a self chat the row
+ * stays as well; only its owner can see it).
  */
 @Injectable()
 export class ConversationsService {
@@ -109,15 +124,91 @@ export class ConversationsService {
 
     // After the commit, so a socket that joins can already read it. Also for
     // a conversation that existed: joining twice does nothing.
-    const room = [chatRoom(conversation.id)];
-    this.rooms.join([userId, otherId], room);
-    // Removed between the first read and the join: the removal may have taken
-    // the sockets out before they came in (ADR-0020).
-    await this.leaveIfRemoved([userId, otherId], workspaceId, room);
+    await this.reconcileOpenedRoom([userId, otherId], workspaceId, [
+      chatRoom(conversation.id),
+    ]);
     return {
       id: conversation.id,
       workspaceId: conversation.workspaceId,
       otherUser: { id: other.id, name: other.name, isMember: true },
+      lastChangeSeq: conversation.lastSeq,
+      lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
+      createdAt: conversation.createdAt.toISOString(),
+    };
+  }
+
+  /**
+   * The current user's self chat ("Избранное") in the workspace: the existing
+   * one, or a new one without messages (KAN-108). Calling again returns the
+   * same conversation. 404 for a non-member.
+   */
+  async openSelfChat(userId: string, workspaceId: string): Promise<SelfChat> {
+    const [membership] = await this.db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, userId),
+        ),
+      );
+    if (!membership) throw workspaceNotFound();
+
+    const conversation = await this.db
+      .transaction(async (tx) => {
+        // Two requests at once: the partial unique index lets one INSERT through,
+        // the second waits for its commit, does nothing, and the SELECT finds
+        // the row.
+        const [created] = await tx
+          .insert(conversations)
+          .values({ workspaceId, kind: 'self', ownerId: userId })
+          .onConflictDoNothing({
+            target: [conversations.workspaceId, conversations.ownerId],
+            where: sql`${conversations.kind} = 'self'`,
+          })
+          .returning(selfChatColumns);
+        if (created) {
+          await tx.insert(conversationMembers).values({
+            conversationId: created.id,
+            userId,
+          });
+          return created;
+        }
+        const [found] = await tx
+          .select(selfChatColumns)
+          .from(conversations)
+          .where(
+            and(
+              eq(conversations.workspaceId, workspaceId),
+              eq(conversations.ownerId, userId),
+              eq(conversations.kind, 'self'),
+            ),
+          );
+        // The row the INSERT stumbled on was deleted before this SELECT: its
+        // workspace or owner was deleted (FK cascade).
+        if (!found) throw workspaceNotFound();
+        return found;
+      })
+      .catch((err: unknown) => {
+        // The workspace or the user was deleted between the membership read
+        // and the INSERT.
+        if (
+          isForeignKeyViolation(err, 'conversations_workspace_id_fk') ||
+          isForeignKeyViolation(err, 'conversations_owner_id_fk')
+        ) {
+          throw workspaceNotFound();
+        }
+        throw err;
+      });
+
+    // After the commit, so a socket that joins can already read it. Only the
+    // owner's sockets join the room.
+    await this.reconcileOpenedRoom([userId], workspaceId, [
+      chatRoom(conversation.id),
+    ]);
+    return {
+      id: conversation.id,
+      workspaceId: conversation.workspaceId,
       lastChangeSeq: conversation.lastSeq,
       lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
       createdAt: conversation.createdAt.toISOString(),
@@ -214,79 +305,196 @@ export class ConversationsService {
    * rooms a new socket joins.
    */
   async accessibleIds(userId: string): Promise<string[]> {
-    const rows = await this.db
-      .select({ id: conversations.id })
-      .from(conversationMembers)
-      .innerJoin(
-        conversations,
-        eq(conversations.id, conversationMembers.conversationId),
-      )
-      .innerJoin(
-        workspaceMembers,
-        and(
-          eq(workspaceMembers.workspaceId, conversations.workspaceId),
-          eq(workspaceMembers.userId, userId),
-        ),
-      )
-      .where(eq(conversationMembers.userId, userId));
-    return rows.map((row) => row.id);
+    return findAccessibleConversationIds(this.db, userId);
   }
 
   /**
-   * Puts the user's sockets into the rooms of their conversations in the
-   * workspace, on every instance. Call it after the commit that made them a
-   * member again (an accepted invitation): the conversations they had before
-   * a removal are open to them again (ADR-0019). Never rejects, like
-   * leaveWorkspaceRooms.
+   * Puts the user's sockets into the rooms of their direct conversations and
+   * self chats in the workspace, on every instance. Call it after the commit
+   * that made them a member again (an accepted invitation): the conversations
+   * they had before a removal are open to them again (ADR-0019; a self chat
+   * returns too, KAN-108). Project channels are restored by `ChannelsService`
+   * when project or channel membership is added: a channel needs a project
+   * membership too, which this check does not see (KAN-106). Never rejects,
+   * like leaveWorkspaceRooms.
    */
   async joinWorkspaceRooms(userId: string, workspaceId: string): Promise<void> {
-    try {
-      const rooms = await this.workspaceRooms(userId, workspaceId);
-      if (rooms.length === 0) return;
-      this.rooms.join([userId], rooms);
-      // Removed again between the commit and the join: the removal may have
-      // taken the sockets out before they came in.
-      await this.leaveIfRemoved([userId], workspaceId, rooms);
-    } catch (err) {
-      this.logger.error(
-        `Could not put the sockets of a returning member into the conversation rooms: ${describeDatabaseError(err)}`,
-      );
-    }
+    await this.reconcilePersonalRooms(
+      userId,
+      workspaceId,
+      'Could not put the sockets of a returning member into the conversation rooms',
+    );
   }
 
   /**
-   * Takes the user's sockets out of the rooms of their conversations in the
-   * workspace, on every instance. Call it after the commit that removed them
-   * from the workspace, so a socket connecting meanwhile does not join them
-   * again (see RealtimeGateway). Never rejects: the removal is already
-   * done, and the rooms only decide where `message:new` goes; access to
-   * messages is checked in the database anyway.
+   * Takes the user's sockets out of the rooms of their direct conversations
+   * and self chats in the workspace, on every instance. Call it after the
+   * commit that removed them from the workspace, so a socket connecting
+   * meanwhile does not join them again (see RealtimeGateway). `knownRooms`,
+   * read inside the removal transaction before the membership row was deleted,
+   * are left at once: a failed read after the commit does not delay the first
+   * removal (ADR-0020). `RealtimeRooms.leave()` removes local sockets
+   * synchronously; other instances process the Redis `socketsLeave` without
+   * confirmation and may still receive an in-flight `message:new` until they
+   * handle it. After the immediate leave, the membership re-check restores
+   * the rooms only if the user was invited back meanwhile. Channel rooms are
+   * moved by `ChannelsService.leaveChannelRooms()`, which reconciles them with
+   * the current access. Never rejects: the removal is already done, and the
+   * rooms only decide where `message:new` goes; access to messages is checked
+   * in the database anyway.
    */
   async leaveWorkspaceRooms(
     userId: string,
     workspaceId: string,
+    knownRooms: readonly string[] = [],
   ): Promise<void> {
-    try {
-      this.rooms.leave(userId, await this.workspaceRooms(userId, workspaceId));
-    } catch (err) {
-      this.logger.error(
-        `Could not take the sockets of a removed member out of the conversation rooms: ${describeDatabaseError(err)}`,
-      );
-    }
+    if (knownRooms.length > 0) this.rooms.leave(userId, knownRooms);
+    await this.reconcilePersonalRooms(
+      userId,
+      workspaceId,
+      'Could not take the sockets of a removed member out of the conversation rooms',
+      { leaveFirst: true },
+    );
   }
 
   /**
-   * Reads the membership once more after a join and takes those no longer in
-   * the workspace out of `rooms` again, as on connection (RealtimeGateway).
-   * Otherwise a removal at that moment would leave their sockets in the
-   * rooms until they reconnect (ADR-0020).
+   * Rooms of the user's direct conversations and self chats in the workspace,
+   * read inside the caller's transaction before the membership row is deleted
+   * (`MembersService`): the immediate leave then does not depend on a read
+   * after the commit.
    */
-  private async leaveIfRemoved(
+  async workspaceRoomNames(
+    tx: Transaction,
+    workspaceId: string,
+    userId: string,
+  ): Promise<string[]> {
+    return this.personalRoomsIn(tx, userId, workspaceId);
+  }
+
+  /**
+   * Moves the sockets after an open or a workspace membership change to the
+   * state the database holds now, and re-checks until the membership stops
+   * changing between the read and the move (ADR-0020). Another hook may act
+   * meanwhile: a late leave must not undo a new invitation, and a late join
+   * must not leave a removed user in the room. A failed read or a membership
+   * that keeps changing fails closed: the rooms joined in this pass are left
+   * at once (or the sockets were already taken out by `leaveFirst`). Nothing
+   * is retried in the background: a delayed task could read a membership
+   * after a return and join after the next removal's leave, leaving an
+   * excluded socket in the room if the process stops before its re-check
+   * (ADR-0026). A member who is still in the workspace may miss events until
+   * reconnecting or opening the chat (`message:sync` catches up).
+   *
+   * A `socketsLeave` published by another instance through Redis without
+   * confirmation can still arrive after this instance’s join and take a
+   * socket out of `chat:<id>`: in a DM that can miss incoming `message:new`
+   * until the socket reconnects or the chat is opened again (`message:sync`
+   * catches up the changes); in a self chat the sender’s `user:<id>`
+   * broadcast delivers `message:new` meanwhile (KAN-108). A late remote
+   * `socketsJoin` from this pass can arrive after a later removal’s
+   * `socketsLeave` and re-subscribe the room until reconnect; a delayed
+   * verification pass was rejected for the same reason as the background
+   * retry. With `leaveFirst` the sockets are taken out before the first
+   * membership read, so a failed read cannot delay a removal; the read then
+   * only decides whether to join them back.
+   */
+  private async reconcileRooms(
+    userIds: string[],
+    workspaceId: string,
+    rooms: string[],
+    options: { leaveFirst?: boolean } = {},
+  ): Promise<void> {
+    const { leaveFirst = false } = options;
+    if (leaveFirst) {
+      for (const userId of userIds) {
+        this.rooms.leave(userId, rooms);
+      }
+    }
+    // Users this pass put into the rooms and has not taken out again. If a
+    // check fails, take them out immediately without waiting for anything
+    // else. This also undoes a join based on a stale first read that happened
+    // after a removal's leave.
+    const joined = new Set<string>();
+    const leaveJoined = () => {
+      for (const userId of joined) this.rooms.leave(userId, rooms);
+      joined.clear();
+    };
+    try {
+      let present = await this.presenceOf(userIds, workspaceId);
+      for (let attempt = 0; attempt < ROOM_RECONCILE_ATTEMPTS; attempt += 1) {
+        const inWorkspace = userIds.filter((userId) => present.has(userId));
+        const absent = userIds.filter((userId) => !present.has(userId));
+        if (inWorkspace.length > 0) {
+          this.rooms.join(inWorkspace, rooms);
+          for (const userId of inWorkspace) joined.add(userId);
+        }
+        for (const userId of absent) {
+          // The first pass with `leaveFirst` already took the sockets out right
+          // after the commit, before the membership read above; a later pass
+          // repeats it to undo a stale join.
+          if (!leaveFirst || attempt > 0) this.rooms.leave(userId, rooms);
+          joined.delete(userId);
+        }
+        const after = await this.presenceOf(userIds, workspaceId);
+        if (userIds.every((id) => present.has(id) === after.has(id))) {
+          joined.clear();
+          return;
+        }
+        present = after;
+      }
+    } catch (err) {
+      leaveJoined();
+      throw err;
+    }
+    // The membership kept changing between the reads: take the sockets out
+    // now rather than leave a possibly stale join behind.
+    leaveJoined();
+  }
+
+  private async reconcilePersonalRooms(
+    userId: string,
+    workspaceId: string,
+    errorMessage: string,
+    options: { leaveFirst?: boolean } = {},
+  ): Promise<void> {
+    try {
+      const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
+      if (rooms.length > 0) {
+        await this.reconcileRooms([userId], workspaceId, rooms, options);
+      }
+    } catch (err) {
+      this.logger.error(`${errorMessage}: ${describeDatabaseError(err)}`);
+    }
+  }
+
+  private async reconcileOpenedRoom(
     userIds: string[],
     workspaceId: string,
     rooms: string[],
   ): Promise<void> {
-    const members = await this.db
+    try {
+      await this.reconcileRooms(userIds, workspaceId, rooms);
+    } catch (err) {
+      this.logger.error(
+        `Could not reconcile the conversation rooms after opening: ${describeDatabaseError(err)}`,
+      );
+    }
+  }
+
+  private async presenceOf(
+    userIds: string[],
+    workspaceId: string,
+  ): Promise<Set<string>> {
+    const members = await this.membersOf(userIds, workspaceId);
+    return new Set(members.map((member) => member.userId));
+  }
+
+  /** The given users' rows in the workspace membership table. */
+  private async membersOf(
+    userIds: string[],
+    workspaceId: string,
+  ): Promise<{ userId: string }[]> {
+    return this.db
       .select({ userId: workspaceMembers.userId })
       .from(workspaceMembers)
       .where(
@@ -295,19 +503,25 @@ export class ConversationsService {
           inArray(workspaceMembers.userId, userIds),
         ),
       );
-    for (const userId of userIds) {
-      if (!members.some((member) => member.userId === userId)) {
-        this.rooms.leave(userId, rooms);
-      }
-    }
   }
 
-  /** Rooms of the user's conversations in the workspace, member or not. */
-  private async workspaceRooms(
+  /**
+   * Rooms of every direct conversation and self chat row the user is in, in
+   * the workspace.
+   */
+  private async personalWorkspaceRooms(
     userId: string,
     workspaceId: string,
   ): Promise<string[]> {
-    const rows = await this.db
+    return this.personalRoomsIn(this.db, userId, workspaceId);
+  }
+
+  private async personalRoomsIn(
+    db: Database | Transaction,
+    userId: string,
+    workspaceId: string,
+  ): Promise<string[]> {
+    const rows = await db
       .select({ id: conversations.id })
       .from(conversationMembers)
       .innerJoin(
@@ -318,6 +532,7 @@ export class ConversationsService {
         and(
           eq(conversationMembers.userId, userId),
           eq(conversations.workspaceId, workspaceId),
+          inArray(conversations.kind, ['dm', 'self']),
         ),
       );
     return rows.map((row) => chatRoom(row.id));

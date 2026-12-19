@@ -19,8 +19,12 @@ import type { Subscription } from 'rxjs';
 import { SessionEndings } from '../auth/session-endings.js';
 import { sessionDeadline } from '../auth/session-lifetime.js';
 import { DrizzleSessionStore } from '../auth/session.store.js';
+import { ChannelsService } from '../conversations/channels.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
-import { MessagesService } from '../conversations/messages.service.js';
+import {
+  MessagesService,
+  type SendMessageResult,
+} from '../conversations/messages.service.js';
 import { describeDatabaseError } from '../database/database-error.js';
 import { RealtimeRooms } from './realtime-rooms.js';
 import { chatRoom, sessionRoom, userRoom } from './rooms.js';
@@ -73,6 +77,7 @@ export class RealtimeGateway
     private readonly endings: SessionEndings,
     private readonly rooms: RealtimeRooms,
     private readonly conversations: ConversationsService,
+    private readonly channels: ChannelsService,
     private readonly messages: MessagesService,
   ) {}
 
@@ -141,19 +146,31 @@ export class RealtimeGateway
     await this.ready.get(socket.id);
     const payload = SendMessagePayloadSchema.safeParse(body);
     if (!payload.success) return { ok: false, error: 'invalid_payload' };
-    let ack: SendMessageAck;
+    let result: SendMessageResult;
     try {
-      ack = await this.messages.send(socket.data.userId, payload.data);
+      result = await this.messages.sendWithKind(
+        socket.data.userId,
+        payload.data,
+      );
     } catch (err) {
       this.logger.warn(`message:send failed: ${describeDatabaseError(err)}`);
       return { ok: false, error: 'unavailable' };
     }
-    if (ack.ok) {
-      socket
-        .to(chatRoom(ack.message.conversationId))
-        .emit('message:new', ack.message);
+    if (!result.ok) return result;
+    // In a self chat (“Избранное”, KAN-108) the sender is the only recipient,
+    // so the sender’s own room covers their other tabs even if the chat room
+    // subscription was lost or a delayed leave arrived. Only the conversation
+    // room is used for other kinds: a socket removed from the room meanwhile
+    // must not get the event through its user room. The kind comes from the
+    // save itself, so delivery never waits for another database read.
+    const rooms = [chatRoom(result.message.conversationId)];
+    if (result.conversationKind === 'self') {
+      rooms.push(userRoom(socket.data.userId));
     }
-    return ack;
+    // Socket.IO sends to the union of the rooms, so a socket in both gets
+    // one copy.
+    socket.to(rooms).emit('message:new', result.message);
+    return { ok: true, message: result.message };
   }
 
   /** What changed in a conversation since the client's number (ADR-0011). */
@@ -200,8 +217,13 @@ export class RealtimeGateway
       const ids = await this.conversations.accessibleIds(userId);
       await socket.join(ids.map(chatRoom));
       const still = new Set(await this.conversations.accessibleIds(userId));
-      const lost = ids.filter((id) => !still.has(id)).map(chatRoom);
-      for (const room of lost) await socket.leave(room);
+      const lost = ids.filter((id) => !still.has(id));
+      // Reconciled through the channel service: it leaves the rooms and
+      // re-checks access again, so a membership restored meanwhile does not
+      // lose its room to this stale leave (ADR-0020).
+      if (lost.length > 0) {
+        await this.channels.leaveChannelRooms(userId, lost);
+      }
     } catch (err) {
       this.logger.warn(
         `Could not read the conversations of a new socket, closing it: ${describeDatabaseError(err)}`,
