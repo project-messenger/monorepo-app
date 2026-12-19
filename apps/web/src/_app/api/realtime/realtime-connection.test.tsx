@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTES } from "@/shared/config";
-import { recoverSession } from "./session-recovery";
+import { recoverSession } from "./connection/session-recovery";
 
 import { sessionQueryKey, type MessagePage, type User } from "@/shared/api";
 import { disposeSocket, useConnectionStore } from "@/shared/realtime";
@@ -35,7 +35,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));
 
-vi.mock("./session-recovery", () => ({
+vi.mock("./connection/session-recovery", () => ({
   recoverSession: vi.fn(),
 }));
 
@@ -59,6 +59,7 @@ const incomingMessage: Message = {
   kind: "user",
   userId: "6f1c1c3e-0000-4000-8000-000000000002",
   text: "Новое сообщение",
+  savedFrom: null,
   createdAt: "2026-12-19T10:00:00.000Z",
 };
 

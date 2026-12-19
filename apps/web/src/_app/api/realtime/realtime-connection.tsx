@@ -5,7 +5,7 @@ import { useSession } from "@/shared/api";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ROUTES } from "@/shared/config";
-import { setupRealtimeConnection } from "./connection-lifecycle";
+import { setupRealtimeConnection } from "./connection/connection-lifecycle";
 
 /** Управляет WebSocket-соединением авторизованного пользователя. */
 function RealtimeConnection() {

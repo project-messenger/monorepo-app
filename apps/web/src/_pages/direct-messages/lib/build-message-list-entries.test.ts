@@ -34,6 +34,7 @@ function createMessage(seq: string, userId: string, date: Date): Message {
     kind: "user",
     userId,
     text: `Сообщение ${seq}`,
+    savedFrom: null,
     createdAt: date.toISOString(),
   };
 }

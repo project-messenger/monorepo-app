@@ -68,6 +68,7 @@ function createMessage(seq: string): Message {
     kind: "user",
     userId: "6f1c1c3e-0000-4000-8000-000000000003",
     text: `Сообщение ${seq}`,
+    savedFrom: null,
     createdAt: "2026-12-19T10:00:00.000Z",
   };
 }

@@ -10,7 +10,7 @@ import {
 } from "@/shared/realtime";
 
 import { recoverSession } from "./session-recovery";
-import { createMessageSyncManager } from "./message-sync-manager";
+import { createMessageSyncManager } from "../sync/message-sync-manager";
 
 const RETRY_DELAY_MS = 3_000;
 const DISCONNECT_TIMEOUT_MS = 3_000;

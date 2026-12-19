@@ -1,5 +1,5 @@
-export { getMessageHistoryQueryKey } from "./api/message-history-query-key";
+export { getMessageHistoryQueryKey } from "./api/history/message-history-query-key";
 export {
   updateMessageHistory,
   type MessageHistoryData,
-} from "./api/message-history-cache";
+} from "./api/history/message-history-cache";
