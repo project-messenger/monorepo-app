@@ -14,7 +14,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 import { describeDatabaseError } from '../database/database-error.js';
 import type { Database, Transaction } from '../database/database.js';
-import { isUniqueViolation } from '../database/unique-violation.js';
+import { isUniqueViolation } from '../database/constraint-violation.js';
 import { findProjectAccess } from '../projects/project-access.js';
 import {
   canCreateChannel,

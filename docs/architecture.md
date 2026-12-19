@@ -44,7 +44,7 @@ flowchart LR
 
 PostgreSQL подключён к бэкенду через Drizzle ([ADR-0012](./adr/0012-orm-drizzle.md),
 [README API](../apps/api/README.md#база-данных)). WebSocket (socket.io) работает через Redis-адаптер
-([ADR-0018](./adr/0018-websocket-gateway.md)); события личных переписок — `message:send`, `message:sync`,
+([ADR-0018](./adr/0018-websocket-gateway.md)); события переписок — `message:send`, `message:sync`,
 `message:new` ([ADR-0019](./adr/0019-direct-messages.md)). Справочник событий и их данных —
 [`docs/websocket.md`](./websocket.md).
 Локальные PostgreSQL и Redis запускаются через Docker Compose; приложения работают на компьютере разработчика.

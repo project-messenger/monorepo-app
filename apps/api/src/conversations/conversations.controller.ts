@@ -36,10 +36,12 @@ import {
   MessageHistoryQuerySchema,
   MessagePageSchema,
   OpenDirectMessageRequestSchema,
+  SelfChatSchema,
   type DirectMessage,
   type MessageHistoryQuery,
   type MessagePage,
   type OpenDirectMessageRequest,
+  type SelfChat,
 } from './conversations.schema.js';
 import { ConversationsService } from './conversations.service.js';
 import { MessagesService } from './messages.service.js';
@@ -83,6 +85,31 @@ export class ConversationsController {
     body: OpenDirectMessageRequest,
   ): Promise<DirectMessage> {
     return this.conversations.openDirectMessage(user.id, id, body.userId);
+  }
+
+  @Get('workspaces/:id/self-chat')
+  @ApiOkResponse({
+    standardSchema: SelfChatSchema,
+    description:
+      'The current user’s personal conversation with themselves (“Избранное”): the existing one, or a new one without messages, created lazily. Calling again returns the same conversation with its current data. Only its owner may read and write it.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: NOT_FOUND,
+  })
+  openSelfChat(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+  ): Promise<SelfChat> {
+    return this.conversations.openSelfChat(user.id, id);
   }
 
   @Get('workspaces/:id/direct-messages')

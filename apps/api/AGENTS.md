@@ -36,12 +36,14 @@ Projects (`src/projects/`): projects and their members (contract KAN-71, impleme
 answers 404 to whoever may not see it; changes start with `lockMembership()` like the workspace ones.
 `project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a workspace
 takes the user out of its projects without code in `MembersService`.
-Conversations (KAN-96, KAN-106, KAN-107, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md),
+Conversations (KAN-96, KAN-106, KAN-107, KAN-108, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md),
 [ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
-(`dm`, `channel`, `group`), `conversation_members`, `messages` (`kind` user/system, nullable author for system
-messages). Read or write a conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the
+(`dm`, `channel`, `group`, `self`), `conversation_members`, `messages` (`kind` user/system, nullable author for system
+messages; nullable `saved_from_conversation_id` and `saved_from_message_id` for a saved copy). Read or write a
+conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the
 user is still in its workspace and either in `conversation_members` for a dm or group, in the project of an open
-channel, or both in the project and in `conversation_members` for a closed channel; otherwise answer
+channel, both in the project and in `conversation_members` for a closed channel, or its owner (and in
+`conversation_members`) for a self chat; otherwise answer
 `conversationNotFound()` (404 / `not_found`). Direct-message membership rows stay
 after a user leaves; group membership is removed when a user leaves or is removed from their workspace; channel
 membership follows project and workspace membership (`ChannelsService`/`GroupsService` hooks called in the same
@@ -77,6 +79,66 @@ user from all groups without system messages, passes ownership on, deletes group
 returns all group ids whose sockets must leave the rooms after commit (`ChannelsService.leaveChannelRooms()`). Group
 room joins/leaves use the same post-commit re-checks as channels (`ChannelsService.joinChannelRooms()` /
 `leaveChannelRooms()`).
+Self chats (`ConversationsService.openSelfChat`, `GET /api/workspaces/:id/self-chat`, KAN-108,
+[ADR-0026](../../docs/adr/0026-self-chat.md)): one personal conversation with oneself per user in a workspace,
+created lazily on the first `GET` and idempotently (the partial unique index `conversations_self_unique` keeps one
+row per workspace and owner when requests race). The owner is
+`owner_id` and the only `conversation_members` row. Only the owner reads and writes it; Workspace and Project roles
+give no access to somebody else's self chat. Messages use the same history endpoint and WebSocket events/rooms as
+other conversations; `message:send` accepts optional `savedFrom { conversationId, messageId }` only when the target
+conversation is the sender's self chat. The server checks source access and reads the source message with one
+`findAccessibleMessage()` query against one snapshot (so a message that became visible only after access was lost
+cannot be copied), takes the source message's text from the database (not from the client `text` payload) and stores
+the two nullable columns (generic, so forwarding can allow other
+target kinds later without a migration). A composite FK `(saved_from_conversation_id, saved_from_message_id) →
+messages(conversation_id, id)` with `ON DELETE SET NULL` keeps the saved copy's text when the original message or
+conversation is deleted; losing access to the source never affects the copy. Clearing the link goes through the
+trigger `messages_saved_from_clear`: it takes a new `changeSeq` from the copy conversation's `lastSeq` (same
+transaction), so `message:sync` returns the copy with `savedFrom: null`; the partial index
+`messages_saved_from_idx` serves the FK's lookup of copies. A copy send locks the source message `FOR KEY SHARE`
+before locking the self chat row, so a concurrent source deletion and send do not deadlock. This order does not
+cover every deletion path: workspace deletion, project deletion with a channel message saved into another
+workspace, and two workspaces with saved copies of each other can still lock saved-from rows, copy conversations and
+their counters in another order, so PostgreSQL may abort one transaction
+with `40P01`. Those operations (`MessagesService.send`, workspace/project removal, workspace member removal/leaving
+and group leaving) wrap the whole transaction in `withDeadlockRetry()` (`src/database/deadlock-retry.ts`), which
+retries a deadlock victim up to three times; a rolled-back transaction leaves no changes, so repeated attempts are
+safe. Leaving or being removed from the workspace keeps the self chat and its membership row, as for DMs, but
+access requires workspace membership, so the self chat disappears while the user is out and returns with the
+history when they are invited back. Workspace room hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm`
+and `self`, so the owner's sockets enter and leave the self chat room with the workspace. `MembersService` reads the
+personal room names in the same transaction as the membership deletion (`workspaceRoomNames()`) and passes them to
+`leaveWorkspaceRooms()`, which takes local sockets out immediately before the membership re-check, so a failed read
+after the commit cannot delay the removal; the re-check restores rooms if the user was invited back meanwhile.
+Channel and group room revocation starts alongside that hook and does not wait for personal room reconciliation.
+`RealtimeRooms.leave()` removes local sockets synchronously; other instances process the Redis `socketsLeave`
+without confirmation and may still receive an in-flight `message:new` until they handle it. The hooks reconcile rooms
+against the current membership repeatedly; a failed re-check after joining or exhausted attempts to stabilize the
+membership leave the joined rooms at once (fail closed). There is no background retry or delayed pass: a delayed task
+could read membership after a return and join after the next removal's leave, leaving an excluded socket in the room
+if the process stops before its re-check. A member who is still in the workspace may miss events until reconnecting or
+opening the chat (`message:sync` catches up). Two remote orderings are possible:
+- A late `socketsLeave` after a join from another instance can leave a DM socket out of `chat:<id>` until the socket
+  reconnects or the chat is opened again (`openDirectMessage`/`openSelfChat` reconcile for an active member);
+  `message:sync` catches up. In a self chat `message:send` additionally broadcasts `message:new` only for
+  `kind = 'self'` to the sender's `user:<id>` room using the conversation kind read with the save (no query after
+  commit).
+- A late `socketsJoin` after a removal's `socketsLeave` can happen while all processes stay alive, not only in
+  the short window between a synchronous join and its re-check if the process stops (ADR-0020): the Redis adapter
+  publishes `socketsJoin` without confirmation and does not guarantee cross-instance delivery order, so a join
+  emitted before the removal can reach the socket's instance after the removal's leave and re-subscribe the
+  socket. No background task can repeat a join after a completed removal; this ordering existed for
+  `joinWorkspaceRooms()` and `openDirectMessage()` before KAN-108. Once the user is removed,
+  `openDirectMessage()`/`openSelfChat()` return 404 before any room reconciliation, so opening the chat does
+  not remove that subscription; reconnecting the socket does (the old connection closes and the new one gets
+  only current rooms). History, send and `message:sync` still check access in the DB, not in the room.
+An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
+from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
+The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
+subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
+only to `chat:<id>`. Account deletion is not implemented yet
+(ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
+`owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
 ### Database
 
@@ -88,7 +150,19 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
   `src/database/schema.ts`, otherwise drizzle-kit doesn't see it.
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
   `drizzle-kit push`. After merging main — `db:check`.
-- Unique violations — only `isUniqueViolation(err, constraint)` (`src/database/unique-violation.ts`).
+- Constraint violations — only `isUniqueViolation(err, constraint)` and `isForeignKeyViolation(err, constraint)` (`src/database/constraint-violation.ts`).
+- Deadlocks (`40P01`) — retry a transaction that can lock rows across workspaces or messages with
+  `withDeadlockRetry()` (`src/database/deadlock-retry.ts`): a deadlock rolls the whole transaction back, so the
+  callback must have no effects outside the database (or reset its local state inside the callback). The saved-from
+  FK and its trigger update copy conversations and counters in another workspace, so workspace, project, member and
+  group deletion plus saved-copy sends use it (ADR-0026). Do not try to keep a single global lock order across
+  workspaces for this. After an API-only rollback to a version before KAN-108 the old API does not retry these
+  deletions, so concurrent workspace deletions with mutual saved copies, deleting a project whose channel messages
+  are saved in another workspace while that workspace is deleted, or leaving the last member of a group (or a
+  workspace member removal/leave that deletes an emptied group) while the workspace holding a copy of its message is
+  deleted, can fail with `40P01`; run workspace, project and group deletions (including leaving the last group member
+  and membership changes that delete groups) that may touch saved copies sequentially or return a compatible API with
+  retries (see `deploy/OPERATIONS.md`).
 - Log a failed query with `describeDatabaseError(err)` (`src/database/database-error.ts`), never the error itself:
   its message and parameters may hold private message text.
 - Races ([ADR-0020](../../docs/adr/0020-check-then-act-races.md)): a few-ms window between a permission check and
@@ -140,7 +214,13 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
   by the socket's rooms) and returns the ack. Events of one kind (e.g. `message:send`) from one socket are handled
   one at a time (`IO_ADAPTER_OPTIONS` in `redis-io.adapter.ts`); events of different kinds may run in parallel.
 - To move sockets in or out of a room after a commit, use `RealtimeRooms` (`src/realtime/realtime-rooms.ts`): it
-  moves this instance's sockets directly and the other instances' through the Redis adapter.
+  moves this instance's sockets directly and the other instances' through the Redis adapter. The adapter publishes
+  `socketsJoin`/`socketsLeave` without confirmation and delivery order across publishers is not guaranteed, so a
+  clean reconciliation schedules no delayed pass: a late remote leave can leave a DM socket out until reconnect or
+  reopening, a late remote join from before a removal can leave an excluded socket in the room until reconnect, and
+  a failed re-check after joining fails closed. Never rely on a single room command for a self chat's
+  `message:new` (the sender's `user:<id>` room is added to `message:send` broadcasts only for `kind = 'self'` for
+  that reason; other kinds use only their conversation room).
 
 ## Commands
 

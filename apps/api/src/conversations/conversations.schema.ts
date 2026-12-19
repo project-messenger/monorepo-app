@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { idSchema } from '../common/id.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
 
-/** Kinds of conversation (ADR-0019, ADR-0025): direct messages, project channels and groups. */
+/** Kinds of conversation (ADR-0019, ADR-0025): direct messages, project channels, groups and self chats. */
 export const ConversationKindSchema = z
-  .enum(['dm', 'channel', 'group'])
+  .enum(['dm', 'channel', 'group', 'self'])
   .meta({ id: 'ConversationKind' });
 export type ConversationKind = z.infer<typeof ConversationKindSchema>;
 
@@ -187,6 +187,25 @@ export const DirectMessageSchema = z
   })
   .meta({ id: 'DirectMessage' });
 export type DirectMessage = z.infer<typeof DirectMessageSchema>;
+
+/**
+ * The current user's personal conversation with themselves ("Избранное",
+ * KAN-108). Its messages: history by HTTP (`GET /conversations/{id}/messages`),
+ * new ones by WebSocket. Only its owner may read and write it.
+ */
+export const SelfChatSchema = z
+  .object({
+    id: z.uuid(),
+    workspaceId: z.uuid(),
+    // The conversation's counter (ADR-0011): `message:sync` with it as
+    // `afterChangeSeq` gets what changed after this answer.
+    lastChangeSeq: SeqSchema,
+    // null until the first message.
+    lastMessageAt: z.iso.datetime().nullable(),
+    createdAt: z.iso.datetime(),
+  })
+  .meta({ id: 'SelfChat' });
+export type SelfChat = z.infer<typeof SelfChatSchema>;
 
 /** The largest page of history. */
 export const MESSAGE_PAGE_MAX = 100;
