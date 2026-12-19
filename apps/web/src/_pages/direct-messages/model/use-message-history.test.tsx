@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Message, MessagePage } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
+import { getMessageHistoryQueryKey } from "@/entities/conversation";
 
 import { useMessageHistory } from "./use-message-history";
 
@@ -43,11 +44,16 @@ function renderHistory(enabled = true) {
     defaultOptions: { queries: { retry: false } },
   });
 
-  return renderHook(() => useMessageHistory(conversationId, enabled), {
-    wrapper: ({ children }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    ),
-  });
+  return {
+    queryClient,
+    ...renderHook(() => useMessageHistory(conversationId, enabled), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    }),
+  };
 }
 
 describe("useMessageHistory", () => {
@@ -86,10 +92,17 @@ describe("useMessageHistory", () => {
   });
 
   it("не выполняет запрос при отключённой загрузке", () => {
-    const { result } = renderHistory(false);
+    const { result, queryClient } = renderHistory(false);
 
     expect(result.current.fetchStatus).toBe("idle");
     expect(result.current.data).toBeUndefined();
+
+    const query = queryClient.getQueryCache().find({
+      queryKey: getMessageHistoryQueryKey(conversationId),
+      exact: true,
+    });
+
+    expect(query?.isActive()).toBe(false);
   });
 
   it("сохраняет полученную историю после ошибки и позволяет повторить подгрузку", async () => {
@@ -138,5 +151,27 @@ describe("useMessageHistory", () => {
     expect(result.current.data?.pages).toEqual([latestPage, olderPage]);
 
     expect(olderAttempts).toBe(2);
+  });
+
+  it("помечает историю открытой переписки и отслеживает её активность", async () => {
+    server.use(http.get(messagesUrl, () => HttpResponse.json(latestPage)));
+
+    const { queryClient, result, unmount } = renderHistory();
+
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true);
+    });
+
+    const query = queryClient.getQueryCache().find({
+      queryKey: getMessageHistoryQueryKey(conversationId),
+      exact: true,
+    });
+
+    expect(query?.meta?.messageHistoryConversationId).toBe(conversationId);
+    expect(query?.isActive()).toBe(true);
+
+    unmount();
+
+    expect(query?.isActive()).toBe(false);
   });
 });

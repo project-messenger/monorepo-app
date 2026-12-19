@@ -9,6 +9,9 @@ import { conversationsControllerFindMessages } from "@/shared/api";
 function useMessageHistory(conversationId: string, enabled = true) {
   return useInfiniteQuery({
     queryKey: getMessageHistoryQueryKey(conversationId),
+    meta: {
+      messageHistoryConversationId: conversationId,
+    },
     enabled,
     initialPageParam: null as string | null,
 

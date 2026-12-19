@@ -1,5 +1,6 @@
-import type { SocketException } from "@app/shared";
+import type { Message, SocketException } from "@app/shared";
 import type { QueryClient } from "@tanstack/react-query";
+import { updateMessageHistory } from "@/entities/conversation";
 
 import { sessionQueryKey, type User } from "@/shared/api";
 import {
@@ -9,6 +10,7 @@ import {
 } from "@/shared/realtime";
 
 import { recoverSession } from "./session-recovery";
+import { createMessageSyncManager } from "./message-sync-manager";
 
 const RETRY_DELAY_MS = 3_000;
 const DISCONNECT_TIMEOUT_MS = 3_000;
@@ -41,6 +43,12 @@ function setupRealtimeConnection(
       queryClient.getQueryData<User | null>(sessionQueryKey)?.id === userId
     );
   }
+
+  const messageSyncManager = createMessageSyncManager({
+    socket,
+    queryClient,
+    isCurrentSession: () => !isRecovering && isCurrentSession(),
+  });
 
   function clearRetryTimer() {
     clearTimeout(retryTimer);
@@ -130,6 +138,7 @@ function setupRealtimeConnection(
     }
 
     isRecovering = true;
+    messageSyncManager.onDisconnect();
     clearRetryTimer();
 
     setStatus("reconnecting");
@@ -149,12 +158,16 @@ function setupRealtimeConnection(
 
     clearRetryTimer();
     setStatus("connected");
+
+    messageSyncManager.onConnect();
   }
 
   function handleDisconnect(reason: string) {
     if (signal.aborted) {
       return;
     }
+
+    messageSyncManager.onDisconnect();
 
     if (isRecovering) {
       if (socket.active) {
@@ -205,16 +218,26 @@ function setupRealtimeConnection(
     }
   }
 
+  function handleNewMessage(message: Message) {
+    if (isRecovering || !isCurrentSession()) {
+      return;
+    }
+
+    void updateMessageHistory(queryClient, message.conversationId, [message]);
+  }
+
   socket.on("connect", handleConnect);
   socket.on("disconnect", handleDisconnect);
   socket.on("connect_error", handleConnectError);
   socket.on("exception", handleException);
+  socket.on("message:new", handleNewMessage);
 
   setStatus("connecting");
   socket.connect();
 
   return () => {
     abortController.abort();
+    messageSyncManager.dispose();
 
     clearRetryTimer();
     clearDisconnectTimer();
@@ -223,6 +246,7 @@ function setupRealtimeConnection(
     socket.off("disconnect", handleDisconnect);
     socket.off("connect_error", handleConnectError);
     socket.off("exception", handleException);
+    socket.off("message:new", handleNewMessage);
 
     disposeSocket();
     setStatus("offline");

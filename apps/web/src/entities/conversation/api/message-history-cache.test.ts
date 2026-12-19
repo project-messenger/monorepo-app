@@ -169,13 +169,16 @@ describe("updateMessageHistory", () => {
     queryClient.clear();
   });
 
-  it("does not create a missing history query", () => {
-    updateMessageHistory(queryClient, conversationId, [createMessage("11")]);
+  it("не создаёт отсутствующий запрос истории", async () => {
+    const applied = await updateMessageHistory(queryClient, conversationId, [
+      createMessage("11"),
+    ]);
 
+    expect(applied).toBe(false);
     expect(queryClient.getQueryState(queryKey)).toBeUndefined();
   });
 
-  it("updates cached history only with messages from the conversation", () => {
+  it("обновляет историю только сообщениями соответствующей переписки", () => {
     queryClient.setQueryData<MessageHistoryData>(queryKey, createHistory());
 
     updateMessageHistory(queryClient, conversationId, [
@@ -195,10 +198,10 @@ describe("updateMessageHistory", () => {
     ]);
   });
 
-  it("buffers messages during the initial history request", async () => {
+  it("буферизует сообщения при первоначальной загрузке истории", async () => {
     const response = Promise.withResolvers<MessagePage>();
 
-    const loading = queryClient.fetchInfiniteQuery({
+    const loading = queryClient.infiniteQuery({
       queryKey,
       queryFn: () => response.promise,
       initialPageParam: null,
@@ -207,13 +210,16 @@ describe("updateMessageHistory", () => {
 
     expect(queryClient.getQueryState(queryKey)?.fetchStatus).toBe("fetching");
 
-    updateMessageHistory(queryClient, conversationId, [createMessage("11")]);
+    const applying = updateMessageHistory(queryClient, conversationId, [
+      createMessage("11"),
+    ]);
 
     expect(queryClient.getQueryData(queryKey)).toBeUndefined();
 
     response.resolve(createHistory().pages[0]);
 
     await loading;
+    expect(await applying).toBe(true);
 
     const history = queryClient.getQueryData<MessageHistoryData>(queryKey);
 
@@ -224,7 +230,7 @@ describe("updateMessageHistory", () => {
     ]);
   });
 
-  it("buffers and deduplicates messages while loading older history", async () => {
+  it("буферизует сообщения без дубликатов при загрузке старой истории", async () => {
     const {
       pages: [latestPage, olderPage],
     } = createHistory();
@@ -254,12 +260,16 @@ describe("updateMessageHistory", () => {
 
       const message = createMessage("12");
 
-      updateMessageHistory(queryClient, conversationId, [message]);
+      const firstUpdate = updateMessageHistory(queryClient, conversationId, [
+        message,
+      ]);
 
-      updateMessageHistory(queryClient, conversationId, [
+      const secondUpdate = updateMessageHistory(queryClient, conversationId, [
         createMessage("11"),
         message,
       ]);
+
+      expect(firstUpdate).toBe(secondUpdate);
 
       const pendingHistory =
         queryClient.getQueryData<MessageHistoryData>(queryKey);
@@ -271,6 +281,9 @@ describe("updateMessageHistory", () => {
       response.resolve(olderPage);
 
       await loading;
+
+      expect(await firstUpdate).toBe(true);
+      expect(await secondUpdate).toBe(true);
 
       const history = queryClient.getQueryData<MessageHistoryData>(queryKey);
 
@@ -288,11 +301,11 @@ describe("updateMessageHistory", () => {
     }
   });
 
-  it("discards buffered messages when the query is removed", async () => {
+  it("удаляет буфер сообщений при удалении запроса", async () => {
     const response = Promise.withResolvers<MessagePage>();
 
     const loading = queryClient
-      .fetchInfiniteQuery({
+      .infiniteQuery({
         queryKey,
         queryFn: () => response.promise,
         initialPageParam: null,
@@ -300,12 +313,16 @@ describe("updateMessageHistory", () => {
       })
       .catch(() => undefined);
 
-    updateMessageHistory(queryClient, conversationId, [createMessage("11")]);
+    const applying = updateMessageHistory(queryClient, conversationId, [
+      createMessage("11"),
+    ]);
 
     queryClient.removeQueries({
       queryKey,
       exact: true,
     });
+
+    expect(await applying).toBe(false);
 
     const newHistory = createHistory();
 
@@ -319,14 +336,14 @@ describe("updateMessageHistory", () => {
   });
 
   it.each([401, 404])(
-    "does not update history after an HTTP %i error",
+    "не обновляет историю после ошибки HTTP %i",
     async (status) => {
       const history = createHistory();
 
       queryClient.setQueryData<MessageHistoryData>(queryKey, history);
 
       await expect(
-        queryClient.fetchInfiniteQuery({
+        queryClient.infiniteQuery({
           queryKey,
           queryFn: (): Promise<MessagePage> =>
             Promise.reject(new ApiError(status, undefined)),
@@ -335,11 +352,65 @@ describe("updateMessageHistory", () => {
         }),
       ).rejects.toMatchObject({ status });
 
-      updateMessageHistory(queryClient, conversationId, [createMessage("11")]);
+      const applied = await updateMessageHistory(queryClient, conversationId, [
+        createMessage("11"),
+      ]);
+
+      expect(applied).toBe(false);
 
       expect(queryClient.getQueryData(queryKey)).toEqual(history);
 
       expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
     },
   );
+
+  it("принимает пустую порцию синхронизации при наличии истории", async () => {
+    const history = createHistory();
+
+    queryClient.setQueryData<MessageHistoryData>(queryKey, history);
+
+    const applied = await updateMessageHistory(queryClient, conversationId, []);
+
+    expect(applied).toBe(true);
+    expect(queryClient.getQueryData(queryKey)).toBe(history);
+  });
+
+  it("принимает повторное сообщение без изменения кэша", async () => {
+    const history = createHistory();
+
+    queryClient.setQueryData<MessageHistoryData>(queryKey, history);
+
+    const message = history.pages[0].messages[0];
+
+    const applied = await updateMessageHistory(queryClient, conversationId, [
+      message,
+    ]);
+
+    expect(applied).toBe(true);
+    expect(queryClient.getQueryData(queryKey)).toBe(history);
+  });
+
+  it("отклоняет буферизованные обновления при ошибке первоначальной загрузки", async () => {
+    const response = Promise.withResolvers<MessagePage>();
+
+    const loading = queryClient
+      .infiniteQuery({
+        queryKey,
+        queryFn: () => response.promise,
+        initialPageParam: null,
+        getNextPageParam: () => undefined,
+      })
+      .catch(() => undefined);
+
+    const applying = updateMessageHistory(queryClient, conversationId, [
+      createMessage("11"),
+    ]);
+
+    response.reject(new ApiError(500, undefined));
+
+    await loading;
+
+    expect(await applying).toBe(false);
+    expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+  });
 });

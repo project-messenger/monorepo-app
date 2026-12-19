@@ -4,10 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTES } from "@/shared/config";
 import { recoverSession } from "./session-recovery";
 
-import { sessionQueryKey, type User } from "@/shared/api";
+import { sessionQueryKey, type MessagePage, type User } from "@/shared/api";
 import { disposeSocket, useConnectionStore } from "@/shared/realtime";
 
 import { RealtimeConnection } from "./realtime-connection";
+
+import type { Message } from "@app/shared";
+import type { InfiniteData } from "@tanstack/react-query";
+
+import { getMessageHistoryQueryKey } from "@/entities/conversation";
 
 const socket = vi.hoisted(() => ({
   active: false,
@@ -42,6 +47,34 @@ const user: User = {
   email: "anna@example.com",
 };
 
+const conversationId = "6f1c1c3e-0000-4000-8000-000000000003";
+const historyQueryKey = getMessageHistoryQueryKey(conversationId);
+
+const incomingMessage: Message = {
+  id: "6f1c1c3e-0000-4000-8000-000000000004",
+  conversationId,
+  seq: "1",
+  changeSeq: "1",
+  clientId: crypto.randomUUID(),
+  kind: "user",
+  userId: "6f1c1c3e-0000-4000-8000-000000000002",
+  text: "Новое сообщение",
+  createdAt: "2026-12-19T10:00:00.000Z",
+};
+
+function createEmptyHistory(): InfiniteData<MessagePage, string | null> {
+  return {
+    pages: [
+      {
+        messages: [],
+        hasMore: false,
+        lastChangeSeq: "0",
+      },
+    ],
+    pageParams: [null],
+  };
+}
+
 function renderConnection(currentUser: User | null) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -60,7 +93,8 @@ function renderConnection(currentUser: User | null) {
 }
 
 function emitSocketEvent(
-  event: "connect" | "disconnect" | "connect_error" | "exception",
+  event:
+    "connect" | "disconnect" | "connect_error" | "exception" | "message:new",
   ...args: unknown[]
 ) {
   const handler = socket.on.mock.calls.find(
@@ -152,6 +186,12 @@ describe("RealtimeConnection", () => {
   it("удаляет обработчики при размонтировании", () => {
     const { unmount } = renderConnection(user);
 
+    const messageHandler = socket.on.mock.calls.find(
+      ([eventName]) => eventName === "message:new",
+    )?.[1];
+
+    expect(messageHandler).toBeDefined();
+
     unmount();
 
     expect(socket.off).toHaveBeenCalledWith("connect", expect.any(Function));
@@ -162,6 +202,7 @@ describe("RealtimeConnection", () => {
     );
     expect(socket.disconnect).toHaveBeenCalledOnce();
     expect(socket.off).toHaveBeenCalledWith("exception", expect.any(Function));
+    expect(socket.off).toHaveBeenCalledWith("message:new", messageHandler);
   });
 
   it("не дублирует автоматическое переподключение Socket.IO", () => {
@@ -356,5 +397,89 @@ describe("RealtimeConnection", () => {
 
     expect(socket.connect).toHaveBeenCalledOnce();
     expect(useConnectionStore.getState().status).toBe("offline");
+  });
+
+  it("обновляет историю при получении message:new без дублирования", () => {
+    const { queryClient } = renderConnection(user);
+
+    const otherHistoryQueryKey = getMessageHistoryQueryKey(
+      "6f1c1c3e-0000-4000-8000-000000000005",
+    );
+
+    const otherHistory = createEmptyHistory();
+
+    queryClient.setQueryData(historyQueryKey, createEmptyHistory());
+    queryClient.setQueryData(otherHistoryQueryKey, otherHistory);
+
+    emitSocketEvent("connect");
+
+    emitSocketEvent("message:new", incomingMessage);
+    emitSocketEvent("message:new", incomingMessage);
+
+    const history =
+      queryClient.getQueryData<InfiniteData<MessagePage, string | null>>(
+        historyQueryKey,
+      );
+
+    expect(history?.pages[0].messages).toEqual([incomingMessage]);
+
+    expect(queryClient.getQueryData(otherHistoryQueryKey)).toEqual(
+      otherHistory,
+    );
+  });
+
+  it("не создаёт историю незагруженной переписки", () => {
+    const { queryClient } = renderConnection(user);
+
+    emitSocketEvent("connect");
+    emitSocketEvent("message:new", incomingMessage);
+
+    expect(queryClient.getQueryState(historyQueryKey)).toBeUndefined();
+  });
+
+  it("не обновляет историю во время восстановления сессии", async () => {
+    const recovery = Promise.withResolvers<"valid">();
+
+    recoverSessionMock.mockReturnValue(recovery.promise);
+
+    const { queryClient, unmount } = renderConnection(user);
+
+    const history = createEmptyHistory();
+
+    queryClient.setQueryData(historyQueryKey, history);
+
+    emitSocketEvent("connect");
+
+    emitSocketEvent("exception", {
+      status: "error",
+      message: "Unauthorized",
+      statusCode: 401,
+    });
+
+    emitSocketEvent("message:new", incomingMessage);
+
+    expect(queryClient.getQueryData(historyQueryKey)).toEqual(history);
+
+    unmount();
+
+    await act(async () => {
+      recovery.resolve("valid");
+    });
+  });
+
+  it("игнорирует вызов старого обработчика после размонтирования", () => {
+    const { queryClient, unmount } = renderConnection(user);
+
+    const history = createEmptyHistory();
+
+    queryClient.setQueryData(historyQueryKey, history);
+
+    emitSocketEvent("connect");
+
+    unmount();
+
+    emitSocketEvent("message:new", incomingMessage);
+
+    expect(queryClient.getQueryData(historyQueryKey)).toEqual(history);
   });
 });

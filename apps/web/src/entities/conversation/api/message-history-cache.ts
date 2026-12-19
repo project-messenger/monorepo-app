@@ -6,7 +6,14 @@ import { ApiError, type MessagePage } from "@/shared/api";
 import { getMessageHistoryQueryKey } from "./message-history-query-key";
 
 type MessageHistoryData = InfiniteData<MessagePage, string | null>;
-const pendingMessagesByQuery = new WeakMap<Query, Message[]>();
+
+type PendingHistoryUpdate = {
+  messages: Message[];
+  promise: Promise<boolean>;
+  resolve: (applied: boolean) => void;
+};
+
+const pendingUpdatesByQuery = new WeakMap<Query, PendingHistoryUpdate>();
 
 /** Сравнивает сообщения по порядковому номеру. */
 function compareBySeq(first: Message, second: Message): number {
@@ -102,13 +109,13 @@ function updateMessageHistory(
   queryClient: QueryClient,
   conversationId: string,
   incomingMessages: readonly Message[],
-): void {
+): Promise<boolean> {
   const messages = incomingMessages.filter(
     (message) => message.conversationId === conversationId,
   );
 
-  if (messages.length === 0) {
-    return;
+  if (incomingMessages.length > 0 && messages.length === 0) {
+    return Promise.resolve(false);
   }
 
   const queryKey = getMessageHistoryQueryKey(conversationId);
@@ -116,45 +123,61 @@ function updateMessageHistory(
   const query = queryCache.find({ queryKey, exact: true });
 
   if (!query) {
-    return;
+    return Promise.resolve(false);
   }
 
-  function applyMessages(messagesToApply: readonly Message[]) {
+  function applyMessages(messagesToApply: readonly Message[]): boolean {
+    if (queryCache.find({ queryKey, exact: true }) !== query) {
+      return false;
+    }
+
     const error = query?.state.error;
 
     if (
       error instanceof ApiError &&
       (error.status === 401 || error.status === 404)
     ) {
-      return;
+      return false;
     }
 
+    let applied = false;
+
     queryClient.setQueryData<MessageHistoryData>(queryKey, (history) => {
-      if (!history) {
+      if (!history || history.pages.length === 0) {
         return undefined;
       }
 
       const updatedHistory = mergeHistoryMessages(history, messagesToApply);
 
+      applied = true;
+
       return updatedHistory === history ? undefined : updatedHistory;
     });
+
+    return applied;
   }
 
-  const pendingMessages = pendingMessagesByQuery.get(query);
+  const pendingUpdate = pendingUpdatesByQuery.get(query);
 
-  if (pendingMessages) {
-    pendingMessages.push(...messages);
-    return;
+  if (pendingUpdate) {
+    pendingUpdate.messages.push(...messages);
+
+    return pendingUpdate.promise;
   }
 
   if (query.state.fetchStatus === "idle") {
-    applyMessages(messages);
-    return;
+    return Promise.resolve(applyMessages(messages));
   }
 
-  const buffer = [...messages];
+  const { promise, resolve } = Promise.withResolvers<boolean>();
 
-  pendingMessagesByQuery.set(query, buffer);
+  const buffer: PendingHistoryUpdate = {
+    messages: [...messages],
+    promise,
+    resolve,
+  };
+
+  pendingUpdatesByQuery.set(query, buffer);
 
   const unsubscribe = queryCache.subscribe((event) => {
     if (event.query !== query) {
@@ -162,8 +185,11 @@ function updateMessageHistory(
     }
 
     if (event.type === "removed") {
-      pendingMessagesByQuery.delete(query);
+      pendingUpdatesByQuery.delete(query);
       unsubscribe();
+
+      buffer.resolve(false);
+
       return;
     }
 
@@ -171,11 +197,13 @@ function updateMessageHistory(
       return;
     }
 
-    pendingMessagesByQuery.delete(query);
+    pendingUpdatesByQuery.delete(query);
     unsubscribe();
 
-    applyMessages(buffer);
+    buffer.resolve(applyMessages(buffer.messages));
   });
+
+  return buffer.promise;
 }
 
 export { mergeHistoryMessages, updateMessageHistory };
