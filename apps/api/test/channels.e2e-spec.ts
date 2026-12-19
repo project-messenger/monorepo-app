@@ -202,13 +202,16 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
     return request.agent(first.app.getHttpServer()).set('Cookie', user.cookie);
   }
 
+  let nextProjectKey = 0;
   async function createProject(body: {
     name: string;
+    key?: string;
     members?: { userId: string; role: 'project_admin' | 'developer' }[];
   }): Promise<string> {
+    nextProjectKey += 1;
     const response = await http(owner)
       .post(`/api/workspaces/${workspaceId}/projects`)
-      .send(body)
+      .send({ key: `K${nextProjectKey}`, ...body })
       .expect(201);
     return response.body.id as string;
   }
@@ -402,7 +405,7 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
     it('reserves the default name for the backfill of a project without it', async () => {
       const [legacy] = await db
         .insert(projects)
-        .values({ workspaceId, name: 'Reserved' })
+        .values({ workspaceId, key: 'RESERVED', name: 'Reserved' })
         .returning({ id: projects.id });
       await db.insert(projectMembers).values({
         projectId: legacy.id,
@@ -446,7 +449,7 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
     it('bounds a held workspace lock during startup and leaves the project for retry', async () => {
       const [legacy] = await db
         .insert(projects)
-        .values({ workspaceId, name: 'Locked legacy' })
+        .values({ workspaceId, key: 'LOCKEDLEG', name: 'Locked legacy' })
         .returning({ id: projects.id });
       const starting = await initInstance();
       const channelsService = starting.get(ChannelsService);
@@ -496,7 +499,7 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
       // member it added then has no row in an existing open channel.
       const [legacy] = await db
         .insert(projects)
-        .values({ workspaceId, name: 'Legacy' })
+        .values({ workspaceId, key: 'LEGACY', name: 'Legacy' })
         .returning({ id: projects.id });
       await db.insert(projectMembers).values([
         {
@@ -619,11 +622,11 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
             userId: legacy.userId,
             role: 'owner',
           });
-          await tx.insert(projects).values({
-            id: legacy.projectId,
-            workspaceId: legacy.workspaceId,
-            name: 'Legacy project',
-          });
+          // Raw SQL: the Drizzle model has the later projects.key column,
+          // which this pre-KAN-122 schema does not have yet.
+          await tx.execute(
+            sql`insert into projects (id, workspace_id, name) values (${legacy.projectId}, ${legacy.workspaceId}, 'Legacy project')`,
+          );
           await tx.insert(projectMembers).values({
             projectId: legacy.projectId,
             workspaceId: legacy.workspaceId,

@@ -12,6 +12,7 @@ export const projectIdRegExp = new RegExp(
 
 export const Project = zod.object({
   id: zod.uuid().regex(projectIdRegExp),
+  key: zod.string(),
   name: zod.string(),
   description: zod.string(),
   role: zod.union([zod.enum(["project_admin", "developer"]), zod.null()]),

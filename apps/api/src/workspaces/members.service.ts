@@ -12,6 +12,7 @@ import { ChannelsService } from '../conversations/channels.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { GroupsService } from '../conversations/groups.service.js';
 import type { Database, Transaction } from '../database/database.js';
+import { clearAssigneeForExcludedMember } from '../tasks/assignee-removal.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import { users } from '../users/users.table.js';
 import type {
@@ -117,6 +118,10 @@ export class MembersService {
         if (!canRemoveMember(actor.role, target.role)) {
           throw new ForbiddenException('Not allowed to remove this member');
         }
+        // Project membership cascades with workspace_members below, without
+        // calling ProjectMembersService: tasks lose the assignee here, before
+        // the membership row, with an automatic history entry (KAN-122).
+        await clearAssigneeForExcludedMember(tx, { workspaceId }, targetId);
         // Before the membership row: project_members still has the user's
         // projects, which the hook needs to find open channels without a
         // conversation_members row (KAN-106). Project membership cascades, but a
@@ -144,8 +149,8 @@ export class MembersService {
         );
         // Only the membership: the user, their messages and tasks stay
         // (docs/permissions.md, "Исключение пользователя и сохранение
-        // истории"). Messages keep their author (ADR-0019); tasks don't
-        // exist yet, and their tasks will lose the assignee here.
+        // истории"). Messages keep their author (ADR-0019); tasks already
+        // lost the assignee in the hook above (KAN-122).
         await tx
           .delete(workspaceMembers)
           .where(membership(workspaceId, targetId));
@@ -184,6 +189,9 @@ export class MembersService {
             { errorCode: 'owner_cannot_leave' },
           );
         }
+        // Project membership cascades with the workspace membership below:
+        // clear the user from every task of the workspace first (KAN-122).
+        await clearAssigneeForExcludedMember(tx, { workspaceId }, userId);
         // Before the membership row: see remove(). Project membership cascades;
         // channel membership rows need this hook.
         channelIds = await this.channels.removeFromWorkspaceChannels(

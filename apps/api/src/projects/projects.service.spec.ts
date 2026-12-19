@@ -12,7 +12,7 @@ describe('ProjectsService', () => {
   const me = 'user-me';
   const other = 'user-other';
   const workspace = { id: 'ws-1', name: 'Dev team' };
-  const project = { id: 'pr-1', name: 'Site', description: '' };
+  const project = { id: 'pr-1', key: 'SITE', name: 'Site', description: '' };
   // The answers of lockMembership(): the workspace row, then the caller's role.
   const signedInAs = (role: WorkspaceRole) => [[workspace], [{ role }]];
   // The answer of findProjectAccess(): the project with the caller's roles.
@@ -86,9 +86,11 @@ describe('ProjectsService', () => {
         [{ userId: other }],
         created,
         [],
+        [],
       ]);
 
       const result = await projects.create(me, workspace.id, {
+        key: 'SITE',
         name: 'Site',
         members: [{ userId: other, role: 'developer' }],
       });
@@ -106,7 +108,18 @@ describe('ProjectsService', () => {
         [me, other],
       );
       expect(writes().map((query) => query.args.values)).toEqual([
-        { workspaceId: workspace.id, name: 'Site', description: '' },
+        {
+          workspaceId: workspace.id,
+          key: 'SITE',
+          name: 'Site',
+          description: '',
+        },
+        [
+          { projectId: project.id, name: 'Нужно сделать', position: '1024' },
+          { projectId: project.id, name: 'В работе', position: '2048' },
+          { projectId: project.id, name: 'На проверке', position: '3072' },
+          { projectId: project.id, name: 'Готово', position: '4096' },
+        ],
         [
           {
             projectId: project.id,
@@ -125,13 +138,14 @@ describe('ProjectsService', () => {
     });
 
     it('does not look the members up when there are none', async () => {
-      const projects = service([...signedInAs('owner'), created, []]);
+      const projects = service([...signedInAs('owner'), created, [], []]);
 
-      await projects.create(me, workspace.id, { name: 'Site' });
+      await projects.create(me, workspace.id, { key: 'SITE', name: 'Site' });
 
       expect(queries.map((query) => query.kind)).toEqual([
         'select',
         'select',
+        'insert',
         'insert',
         'insert',
       ]);
@@ -152,7 +166,9 @@ describe('ProjectsService', () => {
       const projects = service(signedInAs('member'));
 
       expect(
-        await errorOf(projects.create(me, workspace.id, { name: 'Site' })),
+        await errorOf(
+          projects.create(me, workspace.id, { key: 'SITE', name: 'Site' }),
+        ),
       ).toMatchObject({ status: 403 });
       expect(writes()).toEqual([]);
     });
@@ -162,6 +178,7 @@ describe('ProjectsService', () => {
 
       const error = await errorOf(
         projects.create(me, workspace.id, {
+          key: 'SITE',
           name: 'Site',
           members: [{ userId: other, role: 'developer' }],
         }),
@@ -176,6 +193,7 @@ describe('ProjectsService', () => {
 
       const error = await errorOf(
         projects.create(me, workspace.id, {
+          key: 'SITE',
           name: 'Site',
           members: [{ userId: me, role: 'developer' }],
         }),
@@ -192,6 +210,7 @@ describe('ProjectsService', () => {
       expect(
         await errorOf(
           projects.create(me, workspace.id, {
+            key: 'SITE',
             name: 'Site',
             members: [{ userId: me, role: 'developer' }],
           }),
@@ -232,6 +251,7 @@ describe('ProjectsService', () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
+        [{ id: project.id, key: project.key }],
         [{ ...project, description: 'New' }],
       ]);
 
@@ -249,6 +269,69 @@ describe('ProjectsService', () => {
         description: 'New',
         updatedAt: expect.any(Date),
       });
+    });
+
+    it('changes the key before the first task', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [{ id: project.id, key: project.key }],
+        [],
+        [{ ...project, key: 'NEW' }],
+      ]);
+
+      const result = await projects.update(me, workspace.id, project.id, {
+        key: 'NEW',
+      });
+
+      expect(result).toEqual({ ...project, key: 'NEW', role: 'project_admin' });
+      expect(writes()[0].args.set).toEqual({
+        key: 'NEW',
+        updatedAt: expect.any(Date),
+      });
+    });
+
+    it('refuses to change the key after the first task', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [{ id: project.id, key: project.key }],
+        [{ id: 'task-1' }],
+      ]);
+
+      expect(
+        await errorOf(
+          projects.update(me, workspace.id, project.id, { key: 'NEW' }),
+        ),
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: 'project_key_locked' },
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('treats the same normalized key as a no-op even after the first task', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [
+          {
+            id: project.id,
+            key: project.key,
+            name: project.name,
+            description: project.description,
+          },
+        ],
+      ]);
+
+      const result = await projects.update(me, workspace.id, project.id, {
+        key: 'SITE',
+      });
+
+      expect(result).toEqual({ ...project, role: 'project_admin' });
+      // No task lookup and no UPDATE: the response keeps the stored values.
+      expect(queries).toHaveLength(4);
+      expect(writes()).toEqual([]);
     });
 
     it.each([

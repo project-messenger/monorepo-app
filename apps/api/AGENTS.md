@@ -31,11 +31,37 @@ role change, removal, leave, ownership transfer (KAN-79) — are implemented. Wh
 (`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
 (accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
 decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
-Projects (`src/projects/`): projects and their members (contract KAN-71, implementation KAN-93). Who may do what is in
-`project-permissions.ts`; `findProjectAccess()` (`project-access.ts`) reads the project with the caller's roles and
-answers 404 to whoever may not see it; changes start with `lockMembership()` like the workspace ones.
-`project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a workspace
-takes the user out of its projects without code in `MembersService`.
+Projects (`src/projects/`): projects and their members (contract KAN-71, implementation KAN-93; project key and
+default task statuses KAN-122). Who may do what is in `project-permissions.ts`; `findProjectAccess()`
+(`project-access.ts`) reads the project with the caller's roles and answers 404 to whoever may not see it;
+`findProjectMemberAccess()` additionally refuses workspace Owners/Admins who are not project members (404). Changes
+start with `lockMembership()` like the workspace ones. A project's `key` is 2–10 characters A–Z/0–9 starting with a
+letter, normalized to upper case by `ProjectKeySchema` and unique per workspace (`projects_workspace_id_key_unique`
+plus a format `CHECK`); it is required on create (`POST`), editable through `PATCH` only while the project has no
+task (`409 project_key_locked` otherwise; the same normalized key is a true no-op without a task lookup or
+`updatedAt` bump), and a conflict answers `409 project_key_taken`. `PATCH` takes the project row `FOR UPDATE` before
+checking for tasks; create inserts the four `DEFAULT_TASK_STATUSES` (`src/tasks/task-statuses.ts`) in the same
+transaction. `project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a
+workspace takes the user out of its projects without code in `MembersService`.
+Tasks (`src/tasks/`, KAN-122; contract in `tasks.schema.ts`/`tasks.controller.ts`): `/api/workspaces/:id/projects/:projectId/tasks`
+supports list (short `TaskCard`s with filters, no description/checklist), create, full read, edit, history and
+checklist CRUD. Only project members see or change tasks (`findProjectMemberAccess()`); workspace Owner/Admin
+outside the project gets 404. Every task/checklist mutation locks in the order `lockMembership()` →
+`findProjectMemberAccess()` → project row `FOR UPDATE` → statuses/tasks/checklist, wrapped in
+`withDeadlockRetry()`. Task numbers are allocated atomically by incrementing `projects.next_task_number` inside that
+transaction (a rollback returns the number); task/checklist `position` values are bigint decimal strings with step
+1024, appended at the maximum of the target status/task. A task key is `<project.key>-<number>`. `statusId` must be
+a status of the same project and `assigneeId` a member of the same project, both checked in the transaction and
+answered 400; otherwise 404. A `source` is `{ conversationId, messageId }` of a channel in the same project that the
+caller may currently read (`requireAccessibleChannelMessage()` follows closed-channel membership), otherwise the same
+404; messages deleted later clear both source columns (`ON DELETE SET NULL`) leaving the task, and project members
+see the source only as ids even without access to the closed channel. `PATCH` records one `task_history` row per
+field whose value really changes (no row on no-op; checklist changes are not in history; author is null for automatic
+changes), storing status/user `{ id, label }` labels at the time of change; an actual status change moves the task
+to the end of the target status. Removing a member from a project or workspace, or leaving a workspace, calls
+`clearAssigneeForExcludedMember()` (`assignee-removal.ts`) in the same transaction, which clears `assignee_id` on
+their tasks and inserts an automatic history row. Migration `20261219213844_steady_anthem` adds the tables, backfills
+deterministic keys for existing projects and inserts the four default statuses for each.
 Conversations (KAN-96, KAN-106, KAN-107, KAN-108, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md),
 [ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
 (`dm`, `channel`, `group`, `self`), `conversation_members`, `messages` (`kind` user/system, nullable author for system
@@ -118,6 +144,7 @@ membership leave the joined rooms at once (fail closed). There is no background 
 could read membership after a return and join after the next removal's leave, leaving an excluded socket in the room
 if the process stops before its re-check. A member who is still in the workspace may miss events until reconnecting or
 opening the chat (`message:sync` catches up). Two remote orderings are possible:
+
 - A late `socketsLeave` after a join from another instance can leave a DM socket out of `chat:<id>` until the socket
   reconnects or the chat is opened again (`openDirectMessage`/`openSelfChat` reconcile for an active member);
   `message:sync` catches up. In a self chat `message:send` additionally broadcasts `message:new` only for
@@ -132,13 +159,13 @@ opening the chat (`message:sync` catches up). Two remote orderings are possible:
   `openDirectMessage()`/`openSelfChat()` return 404 before any room reconciliation, so opening the chat does
   not remove that subscription; reconnecting the socket does (the old connection closes and the new one gets
   only current rooms). History, send and `message:sync` still check access in the DB, not in the room.
-An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
-from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
-The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
-subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
-only to `chat:<id>`. Account deletion is not implemented yet
-(ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
-`owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
+  An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
+  from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
+  The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
+  subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
+  only to `chat:<id>`. Account deletion is not implemented yet
+  (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
+  `owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
 ### Database
 

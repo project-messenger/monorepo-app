@@ -9,9 +9,13 @@ import { createProjectFieldErrorMessage } from "./error-messages";
 const requiredText = (message: string) =>
   z.string().trim().min(1, { error: message });
 
-// Название обязано быть непустым, остальное — правила контракта `CreateProjectRequest`
-// (длины и число участников не дублируем).
+// Название обязательно непустое, ключ дополнительно очищается от пробелов и
+// приводится к верхнему регистру, как на сервере; остальное — правила контракта
+// `CreateProjectRequest` (длины, формат и число участников не дублируем).
 const createProjectSchema = CreateProjectRequest.extend({
+  key: requiredText("Введите ключ проекта")
+    .transform((value) => value.toUpperCase())
+    .pipe(CreateProjectRequest.shape.key),
   name: requiredText("Введите название проекта").pipe(
     CreateProjectRequest.shape.name,
   ),

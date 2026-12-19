@@ -24,6 +24,8 @@ export const ErrorResponse = zod.object({
       "owner_cannot_leave",
       "invitation_email_mismatch",
       "already_project_member",
+      "project_key_taken",
+      "project_key_locked",
       "channel_name_taken",
       "already_channel_member",
       "already_group_member",

@@ -13,6 +13,7 @@ import {
 } from "../model/create-project-form";
 import { useCreateProjectForm } from "../model/use-create-project-form";
 import { ProjectDescriptionField } from "./project-description-field";
+import { ProjectKeyField } from "./project-key-field";
 import { ProjectMembersPicker } from "./project-members-picker";
 import { ProjectNameField } from "./project-name-field";
 
@@ -42,8 +43,10 @@ function CreateProjectForm(props: CreateProjectFormProps) {
   const { form, onSubmit, onCancel, canSubmit, isPending } =
     useCreateProjectForm(workspaceId, canCreate);
 
+  const keyRegister = form.register("key");
   const nameRegister = form.register("name");
   const descriptionRegister = form.register("description");
+  const keyError = form.formState.errors.key;
   const nameError = form.formState.errors.name;
   const descriptionError = form.formState.errors.description;
   const membersValue = form.watch("members");
@@ -56,6 +59,7 @@ function CreateProjectForm(props: CreateProjectFormProps) {
       <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
         <div className="flex flex-col gap-6 rounded-lg border border-border bg-card p-8">
           <ProjectNameField register={nameRegister} error={nameError} />
+          <ProjectKeyField register={keyRegister} error={keyError} />
           <ProjectDescriptionField
             register={descriptionRegister}
             error={descriptionError}

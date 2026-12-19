@@ -6,6 +6,9 @@
  */
 import * as zod from "zod";
 
+export const projectsControllerCreateBodyKeyRegExp = new RegExp(
+  "^[A-Z][A-Z0-9]{1,9}$",
+);
 export const projectsControllerCreateBodyNameMax = 100;
 
 export const projectsControllerCreateBodyDescriptionMin = 0;
@@ -17,6 +20,7 @@ export const projectsControllerCreateBodyMembersItemUserIdRegExp = new RegExp(
 export const projectsControllerCreateBodyMembersMax = 100;
 
 export const ProjectsControllerCreateBody = zod.object({
+  key: zod.string().regex(projectsControllerCreateBodyKeyRegExp),
   name: zod.string().min(1).max(projectsControllerCreateBodyNameMax),
   description: zod
     .string()

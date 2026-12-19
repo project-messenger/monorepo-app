@@ -8,6 +8,7 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq } from 'drizzle-orm';
 import { ChannelsService } from '../conversations/channels.service.js';
 import type { Database, Transaction } from '../database/database.js';
+import { clearAssigneeForExcludedMember } from '../tasks/assignee-removal.js';
 import { users } from '../users/users.table.js';
 import { lockMember, lockMembership } from '../workspaces/workspace-locks.js';
 import { findProjectAccess } from './project-access.js';
@@ -193,14 +194,21 @@ export class ProjectMembersService {
       if (!canRemoveProjectMember(projectRole)) {
         throw new ForbiddenException('Only a Project Admin removes members');
       }
-      // Only the membership. Tasks don't exist yet; their tasks will lose the
-      // assignee here (docs/permissions.md, "Исключение пользователя и
-      // сохранение истории").
+      // Only the membership: the user, their messages and tasks stay
+      // (docs/permissions.md, "Исключение пользователя и сохранение
+      // истории"). First check the target is in the project, then clear
+      // their tasks' assignee with an automatic history entry in the same
+      // transaction (KAN-122); the hook does not read project_members.
       const removed = await tx
         .delete(projectMembers)
         .where(membership(projectId, targetId))
         .returning({ userId: projectMembers.userId });
       if (removed.length === 0) throw projectMemberNotFound();
+      await clearAssigneeForExcludedMember(
+        tx,
+        { workspaceId, projectId },
+        targetId,
+      );
       // Leaving the project leaves every channel of the project, open and
       // closed (KAN-106).
       channelIds = await this.channels.removeFromProjectChannels(

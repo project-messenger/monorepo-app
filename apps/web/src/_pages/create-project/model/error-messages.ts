@@ -24,6 +24,8 @@ function createProjectErrorMessage(error: unknown): string {
       return "Проверьте данные формы";
     case "already_project_member":
       return "Один из выбранных участников уже в проекте";
+    case "project_key_taken":
+      return "Проект с таким ключом уже есть";
     default:
       break;
   }
@@ -57,9 +59,13 @@ type ValidationIssue = Parameters<
 
 // Заголовки полей формы создания проекта для текстов проверок контракта.
 const projectFieldTitles: Readonly<Record<string, string>> = {
+  key: "Ключ проекта",
   name: "Название",
   description: "Описание",
 };
+
+const PROJECT_KEY_FORMAT_MESSAGE =
+  "Ключ проекта: 2–10 символов A–Z и 0–9, начиная с буквы";
 
 // Тексты для проверок контракта `CreateProjectRequest` (максимальная длина
 // названия и описания): подключается через `zodResolver(schema, { error: ... })`,
@@ -77,7 +83,7 @@ function createProjectFieldErrorMessage(
     case "too_small":
       return `${label}: минимум ${issue.minimum} симв.`;
     case "invalid_format":
-      return undefined;
+      return field === "key" ? PROJECT_KEY_FORMAT_MESSAGE : undefined;
     default:
       return undefined;
   }

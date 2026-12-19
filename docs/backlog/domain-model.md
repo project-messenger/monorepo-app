@@ -44,12 +44,16 @@
       зафиксировано в [ADR-0025](../adr/0025-project-channels-and-conversation-kinds.md). Уже в схеме (KAN-106):
       `CHECK`, что у канала есть `project_id`, название и признак закрытости, а у остальных переписок этих полей нет;
       `UNIQUE (project_id, lower(name))`; `CHECK` длины названия и авторства сообщения по `kind`.
-  - «Задача и решение — только из канала»: составной FK добавим вместе с таблицей задач. У переписок
-    `UNIQUE (id, kind)`, у задачи — `conversation_kind "conversation_kind" NOT NULL DEFAULT 'channel'
-    CHECK (conversation_kind = 'channel')` и `FOREIGN KEY (conversation_id, conversation_kind)`. `NOT NULL`
-    обязателен: если хоть одно поле составного FK равно `NULL`, Postgres связь не проверяет (MATCH SIMPLE по
-    умолчанию). `conversation_id` остаётся nullable: задачу можно создать и не из сообщения
-    ([product.md](../product.md#задачи-и-канбан)).
+  - [x] «Задача и решение — только из канала»: реализовано в KAN-122. У переписок
+        `UNIQUE (id, kind)` (`conversations_id_kind_unique`), у задачи — `source_conversation_kind
+"conversation_kind" NOT NULL DEFAULT 'channel' CHECK (source_conversation_kind = 'channel')`,
+        nullable `source_conversation_id` и `source_message_id` с парным `CHECK` (оба пусты или оба заполнены) и
+        составными FK: `(source_conversation_id, source_conversation_kind) → conversations(id, kind)` и
+        `(source_conversation_id, source_message_id) → messages(conversation_id, id) ON DELETE SET NULL`. `NOT NULL`
+        у вида обязателен: если хоть одно поле составного FK равно `NULL`, Postgres связь не проверяет (MATCH SIMPLE
+        по умолчанию). `source_conversation_id` остаётся nullable: задачу можно создать и не из сообщения; при
+        удалении исходного сообщения FK обнуляет обе колонки, сохраняя задачу
+        ([product.md](../product.md#задачи-и-канбан)).
 - [x] **RLS** (Row Level Security в Postgres). Решено: не сейчас. Бэкенд ходит в БД одним пользователем через пул
       соединений. Для RLS пришлось бы в каждой транзакции передавать id пользователя (`SET LOCAL`), а в Drizzle
       ([ADR-0012](../adr/0012-orm-drizzle.md)) это ручная обвязка вокруг каждой транзакции. Права проверяются в

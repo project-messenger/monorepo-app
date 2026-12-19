@@ -12,7 +12,7 @@ describe('ProjectMembersService', () => {
   const me = 'user-me';
   const other = 'user-other';
   const workspace = { id: 'ws-1', name: 'Dev team' };
-  const project = { id: 'pr-1', name: 'Site', description: '' };
+  const project = { id: 'pr-1', key: 'SITE', name: 'Site', description: '' };
   const signedInAs = (role: WorkspaceRole) => [[workspace], [{ role }]];
   const access = (
     workspaceRole: WorkspaceRole,
@@ -237,11 +237,13 @@ describe('ProjectMembersService', () => {
       const members = service([
         ...actingAs('member', 'project_admin'),
         [{ userId: me }],
+        [{ name: 'Olga Owner' }],
+        [],
       ]);
 
       await members.remove(me, workspace.id, project.id, me);
 
-      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(writes().map((query) => query.kind)).toEqual(['delete', 'update']);
       expect(removeFromProjectChannels).toHaveBeenCalledWith(
         expect.anything(),
         project.id,
@@ -255,11 +257,48 @@ describe('ProjectMembersService', () => {
       const members = service([
         ...actingAs('member', 'project_admin'),
         [{ userId: other }],
+        [{ name: 'Denis Dev' }],
+        [],
       ]);
 
       await members.remove(me, workspace.id, project.id, other);
 
       expect(leaveChannelRooms).toHaveBeenCalledWith(other, ['ch-1', 'ch-2']);
+    });
+
+    it('clears the removed member as assignee and writes automatic history', async () => {
+      const members = service([
+        ...actingAs('member', 'project_admin'),
+        [{ userId: other }],
+        [{ name: 'Denis Dev' }],
+        [{ id: 'task-1' }, { id: 'task-2' }],
+        [],
+      ]);
+
+      await members.remove(me, workspace.id, project.id, other);
+
+      const [update, history] = writes().slice(1);
+      expect(update.kind).toBe('update');
+      expect(update.args.set).toEqual({
+        assigneeId: null,
+        updatedAt: expect.any(Date),
+      });
+      expect(history.args.values).toEqual([
+        {
+          taskId: 'task-1',
+          userId: null,
+          field: 'assignee',
+          oldValue: { id: other, label: 'Denis Dev' },
+          newValue: null,
+        },
+        {
+          taskId: 'task-2',
+          userId: null,
+          field: 'assignee',
+          oldValue: { id: other, label: 'Denis Dev' },
+          newValue: null,
+        },
+      ]);
     });
 
     it('answers 403 to a workspace Owner who is a Developer', async () => {

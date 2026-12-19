@@ -11,6 +11,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -164,6 +165,9 @@ export const conversations = pgTable(
     ),
     // "Channels of a project", the list.
     index('conversations_project_id_idx').on(t.projectId),
+    // A task's source points at one channel conversation with its kind, so
+    // PostgreSQL needs the pair to be unique (KAN-122).
+    unique('conversations_id_kind_unique').on(t.id, t.kind),
     // One self chat per user in a workspace (KAN-108). Groups and other kinds
     // are outside the predicate, so a user may own many groups.
     uniqueIndex('conversations_self_unique')

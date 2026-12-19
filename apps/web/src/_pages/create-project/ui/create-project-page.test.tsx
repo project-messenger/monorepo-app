@@ -93,6 +93,14 @@ async function findSubmitButton() {
   return button;
 }
 
+async function fillProjectFields(
+  user: ReturnType<typeof userEvent.setup>,
+  { key = "SITE", name = projectName }: { key?: string; name?: string } = {},
+) {
+  await user.type(await screen.findByLabelText("Ключ проекта"), key);
+  await user.type(await screen.findByLabelText("Название проекта"), name);
+}
+
 beforeEach(() => {
   push.mockClear();
   toastSuccess.mockClear();
@@ -144,6 +152,7 @@ describe("CreateProjectPage", () => {
           {
             id: projectId,
             name: projectName,
+            key: "SITE",
             description: "",
             role: "project_admin",
           },
@@ -171,6 +180,121 @@ describe("CreateProjectPage", () => {
     expect(posted).toBe(false);
   });
 
+  it("не отправляет форму с пустым ключом", async () => {
+    let posted = false;
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () => {
+        posted = true;
+
+        return HttpResponse.json(
+          {
+            id: projectId,
+            key: "SITE",
+            name: projectName,
+            description: "",
+            role: "project_admin",
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(
+      await screen.findByLabelText("Название проекта"),
+      projectName,
+    );
+    await user.click(await findSubmitButton());
+
+    expect(await screen.findByText("Введите ключ проекта")).toBeInTheDocument();
+    expect(posted).toBe(false);
+  });
+
+  it("показывает подсказку формата ключа и не отправляет форму", async () => {
+    let posted = false;
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () => {
+        posted = true;
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user, { key: "1SITE" });
+    await user.click(await findSubmitButton());
+
+    expect(
+      await screen.findByText(
+        "Ключ проекта: 2–10 символов A–Z и 0–9, начиная с буквы",
+      ),
+    ).toBeInTheDocument();
+    expect(posted).toBe(false);
+  });
+
+  it("отправляет очищенный ключ в верхнем регистре", async () => {
+    let postedBody: unknown;
+    mockApi();
+    server.use(
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects`,
+        async ({ request }) => {
+          postedBody = await request.json();
+
+          return HttpResponse.json(
+            {
+              id: projectId,
+              key: "SITE",
+              name: projectName,
+              description: "",
+              role: "project_admin",
+            },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user, { key: "  site " });
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
+    );
+    expect(postedBody).toMatchObject({ key: "SITE", name: projectName });
+  });
+
+  it("показывает toast, если ключ проекта уже занят", async () => {
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () =>
+        HttpResponse.json(
+          { errorCode: "project_key_taken", message: "Key taken" },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith("Проект с таким ключом уже есть"),
+    );
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it("не отправляет форму с пустым названием", async () => {
     let posted = false;
     mockApi();
@@ -179,7 +303,13 @@ describe("CreateProjectPage", () => {
         posted = true;
 
         return HttpResponse.json(
-          { id: projectId, name: "", description: "", role: "project_admin" },
+          {
+            id: projectId,
+            key: "SITE",
+            name: "",
+            description: "",
+            role: "project_admin",
+          },
           { status: 201 },
         );
       }),
@@ -209,6 +339,7 @@ describe("CreateProjectPage", () => {
             {
               id: projectId,
               name: projectName,
+              key: "SITE",
               description: "",
               role: "project_admin",
             },
@@ -221,10 +352,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -248,6 +376,7 @@ describe("CreateProjectPage", () => {
             {
               id: projectId,
               name: projectName,
+              key: "SITE",
               description: "",
               role: "project_admin",
             },
@@ -260,10 +389,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await screen.findByRole("button", { name: "+ Добавить" }));
     await screen.findByText(colleague.name);
 
@@ -303,6 +429,7 @@ describe("CreateProjectPage", () => {
           {
             id: projectId,
             name: projectName,
+            key: "SITE",
             description: "",
             role: "project_admin",
           },
@@ -314,10 +441,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -337,10 +461,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -362,10 +483,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -435,10 +553,7 @@ describe("CreateProjectPage", () => {
     const { queryClient } = renderPage();
     const user = userEvent.setup();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
 
     server.use(
       http.get(`${API_URL}/api/auth/me`, () =>
@@ -513,10 +628,7 @@ describe("CreateProjectPage", () => {
 
     renderPage();
     const user = userEvent.setup();
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -550,10 +662,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await screen.findByRole("button", { name: "+ Добавить" }));
 
     const dialog = await screen.findByRole("dialog");

@@ -8,6 +8,7 @@ import {
 import { createProjectResolver } from "./create-project-schema";
 
 type Values = {
+  key: string;
   name: string;
   description?: string;
   members?: { userId: string; role: string }[];
@@ -26,6 +27,7 @@ async function validate(values: Values) {
 async function messages(values: Values) {
   const result = await validate(values);
   return {
+    key: result.errors.key?.message,
     name: result.errors.name?.message,
     description: result.errors.description?.message,
   };
@@ -37,20 +39,50 @@ const validMember = {
 };
 
 describe("createProjectResolver", () => {
+  it("требует ключ проекта", async () => {
+    const { key } = await messages({ key: "", name: "Планирование" });
+
+    expect(key).toBe("Введите ключ проекта");
+  });
+
+  it("отклоняет ключ из одних пробелов", async () => {
+    const { key } = await messages({ key: "   ", name: "Планирование" });
+
+    expect(key).toBe("Введите ключ проекта");
+  });
+
+  it("очищает ключ от пробелов и приводит к верхнему регистру", async () => {
+    const result = await validate({ key: "  site1 ", name: "Планирование" });
+
+    expect(result.errors).toEqual({});
+    expect(result.values).toMatchObject({ key: "SITE1" });
+  });
+
+  it("отклоняет ключ неверного формата", async () => {
+    for (const key of ["A", "1SITE", "SITE-1", "АБВ", "ABCDEFGHIJK"]) {
+      const { key: message } = await messages({ key, name: "Планирование" });
+
+      expect(message).toBe(
+        "Ключ проекта: 2–10 символов A–Z и 0–9, начиная с буквы",
+      );
+    }
+  });
+
   it("требует название", async () => {
-    const { name } = await messages({ name: "" });
+    const { name } = await messages({ key: "SITE", name: "" });
 
     expect(name).toBe("Введите название проекта");
   });
 
   it("отклоняет название из одних пробелов", async () => {
-    const { name } = await messages({ name: "   " });
+    const { name } = await messages({ key: "SITE", name: "   " });
 
     expect(name).toBe("Введите название проекта");
   });
 
   it("отклоняет название длиннее лимита контракта", async () => {
     const { name } = await messages({
+      key: "SITE",
       name: "a".repeat(createProjectRequestNameMax + 1),
     });
 
@@ -61,6 +93,7 @@ describe("createProjectResolver", () => {
 
   it("отклоняет описание длиннее лимита контракта", async () => {
     const { description } = await messages({
+      key: "SITE",
       name: "Планирование",
       description: "a".repeat(createProjectRequestDescriptionMax + 1),
     });
@@ -72,6 +105,7 @@ describe("createProjectResolver", () => {
 
   it("принимает валидные значения", async () => {
     const result = await validate({
+      key: "SITE",
       name: "Планирование",
       description: "",
       members: [],
@@ -82,6 +116,7 @@ describe("createProjectResolver", () => {
 
   it("отклоняет больше участников, чем разрешает контракт", async () => {
     const result = await validate({
+      key: "SITE",
       name: "Планирование",
       members: Array.from(
         { length: createProjectRequestMembersMax + 1 },
@@ -94,6 +129,7 @@ describe("createProjectResolver", () => {
 
   it("отклоняет участника с ролью вне списка контракта", async () => {
     const result = await validate({
+      key: "SITE",
       name: "Планирование",
       members: [{ ...validMember, role: "owner" }],
     });
@@ -105,7 +141,7 @@ describe("createProjectResolver", () => {
   });
 
   it("не требует участников", async () => {
-    const result = await validate({ name: "Планирование" });
+    const result = await validate({ key: "SITE", name: "Планирование" });
 
     expect(result.errors.members).toBeUndefined();
   });

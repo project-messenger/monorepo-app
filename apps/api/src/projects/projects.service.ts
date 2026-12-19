@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -8,7 +9,10 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { ChannelsService } from '../conversations/channels.service.js';
 import type { Database } from '../database/database.js';
+import { isUniqueViolation } from '../database/constraint-violation.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
+import { DEFAULT_TASK_STATUSES } from '../tasks/task-statuses.js';
+import { tasks, taskStatuses } from '../tasks/tasks.table.js';
 import {
   lockMembership,
   workspaceNotFound,
@@ -30,6 +34,7 @@ import { projectMembers, projects } from './projects.table.js';
 // What the API returns: the project plus the current user's role in it.
 const projectColumns = {
   id: projects.id,
+  key: projects.key,
   name: projects.name,
   description: projects.description,
   role: projectMembers.role,
@@ -92,75 +97,104 @@ export class ProjectsService {
   ): Promise<Project> {
     const members = body.members ?? [];
     const memberIds = [userId, ...members.map((member) => member.userId)];
-    const { project, channelId } = await this.db.transaction(async (tx) => {
-      // First: a stranger to the workspace gets 404 whatever the body is.
-      const { role } = await lockMembership(tx, userId, workspaceId);
-      if (!canCreateProject(role)) {
-        throw new ForbiddenException(
-          'Only the Owner or an Admin may create projects',
-        );
-      }
-      // `===` is safe: idSchema lower-cases the ids (src/common/id.schema.ts).
-      if (members.some((member) => member.userId === userId)) {
-        // A frontend error, not a user's one: the form never offers the
-        // creator.
-        throw new BadRequestException(
-          'The creator is the Project Admin already: do not list them in members',
-        );
-      }
-      if (members.length > 0) {
-        // The workspace row is locked: nobody can leave in the meantime. The
-        // foreign key to workspace_members would refuse a stranger too, but
-        // with a 500; this gives the contract's 404.
-        const found = await tx
-          .select({ userId: workspaceMembers.userId })
-          .from(workspaceMembers)
-          .where(
-            and(
-              eq(workspaceMembers.workspaceId, workspaceId),
-              inArray(
-                workspaceMembers.userId,
-                members.map((member) => member.userId),
-              ),
-            ),
-          );
-        if (found.length !== members.length) {
-          throw new NotFoundException(
-            'A user from members is not a member of this workspace',
+    let created: {
+      project: {
+        id: string;
+        key: string;
+        name: string;
+        description: string;
+      };
+      channelId: string;
+    };
+    try {
+      created = await this.db.transaction(async (tx) => {
+        // First: a stranger to the workspace gets 404 whatever the body is.
+        const { role } = await lockMembership(tx, userId, workspaceId);
+        if (!canCreateProject(role)) {
+          throw new ForbiddenException(
+            'Only the Owner or an Admin may create projects',
           );
         }
-      }
-      const [project] = await tx
-        .insert(projects)
-        .values({
+        // `===` is safe: idSchema lower-cases the ids (src/common/id.schema.ts).
+        if (members.some((member) => member.userId === userId)) {
+          // A frontend error, not a user's one: the form never offers the
+          // creator.
+          throw new BadRequestException(
+            'The creator is the Project Admin already: do not list them in members',
+          );
+        }
+        if (members.length > 0) {
+          // The workspace row is locked: nobody can leave in the meantime. The
+          // foreign key to workspace_members would refuse a stranger too, but
+          // with a 500; this gives the contract's 404.
+          const found = await tx
+            .select({ userId: workspaceMembers.userId })
+            .from(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.workspaceId, workspaceId),
+                inArray(
+                  workspaceMembers.userId,
+                  members.map((member) => member.userId),
+                ),
+              ),
+            );
+          if (found.length !== members.length) {
+            throw new NotFoundException(
+              'A user from members is not a member of this workspace',
+            );
+          }
+        }
+        const [project] = await tx
+          .insert(projects)
+          .values({
+            workspaceId,
+            key: body.key,
+            name: body.name,
+            description: body.description ?? '',
+          })
+          .returning({
+            id: projects.id,
+            key: projects.key,
+            name: projects.name,
+            description: projects.description,
+          });
+        // Every project starts with the four base task statuses (KAN-122).
+        await tx.insert(taskStatuses).values(
+          DEFAULT_TASK_STATUSES.map((status) => ({
+            projectId: project.id,
+            name: status.name,
+            position: status.position,
+          })),
+        );
+        await tx.insert(projectMembers).values([
+          { projectId: project.id, workspaceId, userId, role: 'project_admin' },
+          ...members.map((member) => ({
+            projectId: project.id,
+            workspaceId,
+            userId: member.userId,
+            role: member.role,
+          })),
+        ]);
+        // Every project starts with the open channel "Обсуждения", all its
+        // members in it (KAN-106), in the same transaction.
+        const channelId = await this.channels.createDefaultChannel(
+          tx,
+          project.id,
           workspaceId,
-          name: body.name,
-          description: body.description ?? '',
-        })
-        .returning({
-          id: projects.id,
-          name: projects.name,
-          description: projects.description,
+          memberIds,
+        );
+        return { project, channelId };
+      });
+    } catch (err) {
+      if (isUniqueViolation(err, 'projects_workspace_id_key_unique')) {
+        throw new ConflictException('Project key is taken', {
+          errorCode: 'project_key_taken',
         });
-      await tx.insert(projectMembers).values([
-        { projectId: project.id, workspaceId, userId, role: 'project_admin' },
-        ...members.map((member) => ({
-          projectId: project.id,
-          workspaceId,
-          userId: member.userId,
-          role: member.role,
-        })),
-      ]);
-      // Every project starts with the open channel "Обсуждения", all its
-      // members in it (KAN-106), in the same transaction.
-      const channelId = await this.channels.createDefaultChannel(
-        tx,
-        project.id,
-        workspaceId,
-        memberIds,
-      );
-      return { project, channelId };
-    });
+      }
+      throw err;
+    }
+    const { project, channelId } = created;
     // Their open sockets must see messages in the new default channel without
     // reconnecting (KAN-106).
     await this.channels.joinProjectChannelRooms(
@@ -193,37 +227,88 @@ export class ProjectsService {
     projectId: string,
     body: UpdateProjectRequest,
   ): Promise<Project> {
-    return this.db.transaction(async (tx) => {
-      await lockMembership(tx, userId, workspaceId);
-      const { projectRole } = await findProjectAccess(
-        tx,
-        userId,
-        workspaceId,
-        projectId,
+    try {
+      return await withDeadlockRetry(() =>
+        this.db.transaction(async (tx) => {
+          await lockMembership(tx, userId, workspaceId);
+          const { projectRole } = await findProjectAccess(
+            tx,
+            userId,
+            workspaceId,
+            projectId,
+          );
+          if (!canEditProject(projectRole)) {
+            throw new ForbiddenException(
+              'Only a Project Admin may change the project',
+            );
+          }
+          // Lock the project row after the workspace/membership rows, the same
+          // order task creation uses: the key check and the first task cannot
+          // race (KAN-122).
+          const [locked] = await tx
+            .select({
+              id: projects.id,
+              key: projects.key,
+              name: projects.name,
+              description: projects.description,
+            })
+            .from(projects)
+            .where(eq(projects.id, projectId))
+            .for('update');
+          if (!locked) throw new NotFoundException('Project not found');
+          const keyChanges = body.key !== undefined && body.key !== locked.key;
+          // The same key after normalization is a true no-op: no task lookup,
+          // no key change and no updatedAt bump, even after the first task.
+          if (
+            body.key !== undefined &&
+            body.name === undefined &&
+            body.description === undefined &&
+            !keyChanges
+          ) {
+            return { ...locked, role: projectRole };
+          }
+          const changes: Partial<typeof projects.$inferInsert> = {
+            updatedAt: new Date(),
+          };
+          if (body.name !== undefined) changes.name = body.name;
+          if (body.description !== undefined) {
+            changes.description = body.description;
+          }
+          if (keyChanges) {
+            const [task] = await tx
+              .select({ id: tasks.id })
+              .from(tasks)
+              .where(eq(tasks.projectId, projectId))
+              .limit(1);
+            if (task) {
+              throw new ConflictException(
+                'The project has tasks already: its key cannot change',
+                { errorCode: 'project_key_locked' },
+              );
+            }
+            changes.key = body.key;
+          }
+          const [updated] = await tx
+            .update(projects)
+            .set(changes)
+            .where(eq(projects.id, projectId))
+            .returning({
+              id: projects.id,
+              key: projects.key,
+              name: projects.name,
+              description: projects.description,
+            });
+          return { ...updated, role: projectRole };
+        }),
       );
-      if (!canEditProject(projectRole)) {
-        throw new ForbiddenException(
-          'Only a Project Admin may change the project',
-        );
-      }
-      const changes: Partial<typeof projects.$inferInsert> = {
-        updatedAt: new Date(),
-      };
-      if (body.name !== undefined) changes.name = body.name;
-      if (body.description !== undefined) {
-        changes.description = body.description;
-      }
-      const [updated] = await tx
-        .update(projects)
-        .set(changes)
-        .where(eq(projects.id, projectId))
-        .returning({
-          id: projects.id,
-          name: projects.name,
-          description: projects.description,
+    } catch (err) {
+      if (isUniqueViolation(err, 'projects_workspace_id_key_unique')) {
+        throw new ConflictException('Project key is taken', {
+          errorCode: 'project_key_taken',
         });
-      return { ...updated, role: projectRole };
-    });
+      }
+      throw err;
+    }
   }
 
   /**
