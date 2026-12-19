@@ -95,8 +95,9 @@ trigger `messages_saved_from_clear`: it takes a new `changeSeq` from the copy co
 transaction), so `message:sync` returns the copy with `savedFrom: null`; the partial index
 `messages_saved_from_idx` serves the FK's lookup of copies. A copy send locks the source message `FOR KEY SHARE`
 before locking the self chat row, so a concurrent source deletion and send do not deadlock. This order does not
-cover every deletion path: workspace deletion and two workspaces with saved copies of each other can still lock
-saved-from rows, copy conversations and their counters in another order, so PostgreSQL may abort one transaction
+cover every deletion path: workspace deletion, project deletion with a channel message saved into another
+workspace, and two workspaces with saved copies of each other can still lock saved-from rows, copy conversations and
+their counters in another order, so PostgreSQL may abort one transaction
 with `40P01`. Those operations (`MessagesService.send`, workspace/project removal, workspace member removal/leaving
 and group leaving) wrap the whole transaction in `withDeadlockRetry()` (`src/database/deadlock-retry.ts`), which
 retries a deadlock victim up to three times; a rolled-back transaction leaves no changes, so repeated attempts are
@@ -146,8 +147,10 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
   FK and its trigger update copy conversations and counters in another workspace, so workspace, project, member and
   group deletion plus saved-copy sends use it (ADR-0026). Do not try to keep a single global lock order across
   workspaces for this. After an API-only rollback to a version before KAN-108 the old API does not retry these
-  deletions, so two concurrent workspace deletions with mutual saved copies can fail with `40P01`; stagger them or
-  return a compatible API with retries (see `deploy/OPERATIONS.md`).
+  deletions, so concurrent workspace deletions with mutual saved copies, or deleting a project whose channel
+  messages are saved in another workspace while that workspace is deleted, can fail with `40P01`; run workspace and
+  project deletions that may touch saved copies sequentially or return a compatible API with retries (see
+  `deploy/OPERATIONS.md`).
 - Log a failed query with `describeDatabaseError(err)` (`src/database/database-error.ts`), never the error itself:
   its message and parameters may hold private message text.
 - Races ([ADR-0020](../../docs/adr/0020-check-then-act-races.md)): a few-ms window between a permission check and
