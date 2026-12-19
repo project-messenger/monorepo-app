@@ -29,6 +29,7 @@ import type {
   TaskCard,
   TaskChecklistItem,
   TaskHistoryEntry,
+  TaskStatus,
   TasksControllerFindAllParams,
   UpdateChecklistItemRequest,
   UpdateTaskRequest,
@@ -394,6 +395,197 @@ export const useTasksControllerCreate = <
     queryClient,
   );
 };
+export const getTasksControllerFindStatusesUrl = (
+  id: string,
+  projectId: string,
+) => {
+  return `/api/workspaces/${id}/projects/${projectId}/tasks/statuses`;
+};
+
+export const tasksControllerFindStatuses = async (
+  id: string,
+  projectId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<TaskStatus[]> => {
+  return apiFetch<TaskStatus[]>(
+    getTasksControllerFindStatusesUrl(id, projectId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getTasksControllerFindStatusesQueryKey = (
+  id: string,
+  projectId: string,
+) => {
+  return [
+    `/api/workspaces/${id}/projects/${projectId}/tasks/statuses`,
+  ] as const;
+};
+
+export const getTasksControllerFindStatusesQueryOptions = <
+  TData = Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getTasksControllerFindStatusesQueryKey(id, projectId);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof tasksControllerFindStatuses>>
+  > = ({ signal }) =>
+    tasksControllerFindStatuses(id, projectId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled:
+      id !== null &&
+      id !== undefined &&
+      projectId !== null &&
+      projectId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type TasksControllerFindStatusesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof tasksControllerFindStatuses>>
+>;
+export type TasksControllerFindStatusesQueryError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+
+export function useTasksControllerFindStatuses<
+  TData = Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options: {
+    query: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+          TError,
+          Awaited<ReturnType<typeof tasksControllerFindStatuses>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useTasksControllerFindStatuses<
+  TData = Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+          TError,
+          Awaited<ReturnType<typeof tasksControllerFindStatuses>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useTasksControllerFindStatuses<
+  TData = Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useTasksControllerFindStatuses<
+  TData = Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof tasksControllerFindStatuses>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getTasksControllerFindStatusesQueryOptions(
+    id,
+    projectId,
+    options,
+  );
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getTasksControllerFindOneUrl = (
   id: string,
   projectId: string,

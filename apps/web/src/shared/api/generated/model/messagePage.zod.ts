@@ -48,17 +48,16 @@ export const MessagePage = zod.object({
       kind: zod.enum(["user", "system"]),
       userId: zod.uuid().regex(messagePageMessagesItemUserIdRegExp).nullable(),
       text: zod.string(),
-      savedFrom: zod.union([
-        zod.object({
+      savedFrom: zod
+        .object({
           conversationId: zod
             .uuid()
             .regex(messagePageMessagesItemSavedFromOneConversationIdRegExp),
           messageId: zod
             .string()
             .regex(messagePageMessagesItemSavedFromOneMessageIdRegExp),
-        }),
-        zod.null(),
-      ]),
+        })
+        .nullable(),
       createdAt: zod.iso
         .datetime({ offset: true })
         .regex(messagePageMessagesItemCreatedAtRegExp),

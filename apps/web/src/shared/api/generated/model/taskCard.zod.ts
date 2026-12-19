@@ -30,6 +30,8 @@ export const taskCardAuthorIdRegExp = new RegExp(
 export const taskCardSourceOneConversationIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
+export const taskCardSourceOneMessageIdMax = 19;
+
 export const taskCardSourceOneMessageIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
@@ -53,24 +55,28 @@ export const TaskCard = zod.object({
   priority: zod.enum(["low", "medium", "high", "urgent"]),
   dueDate: zod.iso.date().regex(taskCardDueDateRegExp).nullable(),
   position: zod.string(),
-  assignee: zod.union([
-    zod.object({
+  assignee: zod
+    .object({
       id: zod.uuid().regex(taskCardAssigneeOneIdRegExp),
       name: zod.string(),
-    }),
-    zod.null(),
-  ]),
+    })
+    .nullable(),
   author: zod.object({
     id: zod.uuid().regex(taskCardAuthorIdRegExp),
     name: zod.string(),
   }),
-  source: zod.union([
-    zod.object({
+  source: zod
+    .object({
       conversationId: zod.uuid().regex(taskCardSourceOneConversationIdRegExp),
-      messageId: zod.string().regex(taskCardSourceOneMessageIdRegExp),
-    }),
-    zod.null(),
-  ]),
+      messageId: zod
+        .string()
+        .max(taskCardSourceOneMessageIdMax)
+        .regex(taskCardSourceOneMessageIdRegExp)
+        .describe(
+          "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
+        ),
+    })
+    .nullable(),
   createdAt: zod.iso.datetime({ offset: true }).regex(taskCardCreatedAtRegExp),
   updatedAt: zod.iso.datetime({ offset: true }).regex(taskCardUpdatedAtRegExp),
 });

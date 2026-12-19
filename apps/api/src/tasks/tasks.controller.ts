@@ -46,6 +46,7 @@ import {
   TaskIdSchema,
   TaskListQuerySchema,
   TaskSchema,
+  TaskStatusSchema,
   UpdateChecklistItemRequestSchema,
   UpdateTaskRequestSchema,
   type CreateChecklistItemRequest,
@@ -55,12 +56,14 @@ import {
   type TaskChecklistItem,
   type TaskHistoryEntry,
   type TaskListQuery,
+  type TaskStatus,
   type UpdateChecklistItemRequest,
   type UpdateTaskRequest,
 } from './tasks.schema.js';
 
 const TASK_NOT_FOUND = `${PROJECT_NOT_FOUND} Also: no such task in this project.`;
 const TASK_BAD_REFERENCE = `${BAD_REQUEST} Also: \`statusId\` is not a status of this project, or \`assigneeId\` is not a member of this project, or a task source message is not accessible: the latter answers 404.`;
+const TASK_UPDATE_BAD_REFERENCE = `${BAD_REQUEST} Also: \`statusId\` is not a status of this project, or \`assigneeId\` is not a member of this project. Or: no field is given.`;
 
 // Contract KAN-122 (TasksService). Tasks are visible and editable only to
 // project members: a workspace Owner or Admin outside the project gets 404.
@@ -82,10 +85,6 @@ export class TasksController {
     standardSchema: ErrorResponseSchema,
     description: UNAUTHORIZED,
   })
-  @ApiForbiddenResponse({
-    standardSchema: ErrorResponseSchema,
-    description: CROSS_ORIGIN_REFUSED,
-  })
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
     description: PROJECT_NOT_FOUND,
@@ -103,7 +102,7 @@ export class TasksController {
   @ApiCreatedResponse({
     standardSchema: TaskSchema,
     description:
-      'The task is created with the next number in the project. Without `statusId` it goes to the first status; without `assigneeId` it has none. `source` is a message of a channel of this project the current user may read; otherwise 404. Optional `checklist` items keep their order.',
+      'The task is created with the next number in the project. Without `statusId` it goes to the first status (`GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses` lists every status of the project, including empty ones); without `assigneeId` it has none. `source` is a message of a channel of this project the current user may read; otherwise 404. Optional `checklist` items keep their order.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -130,6 +129,32 @@ export class TasksController {
     return this.tasks.create(user.id, id, projectId, body);
   }
 
+  @Get('statuses')
+  @ApiOkResponse({
+    standardSchema: z.array(TaskStatusSchema),
+    description:
+      'All statuses of the project in board order `(position, id)`, including statuses without tasks. Only project members see them. Read-only: status management is a separate task (KAN-121).',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: PROJECT_NOT_FOUND,
+  })
+  findStatuses(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+  ): Promise<TaskStatus[]> {
+    return this.tasks.findStatuses(user.id, id, projectId);
+  }
+
   @Get(':taskId')
   @ApiOkResponse({
     standardSchema: TaskSchema,
@@ -143,10 +168,6 @@ export class TasksController {
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
     description: UNAUTHORIZED,
-  })
-  @ApiForbiddenResponse({
-    standardSchema: ErrorResponseSchema,
-    description: CROSS_ORIGIN_REFUSED,
   })
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
@@ -169,7 +190,7 @@ export class TasksController {
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
-    description: `${BAD_ID} ${TASK_BAD_REFERENCE} Also: no field is given.`,
+    description: `${BAD_ID} ${TASK_UPDATE_BAD_REFERENCE}`,
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
@@ -197,7 +218,7 @@ export class TasksController {
   @ApiOkResponse({
     standardSchema: z.array(TaskHistoryEntrySchema),
     description:
-      'The task history, oldest first by (createdAt, id). Automated changes (assignee removal on leaving a project or workspace) have `author: null`; labels are kept as they were at the time of the change.',
+      'The task history, oldest first by (createdAt, id). `createdAt` is taken at insertion after the task lock, not at transaction start. Automated changes (assignee removal on leaving a project or workspace) have `author: null`; labels are kept as they were at the time of the change.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -206,10 +227,6 @@ export class TasksController {
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
     description: UNAUTHORIZED,
-  })
-  @ApiForbiddenResponse({
-    standardSchema: ErrorResponseSchema,
-    description: CROSS_ORIGIN_REFUSED,
   })
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,

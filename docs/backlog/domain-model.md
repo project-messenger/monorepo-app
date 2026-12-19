@@ -44,7 +44,7 @@
       зафиксировано в [ADR-0025](../adr/0025-project-channels-and-conversation-kinds.md). Уже в схеме (KAN-106):
       `CHECK`, что у канала есть `project_id`, название и признак закрытости, а у остальных переписок этих полей нет;
       `UNIQUE (project_id, lower(name))`; `CHECK` длины названия и авторства сообщения по `kind`.
-  - [x] «Задача и решение — только из канала»: реализовано в KAN-122. У переписок
+  - [x] «Задача — только из канала»: реализовано в KAN-122. У переписок
         `UNIQUE (id, kind)` (`conversations_id_kind_unique`), у задачи — `source_conversation_kind
 "conversation_kind" NOT NULL DEFAULT 'channel' CHECK (source_conversation_kind = 'channel')`,
         nullable `source_conversation_id` и `source_message_id` с парным `CHECK` (оба пусты или оба заполнены) и
@@ -54,6 +54,8 @@
         по умолчанию). `source_conversation_id` остаётся nullable: задачу можно создать и не из сообщения; при
         удалении исходного сообщения FK обнуляет обе колонки, сохраняя задачу
         ([product.md](../product.md#задачи-и-канбан)).
+  - [ ] «Решение — только из канала»: не реализовано. Для решений должно действовать то же требование связи с
+        сообщением канала; в KAN-122 реализованы только задачи.
 - [x] **RLS** (Row Level Security в Postgres). Решено: не сейчас. Бэкенд ходит в БД одним пользователем через пул
       соединений. Для RLS пришлось бы в каждой транзакции передавать id пользователя (`SET LOCAL`), а в Drizzle
       ([ADR-0012](../adr/0012-orm-drizzle.md)) это ручная обвязка вокруг каждой транзакции. Права проверяются в

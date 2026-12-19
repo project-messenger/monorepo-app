@@ -24,13 +24,12 @@ export const taskHistoryEntryCreatedAtRegExp = new RegExp(
 
 export const TaskHistoryEntry = zod.object({
   id: zod.uuid().regex(taskHistoryEntryIdRegExp),
-  author: zod.union([
-    zod.object({
+  author: zod
+    .object({
       id: zod.uuid().regex(taskHistoryEntryAuthorOneIdRegExp),
       name: zod.string(),
-    }),
-    zod.null(),
-  ]),
+    })
+    .nullable(),
   field: zod.enum([
     "title",
     "description",

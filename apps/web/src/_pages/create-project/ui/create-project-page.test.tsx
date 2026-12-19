@@ -207,6 +207,7 @@ describe("CreateProjectPage", () => {
       await screen.findByLabelText("Название проекта"),
       projectName,
     );
+    expect(screen.getByLabelText("Ключ проекта")).toBeRequired();
     await user.click(await findSubmitButton());
 
     expect(await screen.findByText("Введите ключ проекта")).toBeInTheDocument();

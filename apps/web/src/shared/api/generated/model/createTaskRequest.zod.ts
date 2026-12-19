@@ -25,6 +25,8 @@ export const createTaskRequestChecklistItemTextMax = 200;
 export const createTaskRequestSourceOneConversationIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
+export const createTaskRequestSourceOneMessageIdMax = 19;
+
 export const createTaskRequestSourceOneMessageIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
@@ -36,7 +38,13 @@ export const CreateTaskRequest = zod.object({
     .min(createTaskRequestDescriptionMin)
     .max(createTaskRequestDescriptionMax)
     .optional(),
-  statusId: zod.uuid().regex(createTaskRequestStatusIdRegExp).optional(),
+  statusId: zod
+    .uuid()
+    .regex(createTaskRequestStatusIdRegExp)
+    .optional()
+    .describe(
+      "A status of this project. Without it the task goes to the first status by (position, id). GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses lists every status of the project, including empty ones.",
+    ),
   assigneeId: zod.uuid().regex(createTaskRequestAssigneeIdRegExp).nullish(),
   priority: zod.enum(["low", "medium", "high", "urgent"]).optional(),
   dueDate: zod.iso.date().regex(createTaskRequestDueDateRegExp).nullish(),
@@ -49,18 +57,19 @@ export const CreateTaskRequest = zod.object({
     )
     .optional(),
   source: zod
-    .union([
-      zod.object({
-        conversationId: zod
-          .uuid()
-          .regex(createTaskRequestSourceOneConversationIdRegExp),
-        messageId: zod
-          .string()
-          .regex(createTaskRequestSourceOneMessageIdRegExp),
-      }),
-      zod.null(),
-    ])
-    .optional(),
+    .object({
+      conversationId: zod
+        .uuid()
+        .regex(createTaskRequestSourceOneConversationIdRegExp),
+      messageId: zod
+        .string()
+        .max(createTaskRequestSourceOneMessageIdMax)
+        .regex(createTaskRequestSourceOneMessageIdRegExp)
+        .describe(
+          "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
+        ),
+    })
+    .nullish(),
 });
 
 export type CreateTaskRequest = zod.input<typeof CreateTaskRequest>;

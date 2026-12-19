@@ -86,7 +86,6 @@ describe('ProjectsService', () => {
         [{ userId: other }],
         created,
         [],
-        [],
       ]);
 
       const result = await projects.create(me, workspace.id, {
@@ -115,12 +114,6 @@ describe('ProjectsService', () => {
           description: '',
         },
         [
-          { projectId: project.id, name: 'Нужно сделать', position: '1024' },
-          { projectId: project.id, name: 'В работе', position: '2048' },
-          { projectId: project.id, name: 'На проверке', position: '3072' },
-          { projectId: project.id, name: 'Готово', position: '4096' },
-        ],
-        [
           {
             projectId: project.id,
             workspaceId: workspace.id,
@@ -138,14 +131,13 @@ describe('ProjectsService', () => {
     });
 
     it('does not look the members up when there are none', async () => {
-      const projects = service([...signedInAs('owner'), created, [], []]);
+      const projects = service([...signedInAs('owner'), created, []]);
 
       await projects.create(me, workspace.id, { key: 'SITE', name: 'Site' });
 
       expect(queries.map((query) => query.kind)).toEqual([
         'select',
         'select',
-        'insert',
         'insert',
         'insert',
       ]);

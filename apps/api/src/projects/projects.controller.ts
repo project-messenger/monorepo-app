@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
@@ -99,6 +100,11 @@ export class ProjectsController {
     standardSchema: ErrorResponseSchema,
     description: `${NOT_FOUND} Also: a user from \`members\` is not a member of this workspace. Nothing is created then.`,
   })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The key is already used by another project of this workspace: `errorCode: project_key_taken`.',
+  })
   create(
     @CurrentUser() user: PublicUser,
     @Param('id', { schema: WorkspaceIdSchema }) id: string,
@@ -137,11 +143,11 @@ export class ProjectsController {
   @ApiOkResponse({
     standardSchema: ProjectSchema,
     description:
-      'The name and/or description are changed. `description: ""` clears the description.',
+      'The given fields are changed: `key`, `name` and/or `description`. `description: ""` clears the description. The key may change only while the project has no tasks; after the first task it is locked.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
-    description: `${BAD_REQUEST} ${BAD_ID} Also: neither \`name\` nor \`description\` is given.`,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: none of \`key\`, \`name\` or \`description\` is given.`,
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
@@ -154,6 +160,11 @@ export class ProjectsController {
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
     description: PROJECT_NOT_FOUND,
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The key is already used by another project of this workspace: `errorCode: project_key_taken`. Or the project has tasks already, so its key cannot change: `errorCode: project_key_locked`.',
   })
   update(
     @CurrentUser() user: PublicUser,

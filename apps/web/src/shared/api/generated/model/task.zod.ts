@@ -30,6 +30,8 @@ export const taskAuthorIdRegExp = new RegExp(
 export const taskSourceOneConversationIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
+export const taskSourceOneMessageIdMax = 19;
+
 export const taskSourceOneMessageIdRegExp = new RegExp("^[1-9][0-9]{0,18}$");
 export const taskCreatedAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -60,24 +62,28 @@ export const Task = zod.object({
   priority: zod.enum(["low", "medium", "high", "urgent"]),
   dueDate: zod.iso.date().regex(taskDueDateRegExp).nullable(),
   position: zod.string(),
-  assignee: zod.union([
-    zod.object({
+  assignee: zod
+    .object({
       id: zod.uuid().regex(taskAssigneeOneIdRegExp),
       name: zod.string(),
-    }),
-    zod.null(),
-  ]),
+    })
+    .nullable(),
   author: zod.object({
     id: zod.uuid().regex(taskAuthorIdRegExp),
     name: zod.string(),
   }),
-  source: zod.union([
-    zod.object({
+  source: zod
+    .object({
       conversationId: zod.uuid().regex(taskSourceOneConversationIdRegExp),
-      messageId: zod.string().regex(taskSourceOneMessageIdRegExp),
-    }),
-    zod.null(),
-  ]),
+      messageId: zod
+        .string()
+        .max(taskSourceOneMessageIdMax)
+        .regex(taskSourceOneMessageIdRegExp)
+        .describe(
+          "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
+        ),
+    })
+    .nullable(),
   createdAt: zod.iso.datetime({ offset: true }).regex(taskCreatedAtRegExp),
   updatedAt: zod.iso.datetime({ offset: true }).regex(taskUpdatedAtRegExp),
   description: zod.string(),

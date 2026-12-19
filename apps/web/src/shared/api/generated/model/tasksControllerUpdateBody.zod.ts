@@ -31,7 +31,10 @@ export const TasksControllerUpdateBody = zod.object({
   statusId: zod
     .uuid()
     .regex(tasksControllerUpdateBodyStatusIdRegExp)
-    .optional(),
+    .optional()
+    .describe(
+      "A status of this project, listed by GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses.",
+    ),
   assigneeId: zod
     .uuid()
     .regex(tasksControllerUpdateBodyAssigneeIdRegExp)

@@ -22,6 +22,8 @@ export const tasksControllerFindAllParamsSourceConversationIdRegExp =
   new RegExp(
     "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
   );
+export const tasksControllerFindAllParamsSourceMessageIdMax = 19;
+
 export const tasksControllerFindAllParamsSourceMessageIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
@@ -30,7 +32,10 @@ export const TasksControllerFindAllParams = zod.object({
   statusId: zod
     .uuid()
     .regex(tasksControllerFindAllParamsStatusIdRegExp)
-    .optional(),
+    .optional()
+    .describe(
+      "Only tasks in this status; GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses lists all statuses of the project.",
+    ),
   assigneeId: zod
     .uuid()
     .regex(tasksControllerFindAllParamsAssigneeIdRegExp)
@@ -50,8 +55,12 @@ export const TasksControllerFindAllParams = zod.object({
     .optional(),
   sourceMessageId: zod
     .string()
+    .max(tasksControllerFindAllParamsSourceMessageIdMax)
     .regex(tasksControllerFindAllParamsSourceMessageIdRegExp)
-    .optional(),
+    .optional()
+    .describe(
+      "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
+    ),
 });
 
 export type TasksControllerFindAllParams = zod.input<

@@ -47,13 +47,21 @@ export async function clearAssigneeForExcludedMember(
     .returning({ id: tasks.id });
   if (affected.length === 0) return;
 
-  await tx.insert(taskHistory).values(
-    affected.map((task) => ({
-      taskId: task.id,
-      userId: null,
-      field: 'assignee' as const,
-      oldValue: { id: userId, label: user.name },
-      newValue: null,
-    })),
-  );
+  // PostgreSQL allows at most 65 535 parameters per statement and each history
+  // row uses five; insert in batches inside the same transaction (atomicity is
+  // unchanged). createdAt comes from the table default clock_timestamp(), the
+  // time after the lock is held.
+  const historyRows = affected.map((task) => ({
+    taskId: task.id,
+    userId: null,
+    field: 'assignee' as const,
+    oldValue: { id: userId, label: user.name },
+    newValue: null,
+  }));
+  const HISTORY_BATCH_SIZE = 1000;
+  for (let i = 0; i < historyRows.length; i += HISTORY_BATCH_SIZE) {
+    await tx
+      .insert(taskHistory)
+      .values(historyRows.slice(i, i + HISTORY_BATCH_SIZE));
+  }
 }

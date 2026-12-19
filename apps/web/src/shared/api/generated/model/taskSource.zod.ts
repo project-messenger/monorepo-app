@@ -9,11 +9,19 @@ import * as zod from "zod";
 export const taskSourceConversationIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
+export const taskSourceMessageIdMax = 19;
+
 export const taskSourceMessageIdRegExp = new RegExp("^[1-9][0-9]{0,18}$");
 
 export const TaskSource = zod.object({
   conversationId: zod.uuid().regex(taskSourceConversationIdRegExp),
-  messageId: zod.string().regex(taskSourceMessageIdRegExp),
+  messageId: zod
+    .string()
+    .max(taskSourceMessageIdMax)
+    .regex(taskSourceMessageIdRegExp)
+    .describe(
+      "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
+    ),
 });
 
 export type TaskSource = zod.input<typeof TaskSource>;

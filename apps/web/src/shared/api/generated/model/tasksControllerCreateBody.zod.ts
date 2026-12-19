@@ -26,6 +26,8 @@ export const tasksControllerCreateBodySourceOneConversationIdRegExp =
   new RegExp(
     "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
   );
+export const tasksControllerCreateBodySourceOneMessageIdMax = 19;
+
 export const tasksControllerCreateBodySourceOneMessageIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
@@ -40,7 +42,10 @@ export const TasksControllerCreateBody = zod.object({
   statusId: zod
     .uuid()
     .regex(tasksControllerCreateBodyStatusIdRegExp)
-    .optional(),
+    .optional()
+    .describe(
+      "A status of this project. Without it the task goes to the first status by (position, id). GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses lists every status of the project, including empty ones.",
+    ),
   assigneeId: zod
     .uuid()
     .regex(tasksControllerCreateBodyAssigneeIdRegExp)
@@ -62,18 +67,19 @@ export const TasksControllerCreateBody = zod.object({
     )
     .optional(),
   source: zod
-    .union([
-      zod.object({
-        conversationId: zod
-          .uuid()
-          .regex(tasksControllerCreateBodySourceOneConversationIdRegExp),
-        messageId: zod
-          .string()
-          .regex(tasksControllerCreateBodySourceOneMessageIdRegExp),
-      }),
-      zod.null(),
-    ])
-    .optional(),
+    .object({
+      conversationId: zod
+        .uuid()
+        .regex(tasksControllerCreateBodySourceOneConversationIdRegExp),
+      messageId: zod
+        .string()
+        .max(tasksControllerCreateBodySourceOneMessageIdMax)
+        .regex(tasksControllerCreateBodySourceOneMessageIdRegExp)
+        .describe(
+          "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
+        ),
+    })
+    .nullish(),
 });
 
 export type TasksControllerCreateBody = zod.input<

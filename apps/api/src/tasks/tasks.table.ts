@@ -125,16 +125,21 @@ export const tasks = pgTable(
       columns: [t.statusId, t.projectId],
       foreignColumns: [taskStatuses.id, taskStatuses.projectId],
     }),
+    // Authorship and history stay after a user row cannot be deleted: NO
+    // ACTION makes the database refuse a physical user delete (ADR-0016).
     foreignKey({
       name: 'tasks_author_id_fk',
       columns: [t.authorId],
       foreignColumns: [users.id],
-    }).onDelete('cascade'),
+    }),
+    // Nullable, and the exclusion flows clear it with an automatic history
+    // entry; NO ACTION refuses a user delete that would drop the assignment
+    // without history (ADR-0016).
     foreignKey({
       name: 'tasks_assignee_id_fk',
       columns: [t.assigneeId],
       foreignColumns: [users.id],
-    }).onDelete('set null'),
+    }),
     // The source conversation must be a channel of this workspace; it is
     // checked together with the project in the service.
     foreignKey({
@@ -155,6 +160,12 @@ export const tasks = pgTable(
       t.statusId,
       t.position,
       t.id,
+    ),
+    // Message deletion clears tasks_source_message_fk by this pair, and the
+    // conversation FK lookup starts with the first column.
+    index('tasks_source_conversation_message_idx').on(
+      t.sourceConversationId,
+      t.sourceMessageId,
     ),
     check('tasks_title_length', sql`char_length(${t.title}) BETWEEN 1 AND 200`),
     check(
@@ -216,9 +227,12 @@ export const taskHistory = pgTable(
     field: taskHistoryField('field').notNull(),
     oldValue: jsonb('old_value').$type<HistoryValue>(),
     newValue: jsonb('new_value').$type<HistoryValue>(),
+    // clock_timestamp(), not now(): now() is the transaction start, so two
+    // concurrent PATCHes could get history entries in the wrong order. The
+    // timestamp must be taken after the task row lock is acquired.
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
-      .defaultNow(),
+      .default(sql`clock_timestamp()`),
   },
   (t) => [
     foreignKey({
@@ -230,7 +244,7 @@ export const taskHistory = pgTable(
       name: 'task_history_user_id_fk',
       columns: [t.userId],
       foreignColumns: [users.id],
-    }).onDelete('set null'),
+    }),
     index('task_history_task_created_id_idx').on(t.taskId, t.createdAt, t.id),
   ],
 );

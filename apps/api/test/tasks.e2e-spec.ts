@@ -132,11 +132,14 @@ describe('Tasks (e2e)', () => {
   });
 
   afterAll(async () => {
-    if (workspaceIds.length > 0) {
-      await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+    try {
+      if (workspaceIds.length > 0) {
+        await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+      }
+      await db.delete(users).where(inArray(users.id, userIds));
+    } finally {
+      await app?.close();
     }
-    await db.delete(users).where(inArray(users.id, userIds));
-    await app.close();
   });
 
   function http(user: TestUser = owner) {
@@ -153,6 +156,10 @@ describe('Tasks (e2e)', () => {
 
   function tasksPath(id = projectId) {
     return `${projectPath(id)}/tasks`;
+  }
+
+  function statusesPath(id = projectId) {
+    return `${tasksPath(id)}/statuses`;
   }
 
   function taskPath(taskId: string, id = projectId) {
@@ -283,6 +290,21 @@ describe('Tasks (e2e)', () => {
         .from(projects)
         .where(eq(projects.id, projectId));
       expect(project.nextTaskNumber).toBe(1);
+    });
+
+    it('lists all project statuses, including empty ones, for project members', async () => {
+      const expected = (await statusesOf()).map(({ id, name }) => ({
+        id,
+        name,
+      }));
+      const response = await http(dev).get(statusesPath()).expect(200);
+      expect(response.body).toEqual(expected);
+      // One task in the first status leaves the rest empty; all are listed.
+      const first = await createTask(owner, { title: 'In first status' });
+      expect(first.status.id).toBe(expected[0].id);
+      expect((await statusesOf()).length).toBe(4);
+      const after = await http(owner).get(statusesPath()).expect(200);
+      expect(after.body).toEqual(expected);
     });
 
     it('lets a Project Admin change the key before the first task and locks it after', async () => {
@@ -468,6 +490,33 @@ describe('Tasks (e2e)', () => {
               })),
             );
           }
+
+          // An API version without tasks inserts a project without a key:
+          // the compatibility trigger fills the key and creates the statuses.
+          const legacyProject = randomUUID();
+          await tx.execute(sql`
+            insert into projects (id, workspace_id, name, description)
+            values (${legacyProject}, ${ids.ws1}, 'Сайт', '')
+          `);
+          const [legacy] = await tx
+            .select({ key: projects.key })
+            .from(projects)
+            .where(eq(projects.id, legacyProject));
+          expect(legacy.key).toBe('SAIT3');
+          const legacyStatuses = await tx
+            .select({
+              name: taskStatuses.name,
+              position: taskStatuses.position,
+            })
+            .from(taskStatuses)
+            .where(eq(taskStatuses.projectId, legacyProject))
+            .orderBy(asc(taskStatuses.position), asc(taskStatuses.id));
+          expect(legacyStatuses).toEqual(
+            DEFAULT_TASK_STATUSES.map(({ name, position }) => ({
+              name,
+              position,
+            })),
+          );
         });
       } finally {
         await db.execute(sql.raw(`DROP SCHEMA "${schema}" CASCADE`));
@@ -562,6 +611,7 @@ describe('Tasks (e2e)', () => {
         { title: 'T', description: 'a'.repeat(10001) },
         { title: 'T', priority: 'critical' },
         { title: 'T', dueDate: '31.12.2026' },
+        { title: 'T', dueDate: '0000-01-01' },
         { title: 'T', statusId: 'bad' },
         { title: 'T', assigneeId: 'bad' },
         { title: 'T', checklist: [{ text: '   ' }] },
@@ -673,6 +723,26 @@ describe('Tasks (e2e)', () => {
           source: { conversationId: randomUUID(), messageId },
         })
         .expect(404);
+
+      // Fail the task INSERT after UPDATE projects.next_task_number has run:
+      // the transaction must roll the counter back.
+      await db.execute(
+        sql.raw(
+          `ALTER TABLE "tasks" ADD CONSTRAINT "tasks_test_fail_after_counter" CHECK ("title" <> 'Fail after counter') NOT VALID`,
+        ),
+      );
+      try {
+        const failed = await http(owner)
+          .post(tasksPath())
+          .send({ title: 'Fail after counter' });
+        expect(failed.status).toBe(500);
+      } finally {
+        await db.execute(
+          sql.raw(
+            `ALTER TABLE "tasks" DROP CONSTRAINT IF EXISTS "tasks_test_fail_after_counter"`,
+          ),
+        );
+      }
 
       const created = await createTask(owner, { title: 'First real task' });
       expect(created).toMatchObject({
@@ -813,7 +883,9 @@ describe('Tasks (e2e)', () => {
         { assigneeId: 'bad' },
         { priority: 'critical' },
         { dueFrom: '2026-02-30' },
+        { dueFrom: '0000-01-01' },
         { dueTo: '31.12.2026' },
+        { dueTo: '0000-12-31' },
         { sourceConversationId: 'bad' },
         { sourceMessageId: 'abc' },
         { sourceMessageId: '0' },
@@ -840,6 +912,10 @@ describe('Tasks (e2e)', () => {
       await http(owner).get(taskPath(randomUUID())).expect(404);
       await http(owner).get(taskPath(foreignTask.id)).expect(404);
       await http(owner).get(taskPath('bad')).expect(400);
+      await http(owner).get(`${tasksPath()}/statuses`).expect(200);
+      await http(owner)
+        .get(`/api/workspaces/${workspaceId}/projects/bad/tasks/statuses`)
+        .expect(400);
       await http(owner).get(historyPath(randomUUID())).expect(404);
       await http(owner).get(historyPath(foreignTask.id)).expect(404);
       await http(owner)
@@ -867,6 +943,7 @@ describe('Tasks (e2e)', () => {
 
       for (const who of [outsider, stranger]) {
         await http(who).get(tasksPath()).expect(404);
+        await http(who).get(statusesPath()).expect(404);
         await http(who)
           .post(tasksPath())
           .send({ title: 'Not allowed' })
@@ -884,6 +961,7 @@ describe('Tasks (e2e)', () => {
       }
       // Admin is a workspace Admin but not in "Site".
       await http(admin).get(tasksPath()).expect(404);
+      await http(admin).get(statusesPath()).expect(404);
       await http(admin)
         .post(tasksPath())
         .send({ title: 'Not allowed' })
@@ -896,6 +974,7 @@ describe('Tasks (e2e)', () => {
         .expect(404);
       // Owner is the workspace Owner but not in the Admin's project.
       await http(owner).get(tasksPath(adminProject)).expect(404);
+      await http(owner).get(statusesPath(adminProject)).expect(404);
       await http(owner)
         .post(tasksPath(adminProject))
         .send({ title: 'Not allowed' })
@@ -1139,6 +1218,7 @@ describe('Tasks (e2e)', () => {
       for (const body of [
         { title: '   ' },
         { dueDate: '2026-02-30' },
+        { dueDate: '0000-12-31' },
         { priority: 'critical' },
         { statusId: 'bad' },
       ]) {
@@ -1616,11 +1696,43 @@ describe('Tasks (e2e)', () => {
       },
     });
 
+    const schemas = doc.components.schemas;
+    const nullable = (name: string, property: string) => {
+      const schema = schemas[name].properties[property];
+      expect(schema).toMatchObject({ nullable: true });
+      expect(schema.type).toEqual(expect.any(String));
+    };
+    for (const [name, property] of [
+      ['TaskCard', 'assignee'],
+      ['TaskCard', 'source'],
+      ['Task', 'assignee'],
+      ['Task', 'source'],
+      ['CreateTaskRequest', 'source'],
+      ['TaskHistoryEntry', 'author'],
+      ['Message', 'savedFrom'],
+    ] as const) {
+      nullable(name, property);
+    }
+    expect(schemas.Project.properties.role).toMatchObject({
+      nullable: true,
+      type: 'string',
+    });
+    expect(schemas.TaskSource.properties.messageId).toMatchObject({
+      type: 'string',
+      maxLength: 19,
+      pattern: '^[1-9][0-9]{0,18}$',
+      description: expect.stringContaining('9223372036854775807'),
+    });
+
     const tasksOps =
       doc.paths['/api/workspaces/{id}/projects/{projectId}/tasks'];
     expect(json(tasksOps.get.responses['200'])).toEqual(arrayOf('TaskCard'));
     expect(json(tasksOps.post.requestBody)).toEqual(ref('CreateTaskRequest'));
     expect(json(tasksOps.post.responses['201'])).toEqual(ref('Task'));
+
+    const statuses =
+      doc.paths['/api/workspaces/{id}/projects/{projectId}/tasks/statuses'];
+    expect(json(statuses.get.responses['200'])).toEqual(arrayOf('TaskStatus'));
 
     const task =
       doc.paths['/api/workspaces/{id}/projects/{projectId}/tasks/{taskId}'];

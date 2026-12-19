@@ -67,6 +67,15 @@ describe('CreateTaskRequestSchema', () => {
       CreateTaskRequestSchema.safeParse({ title: 'T', dueDate: '31.12.2026' })
         .success,
     ).toBe(false);
+    for (const dueDate of ['0000-01-01', '0000-12-31']) {
+      expect(
+        CreateTaskRequestSchema.safeParse({ title: 'T', dueDate }).success,
+      ).toBe(false);
+    }
+    expect(
+      CreateTaskRequestSchema.safeParse({ title: 'T', dueDate: '0001-01-01' })
+        .success,
+    ).toBe(true);
     expect(
       CreateTaskRequestSchema.safeParse({
         title: 'T',
@@ -216,6 +225,12 @@ describe('TaskListQuerySchema', () => {
     expect(
       TaskListQuerySchema.safeParse({ dueFrom: '2026-13-01' }).success,
     ).toBe(false);
+    expect(
+      TaskListQuerySchema.safeParse({ dueFrom: '0000-01-01' }).success,
+    ).toBe(false);
+    expect(TaskListQuerySchema.safeParse({ dueTo: '0000-12-31' }).success).toBe(
+      false,
+    );
     expect(
       TaskListQuerySchema.safeParse({ priority: 'critical' }).success,
     ).toBe(false);

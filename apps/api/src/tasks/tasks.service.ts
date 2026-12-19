@@ -41,6 +41,7 @@ import {
   type TaskChecklistItem,
   type TaskHistoryEntry,
   type TaskListQuery,
+  type TaskStatus,
   type UpdateChecklistItemRequest,
   type UpdateTaskRequest,
 } from './tasks.schema.js';
@@ -57,6 +58,7 @@ const taskAssignee = alias(users, 'task_assignee');
 const taskRowColumns = {
   id: tasks.id,
   projectId: tasks.projectId,
+  projectKey: projects.key,
   number: tasks.number,
   title: tasks.title,
   description: tasks.description,
@@ -87,6 +89,7 @@ const checklistColumns = {
 type TaskRow = {
   id: string;
   projectId: string;
+  projectKey: string;
   number: number;
   title: string;
   description: string;
@@ -122,18 +125,23 @@ type PendingHistory = {
 };
 
 function taskQuery(db: Database | Transaction) {
-  return db
-    .select(taskRowColumns)
-    .from(tasks)
-    .innerJoin(
-      taskStatuses,
-      and(
-        eq(taskStatuses.id, tasks.statusId),
-        eq(taskStatuses.projectId, tasks.projectId),
-      ),
-    )
-    .innerJoin(taskAuthor, eq(taskAuthor.id, tasks.authorId))
-    .leftJoin(taskAssignee, eq(taskAssignee.id, tasks.assigneeId));
+  return (
+    db
+      .select(taskRowColumns)
+      .from(tasks)
+      // The key is read with the tasks themselves: a concurrent key change of
+      // an empty project must not yield cards with a stale key.
+      .innerJoin(projects, eq(projects.id, tasks.projectId))
+      .innerJoin(
+        taskStatuses,
+        and(
+          eq(taskStatuses.id, tasks.statusId),
+          eq(taskStatuses.projectId, tasks.projectId),
+        ),
+      )
+      .innerJoin(taskAuthor, eq(taskAuthor.id, tasks.authorId))
+      .leftJoin(taskAssignee, eq(taskAssignee.id, tasks.assigneeId))
+  );
 }
 
 async function findTaskRow(
@@ -161,20 +169,19 @@ async function selectChecklist(
 
 async function loadFullTask(
   db: Database | Transaction,
-  projectKey: string,
   projectId: string,
   taskId: string,
 ): Promise<Task> {
   const row = await findTaskRow(db, projectId, taskId);
   if (!row) throw taskNotFound();
   const checklist = await selectChecklist(db, taskId);
-  return toTask(row, projectKey, checklist);
+  return toTask(row, checklist);
 }
 
-function toTaskCard(row: TaskRow, projectKey: string): TaskCard {
+function toTaskCard(row: TaskRow): TaskCard {
   return {
     id: row.id,
-    key: `${projectKey}-${row.number}`,
+    key: `${row.projectKey}-${row.number}`,
     number: row.number,
     projectId: row.projectId,
     title: row.title,
@@ -199,13 +206,9 @@ function toTaskCard(row: TaskRow, projectKey: string): TaskCard {
   };
 }
 
-function toTask(
-  row: TaskRow,
-  projectKey: string,
-  checklist: TaskChecklistItem[],
-): Task {
+function toTask(row: TaskRow, checklist: TaskChecklistItem[]): Task {
   return {
-    ...toTaskCard(row, projectKey),
+    ...toTaskCard(row),
     description: row.description,
     checklist,
   };
@@ -283,12 +286,7 @@ export class TasksService {
     projectId: string,
     query: TaskListQuery,
   ): Promise<TaskCard[]> {
-    const { project } = await findProjectMemberAccess(
-      this.db,
-      userId,
-      workspaceId,
-      projectId,
-    );
+    await findProjectMemberAccess(this.db, userId, workspaceId, projectId);
     const conditions: SQL[] = [eq(tasks.projectId, projectId)];
     if (query.statusId !== undefined) {
       conditions.push(eq(tasks.statusId, query.statusId));
@@ -321,7 +319,7 @@ export class TasksService {
         asc(tasks.position),
         asc(tasks.id),
       );
-    return rows.map((row) => toTaskCard(row, project.key));
+    return rows.map(toTaskCard);
   }
 
   async findOne(
@@ -330,16 +328,25 @@ export class TasksService {
     projectId: string,
     taskId: string,
   ): Promise<Task> {
-    const { project } = await findProjectMemberAccess(
-      this.db,
-      userId,
-      workspaceId,
-      projectId,
-    );
+    await findProjectMemberAccess(this.db, userId, workspaceId, projectId);
     const row = await findTaskRow(this.db, projectId, taskId);
     if (!row) throw taskNotFound();
     const checklist = await selectChecklist(this.db, taskId);
-    return toTask(row, project.key, checklist);
+    return toTask(row, checklist);
+  }
+
+  /** All statuses of a project, including empty ones, for its members. */
+  async findStatuses(
+    userId: string,
+    workspaceId: string,
+    projectId: string,
+  ): Promise<TaskStatus[]> {
+    await findProjectMemberAccess(this.db, userId, workspaceId, projectId);
+    return this.db
+      .select({ id: taskStatuses.id, name: taskStatuses.name })
+      .from(taskStatuses)
+      .where(eq(taskStatuses.projectId, projectId))
+      .orderBy(asc(taskStatuses.position), asc(taskStatuses.id));
   }
 
   async create(
@@ -352,7 +359,7 @@ export class TasksService {
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
-        const project = await lockProject(tx, projectId);
+        await lockProject(tx, projectId);
 
         const status = await resolveStatus(tx, projectId, body.statusId);
         if (body.assigneeId !== undefined && body.assigneeId !== null) {
@@ -414,7 +421,7 @@ export class TasksService {
             })),
           );
         }
-        return loadFullTask(tx, project.key, projectId, inserted.id);
+        return loadFullTask(tx, projectId, inserted.id);
       }),
     );
   }
@@ -430,7 +437,7 @@ export class TasksService {
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
-        const project = await lockProject(tx, projectId);
+        await lockProject(tx, projectId);
         const current = await findTaskRow(tx, projectId, taskId);
         if (!current) throw taskNotFound();
 
@@ -521,7 +528,7 @@ export class TasksService {
         }
 
         if (history.length === 0) {
-          return loadFullTask(tx, project.key, projectId, taskId);
+          return loadFullTask(tx, projectId, taskId);
         }
         changes.updatedAt = new Date();
         await tx
@@ -537,7 +544,7 @@ export class TasksService {
             newValue: entry.newValue,
           })),
         );
-        return loadFullTask(tx, project.key, projectId, taskId);
+        return loadFullTask(tx, projectId, taskId);
       }),
     );
   }
@@ -691,7 +698,7 @@ export class TasksService {
 
 async function lockProject(tx: Transaction, projectId: string) {
   const [project] = await tx
-    .select({ id: projects.id, key: projects.key })
+    .select({ id: projects.id })
     .from(projects)
     .where(eq(projects.id, projectId))
     .for('update');

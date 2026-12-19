@@ -49,13 +49,29 @@ export const TaskStatusSchema = z
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
 /**
+ * A calendar date accepted by PostgreSQL: `YYYY-MM-DD`, years 0001–9999.
+ * Zod's ISO date also lets year `0000` pass, while PostgreSQL `date` rejects
+ * it, so this shared input schema refuses it before the value reaches a query.
+ */
+const TaskDateSchema = z.iso
+  .date()
+  .refine((value) => !value.startsWith('0000-'), {
+    message: 'The year must be between 0001 and 9999',
+  });
+
+/**
  * A task's source: a message of a channel of the same project. Only ids:
  * access to the message, its thread and attachments is checked by the
  * conversation endpoints (KAN-122).
+ *
+ * `bigint` does not fit a JSON number, so the id is a decimal string. The
+ * refinement caps it at PostgreSQL's bigint maximum; `.describe` makes that
+ * bound visible in OpenAPI, because a refinement has no JSON Schema keyword.
  */
 const MAX_BIGINT = BigInt('9223372036854775807');
 const MessageIdSchema = z
   .string()
+  .max(19)
   .regex(/^[1-9][0-9]{0,18}$/)
   .refine(
     (value) =>
@@ -63,6 +79,9 @@ const MessageIdSchema = z
       value.length > 19 ||
       BigInt(value) <= MAX_BIGINT,
     { message: 'Too large' },
+  )
+  .describe(
+    'A positive message id as a decimal string, at most 9223372036854775807 (bigint max)',
   );
 
 export const TaskSourceSchema = z
@@ -158,12 +177,17 @@ export const CreateTaskRequestSchema = z
   .object({
     title: TaskTitleSchema,
     description: TaskDescriptionSchema.optional(),
-    // Default: the first status by (position, id).
-    statusId: idSchema.optional(),
+    // Default: the first status by (position, id). All statuses are listed by
+    // GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses.
+    statusId: idSchema
+      .describe(
+        'A status of this project. Without it the task goes to the first status by (position, id). GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses lists every status of the project, including empty ones.',
+      )
+      .optional(),
     // A member of the same project; null/absent means unassigned.
     assigneeId: idSchema.nullable().optional(),
     priority: TaskPrioritySchema.optional(),
-    dueDate: z.iso.date().nullable().optional(),
+    dueDate: TaskDateSchema.nullable().optional(),
     checklist: z.array(CreateChecklistItemRequestSchema).optional(),
     source: TaskSourceSchema.nullable().optional(),
   })
@@ -174,10 +198,14 @@ export const UpdateTaskRequestSchema = z
   .object({
     title: TaskTitleSchema.optional(),
     description: TaskDescriptionSchema.optional(),
-    statusId: idSchema.optional(),
+    statusId: idSchema
+      .describe(
+        'A status of this project, listed by GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses.',
+      )
+      .optional(),
     assigneeId: idSchema.nullable().optional(),
     priority: TaskPrioritySchema.optional(),
-    dueDate: z.iso.date().nullable().optional(),
+    dueDate: TaskDateSchema.nullable().optional(),
   })
   .refine(
     (body) =>
@@ -195,11 +223,15 @@ export type UpdateTaskRequest = z.infer<typeof UpdateTaskRequestSchema>;
 // No named schema: Nest's Swagger reads query parameters only from an inline
 // object (same reason as MessageHistoryQuerySchema).
 export const TaskListQuerySchema = z.object({
-  statusId: idSchema.optional(),
+  statusId: idSchema
+    .describe(
+      'Only tasks in this status; GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses lists all statuses of the project.',
+    )
+    .optional(),
   assigneeId: idSchema.optional(),
   priority: TaskPrioritySchema.optional(),
-  dueFrom: z.iso.date().optional(),
-  dueTo: z.iso.date().optional(),
+  dueFrom: TaskDateSchema.optional(),
+  dueTo: TaskDateSchema.optional(),
   sourceConversationId: idSchema.optional(),
   sourceMessageId: MessageIdSchema.optional(),
 });

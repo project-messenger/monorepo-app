@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { ProjectRole } from '../projects/projects.schema.js';
+import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
 import { TasksService } from './tasks.service.js';
 
 // The database is fake (test/fake-database.ts): what the SQL finds, filters,
@@ -16,7 +17,7 @@ describe('TasksService', () => {
   const conversationId = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
 
   const access = (
-    workspaceRole = 'member' as const,
+    workspaceRole: WorkspaceRole = 'member',
     projectRole: ProjectRole | null = 'project_admin',
   ) => [{ ...project, workspaceRole, projectRole }];
 
@@ -24,6 +25,7 @@ describe('TasksService', () => {
     return {
       id: 'task-1',
       projectId: project.id,
+      projectKey: project.key,
       number: 1,
       title: 'Task',
       description: '',
@@ -61,7 +63,7 @@ describe('TasksService', () => {
     [workspace],
     [{ role: 'member' }],
     access(),
-    [{ id: project.id, key: project.key }],
+    [{ id: project.id }],
   ];
 
   let queries: FakeQuery[];
@@ -80,6 +82,28 @@ describe('TasksService', () => {
     if (!(error instanceof HttpException)) throw new Error('No HttpException');
     return { status: error.getStatus(), body: error.getResponse() };
   }
+
+  describe('findStatuses', () => {
+    it('returns every status of the project with its name', async () => {
+      const rows = [
+        { id: status1.id, name: status1.name },
+        { id: status2.id, name: status2.name },
+      ];
+      const tasks = service([access(), rows]);
+
+      expect(await tasks.findStatuses(me, workspace.id, project.id)).toEqual(
+        rows,
+      );
+    });
+
+    it('answers 404 to a non-member of the project', async () => {
+      const tasks = service([access('member', null)]);
+
+      expect(
+        await errorOf(tasks.findStatuses(me, workspace.id, project.id)),
+      ).toMatchObject({ status: 404 });
+    });
+  });
 
   describe('findAll', () => {
     it('returns short cards with the project key and without description', async () => {

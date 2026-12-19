@@ -40,6 +40,7 @@ function ProjectKeyField(props: ProjectKeyFieldProps) {
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
+        required
         {...register}
       />
       <FieldError id={errorId} errors={[error]} />

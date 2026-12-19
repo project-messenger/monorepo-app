@@ -3392,6 +3392,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The key is already used by another project of this workspace: `errorCode: project_key_taken`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3506,7 +3516,7 @@
         },
         "responses": {
           "200": {
-            "description": "The name and/or description are changed. `description: \"\"` clears the description.",
+            "description": "The given fields are changed: `key`, `name` and/or `description`. `description: \"\"` clears the description. The key may change only while the project has no tasks; after the first task it is locked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3516,7 +3526,7 @@
             }
           },
           "400": {
-            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: neither `name` nor `description` is given.",
+            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: none of `key`, `name` or `description` is given.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3547,6 +3557,16 @@
           },
           "404": {
             "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is already used by another project of this workspace: `errorCode: project_key_taken`. Or the project has tasks already, so its key cannot change: `errorCode: project_key_locked`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4032,10 +4052,12 @@
             "name": "statusId",
             "required": false,
             "in": "query",
+            "description": "Only tasks in this status; GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses lists all statuses of the project.",
             "schema": {
               "type": "string",
               "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Only tasks in this status; GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses lists all statuses of the project."
             }
           },
           {
@@ -4094,9 +4116,12 @@
             "name": "sourceMessageId",
             "required": false,
             "in": "query",
+            "description": "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
             "schema": {
               "type": "string",
-              "pattern": "^[1-9][0-9]{0,18}$"
+              "maxLength": 19,
+              "pattern": "^[1-9][0-9]{0,18}$",
+              "description": "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)"
             }
           }
         ],
@@ -4126,16 +4151,6 @@
           },
           "401": {
             "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4195,7 +4210,7 @@
         },
         "responses": {
           "201": {
-            "description": "The task is created with the next number in the project. Without `statusId` it goes to the first status; without `assigneeId` it has none. `source` is a message of a channel of this project the current user may read; otherwise 404. Optional `checklist` items keep their order.",
+            "description": "The task is created with the next number in the project. Without `statusId` it goes to the first status (`GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses` lists every status of the project, including empty ones); without `assigneeId` it has none. `source` is a message of a channel of this project the current user may read; otherwise 404. Optional `checklist` items keep their order.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4236,6 +4251,81 @@
           },
           "404": {
             "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: the source message, its conversation is not a channel of this project, or the current user may not read it. One 404 for all source failures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/workspaces/{id}/projects/{projectId}/tasks/statuses": {
+      "get": {
+        "operationId": "TasksController_findStatuses",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All statuses of the project in board order `(position, id)`, including statuses without tasks. Only project members see them. Read-only: status management is a separate task (KAN-121).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskStatus"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4316,16 +4406,6 @@
               }
             }
           },
-          "403": {
-            "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "404": {
             "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: no such task in this project.",
             "content": {
@@ -4397,7 +4477,7 @@
             }
           },
           "400": {
-            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. Also: `statusId` is not a status of this project, or `assigneeId` is not a member of this project, or a task source message is not accessible: the latter answers 404. Also: no field is given.",
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. Also: `statusId` is not a status of this project, or `assigneeId` is not a member of this project. Or: no field is given.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4479,7 +4559,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The task history, oldest first by (createdAt, id). Automated changes (assignee removal on leaving a project or workspace) have `author: null`; labels are kept as they were at the time of the change.",
+            "description": "The task history, oldest first by (createdAt, id). `createdAt` is taken at insertion after the task lock, not at transaction start. Automated changes (assignee removal on leaving a project or workspace) have `author: null`; labels are kept as they were at the time of the change.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4503,16 +4583,6 @@
           },
           "401": {
             "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5612,7 +5682,8 @@
               {
                 "$ref": "#/components/schemas/SavedFrom"
               }
-            ]
+            ],
+            "type": "object"
           },
           "createdAt": {
             "type": "string",
@@ -5915,7 +5986,8 @@
               {
                 "$ref": "#/components/schemas/ProjectRole"
               }
-            ]
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -6099,7 +6171,8 @@
               {
                 "$ref": "#/components/schemas/TaskUser"
               }
-            ]
+            ],
+            "type": "object"
           },
           "author": {
             "$ref": "#/components/schemas/TaskUser"
@@ -6110,7 +6183,8 @@
               {
                 "$ref": "#/components/schemas/TaskSource"
               }
-            ]
+            ],
+            "type": "object"
           },
           "createdAt": {
             "type": "string",
@@ -6187,7 +6261,9 @@
           },
           "messageId": {
             "type": "string",
-            "pattern": "^[1-9][0-9]{0,18}$"
+            "maxLength": 19,
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)"
           }
         },
         "required": [
@@ -6212,7 +6288,8 @@
           "statusId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "A status of this project. Without it the task goes to the first status by (position, id). GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses lists every status of the project, including empty ones."
           },
           "assigneeId": {
             "nullable": true,
@@ -6245,7 +6322,8 @@
               {
                 "$ref": "#/components/schemas/TaskSource"
               }
-            ]
+            ],
+            "type": "object"
           }
         },
         "required": [
@@ -6313,7 +6391,8 @@
               {
                 "$ref": "#/components/schemas/TaskUser"
               }
-            ]
+            ],
+            "type": "object"
           },
           "author": {
             "$ref": "#/components/schemas/TaskUser"
@@ -6324,7 +6403,8 @@
               {
                 "$ref": "#/components/schemas/TaskSource"
               }
-            ]
+            ],
+            "type": "object"
           },
           "createdAt": {
             "type": "string",
@@ -6420,7 +6500,8 @@
           "statusId": {
             "type": "string",
             "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "A status of this project, listed by GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses."
           },
           "assigneeId": {
             "nullable": true,
@@ -6457,7 +6538,8 @@
               {
                 "$ref": "#/components/schemas/TaskUser"
               }
-            ]
+            ],
+            "type": "object"
           },
           "field": {
             "$ref": "#/components/schemas/TaskHistoryField"

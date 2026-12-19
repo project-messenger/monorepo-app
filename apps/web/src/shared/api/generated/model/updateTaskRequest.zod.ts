@@ -28,7 +28,13 @@ export const UpdateTaskRequest = zod.object({
     .min(updateTaskRequestDescriptionMin)
     .max(updateTaskRequestDescriptionMax)
     .optional(),
-  statusId: zod.uuid().regex(updateTaskRequestStatusIdRegExp).optional(),
+  statusId: zod
+    .uuid()
+    .regex(updateTaskRequestStatusIdRegExp)
+    .optional()
+    .describe(
+      "A status of this project, listed by GET /api/workspaces/{id}/projects/{projectId}/tasks/statuses.",
+    ),
   assigneeId: zod.uuid().regex(updateTaskRequestAssigneeIdRegExp).nullish(),
   priority: zod.enum(["low", "medium", "high", "urgent"]).optional(),
   dueDate: zod.iso.date().regex(updateTaskRequestDueDateRegExp).nullish(),
