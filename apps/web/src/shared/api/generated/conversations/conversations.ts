@@ -27,6 +27,7 @@ import type {
   ErrorResponse,
   MessagePage,
   OpenDirectMessageRequest,
+  SelfChat,
 } from "../model";
 
 import { apiFetch } from "../../http.ts";
@@ -341,6 +342,175 @@ export function useConversationsControllerFindDirectMessages<
   queryKey: DataTag<QueryKey, TData, TError>;
 } {
   const queryOptions = getConversationsControllerFindDirectMessagesQueryOptions(
+    id,
+    options,
+  );
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getConversationsControllerOpenSelfChatUrl = (id: string) => {
+  return `/api/workspaces/${id}/self-chat`;
+};
+
+export const conversationsControllerOpenSelfChat = async (
+  id: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<SelfChat> => {
+  return apiFetch<SelfChat>(getConversationsControllerOpenSelfChatUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getConversationsControllerOpenSelfChatQueryKey = (id: string) => {
+  return [`/api/workspaces/${id}/self-chat`] as const;
+};
+
+export const getConversationsControllerOpenSelfChatQueryOptions = <
+  TData = Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getConversationsControllerOpenSelfChatQueryKey(id);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>
+  > = ({ signal }) =>
+    conversationsControllerOpenSelfChat(id, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: id !== null && id !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type ConversationsControllerOpenSelfChatQueryResult = NonNullable<
+  Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>
+>;
+export type ConversationsControllerOpenSelfChatQueryError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+
+export function useConversationsControllerOpenSelfChat<
+  TData = Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options: {
+    query: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+          TError,
+          Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerOpenSelfChat<
+  TData = Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+          TError,
+          Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerOpenSelfChat<
+  TData = Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerOpenSelfChat<
+  TData = Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerOpenSelfChat>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getConversationsControllerOpenSelfChatQueryOptions(
     id,
     options,
   );

@@ -1,6 +1,9 @@
 import { DrizzleQueryError } from 'drizzle-orm';
 import { DatabaseError } from 'pg';
-import { isUniqueViolation } from './unique-violation.js';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from './constraint-violation.js';
 
 // The same shape `pg` throws: the error code and constraint come from the server.
 function pgError(code: string, constraint?: string): DatabaseError {
@@ -40,5 +43,40 @@ describe('isUniqueViolation', () => {
     expect(isUniqueViolation(new Error('23505'))).toBe(false);
     expect(isUniqueViolation(queryError())).toBe(false);
     expect(isUniqueViolation(undefined)).toBe(false);
+  });
+});
+
+describe('isForeignKeyViolation', () => {
+  it('detects a foreign key violation with any constraint', () => {
+    expect(
+      isForeignKeyViolation(
+        queryError(pgError('23503', 'messages_saved_from_fk')),
+      ),
+    ).toBe(true);
+  });
+
+  it('matches the given constraint name', () => {
+    const err = queryError(pgError('23503', 'messages_saved_from_fk'));
+
+    expect(isForeignKeyViolation(err, 'messages_saved_from_fk')).toBe(true);
+    expect(isForeignKeyViolation(err, 'conversations_workspace_id_fk')).toBe(
+      false,
+    );
+  });
+
+  it('ignores other database errors', () => {
+    // 23505 — unique_violation
+    expect(
+      isForeignKeyViolation(
+        queryError(pgError('23505', 'messages_saved_from_fk')),
+      ),
+    ).toBe(false);
+  });
+
+  it('ignores errors that did not come from a query', () => {
+    expect(isForeignKeyViolation(pgError('23503'))).toBe(false);
+    expect(isForeignKeyViolation(new Error('23503'))).toBe(false);
+    expect(isForeignKeyViolation(queryError())).toBe(false);
+    expect(isForeignKeyViolation(undefined)).toBe(false);
   });
 });

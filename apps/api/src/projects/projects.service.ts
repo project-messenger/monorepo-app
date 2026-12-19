@@ -8,6 +8,7 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { ChannelsService } from '../conversations/channels.service.js';
 import type { Database } from '../database/database.js';
+import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import {
   lockMembership,
   workspaceNotFound,
@@ -235,17 +236,19 @@ export class ProjectsService {
     workspaceId: string,
     projectId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const { role } = await lockMembership(tx, userId, workspaceId);
-      // Before the role check: a Member who is not in the project must get
-      // the same 404 as for a missing one.
-      await findProjectAccess(tx, userId, workspaceId, projectId);
-      if (!canDeleteProject(role)) {
-        throw new ForbiddenException(
-          'Only the workspace Owner or an Admin may delete a project',
-        );
-      }
-      await tx.delete(projects).where(eq(projects.id, projectId));
-    });
+    await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const { role } = await lockMembership(tx, userId, workspaceId);
+        // Before the role check: a Member who is not in the project must get
+        // the same 404 as for a missing one.
+        await findProjectAccess(tx, userId, workspaceId, projectId);
+        if (!canDeleteProject(role)) {
+          throw new ForbiddenException(
+            'Only the workspace Owner or an Admin may delete a project',
+          );
+        }
+        await tx.delete(projects).where(eq(projects.id, projectId));
+      }),
+    );
   }
 }
