@@ -20,9 +20,11 @@ const { push, replace, router } = vi.hoisted(() => {
 });
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
+const searchParams = new URLSearchParams();
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
   usePathname: () => "/overview",
+  useSearchParams: () => searchParams,
 }));
 const base = `${API_URL}/api`;
 const user = { id: "user", name: "Анна", email: "anna@example.com" };
@@ -230,6 +232,7 @@ describe("OverviewPage", () => {
       expect(replace).toHaveBeenCalledWith("/login?returnTo=%2Foverview"),
     );
     expect(requests).toBe(1);
+    expect(replace).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
   it("shows the empty overview with a link to create a space", async () => {
@@ -274,9 +277,10 @@ describe("OverviewPage", () => {
         () => new HttpResponse(null, { status: 401 }),
       ),
     );
-    markLogoutRedirect();
-    renderPage();
+    const client = renderPage();
+    markLogoutRedirect(client);
     await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
   });
 
@@ -305,7 +309,7 @@ describe("OverviewPage", () => {
     );
     await waitFor(() => expect(acceptRequests).toBe(1));
     // Явный выход: сессия уже null, вход — на чистый /login.
-    markLogoutRedirect();
+    markLogoutRedirect(client);
     client.setQueryData(sessionQueryKey, null);
     await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
     // Поздний 401 незавершённой мутации: сессии уже нет, returnTo не добавляется.
@@ -316,6 +320,7 @@ describe("OverviewPage", () => {
       await new Promise((done) => setTimeout(done, 0));
     });
     expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+    expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
   });
 

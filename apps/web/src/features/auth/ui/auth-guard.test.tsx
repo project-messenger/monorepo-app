@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -137,11 +137,27 @@ describe("AuthGuard", () => {
         ),
       ),
     );
-    markLogoutRedirect();
-    setup("protected");
+    const { queryClient } = setup("protected");
+    markLogoutRedirect(queryClient);
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
     expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
+  });
+
+  it("protected при потере сессии в StrictMode делает один переход", async () => {
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+    const { queryClient } = setup("protected", {
+      session: user,
+      strictMode: true,
+    });
+    expect(await screen.findByText("контент")).toBeInTheDocument();
+
+    act(() => queryClient.setQueryData(sessionQueryKey, null));
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/login?returnTo=%2Foverview"),
+    );
+    expect(replace).toHaveBeenCalledTimes(1);
   });
 
   it("protected с сессией рендерит children и не переходит", async () => {

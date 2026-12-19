@@ -21,8 +21,8 @@ type UseLoginParams = {
 type FieldErrors = NonNullable<ReturnType<typeof authServerFieldErrors>>;
 
 /**
- * Вход: POST /api/auth/login. Навигацией занимается AuthFlow — при успехе
- * хук только зовёт `onAuthenticated` с пользователем из ответа. 403
+ * Вход: POST /api/auth/login. При успехе хук только зовёт `onAuthenticated`
+ * с пользователем; переход выполняет guest AuthGuard. 403
  * `email_not_verified` — не ошибка формы, а переход на подтверждение
  * email (`onEmailNotVerified`): бэкенд в этом случае присылает новый код.
  * Ошибки разбираются так же, как в остальных auth-формах: поля — через
@@ -50,12 +50,14 @@ export function useLogin(params: UseLoginParams) {
     try {
       user = await login.mutateAsync({ data });
     } catch (caught) {
+      // Сначала отбрасываем ответ сброшенной попытки: даже 403 не должен
+      // возвращать очищенную форму на экран подтверждения email.
+      if (generation !== resetGeneration.current) return;
+
       if (authErrorCodeOf(caught) === "email_not_verified") {
         params.onEmailNotVerified(data.email, data.password);
         return;
       }
-
-      if (generation !== resetGeneration.current) return;
 
       const serverFieldErrors = authServerFieldErrors(caught);
       if (serverFieldErrors) {

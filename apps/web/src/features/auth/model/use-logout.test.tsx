@@ -7,7 +7,7 @@ import { ApiError, sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 
-import { handleExpiredSession } from "./handle-expired-session";
+import { clearSession } from "./handle-expired-session";
 import { loginRedirectTarget } from "./logout-redirect";
 import { useLogout } from "./use-logout";
 
@@ -21,6 +21,9 @@ vi.mock("./handle-expired-session", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("./handle-expired-session")>();
   return {
+    clearSession: vi.fn((...args: Parameters<typeof actual.clearSession>) =>
+      actual.clearSession(...args),
+    ),
     handleExpiredSession: vi.fn(
       (...args: Parameters<typeof actual.handleExpiredSession>) =>
         actual.handleExpiredSession(...args),
@@ -32,7 +35,7 @@ const logoutUrl = `${API_URL}/api/auth/logout`;
 
 beforeEach(() => {
   replace.mockReset();
-  vi.mocked(handleExpiredSession).mockClear();
+  vi.mocked(clearSession).mockClear();
 });
 
 function setup(options?: Parameters<typeof useLogout>[0]) {
@@ -69,9 +72,12 @@ describe("useLogout", () => {
     expect(called).toBe(true);
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
-    expect(replace).toHaveBeenCalledTimes(1);
-    expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
-    expect(loginRedirectTarget("/overview")).toBe(ROUTES.LOGIN);
+    // Переход делает текущий guard/overview, а не сам mutation hook.
+    expect(replace).not.toHaveBeenCalled();
+    expect(clearSession).toHaveBeenCalledWith(queryClient, {
+      explicitLogout: true,
+    });
+    expect(loginRedirectTarget(queryClient, "/overview")).toBe(ROUTES.LOGIN);
   });
 
   it("после выхода с redirectTo уводит на указанный адрес, а не на вход", async () => {
@@ -86,7 +92,7 @@ describe("useLogout", () => {
 
     expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).toHaveBeenCalledWith("/invite/test-token");
-    expect(loginRedirectTarget("/overview")).toBe(
+    expect(loginRedirectTarget(queryClient, "/overview")).toBe(
       "/login?returnTo=%2Foverview",
     );
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
@@ -119,8 +125,8 @@ describe("useLogout", () => {
 
     await act(() => result.current.mutateAsync().catch(() => undefined));
 
-    expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN);
-    expect(loginRedirectTarget("/overview")).toBe(ROUTES.LOGIN);
+    expect(replace).not.toHaveBeenCalled();
+    expect(loginRedirectTarget(queryClient, "/overview")).toBe(ROUTES.LOGIN);
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["chats"])).toBeUndefined();
   });
@@ -133,7 +139,7 @@ describe("useLogout", () => {
     const cleanup = new Promise<void>((resolve) => {
       resolveCleanup = resolve;
     });
-    vi.mocked(handleExpiredSession).mockImplementationOnce(() => cleanup);
+    vi.mocked(clearSession).mockImplementationOnce(() => cleanup);
     const { result } = setup();
 
     let settled = false;
@@ -142,9 +148,7 @@ describe("useLogout", () => {
       promise = result.current.mutateAsync().then(() => {
         settled = true;
       });
-      await waitFor(() =>
-        expect(handleExpiredSession).toHaveBeenCalledTimes(1),
-      );
+      await waitFor(() => expect(clearSession).toHaveBeenCalledTimes(1));
     });
     expect(settled).toBe(false);
 
@@ -163,7 +167,7 @@ describe("useLogout", () => {
     const cleanup = new Promise<void>((resolve) => {
       resolveCleanup = resolve;
     });
-    vi.mocked(handleExpiredSession).mockImplementationOnce(() => cleanup);
+    vi.mocked(clearSession).mockImplementationOnce(() => cleanup);
     const { result } = setup();
 
     let settled = false;
@@ -178,9 +182,7 @@ describe("useLogout", () => {
         .then(() => {
           settled = true;
         });
-      await waitFor(() =>
-        expect(handleExpiredSession).toHaveBeenCalledTimes(1),
-      );
+      await waitFor(() => expect(clearSession).toHaveBeenCalledTimes(1));
     });
     expect(settled).toBe(false);
 

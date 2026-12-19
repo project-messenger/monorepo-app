@@ -11,7 +11,7 @@ describe("Spinner", () => {
 
     expect(spinner).toBeInTheDocument();
     expect(spinner.tagName).toBe("svg");
-    expect(spinner).toHaveAccessibleName("Loading");
+    expect(spinner).toHaveAccessibleName("Загрузка");
     expect(spinner).toHaveClass("animate-spin", "size-4");
   });
 

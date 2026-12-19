@@ -174,46 +174,51 @@ describe("useLogin", () => {
     expect(onEmailNotVerified).not.toHaveBeenCalled();
   });
 
-  it("не записывает ошибку позднего ответа после сброса формы", async () => {
-    let releaseResponse: (() => void) | undefined;
-    const responseGate = new Promise<void>((resolve) => {
-      releaseResponse = resolve;
-    });
-    let markRequestStarted: (() => void) | undefined;
-    const requestStarted = new Promise<void>((resolve) => {
-      markRequestStarted = resolve;
-    });
-    server.use(
-      http.post(loginUrl, async () => {
-        markRequestStarted?.();
-        await responseGate;
-        return new HttpResponse(
-          JSON.stringify({
-            statusCode: 401,
-            errorCode: "invalid_credentials",
-          }),
-          { status: 401 },
-        );
-      }),
-    );
-    const { onAuthenticated, onEmailNotVerified, result, rerender } = setup();
+  it.each([
+    [401, "invalid_credentials"],
+    [403, "email_not_verified"],
+  ])(
+    "отбрасывает поздний ответ %s после сброса формы",
+    async (status, errorCode) => {
+      let releaseResponse: (() => void) | undefined;
+      const responseGate = new Promise<void>((resolve) => {
+        releaseResponse = resolve;
+      });
+      let markRequestStarted: (() => void) | undefined;
+      const requestStarted = new Promise<void>((resolve) => {
+        markRequestStarted = resolve;
+      });
+      server.use(
+        http.post(loginUrl, async () => {
+          markRequestStarted?.();
+          await responseGate;
+          return new HttpResponse(
+            JSON.stringify({ statusCode: status, errorCode }),
+            {
+              status,
+            },
+          );
+        }),
+      );
+      const { onAuthenticated, onEmailNotVerified, result, rerender } = setup();
 
-    let submitPromise = Promise.resolve();
-    act(() => {
-      submitPromise = result.current.submit(loginData);
-    });
-    await requestStarted;
+      let submitPromise = Promise.resolve();
+      act(() => {
+        submitPromise = result.current.submit(loginData);
+      });
+      await requestStarted;
 
-    navigation.pathname = "/";
-    act(() => rerender());
-    await act(async () => {
-      releaseResponse?.();
-      await submitPromise;
-    });
+      navigation.pathname = "/";
+      act(() => rerender());
+      await act(async () => {
+        releaseResponse?.();
+        await submitPromise;
+      });
 
-    expect(result.current.error).toBeUndefined();
-    expect(result.current.fieldErrors).toBeUndefined();
-    expect(onAuthenticated).not.toHaveBeenCalled();
-    expect(onEmailNotVerified).not.toHaveBeenCalled();
-  });
+      expect(result.current.error).toBeUndefined();
+      expect(result.current.fieldErrors).toBeUndefined();
+      expect(onAuthenticated).not.toHaveBeenCalled();
+      expect(onEmailNotVerified).not.toHaveBeenCalled();
+    },
+  );
 });

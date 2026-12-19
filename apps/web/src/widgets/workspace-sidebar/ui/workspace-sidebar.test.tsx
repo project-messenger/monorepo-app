@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AuthGuard, AuthProvider } from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 
@@ -11,6 +12,7 @@ import { WorkspaceSidebar } from "./workspace-sidebar";
 
 const push = vi.fn();
 const replace = vi.fn();
+const searchParams = new URLSearchParams();
 let pathname = "/";
 
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
@@ -18,6 +20,7 @@ const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace }),
   usePathname: () => pathname,
+  useSearchParams: () => searchParams,
 }));
 
 vi.mock("sonner", () => ({
@@ -73,19 +76,29 @@ function mockApi(logout = vi.fn()) {
   return logout;
 }
 
-function renderSidebar(overview = false, workspaceId = orbitalId) {
+function renderSidebar(
+  overview = false,
+  workspaceId = orbitalId,
+  withAuthGuard = false,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const sidebar = overview ? (
+    <WorkspaceSidebar mode="overview" />
+  ) : (
+    <WorkspaceSidebar workspaceId={workspaceId} />
+  );
+  const content = withAuthGuard ? (
+    <AuthProvider>
+      <AuthGuard mode="protected">{sidebar}</AuthGuard>
+    </AuthProvider>
+  ) : (
+    sidebar
+  );
 
   return render(
-    <QueryClientProvider client={queryClient}>
-      {overview ? (
-        <WorkspaceSidebar mode="overview" />
-      ) : (
-        <WorkspaceSidebar workspaceId={workspaceId} />
-      )}
-    </QueryClientProvider>,
+    <QueryClientProvider client={queryClient}>{content}</QueryClientProvider>,
   );
 }
 
@@ -391,8 +404,11 @@ describe("WorkspaceSidebar", () => {
     );
     renderSidebar();
 
-    const errors = await screen.findAllByText("Не удалось загрузить");
+    const errors = await screen.findAllByRole("alert");
     expect(errors).toHaveLength(2);
+    for (const error of errors) {
+      expect(error).toHaveTextContent("Не удалось загрузить");
+    }
   });
 
   it("загрузка показывает «Загрузка…»", async () => {
@@ -412,8 +428,11 @@ describe("WorkspaceSidebar", () => {
     );
     renderSidebar();
 
-    const loading = await screen.findAllByText("Загрузка…");
+    const loading = await screen.findAllByRole("status");
     expect(loading).toHaveLength(2);
+    for (const status of loading) {
+      expect(status).toHaveTextContent("Загрузка…");
+    }
   });
 
   it("сообщает об ошибке, если выход не удался", async () => {
@@ -445,7 +464,7 @@ describe("WorkspaceSidebar", () => {
   it("выходит из аккаунта из меню пользователя", async () => {
     const user = userEvent.setup();
     const logout = mockApi();
-    renderSidebar();
+    renderSidebar(false, orbitalId, true);
 
     await user.click(
       await screen.findByRole("button", { name: /Анна Смирнова/ }),
@@ -454,5 +473,6 @@ describe("WorkspaceSidebar", () => {
 
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    expect(replace).toHaveBeenCalledTimes(1);
   });
 });

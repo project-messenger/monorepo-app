@@ -52,10 +52,12 @@ export function useAuthGuard(
       // /login?returnTo=<текущий путь с query-параметрами>; адрес решает
       // loginRedirectTarget.
       if (session.data == null) {
+        if (redirectedRef.current) return;
+        redirectedRef.current = true;
         const search = searchParams.toString();
         const currentPath =
           search.length > 0 ? `${pathname}?${search}` : pathname;
-        router.replace(loginRedirectTarget(currentPath));
+        router.replace(loginRedirectTarget(queryClient, currentPath));
       }
       return;
     }

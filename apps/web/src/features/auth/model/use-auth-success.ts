@@ -1,52 +1,22 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
 
-import {
-  getWorkspacesControllerFindMineQueryOptions,
-  type User,
-} from "@/shared/api";
-import { ROUTES } from "@/shared/config";
+import type { User } from "@/shared/api";
 
-import { safeRelativePath } from "../lib/return-path";
-import { getAuthDestination } from "./auth-destination";
 import { storeSessionUser } from "./store-session-user";
 
 /**
- * Единая точка «вход выполнен» для логина и подтверждения почты: не дублируем
- * обновление кэша сессии и переход в двух формах. Пишем пользователя в кэш
- * сессии (apps/web/docs/state-and-data.md); если пришёл безопасный returnTo —
- * сразу возвращаем на него. Иначе загружаем список пространств и ведём в
- * первое пространство — либо на экран создания пространства
- * (/create-workspace), если пространств нет. Если список не загрузился,
- * всё равно уходим с экрана входа, на /overview: пользователь вошёл.
- * Перед записью (общий хелпер storeSessionUser) отменяем активные запросы
- * и чистим кэш, чтобы следующий пользователь на этом устройстве не
- * увидел чужие данные.
+ * Единая точка «вход выполнен» для логина и подтверждения почты. Здесь только
+ * обновляется сессия и очищается приватный кэш предыдущего пользователя.
+ * Переходом единолично владеет guest AuthGuard: он читает returnTo из URL либо
+ * выбирает первое пространство, поэтому успешный вход не даёт двух навигаций.
  */
 export function useAuthSuccess() {
   const queryClient = useQueryClient();
-  const router = useRouter();
 
-  async function finish(user: User, options?: { returnTo?: string | null }) {
+  async function finish(user: User) {
     await storeSessionUser(queryClient, user);
-
-    // `?returnTo=` с экрана входа: человек шёл на конкретную страницу, возвращаем туда.
-    const returnTo = safeRelativePath(options?.returnTo);
-    if (returnTo) {
-      router.push(returnTo);
-      return;
-    }
-
-    try {
-      const workspaces = await queryClient.fetchQuery(
-        getWorkspacesControllerFindMineQueryOptions(),
-      );
-      router.push(getAuthDestination(workspaces));
-    } catch {
-      router.push(ROUTES.OVERVIEW);
-    }
   }
 
   return { finish };

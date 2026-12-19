@@ -26,9 +26,9 @@ const initialFlowState: AuthFlowState = {
  * нет). Email и пароль после 202 регистрации / 403 email_not_verified живут
  * только в памяти страницы (RAM) — для автозаполнения формы подтверждения
  * и возврата к форме; никуда, кроме React Query-кэша, они не сохраняются.
- * Адрес возврата после входа (returnTo) приходит со страницы входа.
+ * Адрес возврата после входа читает guest AuthGuard напрямую из URL.
  */
-export function useAuthFlow(options?: { returnTo?: string | null }) {
+export function useAuthFlow() {
   const { finish } = useAuthSuccess();
   const [flow, setFlow] = useState<AuthFlowState>(initialFlowState);
   // Каждый новый вход на экран подтверждения (регистрация или 403) увеличивает
@@ -57,7 +57,7 @@ export function useAuthFlow(options?: { returnTo?: string | null }) {
   // Успешная аутентификация одна для входа (200) и подтверждения кода (200):
   // одна функция на оба места — onAuthenticated и onVerified.
   function handleAuthenticated(user: User) {
-    void finish(user, options);
+    void finish(user);
   }
 
   // 401 invalid_credentials: мутация уже отклонена, поэтому возвращаемся к

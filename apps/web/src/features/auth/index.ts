@@ -1,7 +1,10 @@
 export { OAUTH_PROVIDERS, type OAuthProviderId } from "./config/providers";
 export { buildOAuthUrl } from "./lib/oauth";
 export { loginHrefWithReturnTo, safeRelativePath } from "./lib/return-path";
-export { handleExpiredSession } from "./model/handle-expired-session";
+export {
+  clearSession,
+  handleExpiredSession,
+} from "./model/handle-expired-session";
 export {
   loginRedirectTarget,
   markLogoutRedirect,

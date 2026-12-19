@@ -117,6 +117,7 @@ function SidebarNav(props: SidebarNavProps) {
             )}
             {isLoading && (
               <Typography
+                role="status"
                 variant="body-small"
                 className={`${STATUS_ROW_CLASSNAME} text-sidebar-muted-foreground`}
               >
@@ -125,6 +126,7 @@ function SidebarNav(props: SidebarNavProps) {
             )}
             {isError && (
               <Typography
+                role="alert"
                 variant="body-small"
                 className={`${STATUS_ROW_CLASSNAME} text-destructive`}
               >

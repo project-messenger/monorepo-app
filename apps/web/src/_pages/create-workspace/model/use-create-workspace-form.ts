@@ -3,9 +3,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useForm } from "react-hook-form";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 
-import { handleExpiredSession, loginHrefWithReturnTo } from "@/features/auth";
+import { clearSession } from "@/features/auth";
 import {
   ApiError,
   getWorkspacesControllerFindMineQueryKey,
@@ -25,7 +25,6 @@ import {
 function useCreateWorkspaceForm() {
   const queryClient = useQueryClient();
   const router = useRouter();
-  const pathname = usePathname();
   const createWorkspace = useWorkspacesControllerCreate();
   const invitationsQuery = useInvitationsControllerFindMine();
   const {
@@ -63,12 +62,9 @@ function useCreateWorkspaceForm() {
         if (currentSessionUserId !== sessionUserIdAtSubmit) return;
 
         toast.error("Войдите в аккаунт, чтобы создать пространство.");
-        // После входа человек вернётся на форму создания пространства.
-        await handleExpiredSession(
-          queryClient,
-          router,
-          loginHrefWithReturnTo(pathname),
-        );
+        // Protected AuthGuard владеет переходом и сохраняет текущие pathname и
+        // query в returnTo; mutation hook только сбрасывает истёкшую сессию.
+        await clearSession(queryClient);
         return;
       }
 

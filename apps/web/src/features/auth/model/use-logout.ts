@@ -4,10 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 
 import { ApiError, useAuthControllerLogout } from "@/shared/api";
-import { ROUTES } from "@/shared/config";
 
-import { handleExpiredSession } from "./handle-expired-session";
-import { markLogoutRedirect } from "./logout-redirect";
+import { clearSession, handleExpiredSession } from "./handle-expired-session";
 
 type UseLogoutOptions = {
   // Куда увести после выхода вместо /login (например, обратно на страницу приглашения).
@@ -15,15 +13,11 @@ type UseLogoutOptions = {
 };
 
 /**
- * Выход: POST /api/auth/logout. И успешный выход, и 401 ведут через
- * handleExpiredSession: чистим кэш и уводим на /login (или на
- * options.redirectTo, если задан), чтобы следующий пользователь на этом
- * устройстве не увидел чужие данные.
- *
- * Отметку markLogoutRedirect() ставит, когда финальный адрес выхода — /login
- * (redirectTo не задан или равен ROUTES.LOGIN), чтобы guard и обзор после
- * обнуления сессии не добавляли ?returnTo=; выход на другой адрес (например,
- * обратно на страницу приглашения) отметки не ставит.
+ * Выход: POST /api/auth/logout. И успешный выход, и 401 очищают приватный кэш.
+ * Обычный выход только сбрасывает сессию с признаком explicit logout: чистый
+ * /login выбирает текущий AuthGuard либо обзор, поэтому переход выполняется
+ * один раз. Для публичного приглашения options.redirectTo остаётся явным
+ * переходом обратно на приглашение.
  *
  * Промис очистки сессии возвращается из onSuccess/onError, поэтому
  * mutateAsync завершается после сброса кэша.
@@ -34,9 +28,10 @@ export function useLogout(options?: UseLogoutOptions) {
   const redirectTo = options?.redirectTo;
 
   const finishLogout = () => {
-    const target = redirectTo ?? ROUTES.LOGIN;
-    if (target === ROUTES.LOGIN) markLogoutRedirect();
-    return handleExpiredSession(queryClient, router, target);
+    if (redirectTo === undefined) {
+      return clearSession(queryClient, { explicitLogout: true });
+    }
+    return handleExpiredSession(queryClient, router, redirectTo);
   };
 
   return useAuthControllerLogout({

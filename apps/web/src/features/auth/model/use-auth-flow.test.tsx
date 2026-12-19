@@ -2,16 +2,15 @@ import { Activity, type FormEvent } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey, type User } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
-import { API_URL, ROUTES } from "@/shared/config";
+import { API_URL } from "@/shared/config";
 
 import { EMAIL_VERIFICATION_RESEND_DELAY_SECONDS } from "../config/email-verification";
 import { useAuthFlow } from "./use-auth-flow";
 
-const workspacesUrl = `${API_URL}/api/workspaces`;
 const verifyEmailUrl = `${API_URL}/api/auth/verify-email`;
 const resendEmailUrl = `${API_URL}/api/auth/verify-email/resend`;
 
@@ -21,23 +20,18 @@ const user: User = {
   name: "Иван",
 };
 
-const push = vi.fn();
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 
 vi.mock("sonner", () => ({
   toast: { error: toastError, success: vi.fn() },
 }));
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
-}));
-
-function setup(options?: { returnTo?: string | null }) {
+function setup() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
 
-  const { result } = renderHook(() => useAuthFlow(options), {
+  const { result } = renderHook(() => useAuthFlow(), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
@@ -76,10 +70,6 @@ async function reachResendReady() {
     });
   }
 }
-
-beforeEach(() => {
-  push.mockClear();
-});
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -283,36 +273,12 @@ describe("useAuthFlow", () => {
     await waitFor(() => expect(result.current.step).toBe("form"));
   });
 
-  it("после handleVerified завершает вход: сессия в кэше и переход на создание пространства", async () => {
-    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+  it("после handleVerified записывает сессию, оставляя переход guest guard", async () => {
     const { queryClient, result } = setup();
 
     await act(() => result.current.handleVerified(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() =>
-      expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
-    );
-  });
-
-  it("после handleAuthenticated с returnTo возвращает на исходную страницу", async () => {
-    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
-    const { queryClient, result } = setup({ returnTo: "/abc/members" });
-
-    await act(() => result.current.handleAuthenticated(user));
-
-    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/abc/members"));
-  });
-
-  it("после handleVerified с returnTo возвращает на исходную страницу", async () => {
-    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
-    const { queryClient, result } = setup({ returnTo: "/abc/members" });
-
-    await act(() => result.current.handleVerified(user));
-
-    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/abc/members"));
   });
 
   it("после onEmailNotVerified переходит к подтверждению", () => {
@@ -328,15 +294,11 @@ describe("useAuthFlow", () => {
   });
 
   it("после handleAuthenticated завершает вход без экрана подтверждения", async () => {
-    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
     const { queryClient, result } = setup();
 
     await act(() => result.current.handleAuthenticated(user));
 
     expect(result.current.step).toBe("form");
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() =>
-      expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE),
-    );
   });
 });

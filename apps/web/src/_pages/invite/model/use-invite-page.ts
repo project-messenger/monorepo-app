@@ -152,7 +152,9 @@ export function useInvitePage(token: string) {
   const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const previewQuery = useInvitationsControllerPreview(token, {
-    query: { retry: false },
+    // Предпросмотр доступен без сессии: вход/выход не должен удалять query и
+    // повторно запрашивать токен, который после регистрации уже может быть 404.
+    query: { retry: false, meta: { visibility: "public" } },
   });
   const session = useSession();
   const isSessionReady = !session.isPending && !session.isError;

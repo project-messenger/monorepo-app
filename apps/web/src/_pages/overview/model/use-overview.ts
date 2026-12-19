@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { handleExpiredSession, loginRedirectTarget } from "@/features/auth";
@@ -13,8 +13,10 @@ import { useOverviewWorkspaces } from "./use-overview-workspaces";
 function useOverview() {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const client = useQueryClient();
   const session = useSession();
+  const redirectedRef = useRef(false);
   const workspaces = useOverviewWorkspaces(!!session.data);
   const invitationState = useOverviewInvitations(!!session.data);
   const { invitations, accept, decline } = invitationState;
@@ -27,12 +29,19 @@ function useOverview() {
     );
 
   useEffect(() => {
-    if (session.data === null || unauthorized) {
-      // После явного выхода ведём на чистый /login,
-      // иначе на /login?returnTo=<текущий путь>.
-      void handleExpiredSession(client, router, loginRedirectTarget(pathname));
+    if ((session.data === null || unauthorized) && !redirectedRef.current) {
+      redirectedRef.current = true;
+      const search = searchParams.toString();
+      const currentPath =
+        search.length > 0 ? `${pathname}?${search}` : pathname;
+      // После явного выхода ведём на чистый /login, иначе сохраняем весь путь.
+      void handleExpiredSession(
+        client,
+        router,
+        loginRedirectTarget(client, currentPath),
+      );
     }
-  }, [session.data, unauthorized, client, router, pathname]);
+  }, [session.data, unauthorized, client, router, pathname, searchParams]);
 
   return { session, workspaces, ...invitationState, unauthorized };
 }

@@ -126,10 +126,26 @@ describe("InviteScreen", () => {
     ).toBeInTheDocument();
   });
 
-  it("регистрация без аккаунта: сабмит переходит в пространство приглашения", async () => {
+  it("регистрация сохраняет public preview без повторного 404 и переходит в пространство", async () => {
+    let previewRequests = 0;
+    let registered = false;
     server.use(
-      http.get(previewUrl, () => HttpResponse.json(PREVIEW)),
-      http.post(registerUrl, () => HttpResponse.json(USER, { status: 201 })),
+      http.get(previewUrl, () => {
+        previewRequests += 1;
+        // После регистрации токен уже недействителен: повторный preview дал бы
+        // 404 и на мгновение показал бы «Ссылка недействительна».
+        if (registered) {
+          return HttpResponse.json(
+            { statusCode: 404, message: "Invitation not found" },
+            { status: 404 },
+          );
+        }
+        return HttpResponse.json(PREVIEW);
+      }),
+      http.post(registerUrl, () => {
+        registered = true;
+        return HttpResponse.json(USER, { status: 201 });
+      }),
     );
 
     const queryClient = renderScreen();
@@ -155,6 +171,23 @@ describe("InviteScreen", () => {
     );
     expect(queryClient.getQueryData(["direct-messages"])).toBeUndefined();
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(USER);
+    expect(previewRequests).toBe(1);
+    expect(
+      queryClient.getQueryData(getInvitationsControllerPreviewQueryKey(TOKEN)),
+    ).toEqual(PREVIEW);
+    expect(
+      screen.queryByText("Ссылка недействительна"),
+    ).not.toBeInTheDocument();
+
+    // Даже после последующих эффектов сессии public query не удаляется и не
+    // запускает повторный запрос за уже использованным приглашением.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(previewRequests).toBe(1);
+    expect(
+      screen.queryByText("Ссылка недействительна"),
+    ).not.toBeInTheDocument();
   });
 
   it("409 email_taken показывает подсказку войти", async () => {
