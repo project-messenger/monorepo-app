@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq, inArray } from 'drizzle-orm';
+import { ChannelsService } from '../conversations/channels.service.js';
 import type { Database } from '../database/database.js';
 import {
   lockMembership,
@@ -42,7 +43,10 @@ const projectColumns = {
  */
 @Injectable()
 export class ProjectsService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly channels: ChannelsService,
+  ) {}
 
   /**
    * Owner and Admin see every project of the workspace (`role: null` where
@@ -86,7 +90,8 @@ export class ProjectsService {
     body: CreateProjectRequest,
   ): Promise<Project> {
     const members = body.members ?? [];
-    return this.db.transaction(async (tx) => {
+    const memberIds = [userId, ...members.map((member) => member.userId)];
+    const { project, channelId } = await this.db.transaction(async (tx) => {
       // First: a stranger to the workspace gets 404 whatever the body is.
       const { role } = await lockMembership(tx, userId, workspaceId);
       if (!canCreateProject(role)) {
@@ -145,8 +150,24 @@ export class ProjectsService {
           role: member.role,
         })),
       ]);
-      return { ...project, role: 'project_admin' };
+      // Every project starts with the open channel "Обсуждения", all its
+      // members in it (KAN-106), in the same transaction.
+      const channelId = await this.channels.createDefaultChannel(
+        tx,
+        project.id,
+        workspaceId,
+        memberIds,
+      );
+      return { project, channelId };
     });
+    // Their open sockets must see messages in the new default channel without
+    // reconnecting (KAN-106).
+    await this.channels.joinProjectChannelRooms(
+      project.id,
+      channelId,
+      memberIds,
+    );
+    return { ...project, role: 'project_admin' };
   }
 
   /** A project member, or a workspace Owner or Admin before joining; else 404. */

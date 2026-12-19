@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   Message,
   SendMessageAck,
@@ -30,6 +31,7 @@ const messageColumns = {
   seq: messages.seq,
   changeSeq: messages.changeSeq,
   clientId: messages.clientId,
+  kind: messages.kind,
   userId: messages.userId,
   text: messages.text,
   createdAt: messages.createdAt,
@@ -116,6 +118,47 @@ export class MessagesService {
         lastChangeSeq: conversation.lastSeq,
       };
     }, SNAPSHOT);
+  }
+
+  /**
+   * Writes a system message inside the caller's transaction (KAN-106): the
+   * server chooses the text, the author is none. The caller broadcasts it as
+   * `message:new` after the commit (`RealtimeRooms.emitNewMessage`).
+   */
+  async addSystemMessage(
+    tx: Transaction,
+    conversationId: string,
+    text: string,
+  ): Promise<Message> {
+    const [updated] = await tx
+      .update(conversations)
+      .set({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+        lastMessageAt: sql`clock_timestamp()`,
+      })
+      .where(eq(conversations.id, conversationId))
+      .returning({
+        lastSeq: conversations.lastSeq,
+        lastMessageAt: conversations.lastMessageAt,
+      });
+    if (!updated) throw conversationNotFound();
+    const { lastSeq, lastMessageAt } = updated;
+    const [row] = await tx
+      .insert(messages)
+      .values({
+        conversationId,
+        kind: 'system',
+        userId: null,
+        // Random: no client retries a system message. The unique index on
+        // (user_id, client_id) ignores NULL user_id rows anyway.
+        clientId: randomUUID(),
+        seq: lastSeq,
+        changeSeq: lastSeq,
+        text,
+        createdAt: lastMessageAt ?? undefined,
+      })
+      .returning(messageColumns);
+    return toMessage(row);
   }
 
   /** A page of history, oldest first. 404 without access. */
@@ -237,6 +280,16 @@ export class MessagesService {
 }
 
 // The database gives a Date; the contract has an ISO string.
-function toMessage(row: Omit<Message, 'createdAt'> & { createdAt: Date }) {
+function toMessage(row: {
+  id: string;
+  conversationId: string;
+  seq: string;
+  changeSeq: string;
+  clientId: string;
+  kind: 'user' | 'system';
+  userId: string | null;
+  text: string;
+  createdAt: Date;
+}): Message {
   return { ...row, createdAt: row.createdAt.toISOString() };
 }

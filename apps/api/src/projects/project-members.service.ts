@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq } from 'drizzle-orm';
+import { ChannelsService } from '../conversations/channels.service.js';
 import type { Database, Transaction } from '../database/database.js';
 import { users } from '../users/users.table.js';
 import { lockMember, lockMembership } from '../workspaces/workspace-locks.js';
@@ -35,7 +36,10 @@ const memberColumns = {
  */
 @Injectable()
 export class ProjectMembersService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly channels: ChannelsService,
+  ) {}
 
   /**
    * Every project member may see the list. 403 for a workspace Owner or
@@ -76,7 +80,8 @@ export class ProjectMembersService {
     targetId: string,
     role: ProjectRole,
   ): Promise<ProjectMember> {
-    return this.db.transaction(async (tx) => {
+    let channelIds: string[] = [];
+    const member = await this.db.transaction(async (tx) => {
       await lockMembership(tx, userId, workspaceId);
       const access = await findProjectAccess(
         tx,
@@ -111,8 +116,18 @@ export class ProjectMembersService {
       await tx
         .insert(projectMembers)
         .values({ projectId, workspaceId, userId: targetId, role });
+      // A new project member enters every open channel at once (KAN-106).
+      channelIds = await this.channels.addToPublicChannels(
+        tx,
+        projectId,
+        targetId,
+      );
       return this.findMember(tx, projectId, targetId);
     });
+    if (channelIds.length > 0) {
+      await this.channels.joinChannelRooms(targetId, channelIds);
+    }
+    return member;
   }
 
   /**
@@ -166,6 +181,7 @@ export class ProjectMembersService {
     projectId: string,
     targetId: string,
   ): Promise<void> {
+    let channelIds: string[] = [];
     await this.db.transaction(async (tx) => {
       await lockMembership(tx, userId, workspaceId);
       const { projectRole } = await findProjectAccess(
@@ -185,7 +201,17 @@ export class ProjectMembersService {
         .where(membership(projectId, targetId))
         .returning({ userId: projectMembers.userId });
       if (removed.length === 0) throw projectMemberNotFound();
+      // Leaving the project leaves every channel of the project, open and
+      // closed (KAN-106).
+      channelIds = await this.channels.removeFromProjectChannels(
+        tx,
+        projectId,
+        targetId,
+      );
     });
+    if (channelIds.length > 0) {
+      await this.channels.leaveChannelRooms(targetId, channelIds);
+    }
   }
 
   private async findMember(

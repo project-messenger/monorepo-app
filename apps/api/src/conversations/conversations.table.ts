@@ -1,6 +1,8 @@
+import { MessageKindSchema } from '@app/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   check,
   foreignKey,
   index,
@@ -12,23 +14,29 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { projects } from '../projects/projects.table.js';
 import { users } from '../users/users.table.js';
 import { workspaces } from '../workspaces/workspaces.table.js';
 import { ConversationKindSchema } from './conversations.schema.js';
 
 /**
  * What a conversation is. One table for every kind (ADR-0019): messages,
- * their counter and later threads and reactions refer to one place. Only
- * `dm` exists now; channels, groups and "Избранное" add their kind here.
+ * their counter and later threads and reactions refer to one place. `dm` and
+ * project channels (`channel`) exist now; groups and "Избранное" add their
+ * kind here.
  */
 export const conversationKind = pgEnum(
   'conversation_kind',
   ConversationKindSchema.enum,
 );
 
+/** Who wrote a message: a user, or the server (KAN-106). */
+export const messageKind = pgEnum('message_kind', MessageKindSchema.enum);
+
 /**
- * A conversation of a workspace (KAN-96: direct messages only). Who is in it —
- * conversation_members. ConversationsService and MessagesService change it.
+ * A conversation of a workspace: a direct message or a project channel
+ * (KAN-96, KAN-106). Who is in it — conversation_members. ConversationsService,
+ * ChannelsService and MessagesService change it.
  */
 export const conversations = pgTable(
   'conversations',
@@ -36,6 +44,18 @@ export const conversations = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     workspaceId: uuid('workspace_id').notNull(),
     kind: conversationKind('kind').notNull(),
+    // The project of a channel; null for every other kind (ADR-0019).
+    projectId: uuid('project_id'),
+    // A channel's name (1–100 after trim), unique in its project without
+    // regard to case across public and private channels; or a group's optional
+    // name (0–100, no uniqueness). Null for other kinds and unnamed groups.
+    name: text('name'),
+    // The owner of a group; null for every other kind (KAN-107). Always one of
+    // the group's conversation_members.
+    ownerId: uuid('owner_id'),
+    // `false`: public, every member of the project is in it. `true`: closed,
+    // only its members read it; a Project Admin sees its name and manages it.
+    isPrivate: boolean('is_private'),
     // The two people of a direct conversation, the smaller id first. Only for
     // the unique index below: who may read and write is decided by
     // conversation_members, as for every kind.
@@ -60,6 +80,14 @@ export const conversations = pgTable(
       columns: [t.workspaceId],
       foreignColumns: [workspaces.id],
     }).onDelete('cascade'),
+    // Deleting a project deletes its channels. The pair with `workspace_id`
+    // keeps a channel's workspace equal to its project's workspace. With a
+    // NULL `project_id` (every other kind) PostgreSQL skips the check.
+    foreignKey({
+      name: 'conversations_project_fk',
+      columns: [t.projectId, t.workspaceId],
+      foreignColumns: [projects.id, projects.workspaceId],
+    }).onDelete('cascade'),
     foreignKey({
       name: 'conversations_dm_user_a_fk',
       columns: [t.dmUserA],
@@ -68,6 +96,13 @@ export const conversations = pgTable(
     foreignKey({
       name: 'conversations_dm_user_b_fk',
       columns: [t.dmUserB],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // Deleting the owner's user row removes their groups, like a direct
+    // conversation when one of its two people is deleted.
+    foreignKey({
+      name: 'conversations_owner_id_fk',
+      columns: [t.ownerId],
       foreignColumns: [users.id],
     }).onDelete('cascade'),
     // A direct conversation has both people, in order and not the same one;
@@ -79,6 +114,37 @@ export const conversations = pgTable(
           AND ${t.dmUserA} < ${t.dmUserB})
         OR (${t.kind} <> 'dm' AND ${t.dmUserA} IS NULL AND ${t.dmUserB} IS NULL)`,
     ),
+    // A channel belongs to a project and has a name and a visibility; other
+    // kinds have none of these. A group has no project, visibility or DM pair,
+    // but may have a name and has an owner. `kind::text` keeps comparisons
+    // independent of the enum type (the migration rebuilds that type).
+    check(
+      'conversations_channel_fields',
+      sql`(${t.kind}::text = 'channel' AND ${t.projectId} IS NOT NULL
+          AND ${t.name} IS NOT NULL AND ${t.isPrivate} IS NOT NULL)
+        OR (${t.kind}::text <> 'channel' AND ${t.projectId} IS NULL
+          AND ${t.isPrivate} IS NULL)`,
+    ),
+    check(
+      'conversations_group_fields',
+      sql`(${t.kind}::text = 'group' AND ${t.ownerId} IS NOT NULL)
+        OR (${t.kind}::text <> 'group' AND ${t.ownerId} IS NULL)`,
+    ),
+    check(
+      'conversations_group_name_only',
+      sql`${t.name} IS NULL OR ${t.kind}::text IN ('channel', 'group')`,
+    ),
+    check(
+      'conversations_channel_name_length',
+      sql`${t.name} IS NULL OR char_length(${t.name}) BETWEEN 1 AND 100`,
+    ),
+    // A channel always has a non-empty name (the input schema trims and
+    // refuses empty ones); a group may have none. Groups with an empty input
+    // name store NULL.
+    check(
+      'conversations_channel_has_name',
+      sql`${t.kind}::text <> 'channel' OR ${t.name} IS NOT NULL`,
+    ),
     // One direct conversation per pair in a workspace, decided by the database
     // even when both people open it at the same moment. Its first column also
     // serves "conversations of a workspace".
@@ -87,6 +153,15 @@ export const conversations = pgTable(
       t.dmUserA,
       t.dmUserB,
     ),
+    // A channel name is unique in its project regardless of case; public and
+    // private channels share the namespace. Other kinds have NULL `name`, and
+    // PostgreSQL keeps NULLs distinct.
+    uniqueIndex('conversations_project_name_unique').on(
+      t.projectId,
+      sql`lower(${t.name})`,
+    ),
+    // "Channels of a project", the list.
+    index('conversations_project_id_idx').on(t.projectId),
   ],
 );
 
@@ -137,11 +212,13 @@ export const messages = pgTable(
       .primaryKey()
       .generatedAlwaysAsIdentity(),
     conversationId: uuid('conversation_id').notNull(),
-    // The author. The message stays when they leave the workspace
-    // (docs/permissions.md, "Выбывшие участники").
-    userId: uuid('user_id').notNull(),
+    kind: messageKind('kind').notNull().default('user'),
+    // The author, or null for a system message. The message stays when the
+    // author leaves the workspace (docs/permissions.md, "Выбывшие участники").
+    userId: uuid('user_id'),
     // Made by the client; a retry with the same one returns the saved message
-    // instead of a second one (ADR-0011).
+    // instead of a second one (ADR-0011). For a system message the server
+    // makes a random one: no client retries it.
     clientId: uuid('client_id').notNull(),
     // Place in the conversation, given once.
     seq: bigint('seq', { mode: 'string' }).notNull(),
@@ -166,6 +243,12 @@ export const messages = pgTable(
     }).onDelete('cascade'),
     // No duplicate on a retry, even through another instance (ADR-0011).
     uniqueIndex('messages_user_client_id_unique').on(t.userId, t.clientId),
+    // A user message has an author; a system message has none.
+    check(
+      'messages_author_by_kind',
+      sql`(${t.kind} = 'user' AND ${t.userId} IS NOT NULL)
+        OR (${t.kind} = 'system' AND ${t.userId} IS NULL)`,
+    ),
     // History pages by `seq`; unique also catches a counter bug.
     uniqueIndex('messages_conversation_seq_unique').on(t.conversationId, t.seq),
     // The same limit as the event schema in @app/shared, in case another

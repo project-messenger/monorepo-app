@@ -36,10 +36,47 @@ Projects (`src/projects/`): projects and their members (contract KAN-71, impleme
 answers 404 to whoever may not see it; changes start with `lockMembership()` like the workspace ones.
 `project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a workspace
 takes the user out of its projects without code in `MembersService`.
-Direct messages (KAN-96, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md)): one
-`conversations` table with `kind`, `conversation_members`, `messages`. Read or write a conversation only after
-`findAccessibleConversation()` (`conversation-access.ts`): the user is in the conversation **and** still in its
-workspace; otherwise answer `conversationNotFound()` (404 / `not_found`). Membership rows stay after a user leaves.
+Conversations (KAN-96, KAN-106, KAN-107, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md),
+[ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
+(`dm`, `channel`, `group`), `conversation_members`, `messages` (`kind` user/system, nullable author for system
+messages). Read or write a conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the
+user is still in its workspace and either in `conversation_members` for a dm or group, in the project of an open
+channel, or both in the project and in `conversation_members` for a closed channel; otherwise answer
+`conversationNotFound()` (404 / `not_found`). Direct-message membership rows stay
+after a user leaves; group membership is removed when a user leaves or is removed from their workspace; channel
+membership follows project and workspace membership (`ChannelsService`/`GroupsService` hooks called in the same
+transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
+«Обсуждения» is created with a project; `ChannelsService.backfillDefaultChannels()` runs at API startup (after
+`app.init()` attaches the WebSocket server, before listening) for projects and members the previous API created after
+the migration, so `GET` stays read-only, and subscribes open sockets of a restored channel's project members. The
+startup attempt is bounded by a common budget (statement, lock and transaction timeouts plus a client-side deadline
+that drops an unresponsive connection) covering discovery, workspace transactions and the room access checks, so a
+held workspace lock or a silent server does not keep the HTTP port closed; workspaces deferred by the budget are tried
+first on retry, and failed or deferred workspaces and failed room re-checks are retried in the background with a
+pause. The default channel name is reserved: `create()` rejects it with `409 channel_name_taken` until the backfill
+has created the open default channel. Channel rooms are joined only after a fresh access check and checked again
+after joining (ADR-0020): a delayed join started after a removal does not enter the room, and a removal between the
+two checks is caught by the second check (the sockets may be in the room briefly until it runs). Only `project_admin`
+creates channels and manages closed-channel members; a Project Admin sees every
+channel card but reads/writes a closed channel only after joining. System messages go through
+`MessagesService.addSystemMessage(tx, ...)` in the event's transaction and are broadcast after commit with
+`RealtimeRooms.emitNewMessage()`.
+Groups (`GroupsService`/`GroupsController`, `/api/workspaces/:id/groups`): any workspace member creates one; the
+creator becomes `owner_id` and a participant, and `participantIds` (0–99 other members of the same workspace) are
+added in the same transaction, so a group has 1–100 participants total. The name is optional (0–100 after trim,
+stored NULL when empty), not unique. Only participants read a group; only its owner renames it or adds/removes
+participants. Leaving or being removed deletes the `conversation_members` row, so access is revoked in the database
+and the sockets leave the group room after commit like channels (the Redis outage caveat of ADR-0011 applies to
+groups too), while message rows stay; adding the user back restores the whole history. The owner's departure passes
+ownership to the earliest remaining participant (ordered by `conversation_members.created_at` then `user_id`;
+participants created together share a timestamp, so the tie is broken by the lower id); the last participant leaving
+deletes the conversation. Adding, leaving and removal write system messages
+(«X присоединился», «X покинул группу», «X исключён из группы»); creation writes none. Workspace removal/leaving
+uses `GroupsService.removeFromWorkspaceGroups()` in the same transaction as the membership deletion: it removes the
+user from all groups without system messages, passes ownership on, deletes groups left without participants, and
+returns all group ids whose sockets must leave the rooms after commit (`ChannelsService.leaveChannelRooms()`). Group
+room joins/leaves use the same post-commit re-checks as channels (`ChannelsService.joinChannelRooms()` /
+`leaveChannelRooms()`).
 
 ### Database
 

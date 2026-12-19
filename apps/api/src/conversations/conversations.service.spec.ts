@@ -234,7 +234,7 @@ describe('ConversationsService', () => {
   });
 
   describe('joinWorkspaceRooms', () => {
-    it('puts the user’s sockets into the rooms of the workspace’s conversations', async () => {
+    it('puts the user’s sockets into the rooms of the workspace’s direct conversations', async () => {
       const conversations = service([[{ id: 'c-1' }], [{ userId: me }]]);
 
       await conversations.joinWorkspaceRooms(me, workspaceId);
@@ -286,7 +286,7 @@ describe('ConversationsService', () => {
   });
 
   describe('leaveWorkspaceRooms', () => {
-    it('takes the user’s sockets out of the rooms of the workspace’s conversations', async () => {
+    it('takes the user’s sockets out of the rooms of the workspace’s direct conversations', async () => {
       const conversations = service([[{ id: 'c-1' }, { id: 'c-2' }]]);
 
       await conversations.leaveWorkspaceRooms(me, workspaceId);

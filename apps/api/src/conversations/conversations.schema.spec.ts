@@ -3,7 +3,11 @@ import {
   SeqSchema,
   SyncMessagesPayloadSchema,
 } from '@app/shared';
-import { MessageHistoryQuerySchema } from './conversations.schema.js';
+import {
+  CreateGroupRequestSchema,
+  MessageHistoryQuerySchema,
+  UpdateGroupRequestSchema,
+} from './conversations.schema.js';
 
 // The payload schemas of the socket events live in @app/shared, which has no
 // test runner: they are checked here, where the gateway uses them.
@@ -87,6 +91,74 @@ describe('SyncMessagesPayloadSchema', () => {
   it('requires afterChangeSeq: a missing one is a client bug', () => {
     expect(
       SyncMessagesPayloadSchema.safeParse({ conversationId }).success,
+    ).toBe(false);
+  });
+});
+
+describe('CreateGroupRequestSchema', () => {
+  it('accepts an omitted or empty name and trims a given one', () => {
+    expect(
+      CreateGroupRequestSchema.parse({ participantIds: [conversationId] }),
+    ).toEqual({ participantIds: [conversationId.toLowerCase()] });
+    expect(
+      CreateGroupRequestSchema.parse({
+        name: '   ',
+        participantIds: [conversationId],
+      }).name,
+    ).toBe('');
+    expect(
+      CreateGroupRequestSchema.parse({
+        name: '  Team  ',
+        participantIds: [conversationId],
+      }).name,
+    ).toBe('Team');
+  });
+
+  it('refuses a name longer than 100 after trim or with NUL', () => {
+    for (const name of ['a'.repeat(101), 'a\u0000b']) {
+      expect(
+        CreateGroupRequestSchema.safeParse({
+          name,
+          participantIds: [conversationId],
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it('accepts no or omitted participants: a group of one is allowed', () => {
+    expect(CreateGroupRequestSchema.parse({})).toEqual({ participantIds: [] });
+    expect(CreateGroupRequestSchema.parse({ participantIds: [] })).toEqual({
+      participantIds: [],
+    });
+  });
+
+  it('accepts up to 99 other participants without repeats', () => {
+    expect(
+      CreateGroupRequestSchema.safeParse({
+        participantIds: [conversationId, conversationId.toUpperCase()],
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateGroupRequestSchema.safeParse({
+        participantIds: Array.from({ length: 100 }, () => crypto.randomUUID()),
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateGroupRequestSchema.safeParse({
+        participantIds: Array.from({ length: 99 }, () => crypto.randomUUID()),
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe('UpdateGroupRequestSchema', () => {
+  it('requires a name, accepts null and refuses a name longer than 100', () => {
+    expect(UpdateGroupRequestSchema.safeParse({}).success).toBe(false);
+    expect(UpdateGroupRequestSchema.parse({ name: null })).toEqual({
+      name: null,
+    });
+    expect(
+      UpdateGroupRequestSchema.safeParse({ name: 'a'.repeat(101) }).success,
     ).toBe(false);
   });
 });

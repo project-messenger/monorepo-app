@@ -14,6 +14,7 @@ import { chatRoom } from '../realtime/rooms.js';
 import { users } from '../users/users.table.js';
 import { workspaceNotFound } from '../workspaces/workspace-locks.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
+import { findAccessibleConversationIds } from './conversation-access.js';
 import type { DirectMessage } from './conversations.schema.js';
 import { conversationMembers, conversations } from './conversations.table.js';
 
@@ -214,34 +215,21 @@ export class ConversationsService {
    * rooms a new socket joins.
    */
   async accessibleIds(userId: string): Promise<string[]> {
-    const rows = await this.db
-      .select({ id: conversations.id })
-      .from(conversationMembers)
-      .innerJoin(
-        conversations,
-        eq(conversations.id, conversationMembers.conversationId),
-      )
-      .innerJoin(
-        workspaceMembers,
-        and(
-          eq(workspaceMembers.workspaceId, conversations.workspaceId),
-          eq(workspaceMembers.userId, userId),
-        ),
-      )
-      .where(eq(conversationMembers.userId, userId));
-    return rows.map((row) => row.id);
+    return findAccessibleConversationIds(this.db, userId);
   }
 
   /**
-   * Puts the user's sockets into the rooms of their conversations in the
-   * workspace, on every instance. Call it after the commit that made them a
-   * member again (an accepted invitation): the conversations they had before
-   * a removal are open to them again (ADR-0019). Never rejects, like
-   * leaveWorkspaceRooms.
+   * Puts the user's sockets into the rooms of their direct conversations in
+   * the workspace, on every instance. Call it after the commit that made them
+   * a member again (an accepted invitation): the conversations they had before
+   * a removal are open to them again (ADR-0019). Project channels are restored
+   * by `ChannelsService` when project or channel membership is added: a
+   * channel needs a project membership too, which this check does not see
+   * (KAN-106). Never rejects, like leaveWorkspaceRooms.
    */
   async joinWorkspaceRooms(userId: string, workspaceId: string): Promise<void> {
     try {
-      const rooms = await this.workspaceRooms(userId, workspaceId);
+      const rooms = await this.directWorkspaceRooms(userId, workspaceId);
       if (rooms.length === 0) return;
       this.rooms.join([userId], rooms);
       // Removed again between the commit and the join: the removal may have
@@ -255,19 +243,24 @@ export class ConversationsService {
   }
 
   /**
-   * Takes the user's sockets out of the rooms of their conversations in the
-   * workspace, on every instance. Call it after the commit that removed them
-   * from the workspace, so a socket connecting meanwhile does not join them
-   * again (see RealtimeGateway). Never rejects: the removal is already
-   * done, and the rooms only decide where `message:new` goes; access to
-   * messages is checked in the database anyway.
+   * Takes the user's sockets out of the rooms of their direct conversations in
+   * the workspace, on every instance. Call it after the commit that removed
+   * them from the workspace, so a socket connecting meanwhile does not join
+   * them again (see RealtimeGateway). Channel rooms are moved by
+   * `ChannelsService.leaveChannelRooms()`, which reconciles them with the
+   * current access. Never rejects: the removal is already done, and the rooms
+   * only decide where `message:new` goes; access to messages is checked in
+   * the database anyway.
    */
   async leaveWorkspaceRooms(
     userId: string,
     workspaceId: string,
   ): Promise<void> {
     try {
-      this.rooms.leave(userId, await this.workspaceRooms(userId, workspaceId));
+      this.rooms.leave(
+        userId,
+        await this.directWorkspaceRooms(userId, workspaceId),
+      );
     } catch (err) {
       this.logger.error(
         `Could not take the sockets of a removed member out of the conversation rooms: ${describeDatabaseError(err)}`,
@@ -302,8 +295,8 @@ export class ConversationsService {
     }
   }
 
-  /** Rooms of the user's conversations in the workspace, member or not. */
-  private async workspaceRooms(
+  /** Rooms of every direct conversation row the user is in, in the workspace. */
+  private async directWorkspaceRooms(
     userId: string,
     workspaceId: string,
   ): Promise<string[]> {
@@ -318,6 +311,7 @@ export class ConversationsService {
         and(
           eq(conversationMembers.userId, userId),
           eq(conversations.workspaceId, workspaceId),
+          eq(conversations.kind, 'dm'),
         ),
       );
     return rows.map((row) => chatRoom(row.id));

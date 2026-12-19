@@ -38,6 +38,10 @@ export const BadRequestResponse = zod.union([
         "owner_cannot_leave",
         "invitation_email_mismatch",
         "already_project_member",
+        "channel_name_taken",
+        "already_channel_member",
+        "already_group_member",
+        "group_member_limit",
         "invalid_reset_token",
       ])
       .optional(),
