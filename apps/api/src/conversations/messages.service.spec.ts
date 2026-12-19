@@ -284,6 +284,35 @@ describe('MessagesService', () => {
       expect(writes()).toEqual([]);
     });
 
+    it('reports the target conversation kind from the save for the gateway', async () => {
+      const saved = row('4', { clientId });
+      const dm = service([
+        [conversation],
+        [],
+        [{ userId: other }],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+      ]);
+      expect(await dm.sendWithKind(me, payload)).toEqual({
+        ok: true,
+        message: asMessage(saved),
+        conversationKind: 'dm',
+      });
+
+      const selfSaved = row('4', { clientId });
+      const self = service([
+        [selfConversation],
+        [],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [selfSaved],
+      ]);
+      expect(await self.sendWithKind(me, payload)).toEqual({
+        ok: true,
+        message: asMessage(selfSaved),
+        conversationKind: 'self',
+      });
+    });
+
     describe('when the same clientId was saved at the same moment', () => {
       function uniqueViolation() {
         const cause = new DatabaseError('duplicate key value', 0, 'error');
@@ -300,17 +329,25 @@ describe('MessagesService', () => {
 
       it('returns the message saved by the other try', async () => {
         const saved = row('4', { clientId });
-        const messages = racing([[saved]], uniqueViolation());
+        const messages = racing(
+          [[saved], [{ kind: 'dm' }], [saved], [{ kind: 'dm' }]],
+          uniqueViolation(),
+        );
 
         expect(await messages.send(me, payload)).toEqual({
           ok: true,
           message: asMessage(saved),
         });
+        expect(await messages.sendWithKind(me, payload)).toEqual({
+          ok: true,
+          message: asMessage(saved),
+          conversationKind: 'dm',
+        });
       });
 
       it('refuses it when that message is in another conversation', async () => {
         const saved = row('4', { clientId, conversationId: 'c-2' });
-        const messages = racing([[saved]], uniqueViolation());
+        const messages = racing([[saved], [{ kind: 'dm' }]], uniqueViolation());
 
         expect(await messages.send(me, payload)).toEqual({
           ok: false,

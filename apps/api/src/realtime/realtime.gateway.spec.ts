@@ -24,9 +24,8 @@ describe('RealtimeGateway', () => {
   const getSession = vi.fn();
   const authenticateConnection = vi.fn();
   const accessibleIds = vi.fn();
-  const isSelfChat = vi.fn();
   const leaveChannelRooms = vi.fn();
-  const send = vi.fn();
+  const sendWithKind = vi.fn();
   const sync = vi.fn();
   let rooms: RealtimeRooms;
   let attach: MockInstance<RealtimeRooms['attach']>;
@@ -88,7 +87,6 @@ describe('RealtimeGateway', () => {
     vi.useFakeTimers({ now });
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     accessibleIds.mockResolvedValue([]);
-    isSelfChat.mockResolvedValue(false);
     leaveChannelRooms.mockResolvedValue(undefined);
     endings = new SessionEndings();
     rooms = new RealtimeRooms();
@@ -98,9 +96,9 @@ describe('RealtimeGateway', () => {
       { getSession } as unknown as DrizzleSessionStore,
       endings,
       rooms,
-      { accessibleIds, isSelfChat } as unknown as ConversationsService,
+      { accessibleIds } as unknown as ConversationsService,
       { leaveChannelRooms } as unknown as ChannelsService,
-      { send, sync } as unknown as MessagesService,
+      { sendWithKind, sync } as unknown as MessagesService,
     );
     server = fakeServer();
     gateway.afterInit(server as unknown as AppServer);
@@ -343,8 +341,11 @@ describe('RealtimeGateway', () => {
 
     it('saves the message, answers the ack and sends it to the room and the sender’s other tabs in a self chat', async () => {
       const socket = await connected();
-      send.mockResolvedValue({ ok: true, message });
-      isSelfChat.mockResolvedValueOnce(true);
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'self',
+      });
 
       const ack = await gateway.sendMessage(
         socket as unknown as AppSocket,
@@ -352,8 +353,8 @@ describe('RealtimeGateway', () => {
       );
 
       expect(ack).toEqual({ ok: true, message });
-      expect(send).toHaveBeenCalledWith('user-1', payload);
-      expect(isSelfChat).toHaveBeenCalledWith(payload.conversationId);
+      expect(sendWithKind).toHaveBeenCalledWith('user-1', payload);
+      expect(sendWithKind).toHaveBeenCalledTimes(1);
       expect(socket.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
         'user:user-1',
@@ -363,7 +364,11 @@ describe('RealtimeGateway', () => {
 
     it('sends a message of another conversation kind only to the conversation room', async () => {
       const socket = await connected();
-      send.mockResolvedValue({ ok: true, message });
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
 
       const ack = await gateway.sendMessage(
         socket as unknown as AppSocket,
@@ -377,10 +382,13 @@ describe('RealtimeGateway', () => {
       expect(socket.emit).toHaveBeenCalledWith('message:new', message);
     });
 
-    it('still sends to the conversation room when the self-chat check fails', async () => {
+    it('uses the conversation room alone when the kind could not be read', async () => {
       const socket = await connected();
-      send.mockResolvedValue({ ok: true, message });
-      isSelfChat.mockRejectedValueOnce(new Error('connection refused'));
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: null,
+      });
 
       const ack = await gateway.sendMessage(
         socket as unknown as AppSocket,
@@ -403,12 +411,12 @@ describe('RealtimeGateway', () => {
       });
 
       expect(ack).toEqual({ ok: false, error: 'invalid_payload' });
-      expect(send).not.toHaveBeenCalled();
+      expect(sendWithKind).not.toHaveBeenCalled();
     });
 
     it('sends nothing to the room when the service refuses', async () => {
       const socket = await connected();
-      send.mockResolvedValue({ ok: false, error: 'read_only' });
+      sendWithKind.mockResolvedValue({ ok: false, error: 'read_only' });
 
       const ack = await gateway.sendMessage(
         socket as unknown as AppSocket,
@@ -421,7 +429,7 @@ describe('RealtimeGateway', () => {
 
     it('answers `unavailable` when the database fails', async () => {
       const socket = await connected();
-      send.mockRejectedValue(new Error('connection refused'));
+      sendWithKind.mockRejectedValue(new Error('connection refused'));
 
       const ack = await gateway.sendMessage(
         socket as unknown as AppSocket,
@@ -439,7 +447,11 @@ describe('RealtimeGateway', () => {
           answer = resolve;
         }),
       );
-      send.mockResolvedValue({ ok: true, message });
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
       const socket = fakeSocket();
       const connecting = gateway.handleConnection(
         socket as unknown as AppSocket,
@@ -450,7 +462,7 @@ describe('RealtimeGateway', () => {
         payload,
       );
       await vi.advanceTimersByTimeAsync(0);
-      expect(send).not.toHaveBeenCalled();
+      expect(sendWithKind).not.toHaveBeenCalled();
 
       answer([payload.conversationId]);
       await connecting;

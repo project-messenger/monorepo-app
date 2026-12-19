@@ -112,10 +112,11 @@ Channel and group room revocation starts alongside that hook and does not wait f
 without confirmation and may still receive an in-flight `message:new` until they handle it. The hooks reconcile rooms
 against the current membership repeatedly; if the membership keeps changing or a re-check fails after joining, the
 joined rooms are left at once (fail closed) and a background retry is queued after a race or failed read. A
-successful reconciliation schedules nothing more: a late `socketsLeave` published by another instance can leave a
+successful reconciliation schedules nothing more: a single delayed pass was rejected because after a successful
+transition it could join again after a later removal; a late `socketsLeave` published by another instance can leave a
 DM socket out of `chat:<id>` until it reconnects or the chat is opened again (`message:sync` catches up), while in a
 self chat `message:send` additionally broadcasts `message:new` only for `kind = 'self'` to the sender's `user:<id>`
-room. The sender is the only recipient there, so the owner's open tabs get new messages even if the `chat:<id>`
+room using the conversation kind read with the save (no query after commit). The sender is the only recipient there, so the owner's open tabs get new messages even if the `chat:<id>`
 subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
 only to `chat:<id>`. Account deletion is not implemented yet
 (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the

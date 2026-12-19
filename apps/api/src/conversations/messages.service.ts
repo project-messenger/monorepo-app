@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   Message,
+  MessageError,
   SendMessageAck,
   SendMessagePayload,
   SyncMessagesAck,
@@ -21,6 +22,7 @@ import {
   findAccessibleConversation,
 } from './conversation-access.js';
 import type {
+  ConversationKind,
   MessageHistoryQuery,
   MessagePage,
 } from './conversations.schema.js';
@@ -28,6 +30,19 @@ import { conversations, messages } from './conversations.table.js';
 
 /** Most messages in one `message:sync` answer. */
 export const SYNC_PAGE_SIZE = 100;
+
+/**
+ * The result of saving a message for the gateway: the usual ack plus the kind
+ * of the target conversation read while saving. The gateway uses the kind to
+ * choose delivery rooms without another read after the commit (KAN-108).
+ */
+export type SendMessageResult =
+  | {
+      ok: true;
+      message: Message;
+      conversationKind: ConversationKind | null;
+    }
+  | { ok: false; error: MessageError };
 
 const messageColumns = {
   id: messages.id,
@@ -68,6 +83,23 @@ export class MessagesService {
     userId: string,
     payload: SendMessagePayload,
   ): Promise<SendMessageAck> {
+    const result = await this.sendWithKind(userId, payload);
+    return result.ok
+      ? { ok: true, message: result.message }
+      : { ok: false, error: result.error };
+  }
+
+  /**
+   * Same as send(), with the target conversation's kind from the save, so
+   * the gateway can route `message:new` without a query after the commit.
+   * The kind is null only when a concurrent `clientId` retry finds the
+   * conversation gone between the two reads; the gateway then uses the chat
+   * room alone.
+   */
+  async sendWithKind(
+    userId: string,
+    payload: SendMessagePayload,
+  ): Promise<SendMessageResult> {
     try {
       return await withDeadlockRetry(() =>
         this.db.transaction((tx) =>
@@ -90,10 +122,17 @@ export class MessagesService {
         userId,
         payload.clientId,
       );
-      if (existing?.conversationId !== payload.conversationId) {
+      if (!existing || existing.conversationId !== payload.conversationId) {
         return { ok: false, error: 'invalid_payload' };
       }
-      return { ok: true, message: existing };
+      return {
+        ok: true,
+        message: existing,
+        conversationKind: await this.conversationKindOf(
+          this.db,
+          existing.conversationId,
+        ),
+      };
     }
   }
 
@@ -212,7 +251,7 @@ export class MessagesService {
     tx: Transaction,
     userId: string,
     { conversationId, clientId, text, savedFrom }: SendMessagePayload,
-  ): Promise<SendMessageAck> {
+  ): Promise<SendMessageResult> {
     // Saving a copy is allowed only in the personal self chat (KAN-108). The
     // source message is checked and locked FOR KEY SHARE before the self chat
     // row: deleting the source clears existing copies and its trigger updates
@@ -277,7 +316,9 @@ export class MessagesService {
 
     // A retry: the first try is committed, the lock above waited for it.
     const existing = await this.findByClientId(tx, userId, clientId);
-    if (existing) return retryAnswer(existing, conversationId);
+    if (existing) {
+      return retryAnswer(existing, conversationId, conversation.kind);
+    }
 
     // A direct conversation is read-only once the other person has left the
     // workspace (ADR-0019).
@@ -327,7 +368,11 @@ export class MessagesService {
         createdAt: lastMessageAt ?? undefined,
       })
       .returning(messageColumns);
-    return { ok: true, message: toMessage(row) };
+    return {
+      ok: true,
+      message: toMessage(row),
+      conversationKind: conversation.kind,
+    };
   }
 
   /**
@@ -342,7 +387,7 @@ export class MessagesService {
     userId: string,
     clientId: string,
     conversationId: string,
-  ): Promise<SendMessageAck> {
+  ): Promise<SendMessageResult> {
     const target = await findAccessibleConversation(
       tx,
       userId,
@@ -352,8 +397,19 @@ export class MessagesService {
     if (!target) return { ok: false, error: 'not_found' };
     const existing = await this.findByClientId(tx, userId, clientId);
     return existing
-      ? retryAnswer(existing, conversationId)
+      ? retryAnswer(existing, conversationId, target.kind)
       : { ok: false, error: 'not_found' };
+  }
+
+  private async conversationKindOf(
+    db: Database,
+    conversationId: string,
+  ): Promise<ConversationKind | null> {
+    const [row] = await db
+      .select({ kind: conversations.kind })
+      .from(conversations)
+      .where(eq(conversations.id, conversationId));
+    return row?.kind ?? null;
   }
 
   private async findByClientId(
@@ -372,9 +428,10 @@ export class MessagesService {
 function retryAnswer(
   existing: Message,
   conversationId: string,
-): SendMessageAck {
+  conversationKind: ConversationKind,
+): SendMessageResult {
   return existing.conversationId === conversationId
-    ? { ok: true, message: existing }
+    ? { ok: true, message: existing, conversationKind }
     : { ok: false, error: 'invalid_payload' };
 }
 

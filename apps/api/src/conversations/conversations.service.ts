@@ -374,24 +374,6 @@ export class ConversationsService implements OnModuleDestroy {
   }
 
   /**
-   * Whether the conversation is a personal self chat (KAN-108). The gateway
-   * uses it to add the sender's `user:<id>` room to `message:new` only for
-   * "Избранное"; other conversation kinds keep the room-only broadcast.
-   */
-  async isSelfChat(conversationId: string): Promise<boolean> {
-    const [row] = await this.db
-      .select({ id: conversations.id })
-      .from(conversations)
-      .where(
-        and(
-          eq(conversations.id, conversationId),
-          eq(conversations.kind, 'self'),
-        ),
-      );
-    return row !== undefined;
-  }
-
-  /**
    * Rooms of the user's direct conversations and self chats in the workspace,
    * read inside the caller's transaction before the membership row is deleted
    * (`MembersService`): the immediate leave then does not depend on a read
@@ -420,11 +402,15 @@ export class ConversationsService implements OnModuleDestroy {
    * that can miss incoming `message:new` until the socket reconnects or the
    * chat is opened again (`message:sync` catches up the changes); in a self
    * chat the sender’s `user:<id>` broadcast delivers `message:new` meanwhile
-   * (KAN-108). A failed re-check after joining fails closed: the rooms joined
-   * in this pass are left at once instead of relying on the in-memory retry
-   * queue, which a stopped process would lose. With `leaveFirst` the sockets
-   * are taken out before the first membership read, so a failed read cannot
-   * delay a removal; the read then only decides whether to join them back.
+   * (KAN-108). A delayed verification pass was rejected: it narrows that
+   * window, but after a successful change it gives a delayed action the
+   * right to join again, so a later removal can be undone if its re-check
+   * fails or the process stops (ADR-0026). A failed re-check after joining
+   * fails closed: the rooms joined in this pass are left at once instead of
+   * relying on the in-memory retry queue, which a stopped process would
+   * lose. With `leaveFirst` the sockets are taken out before the first
+   * membership read, so a failed read cannot delay a removal; the read then
+   * only decides whether to join them back.
    */
   private async reconcileRooms(
     userIds: string[],

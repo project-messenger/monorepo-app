@@ -495,13 +495,6 @@ describe('ConversationsService', () => {
     });
   });
 
-  describe('isSelfChat', () => {
-    it('is true only for a conversation with kind self', async () => {
-      expect(await service([[{ id: 's-1' }]]).isSelfChat('s-1')).toBe(true);
-      expect(await service([[]]).isSelfChat('c-1')).toBe(false);
-    });
-  });
-
   describe('workspaceRoomNames', () => {
     it('gives the rooms of the user’s direct conversations and self chats', async () => {
       const fake = fakeDatabase([[{ id: 'c-1' }, { id: 's-1' }]]);
