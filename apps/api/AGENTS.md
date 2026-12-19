@@ -79,9 +79,10 @@ user from all groups without system messages, passes ownership on, deletes group
 returns all group ids whose sockets must leave the rooms after commit (`ChannelsService.leaveChannelRooms()`). Group
 room joins/leaves use the same post-commit re-checks as channels (`ChannelsService.joinChannelRooms()` /
 `leaveChannelRooms()`).
-Self chats (`ConversationsService.openSelfChat`, `GET /api/workspaces/:id/self-chat`, KAN-108): one personal
-conversation with oneself per user in a workspace, created lazily on the first `GET` and idempotently (the partial
-unique index `conversations_self_unique` keeps one row per workspace and owner when requests race). The owner is
+Self chats (`ConversationsService.openSelfChat`, `GET /api/workspaces/:id/self-chat`, KAN-108,
+[ADR-0026](../../docs/adr/0026-self-chat.md)): one personal conversation with oneself per user in a workspace,
+created lazily on the first `GET` and idempotently (the partial unique index `conversations_self_unique` keeps one
+row per workspace and owner when requests race). The owner is
 `owner_id` and the only `conversation_members` row. Only the owner reads and writes it; Workspace and Project roles
 give no access to somebody else's self chat. Messages use the same history endpoint and WebSocket events/rooms as
 other conversations; `message:send` accepts optional `savedFrom { conversationId, messageId }` only when the target
@@ -102,7 +103,9 @@ retries a deadlock victim up to three times; a rolled-back transaction leaves no
 safe. Leaving or being removed from the workspace keeps the self chat and its membership row, as for DMs, but
 access requires workspace membership, so the self chat disappears while the user is out and returns with the
 history when they are invited back. Workspace room hooks (`joinWorkspaceRooms` / `leaveWorkspaceRooms`) cover `dm`
-and `self`, so the owner's sockets enter and leave the self chat room with the workspace; they reconcile rooms
+and `self`, so the owner's sockets enter and leave the self chat room with the workspace. `leaveWorkspaceRooms`
+takes the sockets out immediately after reading the rooms, before the membership re-check, so a failed check cannot
+delay the removal; the re-check restores rooms if the user was invited back meanwhile. The hooks reconcile rooms
 against the current membership repeatedly, retry in the background after a race or failed read, and schedule one
 delayed verification pass after a successful reconciliation so a late `socketsLeave` published by another instance
 cannot leave a socket out. `message:send` also broadcasts `message:new` to the sender's `user:<id>` room: in a self
@@ -126,7 +129,7 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
   `withDeadlockRetry()` (`src/database/deadlock-retry.ts`): a deadlock rolls the whole transaction back, so the
   callback must have no effects outside the database (or reset its local state inside the callback). The saved-from
   FK and its trigger update copy conversations and counters in another workspace, so workspace, project, member and
-  group deletion plus saved-copy sends use it (ADR-0025). Do not try to keep a single global lock order across
+  group deletion plus saved-copy sends use it (ADR-0026). Do not try to keep a single global lock order across
   workspaces for this.
 - Log a failed query with `describeDatabaseError(err)` (`src/database/database-error.ts`), never the error itself:
   its message and parameters may hold private message text.

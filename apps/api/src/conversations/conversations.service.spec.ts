@@ -504,7 +504,7 @@ describe('ConversationsService', () => {
       expect(rooms.join).not.toHaveBeenCalled();
     });
 
-    it('keeps them when the user was invited again before the leave', async () => {
+    it('takes them out immediately, then puts them back when the user was invited again before the leave', async () => {
       const conversations = service([
         [{ id: 'c-1' }],
         [{ userId: me }],
@@ -513,8 +513,9 @@ describe('ConversationsService', () => {
 
       await conversations.leaveWorkspaceRooms(me, workspaceId);
 
+      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledOnce();
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
-      expect(rooms.leave).not.toHaveBeenCalled();
     });
 
     it('takes them out again when the user was removed while the join was checked', async () => {
@@ -528,8 +529,9 @@ describe('ConversationsService', () => {
       await conversations.leaveWorkspaceRooms(me, workspaceId);
 
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
-      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
-      expect(rooms.leave).toHaveBeenCalledOnce();
+      expect(rooms.leave).toHaveBeenCalledTimes(2);
+      expect(rooms.leave).toHaveBeenNthCalledWith(1, me, ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenNthCalledWith(2, me, ['chat:c-1']);
     });
 
     it('re-checks the membership when a late leave meets a new invitation', async () => {
@@ -545,8 +547,9 @@ describe('ConversationsService', () => {
 
       expect(rooms.join).toHaveBeenCalledTimes(2);
       expect(rooms.join).toHaveBeenLastCalledWith([me], ['chat:c-1']);
-      expect(rooms.leave).toHaveBeenCalledOnce();
-      expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenCalledTimes(2);
+      expect(rooms.leave).toHaveBeenNthCalledWith(1, me, ['chat:c-1']);
+      expect(rooms.leave).toHaveBeenNthCalledWith(2, me, ['chat:c-1']);
     });
 
     it('runs a delayed verification after a successful reconciliation so a late remote leave is undone', async () => {
@@ -563,9 +566,11 @@ describe('ConversationsService', () => {
       try {
         await conversations.leaveWorkspaceRooms(me, workspaceId);
 
+        expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
         expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
         expect(vi.getTimerCount()).toBe(1);
         rooms.join.mockClear();
+        rooms.leave.mockClear();
 
         // The delayed pass runs once even when the membership is unchanged;
         // it puts the sockets back after a leave command from another
@@ -601,7 +606,7 @@ describe('ConversationsService', () => {
         await conversations.leaveWorkspaceRooms(me, workspaceId);
 
         expect(rooms.join).toHaveBeenCalledTimes(2);
-        expect(rooms.leave).toHaveBeenCalledOnce();
+        expect(rooms.leave).toHaveBeenCalledTimes(2);
         expect(vi.getTimerCount()).toBe(1);
 
         await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
@@ -617,6 +622,48 @@ describe('ConversationsService', () => {
         expect(vi.getTimerCount()).toBe(0);
       } finally {
         conversations.onModuleDestroy();
+        vi.useRealTimers();
+      }
+    });
+
+    it('takes the sockets out before the membership re-check fails', async () => {
+      vi.useFakeTimers();
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const fake = fakeDatabase([[{ id: 'c-1' }]]);
+      const select = fake.db.select.bind(fake.db);
+      let reads = 0;
+      Object.assign(fake.db, {
+        select: () => {
+          reads += 1;
+          if (reads > 1) {
+            throw new DrizzleQueryError('select …', [me], new Error('timeout'));
+          }
+          return select();
+        },
+      });
+      const conversations = new ConversationsService(
+        fake.db,
+        rooms as unknown as RealtimeRooms,
+      );
+      instances.push(conversations);
+
+      try {
+        await expect(
+          conversations.leaveWorkspaceRooms(me, workspaceId),
+        ).resolves.toBeUndefined();
+
+        expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:c-1']);
+        expect(rooms.leave).toHaveBeenCalledOnce();
+        expect(rooms.join).not.toHaveBeenCalled();
+        expect(String(error.mock.calls[0][0])).toContain(
+          'Query failed: timeout',
+        );
+        expect(String(error.mock.calls[0][0])).not.toContain(me);
+        expect(vi.getTimerCount()).toBe(1);
+      } finally {
+        error.mockRestore();
         vi.useRealTimers();
       }
     });

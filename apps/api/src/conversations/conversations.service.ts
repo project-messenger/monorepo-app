@@ -346,10 +346,13 @@ export class ConversationsService implements OnModuleDestroy {
    * Takes the user's sockets out of the rooms of their direct conversations
    * and self chats in the workspace, on every instance. Call it after the
    * commit that removed them from the workspace, so a socket connecting
-   * meanwhile does not join them again (see RealtimeGateway). Channel rooms
-   * are moved by `ChannelsService.leaveChannelRooms()`, which reconciles them
-   * with the current access. Never rejects: the removal is already done, and
-   * the rooms only decide where `message:new` goes; access to messages is
+   * meanwhile does not join them again (see RealtimeGateway). The sockets are
+   * taken out right after the rooms are read, before any membership re-check,
+   * so a failed read cannot delay the first removal (ADR-0020): the re-check
+   * only restores the rooms if the user was invited back meanwhile. Channel
+   * rooms are moved by `ChannelsService.leaveChannelRooms()`, which reconciles
+   * them with the current access. Never rejects: the removal is already done,
+   * and the rooms only decide where `message:new` goes; access to messages is
    * checked in the database anyway.
    */
   async leaveWorkspaceRooms(
@@ -360,6 +363,7 @@ export class ConversationsService implements OnModuleDestroy {
       userId,
       workspaceId,
       'Could not take the sockets of a removed member out of the conversation rooms',
+      { leaveFirst: true },
     );
   }
 
@@ -373,21 +377,33 @@ export class ConversationsService implements OnModuleDestroy {
    * background, so a race cannot leave a wrong room forever. Even after a
    * clean pass, a delayed verification runs once more: the Redis adapter
    * publishes `socketsLeave` without confirmation, and a leave sent by
-   * another instance can arrive after this instance’s join.
+   * another instance can arrive after this instance’s join. With `leaveFirst`
+   * the sockets are taken out before the first membership read, so a failed
+   * read cannot delay a removal; the read then only decides whether to join
+   * them back.
    */
   private async reconcileRooms(
     userIds: string[],
     workspaceId: string,
     rooms: string[],
-    verifyOnly = false,
+    options: { verifyOnly?: boolean; leaveFirst?: boolean } = {},
   ): Promise<void> {
+    const { verifyOnly = false, leaveFirst = false } = options;
+    if (leaveFirst) {
+      for (const userId of userIds) {
+        this.rooms.leave(userId, rooms);
+      }
+    }
     let present = await this.presenceOf(userIds, workspaceId);
     for (let attempt = 0; attempt < ROOM_RECONCILE_ATTEMPTS; attempt += 1) {
       const inWorkspace = userIds.filter((userId) => present.has(userId));
       const absent = userIds.filter((userId) => !present.has(userId));
       if (inWorkspace.length > 0) this.rooms.join(inWorkspace, rooms);
       for (const userId of absent) {
-        this.rooms.leave(userId, rooms);
+        // The first pass with `leaveFirst` already took the sockets out right
+        // after the commit, before the membership read above; a later pass
+        // repeats it to undo a stale join.
+        if (!leaveFirst || attempt > 0) this.rooms.leave(userId, rooms);
       }
       const after = await this.presenceOf(userIds, workspaceId);
       if (userIds.every((id) => present.has(id) === after.has(id))) {
@@ -409,12 +425,12 @@ export class ConversationsService implements OnModuleDestroy {
     userId: string,
     workspaceId: string,
     errorMessage: string,
-    verifyOnly = false,
+    options: { verifyOnly?: boolean; leaveFirst?: boolean } = {},
   ): Promise<void> {
     try {
       const rooms = await this.personalWorkspaceRooms(userId, workspaceId);
       if (rooms.length > 0) {
-        await this.reconcileRooms([userId], workspaceId, rooms, verifyOnly);
+        await this.reconcileRooms([userId], workspaceId, rooms, options);
       }
     } catch (err) {
       this.logger.error(`${errorMessage}: ${describeDatabaseError(err)}`);
@@ -478,7 +494,7 @@ export class ConversationsService implements OnModuleDestroy {
         userId,
         workspaceId,
         'Could not reconcile the conversation rooms of a member',
-        verifyOnly,
+        { verifyOnly },
       );
     }
   }
