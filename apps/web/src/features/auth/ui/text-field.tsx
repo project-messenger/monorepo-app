@@ -28,7 +28,11 @@ function TextField({ id, label, error, ...props }: TextFieldProps) {
         aria-invalid={invalid}
         aria-describedby={error ? errorId : undefined}
       />
-      <FieldError id={errorId} errors={[error]} />
+      {/* Зарезервированная строка под ошибкой (line-height body-small):
+          появление ошибки не сдвигает верстку. */}
+      <div className="min-h-[1.178rem]">
+        <FieldError id={errorId} errors={[error]} />
+      </div>
     </Field>
   );
 }

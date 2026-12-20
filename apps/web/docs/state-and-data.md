@@ -113,9 +113,12 @@ useXControllerCreate({
 - Импорт хуков и ключей — из `@/shared/api`. Мутацию с обновлением кэша оформляют хуком в `features/*/model`,
   как `features/auth/model/use-logout.ts`.
 - Исключение — сессия: у `useSession` свой ключ `sessionQueryKey`, а не `getAuthControllerMeQueryKey()` (почему — в
-  комментарии в `src/shared/api/use-session.ts`). После входа в него записывают пользователя:
-  `queryClient.setQueryData(sessionQueryKey, user)`. Выход — только через `useLogout()` из `@/features/auth`: он
-  стирает остальной кэш и записывает в сессию `null`.
+  комментарии в `src/shared/api/use-session.ts`). После входа пользователя записывает общий хелпер `storeSessionUser`
+  из `@/features/auth` (`features/auth/model/store-session-user.ts`): отменяет запрос сессии и активные приватные
+  запросы, удаляет приватные query и только затем кладёт `user` в `sessionQueryKey` — одинаково для логина,
+  подтверждения почты и входа/регистрации по приглашению. Публичные query с `meta.visibility === "public"`
+  (например, preview приглашения) сохраняются и не запрашиваются повторно. Выход — только через `useLogout()` из
+  `@/features/auth`: общий `clearSession` стирает приватный кэш и записывает в сессию `null`.
 
 ### Ошибки
 
@@ -143,7 +146,32 @@ if (error instanceof ApiError && typeof error.body === "object") {
 
 Кто вошёл — `useSession()` из `@/shared/api`: `User` или `null`, если не вошёл (бэкенд ответил 401). Не используйте
 для этого `useAuthControllerMe` напрямую: у него 401 — ошибка. Выход — `useLogout()` из `@/features/auth`: он ещё
-и чистит кэш прошлого пользователя.
+и чистит кэш прошлого пользователя. Обычный выход только сбрасывает сессию с признаком явного выхода, а текущий
+protected guard или эффект обзора один раз уводит на чистый `/login` без `returnTo`. Переход с явным `redirectTo`
+(публичное приглашение) по-прежнему выполняет сам `useLogout`; перед ним завершается очистка сессии.
+
+- **`AuthProvider`** (`features/auth/ui/auth-provider.tsx`) монтируется в `root-layout` один раз, внутри
+  `QueryProvider`, и вызывает `useSession()` один раз на загрузке приложения — остальные видят сессию из
+  контекста и не делают лишних запросов. Consumers читают её через `useAuth()`: вне провайдера он бросает
+  ошибку разработчика, а не возвращает «нет сессии».
+- **`AuthGuard`** (`features/auth/ui/auth-guard.tsx`) ограждает страницы по режиму. `protected` — только для
+  вошедших: без сессии guard уводит на `/login`; адрес решает `loginRedirectTarget` из
+  `features/auth/model/logout-redirect.ts` — после явного выхода (`useLogout` вызывает
+  `markLogoutRedirect(queryClient)`) это чистый `/login` без `returnTo`, иначе
+  `/login?returnTo=<текущий путь с query-параметрами>`. Признак живёт в текущем `QueryClient`, читается без
+  одноразового сброса и удаляется общей очисткой при следующем входе. Возврат на `/login` и `/register`
+  отбрасывается, чтобы не было петли. Используется в `CreateWorkspaceLayout` и `WorkspaceLayout`.
+  `guest` — только для невошедших: с сессией по списку пространств уходит на страницу участников первого,
+  если пространств нет — на экран создания `/create-workspace`, а если запрос списка упал — на `/overview`
+  (используется в `AuthLayout`). Пока сессия проверяется, children не рендерятся; на ошибке проверки
+  показывается кнопка повтора (`refetch`).
+- **Лендинг `/` намеренно публичный**: он не обёрнут в `AuthGuard`.
+- **Куда вести после входа** — решение принимает только `guest`-guard. Сначала он читает безопасный `returnTo`
+  из URL `/login`; иначе использует `getAuthDestination` (`features/auth/model/auth-destination.ts`): первое
+  пространство → `/<id>/members`, пространств нет → `/create-workspace`; если список не загрузился — `/overview`.
+  `finish()` после логина и подтверждения почты лишь вызывает `storeSessionUser` и не делает собственный переход.
+- **Принятие приглашения** в списке на `/overview` и в диалоге на `/create-workspace` сразу уводит в принятое
+  пространство (`ROUTES.workspaceMembers(id)`); отклонение оставляет на месте, приглашение скрывается.
 
 ### Бэкенд поменял API
 

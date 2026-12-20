@@ -1,6 +1,7 @@
 import { API_URL } from "@/shared/config";
 
 import type { OAuthProviderId } from "../config/providers";
+import { safeRelativePath } from "./return-path";
 
 /*
  * Контракт с бэкендом (apps/api), OAuth целиком на его стороне:
@@ -19,9 +20,6 @@ import type { OAuthProviderId } from "../config/providers";
 
 const DEFAULT_RETURN_TO = "/";
 
-// Origin-заглушка: на нём разбираем путь так же, как это сделает браузер.
-const PARSE_BASE = "http://return-to.invalid";
-
 /**
  * Пропускает только путь внутри приложения, иначе — главная.
  *
@@ -30,19 +28,7 @@ const PARSE_BASE = "http://return-to.invalid";
  * и "/\evil.com" на деле ведут на чужой домен. Возвращаем нормализованный путь.
  */
 export function safeReturnTo(value: string | null | undefined): string {
-  if (!value || !value.startsWith("/")) return DEFAULT_RETURN_TO;
-
-  let url: URL;
-  try {
-    url = new URL(value, PARSE_BASE);
-  } catch {
-    return DEFAULT_RETURN_TO;
-  }
-  if (url.origin !== PARSE_BASE) return DEFAULT_RETURN_TO;
-  // Нормализация может сама собрать "//": "/.//evil.com" → "//evil.com".
-  if (url.pathname.startsWith("//")) return DEFAULT_RETURN_TO;
-
-  return url.pathname + url.search + url.hash;
+  return safeRelativePath(value) ?? DEFAULT_RETURN_TO;
 }
 
 export function buildOAuthUrl(

@@ -36,7 +36,6 @@ const SWITCHER_STATUS_TEXT: Record<
 type WorkspaceMenuItemProps = {
   workspace: Workspace;
   isCurrent: boolean;
-  disabled?: boolean;
   onSelect: (workspaceId: string) => void;
 };
 
@@ -49,7 +48,6 @@ type WorkspaceSwitcherMenuProps = {
   isError?: boolean;
   errorMessage?: string;
   className?: string;
-  navigationDisabled?: boolean;
   onRetry?: () => void;
 };
 
@@ -71,13 +69,12 @@ function SwitcherStatusText(props: {
 }
 
 function WorkspaceMenuItem(props: WorkspaceMenuItemProps) {
-  const { workspace, isCurrent, onSelect, disabled } = props;
+  const { workspace, isCurrent, onSelect } = props;
 
   return (
     <DropdownMenuItem
       className={MENU_ITEM_CLASS_NAME}
       aria-current={isCurrent ? "true" : undefined}
-      disabled={disabled}
       onClick={() => {
         if (!isCurrent) {
           onSelect(workspace.id);
@@ -108,7 +105,6 @@ function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
     isError,
     errorMessage,
     className,
-    navigationDisabled,
     onRetry,
   } = props;
 
@@ -139,7 +135,6 @@ function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
                 key={workspace.id}
                 workspace={workspace}
                 isCurrent={workspace.id === currentWorkspace?.id}
-                disabled={navigationDisabled}
                 onSelect={(id) => router.push(ROUTES.workspaceMembers(id))}
               />
             ))
@@ -164,7 +159,6 @@ function WorkspaceSwitcherMenu(props: WorkspaceSwitcherMenuProps) {
         <DropdownMenuSeparator className="bg-sidebar-border" />
         <DropdownMenuItem
           className={MENU_ITEM_CLASS_NAME}
-          disabled={navigationDisabled}
           onClick={() => router.push(ROUTES.CREATE_WORKSPACE)}
         >
           <PlusCircleIcon aria-hidden />
