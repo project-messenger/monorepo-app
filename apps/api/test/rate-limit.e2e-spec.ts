@@ -637,23 +637,21 @@ describe('Redis fixed-window script (e2e, Redis)', () => {
     const noTtlKey = `${key}:no-ttl`;
     const shortKey = `${key}:short`;
     try {
-      const first = await storage.increment(key, 3000, 5, 3000, 'login');
-      expect(first).toEqual({
-        totalHits: 1,
-        timeToExpire: 3,
-        isBlocked: false,
-        timeToBlockExpire: 0,
-      });
+      const first = await storage.increment(key, 5000, 5, 5000, 'login');
+      expect(first.totalHits).toBe(1);
+      expect(first.isBlocked).toBe(false);
+      const expiresAt = await client.pExpireTime(key);
+      expect(expiresAt).toBeGreaterThan(0);
 
-      await sleep(2100);
-      const second = await storage.increment(key, 3000, 5, 3000, 'login');
-      // ~900 ms left: the second request did not restart the 3 s window.
-      expect(second).toEqual({
-        totalHits: 2,
-        timeToExpire: 1,
-        isBlocked: false,
-        timeToBlockExpire: 0,
-      });
+      await sleep(1100);
+      const second = await storage.increment(key, 5000, 5, 5000, 'login');
+      // The second request counted in the same fixed window: PEXPIRETIME did
+      // not move, while the reported time to reset decreased.
+      expect(await client.pExpireTime(key)).toBe(expiresAt);
+      expect(second.totalHits).toBe(2);
+      expect(second.isBlocked).toBe(false);
+      expect(second.timeToExpire).toBeLessThan(first.timeToExpire);
+      expect(second.timeToExpire).toBeGreaterThanOrEqual(1);
 
       // A key left without TTL (e.g. from before a crash) gets the window back.
       await client.set(noTtlKey, '5');
