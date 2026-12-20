@@ -157,4 +157,40 @@ describe("recoverSession", () => {
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(otherUser);
     expect(queryClient.getQueryData(chatsQueryKey)).toEqual(newChats);
   });
+
+  it.each([
+    { currentUser: null, expected: "expired" },
+    { currentUser: otherUser, expected: "changed" },
+  ])(
+    "сохраняет публичный кэш при результате $expected",
+    async ({ currentUser, expected }) => {
+      server.use(
+        http.get(meUrl, () =>
+          currentUser
+            ? HttpResponse.json(currentUser)
+            : new HttpResponse(null, { status: 401 }),
+        ),
+      );
+
+      const { queryClient, controller } = setup();
+      const publicQueryKey = ["invite-preview"];
+      const preview = { workspaceId: "workspace" };
+
+      await queryClient.query({
+        queryKey: publicQueryKey,
+        queryFn: () => Promise.resolve(preview),
+        meta: { visibility: "public" },
+      });
+
+      const result = await recoverSession(
+        queryClient,
+        user.id,
+        controller.signal,
+      );
+
+      expect(result).toBe(expected);
+      expect(queryClient.getQueryData(chatsQueryKey)).toBeUndefined();
+      expect(queryClient.getQueryData(publicQueryKey)).toEqual(preview);
+    },
+  );
 });

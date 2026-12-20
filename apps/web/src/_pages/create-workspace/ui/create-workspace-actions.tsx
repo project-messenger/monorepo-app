@@ -1,7 +1,9 @@
-import { ArrowRight, LoaderCircle } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 import { Button, buttonVariants } from "@/shared/ui/button";
 import { Link } from "@/shared/ui/link";
+import { Spinner } from "@/shared/ui/spinner";
+import { ROUTES } from "@/shared/config";
 
 export function CreateWorkspaceActions({
   isCreateDisabled,
@@ -18,13 +20,7 @@ export function CreateWorkspaceActions({
         size="app"
         type="submit"
       >
-        {isCreating && (
-          <LoaderCircle
-            aria-hidden="true"
-            className="animate-spin"
-            data-icon="inline-start"
-          />
-        )}
+        {isCreating && <Spinner aria-hidden="true" data-icon="inline-start" />}
         {isCreating ? "Создаём пространство…" : "Создать пространство"}
         {!isCreating && (
           <ArrowRight aria-hidden="true" data-icon="inline-end" />
@@ -36,7 +32,7 @@ export function CreateWorkspaceActions({
           size: "app",
           className: "w-full justify-start py-7",
         })}
-        href="/"
+        href={ROUTES.OVERVIEW}
       >
         Пропустить создание
       </Link>

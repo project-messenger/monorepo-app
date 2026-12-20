@@ -538,6 +538,7 @@ describe('Invitations (e2e)', () => {
           expect(response.body).toEqual({
             email,
             role: 'member',
+            workspaceId,
             workspaceName: 'Dev team',
             hasAccount,
           });

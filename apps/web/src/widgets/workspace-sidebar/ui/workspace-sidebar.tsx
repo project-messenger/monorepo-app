@@ -49,25 +49,22 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
   } = useWorkspaceSidebarData(workspaceId, overview);
   const canCreate = canCreateProject(currentWorkspace?.role);
   const canViewDirectMessages = hasSession && currentWorkspace !== undefined;
+  const logoLinkClassName = cn(
+    "inline-flex w-fit rounded-sm text-sidebar-foreground outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring",
+    overview ? "ml-1.5" : "px-2",
+  );
 
   return (
     <div className={sidebarContentVariants({ mode })}>
-      {overview && (
-        <NextLink
-          href={ROUTES.OVERVIEW}
-          className="ml-1.5 inline-flex w-fit rounded-sm text-sidebar-foreground outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring"
-        >
-          <Logo />
-        </NextLink>
-      )}
-      {!overview && <Logo className="px-2 text-sidebar-foreground" />}
+      <NextLink href={ROUTES.LANDING} className={logoLinkClassName}>
+        <Logo />
+      </NextLink>
 
       <WorkspaceSwitcherMenu
         workspaces={workspaces}
         currentWorkspace={currentWorkspace}
         isLoading={isLoading}
         isError={isError}
-        navigationDisabled={overview}
         errorMessage={errorMessage}
         onRetry={() => void refetch()}
       />

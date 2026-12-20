@@ -6,6 +6,7 @@ import {
   sessionQueryKey,
   type User,
 } from "@/shared/api";
+import { isPrivateQuery } from "@/features/auth";
 
 type SessionRecoveryResult =
   "valid" | "expired" | "changed" | "unavailable" | "cancelled";
@@ -51,14 +52,17 @@ async function recoverSession(
     return "valid";
   }
 
-  await queryClient.cancelQueries();
+  await queryClient.cancelQueries({
+    predicate: (query) =>
+      query.queryKey[0] === sessionQueryKey[0] || isPrivateQuery(query),
+  });
 
   if (!isCurrentSession()) {
     return "cancelled";
   }
 
   queryClient.removeQueries({
-    predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
+    predicate: isPrivateQuery,
   });
 
   queryClient.setQueryData(sessionQueryKey, user);

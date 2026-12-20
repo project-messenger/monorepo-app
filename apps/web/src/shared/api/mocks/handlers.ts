@@ -38,6 +38,15 @@ const authHandlers: RequestHandler[] = [
   ),
 ];
 
+const workspaceHandlers: RequestHandler[] = [
+  http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+    HttpResponse.json([]),
+  ),
+];
+
 // Обработчики MSW по умолчанию для тестов и Storybook.
 // В отдельном тесте переопределяются через server.use(...).
-export const handlers: RequestHandler[] = [...authHandlers];
+export const handlers: RequestHandler[] = [
+  ...authHandlers,
+  ...workspaceHandlers,
+];

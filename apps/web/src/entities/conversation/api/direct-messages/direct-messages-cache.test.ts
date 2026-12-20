@@ -185,7 +185,7 @@ describe("Обновление списка личных переписок", ()
       .fn<() => Promise<DirectMessage[]>>()
       .mockResolvedValue([]);
 
-    await queryClient.fetchQuery({
+    await queryClient.query({
       queryKey: otherQueryKey,
       queryFn: otherRequest,
       meta: {

@@ -6,6 +6,7 @@ import { ThemeProvider } from "next-themes";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { Toaster } from "@/shared/ui/sonner";
+import { AuthProvider } from "@/features/auth";
 import { QueryProvider } from "../api/query-provider";
 import { RealtimeConnection } from "../api/realtime/realtime-connection";
 
@@ -53,8 +54,10 @@ export function RootLayout({ children }: LayoutProps<"/">) {
         >
           <NuqsAdapter>
             <QueryProvider>
-              <RealtimeConnection />
-              {children}
+              <AuthProvider>
+                <RealtimeConnection />
+                {children}
+              </AuthProvider>
             </QueryProvider>
           </NuqsAdapter>
           <Toaster />

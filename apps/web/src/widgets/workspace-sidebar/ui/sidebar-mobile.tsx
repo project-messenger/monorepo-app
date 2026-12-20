@@ -74,7 +74,7 @@ function SidebarMobile(props: SidebarMobileProps) {
 
       {mode === "overview" && (
         <NextLink
-          href={ROUTES.OVERVIEW}
+          href={ROUTES.LANDING}
           className="rounded-sm text-sidebar-foreground outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring"
         >
           <Logo />

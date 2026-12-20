@@ -1,19 +1,16 @@
 "use client";
 
 import { useEffect } from "react";
-import { useSession } from "@/shared/api";
-import { useRouter } from "next/navigation";
+import { useAuth } from "@/features/auth";
 import { useQueryClient } from "@tanstack/react-query";
-import { ROUTES } from "@/shared/config";
 import { setupRealtimeConnection } from "./connection/connection-lifecycle";
 
 /** Управляет WebSocket-соединением авторизованного пользователя. */
 function RealtimeConnection() {
-  const { data: user } = useSession();
+  const { data: user } = useAuth();
   const userId = user?.id;
 
   const queryClient = useQueryClient();
-  const router = useRouter();
 
   useEffect(() => {
     if (!userId) {
@@ -23,9 +20,8 @@ function RealtimeConnection() {
     return setupRealtimeConnection({
       userId,
       queryClient,
-      onSessionExpired: () => router.replace(ROUTES.LOGIN),
     });
-  }, [userId, queryClient, router]);
+  }, [userId, queryClient]);
 
   return null;
 }

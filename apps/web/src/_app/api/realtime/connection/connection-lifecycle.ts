@@ -24,14 +24,13 @@ const DISCONNECT_TIMEOUT_MS = 3_000;
 type SetupRealtimeConnectionOptions = {
   userId: string;
   queryClient: QueryClient;
-  onSessionExpired: () => void;
 };
 
 /** Управляет жизненным циклом Socket.IO-соединения. */
 function setupRealtimeConnection(
   options: SetupRealtimeConnectionOptions,
 ): () => void {
-  const { userId, queryClient, onSessionExpired } = options;
+  const { userId, queryClient } = options;
 
   const socket = getSocket();
   const { setStatus } = useConnectionStore.getState();
@@ -133,13 +132,6 @@ function setupRealtimeConnection(
       case "cancelled":
         socket.disconnect();
         setStatus("offline");
-
-        if (
-          result === "expired" &&
-          queryClient.getQueryData(sessionQueryKey) === null
-        ) {
-          onSessionExpired();
-        }
         break;
     }
   }

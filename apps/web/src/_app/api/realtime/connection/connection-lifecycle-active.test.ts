@@ -90,7 +90,6 @@ describe("Жизненный цикл активного WebSocket-соедин�
     disposeConnection = setupRealtimeConnection({
       userId: user.id,
       queryClient,
-      onSessionExpired: vi.fn(),
     });
   });
 

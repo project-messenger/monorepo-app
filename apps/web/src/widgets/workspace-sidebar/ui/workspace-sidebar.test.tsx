@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AuthGuard, AuthProvider } from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 import type { DirectMessage, WorkspaceMember } from "@/shared/api";
@@ -16,13 +17,16 @@ import { WorkspaceSidebar } from "./workspace-sidebar";
 import { SidebarMobile } from "./sidebar-mobile";
 
 const push = vi.fn();
+const replace = vi.fn();
+const searchParams = new URLSearchParams();
 let pathname = "/";
 
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
   usePathname: () => pathname,
+  useSearchParams: () => searchParams,
 }));
 
 vi.mock("sonner", () => ({
@@ -31,6 +35,14 @@ vi.mock("sonner", () => ({
 
 const orbitalId = "6f1c1c3e-0000-4000-8000-000000000001";
 const studioId = "6f1c1c3e-0000-4000-8000-000000000002";
+
+// Примеры сущностей из API для секций сайдбара (формат — generated model).
+const PROJECT = {
+  id: "6f1c1c3e-0000-4000-8000-000000000010",
+  name: "Реальный проект",
+  description: "Описание",
+  role: "developer",
+};
 
 const workspaces = [
   { id: orbitalId, name: "Orbital", role: "owner" },
@@ -114,19 +126,29 @@ function mockApi(logout = vi.fn()) {
   return logout;
 }
 
-function renderSidebar(overview = false, workspaceId = orbitalId) {
+function renderSidebar(
+  overview = false,
+  workspaceId = orbitalId,
+  withAuthGuard = false,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const sidebar = overview ? (
+    <WorkspaceSidebar mode="overview" />
+  ) : (
+    <WorkspaceSidebar workspaceId={workspaceId} />
+  );
+  const content = withAuthGuard ? (
+    <AuthProvider>
+      <AuthGuard mode="protected">{sidebar}</AuthGuard>
+    </AuthProvider>
+  ) : (
+    sidebar
+  );
 
   return render(
-    <QueryClientProvider client={queryClient}>
-      {overview ? (
-        <WorkspaceSidebar mode="overview" />
-      ) : (
-        <WorkspaceSidebar workspaceId={workspaceId} />
-      )}
-    </QueryClientProvider>,
+    <QueryClientProvider client={queryClient}>{content}</QueryClientProvider>,
   );
 }
 
@@ -146,6 +168,7 @@ async function openDirectMessageDialog(
 
 beforeEach(() => {
   push.mockClear();
+  replace.mockClear();
   toastError.mockClear();
   pathname = ROUTES.workspaceMembers(orbitalId);
 });
@@ -220,16 +243,13 @@ describe("WorkspaceSidebar", () => {
 
   it("shows overview navigation without a selected workspace or workspace links", async () => {
     mockApi();
-    server.use(
-      http.get(`${API_URL}/api/workspaces`, () => HttpResponse.json([])),
-    );
     renderSidebar(true);
     expect(
       await screen.findByRole("button", { name: /Анна Смирнова/ }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: /синк/ })).toHaveAttribute(
       "href",
-      ROUTES.OVERVIEW,
+      ROUTES.LANDING,
     );
     expect(
       screen.queryByRole("link", { name: "Участники" }),
@@ -240,12 +260,27 @@ describe("WorkspaceSidebar", () => {
     expect(
       screen.getByRole("button", { name: "Личные настройки" }),
     ).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "Пространства" }));
-    expect(await screen.findByText("Пока нет пространств")).toBeVisible();
-    expect(
-      screen.getByRole("menuitem", { name: /Создать пространство/ }),
-    ).toHaveAttribute("aria-disabled", "true");
-    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("в режиме обзора меню переключает на пространство и ведёт на создание пространства", async () => {
+    const user = userEvent.setup();
+    mockApi();
+    renderSidebar(true);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Пространства" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: /Studio/ }));
+
+    expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(studioId));
+
+    push.mockClear();
+    await user.click(screen.getByRole("button", { name: "Пространства" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: /Создать пространство/ }),
+    );
+
+    expect(push).toHaveBeenCalledWith(ROUTES.CREATE_WORKSPACE);
   });
 
   it("does not request private workspaces without a session", async () => {
@@ -266,6 +301,26 @@ describe("WorkspaceSidebar", () => {
     await screen.findByRole("button", { name: "Профиль" });
     expect(privateRequests).toBe(0);
   });
+
+  it("логотип в режиме пространства ведёт на лендинг", async () => {
+    mockApi();
+    renderSidebar();
+
+    const logoLink = await screen.findByRole("link", { name: /синк/ });
+    expect(logoLink).toHaveAttribute("href", ROUTES.LANDING);
+  });
+
+  it("логотип в режиме обзора ведёт на лендинг", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces`, () => HttpResponse.json([])),
+    );
+    renderSidebar(true);
+
+    const logoLink = await screen.findByRole("link", { name: /синк/ });
+    expect(logoLink).toHaveAttribute("href", ROUTES.LANDING);
+  });
+
   it("показывает название пространства и переключается на другое", async () => {
     const user = userEvent.setup();
     mockApi();
@@ -325,6 +380,23 @@ describe("WorkspaceSidebar", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("показывает «Создать проект» при ошибке загрузки проектов", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderSidebar(false, orbitalId);
+
+    const link = await screen.findByRole("link", { name: "Создать проект" });
+    expect(link).toHaveAttribute("href", ROUTES.workspaceNewProject(orbitalId));
+    expect(await screen.findByText("Не удалось загрузить")).toBeVisible();
+  });
+
   it("не помечает ссылку на участников текущей на другой странице", async () => {
     pathname = `${ROUTES.workspaceMembers(orbitalId)}/settings`;
     mockApi();
@@ -334,15 +406,64 @@ describe("WorkspaceSidebar", () => {
     expect(membersLink).not.toHaveAttribute("aria-current");
   });
 
-  it("отключает разделы без бэкенда, не убирая их из дерева доступности", async () => {
+  it("показывает реальные проекты из API", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json([PROJECT]),
+      ),
+    );
+    renderSidebar();
+
+    const projectLink = await screen.findByRole("link", {
+      name: PROJECT.name,
+    });
+    expect(projectLink).toHaveAttribute(
+      "href",
+      ROUTES.workspaceProject(orbitalId, PROJECT.id),
+    );
+  });
+
+  it("не отображает демонстрационные пункты сайдбара", async () => {
     mockApi();
     renderSidebar();
 
-    const disabledItem = await screen.findByRole("button", {
-      name: /Моя работа/,
-    });
-    expect(disabledItem).toBeDisabled();
-    expect(disabledItem).toHaveAttribute("aria-disabled", "true");
+    expect(await screen.findByText("Проекты")).toBeVisible();
+    expect(
+      screen.queryByText(/Моя работа|Веб-платформа/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("показывает ошибку загрузки проектов", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderSidebar();
+
+    const error = await screen.findByText("Не удалось загрузить");
+    expect(error).toHaveAttribute("role", "alert");
+    expect(error).toBeVisible();
+  });
+
+  it("показывает состояние загрузки проектов", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, async () => {
+        await delay(10_000);
+        return HttpResponse.json([]);
+      }),
+    );
+    renderSidebar();
+
+    const loading = await screen.findByText("Загрузка…");
+    expect(loading).toHaveAttribute("role", "status");
+    expect(loading).toBeVisible();
   });
 
   it("сообщает об ошибке, если выход не удался", async () => {
@@ -368,12 +489,13 @@ describe("WorkspaceSidebar", () => {
         "Не удалось выйти, попробуйте ещё раз",
       ),
     );
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("выходит из аккаунта из меню пользователя", async () => {
     const user = userEvent.setup();
     const logout = mockApi();
-    renderSidebar();
+    renderSidebar(false, orbitalId, true);
 
     await user.click(
       await screen.findByRole("button", { name: /Анна Смирнова/ }),
@@ -381,6 +503,8 @@ describe("WorkspaceSidebar", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Выйти" }));
 
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(ROUTES.LOGIN));
+    expect(replace).toHaveBeenCalledTimes(1);
   });
 
   it("показывает пустой список личных переписок", async () => {

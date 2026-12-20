@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ROUTES } from "@/shared/config";
 import { recoverSession } from "./connection/session-recovery";
 
 import {
@@ -17,6 +16,7 @@ import { RealtimeConnection } from "./realtime-connection";
 
 import type { Message } from "@app/shared";
 import type { InfiniteData } from "@tanstack/react-query";
+import { AuthProvider } from "@/features/auth";
 
 import { getMessageHistoryQueryKey } from "@/entities/conversation";
 
@@ -31,14 +31,6 @@ const socket = vi.hoisted(() => ({
 
 vi.mock("socket.io-client", () => ({
   io: () => socket,
-}));
-
-const router = vi.hoisted(() => ({
-  replace: vi.fn(),
-}));
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => router,
 }));
 
 vi.mock("./connection/session-recovery", () => ({
@@ -93,7 +85,9 @@ function renderConnection(currentUser: User | null) {
     queryClient,
     ...render(
       <QueryClientProvider client={queryClient}>
-        <RealtimeConnection />
+        <AuthProvider>
+          <RealtimeConnection />
+        </AuthProvider>
       </QueryClientProvider>,
     ),
   };
@@ -363,20 +357,21 @@ describe("RealtimeConnection", () => {
     expect(socket.connect).toHaveBeenCalledTimes(2);
   });
 
-  it("перенаправляет на страницу входа при завершении сессии", async () => {
+  it("отключает соединение при истечении сессии", async () => {
     recoverSessionMock.mockImplementation(async (queryClient) => {
       queryClient.setQueryData(sessionQueryKey, null);
 
       return "expired";
     });
 
-    renderConnection(user);
+    const { queryClient } = renderConnection(user);
 
     emitSocketEvent("connect_error", new Error("unauthorized"));
 
     await waitFor(() => {
-      expect(router.replace).toHaveBeenCalledWith(ROUTES.LOGIN);
+      expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
       expect(useConnectionStore.getState().status).toBe("offline");
+      expect(socket.disconnect).toHaveBeenCalled();
     });
 
     expect(socket.connect).toHaveBeenCalledOnce();
@@ -458,7 +453,7 @@ describe("RealtimeConnection", () => {
 
     emitSocketEvent("connect");
 
-    await queryClient.fetchQuery({
+    await queryClient.query({
       queryKey: listQueryKey,
       queryFn: () => Promise.resolve([conversation]),
       meta: {

@@ -20,6 +20,7 @@ import {
 } from "@/entities/conversation";
 import { sessionQueryKey, type User } from "@/shared/api";
 import { disposeSocket, useConnectionStore } from "@/shared/realtime";
+import { AuthProvider } from "@/features/auth";
 
 import { RealtimeConnection } from "./realtime-connection";
 
@@ -42,14 +43,6 @@ const socketMock = vi.hoisted(() => ({
 
 vi.mock("socket.io-client", () => ({
   io: () => socketMock,
-}));
-
-const router = vi.hoisted(() => ({
-  replace: vi.fn(),
-}));
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => router,
 }));
 
 const user: User = {
@@ -172,7 +165,9 @@ describe("RealtimeConnection: синхронизация сообщений", ()
     try {
       render(
         <QueryClientProvider client={queryClient}>
-          <RealtimeConnection />
+          <AuthProvider>
+            <RealtimeConnection />
+          </AuthProvider>
         </QueryClientProvider>,
       );
 
