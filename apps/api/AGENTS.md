@@ -219,7 +219,10 @@ holds the counters for every API instance.
   before validation, the handler, hashing or mail; `Retry-After` (whole seconds, at least 1) and `X-RateLimit-Limit`,
   `X-RateLimit-Remaining`, `X-RateLimit-Reset` describe the blocking counter (the longest wait when both block).
   Successful responses carry the headers of the counter closest to its limit. A 429 sets no cookie. Existing
-  cooldowns (60 s between verification/reset emails) and business 429s stay in their services.
+  60 s cooldowns stay in their services: `verify-email/resend` and `forgot-password` answer 204 without sending a new
+  email within 60 s (no business 429 there); resending an invitation
+  (`POST /api/workspaces/{id}/invitations/{invitationId}/resend`, not rate-limited by KAN-124) still answers a
+  business 429 without `errorCode`.
 - Redis failures and timeouts fail open (allow the request, no headers) and warn at most once per minute with the
   error name only — no key, IP or email. If either counter of a request fails (fail-open record, `totalHits` 0), the
   whole request passes without headers. The node-redis client has an `error` listener, `reconnectStrategy: false`,
