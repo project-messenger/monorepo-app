@@ -6,6 +6,7 @@ import { sessionQueryKey, type User } from "@/shared/api";
 import {
   disposeSocket,
   getSocket,
+  registerActiveConnection,
   useConnectionStore,
 } from "@/shared/realtime";
 
@@ -36,6 +37,7 @@ function setupRealtimeConnection(
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let isRecovering = false;
+  let unregisterActiveConnection: (() => void) | undefined;
 
   function isCurrentSession() {
     return (
@@ -58,6 +60,11 @@ function setupRealtimeConnection(
   function clearDisconnectTimer() {
     clearTimeout(disconnectTimer);
     disconnectTimer = undefined;
+  }
+
+  function clearActiveConnection() {
+    unregisterActiveConnection?.();
+    unregisterActiveConnection = undefined;
   }
 
   function scheduleReconnect() {
@@ -138,6 +145,7 @@ function setupRealtimeConnection(
     }
 
     isRecovering = true;
+    clearActiveConnection();
     messageSyncManager.onDisconnect();
     clearRetryTimer();
 
@@ -157,6 +165,10 @@ function setupRealtimeConnection(
     }
 
     clearRetryTimer();
+    unregisterActiveConnection = registerActiveConnection(
+      socket,
+      () => !isRecovering && isCurrentSession(),
+    );
     setStatus("connected");
 
     messageSyncManager.onConnect();
@@ -166,7 +178,7 @@ function setupRealtimeConnection(
     if (signal.aborted) {
       return;
     }
-
+    clearActiveConnection();
     messageSyncManager.onDisconnect();
 
     if (isRecovering) {
@@ -237,6 +249,7 @@ function setupRealtimeConnection(
 
   return () => {
     abortController.abort();
+    clearActiveConnection();
     messageSyncManager.dispose();
 
     clearRetryTimer();

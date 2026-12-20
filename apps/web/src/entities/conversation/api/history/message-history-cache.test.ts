@@ -270,8 +270,6 @@ describe("updateMessageHistory", () => {
         message,
       ]);
 
-      expect(firstUpdate).toBe(secondUpdate);
-
       const pendingHistory =
         queryClient.getQueryData<MessageHistoryData>(queryKey);
 

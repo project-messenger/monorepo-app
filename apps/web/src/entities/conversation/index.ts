@@ -3,3 +3,4 @@ export {
   updateMessageHistory,
   type MessageHistoryData,
 } from "./api/history/message-history-cache";
+export { sendMessage, type SendMessageResult } from "./api/send/send-message";

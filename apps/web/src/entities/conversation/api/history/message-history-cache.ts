@@ -7,13 +7,13 @@ import { getMessageHistoryQueryKey } from "./message-history-query-key";
 
 type MessageHistoryData = InfiniteData<MessagePage, string | null>;
 
-type PendingHistoryUpdate = {
+type PendingHistoryBatch = {
   messages: Message[];
-  promise: Promise<boolean>;
+  isCurrent: () => boolean;
   resolve: (applied: boolean) => void;
 };
 
-const pendingUpdatesByQuery = new WeakMap<Query, PendingHistoryUpdate>();
+const pendingUpdatesByQuery = new WeakMap<Query, PendingHistoryBatch[]>();
 
 /** Сравнивает сообщения по порядковому номеру. */
 function compareBySeq(first: Message, second: Message): number {
@@ -109,7 +109,11 @@ function updateMessageHistory(
   queryClient: QueryClient,
   conversationId: string,
   incomingMessages: readonly Message[],
+  isCurrent: () => boolean = () => true,
 ): Promise<boolean> {
+  if (!isCurrent()) {
+    return Promise.resolve(false);
+  }
   const messages = incomingMessages.filter(
     (message) => message.conversationId === conversationId,
   );
@@ -157,25 +161,27 @@ function updateMessageHistory(
     return applied;
   }
 
-  const pendingUpdate = pendingUpdatesByQuery.get(query);
+  const pendingBatches = pendingUpdatesByQuery.get(query);
 
-  if (pendingUpdate) {
-    pendingUpdate.messages.push(...messages);
-
-    return pendingUpdate.promise;
-  }
-
-  if (query.state.fetchStatus === "idle") {
+  if (!pendingBatches && query.state.fetchStatus === "idle") {
     return Promise.resolve(applyMessages(messages));
   }
 
   const { promise, resolve } = Promise.withResolvers<boolean>();
 
-  const buffer: PendingHistoryUpdate = {
-    messages: [...messages],
-    promise,
+  const batch: PendingHistoryBatch = {
+    messages,
+    isCurrent,
     resolve,
   };
+
+  if (pendingBatches) {
+    pendingBatches.push(batch);
+
+    return promise;
+  }
+
+  const buffer = [batch];
 
   pendingUpdatesByQuery.set(query, buffer);
 
@@ -188,7 +194,9 @@ function updateMessageHistory(
       pendingUpdatesByQuery.delete(query);
       unsubscribe();
 
-      buffer.resolve(false);
+      for (const batch of buffer) {
+        batch.resolve(false);
+      }
 
       return;
     }
@@ -200,10 +208,18 @@ function updateMessageHistory(
     pendingUpdatesByQuery.delete(query);
     unsubscribe();
 
-    buffer.resolve(applyMessages(buffer.messages));
+    const currentBatches = new Set(buffer.filter((batch) => batch.isCurrent()));
+
+    const applied =
+      currentBatches.size > 0 &&
+      applyMessages([...currentBatches].flatMap((batch) => batch.messages));
+
+    for (const batch of buffer) {
+      batch.resolve(applied && currentBatches.has(batch));
+    }
   });
 
-  return buffer.promise;
+  return promise;
 }
 
 export { mergeHistoryMessages, updateMessageHistory };

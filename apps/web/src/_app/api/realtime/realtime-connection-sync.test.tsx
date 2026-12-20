@@ -1,5 +1,7 @@
 import type {
   Message,
+  SendMessageAck,
+  SendMessagePayload,
   SyncMessagesAck,
   SyncMessagesPayload,
 } from "@app/shared";
@@ -13,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   getMessageHistoryQueryKey,
+  sendMessage,
   type MessageHistoryData,
 } from "@/entities/conversation";
 import { sessionQueryKey, type User } from "@/shared/api";
@@ -31,9 +34,9 @@ const socketMock = vi.hoisted(() => ({
   emitWithAck:
     vi.fn<
       (
-        event: "message:sync",
-        payload: SyncMessagesPayload,
-      ) => Promise<SyncMessagesAck>
+        event: "message:sync" | "message:send",
+        payload: SyncMessagesPayload | SendMessagePayload,
+      ) => Promise<SyncMessagesAck | SendMessageAck>
     >(),
 }));
 
@@ -108,7 +111,7 @@ describe("RealtimeConnection: синхронизация сообщений", ()
     vi.resetAllMocks();
   });
 
-  it("синхронизирует историю при подключении и переподключении", async () => {
+  it("синхронизирует историю при подключении, переподключении и получении ack", async () => {
     const queryClient = new QueryClient({
       defaultOptions: {
         queries: {
@@ -215,10 +218,68 @@ describe("RealtimeConnection: синхронизация сообщений", ()
 
       expect(socketMock.emitWithAck).toHaveBeenCalledTimes(2);
       expect(useConnectionStore.getState().status).toBe("connected");
+      vi.useFakeTimers();
+
+      const sentMessage: Message = {
+        ...createMessage("10"),
+        userId: user.id,
+      };
+
+      const payload: SendMessagePayload = {
+        conversationId,
+        clientId: sentMessage.clientId,
+        text: sentMessage.text,
+      };
+
+      socketMock.emitWithAck
+        .mockResolvedValueOnce({
+          ok: true,
+          message: sentMessage,
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          messages: [createMessage("9"), sentMessage],
+          hasMore: false,
+          lastChangeSeq: "10",
+        });
+
+      const result = await sendMessage(queryClient, payload);
+
+      if (result.status !== "sent") {
+        throw new Error("Ожидался успешный результат отправки");
+      }
+
+      expect(await result.historyUpdate).toBe(true);
+
+      expect(getSequences()).toEqual(["5", "6", "7", "8", "10"]);
+
+      expect(socketMock.emitWithAck).toHaveBeenNthCalledWith(
+        3,
+        "message:send",
+        payload,
+      );
+
+      expect(socketMock.emitWithAck).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_500);
+      });
+
+      expect(socketMock.emitWithAck).toHaveBeenNthCalledWith(
+        4,
+        "message:sync",
+        {
+          conversationId,
+          afterChangeSeq: "8",
+        },
+      );
+
+      expect(getSequences()).toEqual(["5", "6", "7", "8", "9", "10"]);
     } finally {
       cleanup();
       unsubscribe();
       queryClient.clear();
+      vi.useRealTimers();
     }
   });
 });

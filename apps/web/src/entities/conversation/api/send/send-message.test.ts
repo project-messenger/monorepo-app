@@ -1,0 +1,279 @@
+import type {
+  Message,
+  MessageError,
+  SendMessageAck,
+  SendMessagePayload,
+} from "@app/shared";
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { MessagePage } from "@/shared/api";
+import {
+  disposeSocket,
+  getSocket,
+  registerActiveConnection,
+} from "@/shared/realtime";
+
+import type { MessageHistoryData } from "../history/message-history-cache";
+import { getMessageHistoryQueryKey } from "../history/message-history-query-key";
+import { sendMessage, type SendMessageResult } from "./send-message";
+
+const socketMock = vi.hoisted(() => ({
+  connected: false,
+  disconnect: vi.fn(),
+  timeout: vi.fn(),
+  emitWithAck:
+    vi.fn<
+      (
+        event: "message:send",
+        payload: SendMessagePayload,
+      ) => Promise<SendMessageAck>
+    >(),
+}));
+
+vi.mock("socket.io-client", () => ({
+  io: () => socketMock,
+}));
+
+const payload: SendMessagePayload = {
+  conversationId: "6f1c1c3e-0000-4000-8000-000000000001",
+  clientId: "6f1c1c3e-0000-4000-8000-000000000002",
+  text: "Новое сообщение",
+};
+
+const message: Message = {
+  ...payload,
+  id: "1",
+  seq: "1",
+  changeSeq: "1",
+  kind: "user",
+  userId: "6f1c1c3e-0000-4000-8000-000000000003",
+  savedFrom: null,
+  createdAt: "2026-12-20T10:00:00.000Z",
+};
+
+const emptyPage: MessagePage = {
+  messages: [],
+  hasMore: false,
+  lastChangeSeq: "0",
+};
+
+const queryKey = getMessageHistoryQueryKey(payload.conversationId);
+
+function getSentResult(result: SendMessageResult) {
+  if (result.status !== "sent") {
+    throw new Error(`Ожидался успешный результат, получен ${result.status}`);
+  }
+
+  return result;
+}
+
+describe("sendMessage", () => {
+  let queryClient: QueryClient;
+
+  function setEmptyHistory() {
+    queryClient.setQueryData<MessageHistoryData>(queryKey, {
+      pages: [emptyPage],
+      pageParams: [null],
+    });
+  }
+
+  function getMessages() {
+    return queryClient.getQueryData<MessageHistoryData>(queryKey)?.pages[0]
+      ?.messages;
+  }
+
+  beforeEach(() => {
+    queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+      },
+    });
+
+    socketMock.connected = true;
+    socketMock.timeout.mockReturnValue(socketMock);
+
+    registerActiveConnection(getSocket(), () => true);
+  });
+
+  afterEach(() => {
+    disposeSocket();
+    queryClient.clear();
+
+    socketMock.connected = false;
+
+    vi.resetAllMocks();
+  });
+
+  it("не отправляет сообщение без активного соединения", async () => {
+    disposeSocket();
+
+    expect(await sendMessage(queryClient, payload)).toEqual({
+      status: "retry",
+      reason: "connection_unavailable",
+    });
+
+    expect(socketMock.emitWithAck).not.toHaveBeenCalled();
+  });
+
+  it("применяет успешный ack без дублирования при повторной отправке", async () => {
+    setEmptyHistory();
+
+    socketMock.emitWithAck.mockResolvedValue({
+      ok: true,
+      message,
+    });
+
+    const first = getSentResult(await sendMessage(queryClient, payload));
+
+    expect(first.message).toEqual(message);
+    expect(await first.historyUpdate).toBe(true);
+
+    const second = getSentResult(await sendMessage(queryClient, payload));
+
+    expect(await second.historyUpdate).toBe(true);
+
+    expect(socketMock.timeout).toHaveBeenCalledWith(10_000);
+
+    expect(socketMock.emitWithAck).toHaveBeenNthCalledWith(
+      1,
+      "message:send",
+      payload,
+    );
+
+    expect(socketMock.emitWithAck).toHaveBeenNthCalledWith(
+      2,
+      "message:send",
+      payload,
+    );
+
+    expect(getMessages()).toEqual([message]);
+  });
+
+  it("различает временные и постоянные ошибки отправки", async () => {
+    socketMock.emitWithAck.mockRejectedValueOnce(new Error("Timeout"));
+
+    expect(await sendMessage(queryClient, payload)).toEqual({
+      status: "retry",
+      reason: "ack_failed",
+    });
+
+    const errors: MessageError[] = [
+      "unavailable",
+      "invalid_payload",
+      "not_found",
+      "read_only",
+    ];
+
+    for (const error of errors) {
+      socketMock.emitWithAck.mockResolvedValueOnce({
+        ok: false,
+        error,
+      });
+
+      expect(await sendMessage(queryClient, payload)).toEqual({
+        status: error === "unavailable" ? "retry" : "failed",
+        reason: error,
+      });
+    }
+  });
+
+  it.each([
+    { name: "получении ack", resolveAck: true },
+    { name: "отсутствии ack", resolveAck: false },
+  ])(
+    "отменяет обработку при $name устаревшего соединения",
+    async ({ resolveAck }) => {
+      setEmptyHistory();
+
+      const response = Promise.withResolvers<SendMessageAck>();
+
+      socketMock.emitWithAck.mockReturnValueOnce(response.promise);
+
+      const sending = sendMessage(queryClient, payload);
+
+      registerActiveConnection(getSocket(), () => true);
+
+      if (resolveAck) {
+        response.resolve({
+          ok: true,
+          message,
+        });
+      } else {
+        response.reject(new Error("Timeout"));
+      }
+
+      expect(await sending).toEqual({
+        status: "cancelled",
+      });
+
+      expect(getMessages()).toEqual([]);
+    },
+  );
+
+  it("подтверждает отправку без создания незагруженной истории", async () => {
+    socketMock.emitWithAck.mockResolvedValueOnce({
+      ok: true,
+      message,
+    });
+
+    const result = getSentResult(await sendMessage(queryClient, payload));
+
+    expect(result.message).toEqual(message);
+    expect(await result.historyUpdate).toBe(false);
+    expect(queryClient.getQueryState(queryKey)).toBeUndefined();
+  });
+
+  it("применяет только актуальные отложенные обновления истории", async () => {
+    const response = Promise.withResolvers<MessagePage>();
+
+    const loading = queryClient.infiniteQuery({
+      queryKey,
+      queryFn: () => response.promise,
+      initialPageParam: null,
+      getNextPageParam: () => undefined,
+    });
+
+    const nextPayload: SendMessagePayload = {
+      ...payload,
+      clientId: "6f1c1c3e-0000-4000-8000-000000000004",
+    };
+
+    const nextMessage: Message = {
+      ...message,
+      id: "2",
+      seq: "2",
+      changeSeq: "2",
+      clientId: nextPayload.clientId,
+    };
+
+    socketMock.emitWithAck
+      .mockResolvedValueOnce({
+        ok: true,
+        message,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        message: nextMessage,
+      });
+
+    const first = getSentResult(await sendMessage(queryClient, payload));
+
+    expect(getMessages()).toBeUndefined();
+
+    registerActiveConnection(getSocket(), () => true);
+
+    const second = getSentResult(await sendMessage(queryClient, nextPayload));
+
+    expect(getMessages()).toBeUndefined();
+
+    response.resolve(emptyPage);
+
+    await loading;
+
+    expect(await first.historyUpdate).toBe(false);
+    expect(await second.historyUpdate).toBe(true);
+
+    expect(getMessages()).toEqual([nextMessage]);
+  });
+});
