@@ -3,7 +3,7 @@ import { PasswordHasher } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { INestApplication, type LoggerService } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { ThrottlerStorage } from '@nestjs/throttler';
 import { createClient, type RedisClientType } from 'redis';
 import request from 'supertest';
@@ -22,6 +22,7 @@ import { inArray } from 'drizzle-orm';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
 import { AuthService } from './../src/auth/auth.service.js';
+import type { Env } from './../src/config/env.schema.js';
 import type { Database } from './../src/database/database.js';
 import { MailService } from './../src/mail/mail.service.js';
 import { RATE_LIMIT_HEADERS } from './../src/rate-limit/rate-limit.headers.js';
@@ -46,18 +47,18 @@ import { countMessages, findMessages, latestCode } from './mailpit.js';
 // with RATE_LIMIT_ENABLED=false (vitest.config.e2e.ts); here the app overrides
 // RATE_LIMIT_SETTINGS to turn the limiter on.
 
-const REDIS = {
-  host: process.env.REDIS_HOST ?? '127.0.0.1',
-  port: Number(process.env.REDIS_PORT ?? 6379),
-  db: Number(process.env.REDIS_DB ?? 0),
-};
-
 const TOKEN = 'q8Zr3vT1xLmN5pW7yB2cD4fG6hJ9kS0a';
 const RATE_LIMIT_MESSAGE =
   'Too many requests. Please wait before trying again.';
 
 const newNamespace = () => `e2e-ratelimit-${randomUUID()}`;
 const newEmail = (prefix = 'rl') => `${prefix}-${randomUUID()}@example.test`;
+
+const redisConfig = (config: ConfigService<Env, true>) => ({
+  host: config.get('REDIS_HOST', { infer: true }),
+  port: config.get('REDIS_PORT', { infer: true }),
+  db: config.get('REDIS_DB', { infer: true }),
+});
 
 interface CreateTestAppOptions {
   settings?: RateLimitSettings;
@@ -283,6 +284,49 @@ describe('Rate limiting of public auth routes (e2e, Redis, PostgreSQL)', () => {
         }
       },
     );
+
+    it('separates the IP-and-email counter for another client IP', async () => {
+      const trustedSettings: RateLimitSettings = {
+        enabled: true,
+        namespace: newNamespace(),
+      };
+      const trustedApp = await createTestApp({
+        settings: trustedSettings,
+        trustProxy: 1,
+      });
+      try {
+        const path = '/api/auth/register';
+        const email = newEmail('ip-email-pair');
+        const firstIp = '198.51.100.10';
+        const secondIp = '203.0.113.20';
+
+        for (let i = 0; i < 3; i++) {
+          const response = await http(trustedApp)
+            .post(path)
+            .set('X-Forwarded-For', firstIp)
+            .send({ email });
+          expect(response.status).toBe(400);
+        }
+        expectRateLimited(
+          await http(trustedApp)
+            .post(path)
+            .set('X-Forwarded-For', firstIp)
+            .send({ email }),
+          3,
+          3600,
+        );
+
+        // The same email from another IP has its own IP-and-email counter.
+        const otherClient = await http(trustedApp)
+          .post(path)
+          .set('X-Forwarded-For', secondIp)
+          .send({ email });
+        expect(otherClient.status).toBe(400);
+        expectAllowed(otherClient, 3, 2);
+      } finally {
+        await trustedApp.close();
+      }
+    });
   });
 
   it('answers 429 before validation, the handler, mail or password hashing', async () => {
@@ -558,19 +602,33 @@ describe('Rate limiting of public auth routes (e2e, Redis, PostgreSQL)', () => {
 });
 
 describe('Redis fixed-window script (e2e, Redis)', () => {
+  let moduleFixture: TestingModule;
+
+  beforeAll(async () => {
+    moduleFixture = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+  });
+
+  afterAll(async () => {
+    await moduleFixture.close();
+  });
+
   it('does not extend the window, repairs a missing TTL and expires by itself', async () => {
+    const config = moduleFixture.get<ConfigService<Env, true>>(ConfigService);
+    const redis = redisConfig(config);
     const storage = new RedisThrottlerStorage({
-      ...REDIS,
+      ...redis,
       connectTimeoutMs: 1000,
       commandTimeoutMs: 1000,
     });
     const client: RedisClientType = createClient({
       socket: {
-        host: REDIS.host,
-        port: REDIS.port,
+        host: redis.host,
+        port: redis.port,
         connectTimeout: 1000,
       },
-      database: REDIS.db,
+      database: redis.db,
     });
     client.on('error', () => undefined);
     await client.connect();

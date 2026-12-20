@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   emailTrackerFromBody,
+  ipEmailTracker,
   normalizeClientIp,
   rateLimitKey,
   sha256Hex,
@@ -64,6 +65,26 @@ describe('emailTrackerFromBody', () => {
   });
 });
 
+describe('ipEmailTracker', () => {
+  it('joins the normalized IP and email with NUL', () => {
+    expect(ipEmailTracker('203.0.113.7', 'ann@example.test')).toBe(
+      '203.0.113.7\u0000ann@example.test',
+    );
+  });
+
+  it('separates the same email for another IP and another email for the same IP', () => {
+    const ip = '203.0.113.7';
+    const email = 'ann@example.test';
+
+    expect(ipEmailTracker(ip, email)).not.toBe(
+      ipEmailTracker('198.51.100.20', email),
+    );
+    expect(ipEmailTracker(ip, email)).not.toBe(
+      ipEmailTracker(ip, 'bob@example.test'),
+    );
+  });
+});
+
 describe('rateLimitKey', () => {
   it('names the namespace, policy and counter kind, and hashes the tracker', () => {
     const email = 'ann@example.test';
@@ -76,10 +97,11 @@ describe('rateLimitKey', () => {
 
   it('separates IP and email counters, policies and namespaces', () => {
     const tracker = '203.0.113.7';
+    const emailTracker = ipEmailTracker(tracker, 'ann@example.test');
     expect(
       new Set([
         rateLimitKey('run-1', 'login', 'ip', tracker),
-        rateLimitKey('run-1', 'login', 'email', tracker),
+        rateLimitKey('run-1', 'login', 'email', emailTracker),
         rateLimitKey('run-1', 'register', 'ip', tracker),
         rateLimitKey('run-2', 'login', 'ip', tracker),
       ]).size,

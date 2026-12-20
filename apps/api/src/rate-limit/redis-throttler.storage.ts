@@ -91,7 +91,9 @@ class RedisCommandTimeoutError extends Error {
  * lazily, so building AppModule, `setupApp()` or the OpenAPI generator never
  * touches Redis. Any connection/command error or timeout fails open (a
  * warning is logged without keys, IPs or emails) instead of turning a public
- * route into a 500 or hanging it. `onApplicationShutdown` closes the client.
+ * route into a 500 or hanging it. Failed or timed-out clients are force-closed
+ * with `destroy()` so a hung command cannot keep its socket open; shutdown
+ * waits a bounded time for `close()` and destroys the client if it hangs.
  */
 export class RedisThrottlerStorage
   implements ThrottlerStorage, OnApplicationShutdown
@@ -167,15 +169,16 @@ export class RedisThrottlerStorage
     this.client = undefined;
     this.connecting = undefined;
     if (!client) return;
+    if (!client.isOpen) {
+      this.destroyQuietly(client);
+      return;
+    }
     try {
-      if (client.isOpen) await client.close();
-      else client.destroy();
+      // close() waits for pending commands, so a hung Redis must not block
+      // shutdown forever: fall back to destroy() after the timeout.
+      await runWithTimeout(client.close(), this.connectTimeoutMs);
     } catch {
-      try {
-        client.destroy();
-      } catch {
-        // Already closed or never opened.
-      }
+      this.destroyQuietly(client);
     }
   }
 
@@ -183,7 +186,7 @@ export class RedisThrottlerStorage
     if (this.connecting) return this.connecting;
     if (this.client?.isReady) return Promise.resolve(this.client);
     if (this.client) {
-      this.closeQuietly(this.client);
+      this.destroyQuietly(this.client);
       this.client = undefined;
     }
     const client = this.createClient();
@@ -207,7 +210,7 @@ export class RedisThrottlerStorage
         this.client = undefined;
         this.connecting = undefined;
       }
-      this.closeQuietly(client);
+      this.destroyQuietly(client);
       throw error;
     }
   }
@@ -226,18 +229,19 @@ export class RedisThrottlerStorage
       this.client = undefined;
       this.connecting = undefined;
     }
-    this.closeQuietly(client);
+    this.destroyQuietly(client);
   }
 
-  private closeQuietly(client: RateLimitRedisClient): void {
+  /**
+   * Force-closes a failed, timed-out or stale client. `close()` waits for
+   * pending commands, so a hung EVAL would leave the old socket open after
+   * resetClient(); `destroy()` rejects the command and frees the socket.
+   */
+  private destroyQuietly(client: RateLimitRedisClient): void {
     try {
-      if (client.isOpen) {
-        void client.close().catch(() => undefined);
-      } else {
-        client.destroy();
-      }
+      client.destroy();
     } catch {
-      // Closing a dead client must not hide the original failure.
+      // Destroying a dead client must not hide the original failure.
     }
   }
 

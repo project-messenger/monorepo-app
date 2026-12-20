@@ -25,6 +25,7 @@ import {
 } from './rate-limit.settings.js';
 import {
   emailTrackerFromBody,
+  ipEmailTracker,
   normalizeClientIp,
   rateLimitKey,
 } from './rate-limit.trackers.js';
@@ -55,7 +56,9 @@ const UNAVAILABLE: RateLimitStorageRecord = {
  * Every protected request increments the per-IP counter and, if the body has
  * a valid email, the per-IP-and-email counter too — blocked or successful.
  * When either counter is over its limit, the guard answers 429 before the
- * handler, pipes and mail run. Other routes pass untouched.
+ * handler, pipes and mail run. If either counter fails open (Redis error,
+ * totalHits 0), the whole request passes without rate-limit headers. Other
+ * routes pass untouched.
  */
 @Injectable()
 export class RateLimitGuard implements CanActivate {
@@ -80,16 +83,17 @@ export class RateLimitGuard implements CanActivate {
     const emailPolicy: RateLimitCounterPolicy | undefined =
       'email' in policy ? policy.email : undefined;
 
-    const ipKey = rateLimitKey(
-      this.settings.namespace,
-      policyName,
-      'ip',
-      normalizeClientIp(request.ip),
-    );
+    const ip = normalizeClientIp(request.ip);
+    const ipKey = rateLimitKey(this.settings.namespace, policyName, 'ip', ip);
     const email = emailTrackerFromBody(request.body);
     const emailKey =
       emailPolicy && email !== undefined
-        ? rateLimitKey(this.settings.namespace, policyName, 'email', email)
+        ? rateLimitKey(
+            this.settings.namespace,
+            policyName,
+            'email',
+            ipEmailTracker(ip, email),
+          )
         : undefined;
 
     const [ipRecord, emailRecord] = await Promise.all([
@@ -99,13 +103,21 @@ export class RateLimitGuard implements CanActivate {
         : Promise.resolve(undefined),
     ]);
 
+    // A fail-open record (totalHits 0) means the Redis check is incomplete:
+    // allow the whole request and send no headers.
+    if (
+      ipRecord.totalHits === 0 ||
+      (emailRecord !== undefined && emailRecord.totalHits === 0)
+    ) {
+      return true;
+    }
+
     const counters: CounterResult[] = [
       { limit: policy.ip.limit, record: ipRecord },
       ...(emailRecord && emailPolicy
         ? [{ limit: emailPolicy.limit, record: emailRecord }]
         : []),
-    ].filter((counter) => counter.record.totalHits > 0);
-    if (counters.length === 0) return true;
+    ];
 
     const blocked = counters.filter((counter) => counter.record.isBlocked);
     if (blocked.length > 0) {

@@ -203,7 +203,7 @@ describe('RedisThrottlerStorage', () => {
     expect(logger.warn).toHaveBeenCalledOnce();
   });
 
-  it('fails open and closes the client when EVAL fails', async () => {
+  it('fails open and destroys the client when EVAL fails', async () => {
     const { storage, factory, logger } = setup();
     const client = new FakeRedisClient();
     client.evalImpl = async () => {
@@ -214,7 +214,8 @@ describe('RedisThrottlerStorage', () => {
     await expect(
       storage.increment('secret-key', 1_000, 5, 1_000, 'login'),
     ).resolves.toEqual(FAIL_OPEN_RECORD);
-    expect(client.close).toHaveBeenCalledOnce();
+    expect(client.destroy).toHaveBeenCalledOnce();
+    expect(client.close).not.toHaveBeenCalled();
     expect(client.isOpen).toBe(false);
     expect(logger.warn).toHaveBeenCalledOnce();
     expect(String(vi.mocked(logger.warn).mock.calls[0]?.[0])).not.toContain(
@@ -234,7 +235,7 @@ describe('RedisThrottlerStorage', () => {
     expect(hanging.destroy).toHaveBeenCalled();
   });
 
-  it('fails open and closes the client when the command hangs', async () => {
+  it('fails open and destroys the client when the command hangs', async () => {
     const { storage, factory, logger } = setup();
     const slow = new FakeRedisClient();
     slow.evalImpl = () => new Promise(() => undefined);
@@ -243,7 +244,8 @@ describe('RedisThrottlerStorage', () => {
     await expect(
       storage.increment('k', 1_000, 5, 1_000, 'login'),
     ).resolves.toEqual(FAIL_OPEN_RECORD);
-    expect(slow.close).toHaveBeenCalled();
+    expect(slow.destroy).toHaveBeenCalledOnce();
+    expect(slow.close).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith(
       'Redis rate limit check failed (RedisCommandTimeoutError); allowing the request',
     );
@@ -319,6 +321,18 @@ describe('RedisThrottlerStorage', () => {
 
     await expect(storage.onApplicationShutdown()).resolves.toBeUndefined();
     expect(client.destroy).toHaveBeenCalled();
+  });
+
+  it('destroys the client when shutdown close hangs', async () => {
+    const { storage, factory } = setup();
+    const client = new FakeRedisClient();
+    client.closeImpl = () => new Promise(() => undefined);
+    factory.mockReturnValueOnce(client);
+    await storage.increment('k', 1_000, 5, 1_000, 'login');
+
+    await expect(storage.onApplicationShutdown()).resolves.toBeUndefined();
+    expect(client.close).toHaveBeenCalledOnce();
+    expect(client.destroy).toHaveBeenCalledOnce();
   });
 });
 

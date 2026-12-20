@@ -36,9 +36,19 @@ export function emailTrackerFromBody(body: unknown): string | undefined {
 }
 
 /**
+ * Tracker of the per-IP-and-email counter: the normalized IP and the
+ * normalized email joined with NUL (neither value can contain it), hashed by
+ * `rateLimitKey`. The same email from another IP gets a separate counter, so
+ * one client cannot exhaust the quota of the email owner.
+ */
+export function ipEmailTracker(ip: string, email: string): string {
+  return `${ip}\u0000${email}`;
+}
+
+/**
  * Redis key of one counter: `ratelimit:<namespace>:<policy>:<ip|email>:<hash>`.
- * The tracker (normalized IP or email) is hashed, so a Redis dump or MONITOR
- * does not show addresses.
+ * The tracker (normalized IP or normalized IP and email) is hashed, so a Redis
+ * dump or MONITOR does not show addresses.
  */
 export function rateLimitKey(
   namespace: string,

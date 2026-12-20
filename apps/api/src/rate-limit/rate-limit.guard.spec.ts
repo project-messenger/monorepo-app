@@ -10,7 +10,11 @@ import { RATE_LIMIT_HEADERS } from './rate-limit.headers.js';
 import { RateLimitGuard } from './rate-limit.guard.js';
 import type { RateLimitPolicyName } from './rate-limit.policies.js';
 import type { RateLimitSettings } from './rate-limit.settings.js';
-import { normalizeClientIp, rateLimitKey } from './rate-limit.trackers.js';
+import {
+  ipEmailTracker,
+  normalizeClientIp,
+  rateLimitKey,
+} from './rate-limit.trackers.js';
 import {
   FAIL_OPEN_RECORD,
   type RateLimitStorageRecord,
@@ -98,8 +102,11 @@ function key(
   policy: RateLimitPolicyName,
   kind: 'ip' | 'email',
   tracker: string,
+  ip = IP,
 ) {
-  return rateLimitKey(NAMESPACE, policy, kind, tracker);
+  const value =
+    kind === 'email' ? ipEmailTracker(normalizeClientIp(ip), tracker) : tracker;
+  return rateLimitKey(NAMESPACE, policy, kind, value);
 }
 
 async function catchHttpException(
@@ -194,6 +201,28 @@ describe('RateLimitGuard', () => {
       expect(storageKey).not.toContain(IP);
       expect(storageKey).not.toContain(EMAIL);
     }
+  });
+
+  it('separates the IP-and-email counter for another IP with the same email', async () => {
+    const { guard, increment } = makeGuard('register');
+    const response = makeResponse();
+    const otherIp = '198.51.100.20';
+
+    await guard.canActivate(
+      makeContext({ ip: otherIp, body: { email: EMAIL } }, response),
+    );
+
+    expect(increment).toHaveBeenNthCalledWith(
+      2,
+      key('register', 'email', EMAIL, otherIp),
+      3_600_000,
+      3,
+      3_600_000,
+      'register',
+    );
+    expect(key('register', 'email', EMAIL, otherIp)).not.toBe(
+      key('register', 'email', EMAIL, IP),
+    );
   });
 
   it('counts only the IP when the email is missing or invalid', async () => {
@@ -374,7 +403,7 @@ describe('RateLimitGuard', () => {
     expect(response.headers).toEqual({});
   });
 
-  it('keeps headers of the working counter when the other fails open', async () => {
+  it('fails open without headers when one counter fails and the other works', async () => {
     const { guard } = makeGuard('login', {
       increment: async (storageKey, _ttl, limit) =>
         storageKey.includes(':email:')
@@ -388,11 +417,24 @@ describe('RateLimitGuard', () => {
         makeContext({ ip: IP, body: { email: EMAIL } }, response),
       ),
     ).resolves.toBe(true);
-    expect(response.headers).toEqual({
-      [RATE_LIMIT_HEADERS.limit]: '30',
-      [RATE_LIMIT_HEADERS.remaining]: '25',
-      [RATE_LIMIT_HEADERS.reset]: '700',
+    expect(response.headers).toEqual({});
+  });
+
+  it('fails open without headers when one counter fails and the other is blocked', async () => {
+    const { guard } = makeGuard('login', {
+      increment: async (storageKey, _ttl, limit) =>
+        storageKey.includes(':email:')
+          ? FAIL_OPEN_RECORD
+          : record(31, limit, 900),
     });
+    const response = makeResponse();
+
+    await expect(
+      guard.canActivate(
+        makeContext({ ip: IP, body: { email: EMAIL } }, response),
+      ),
+    ).resolves.toBe(true);
+    expect(response.headers).toEqual({});
   });
 
   it('fails open when the storage rejects', async () => {
