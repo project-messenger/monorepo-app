@@ -23,6 +23,7 @@ import type {
 import type {
   BadRequestResponse,
   ConversationsControllerFindMessagesParams,
+  ConversationsControllerFindRepliesParams,
   DirectMessage,
   ErrorResponse,
   MessagePage,
@@ -714,6 +715,222 @@ export function useConversationsControllerFindMessages<
 } {
   const queryOptions = getConversationsControllerFindMessagesQueryOptions(
     id,
+    params,
+    options,
+  );
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getConversationsControllerFindRepliesUrl = (
+  id: string,
+  messageId: string,
+  params?: ConversationsControllerFindRepliesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/conversations/${id}/messages/${messageId}/replies?${stringifiedParams}`
+    : `/api/conversations/${id}/messages/${messageId}/replies`;
+};
+
+export const conversationsControllerFindReplies = async (
+  id: string,
+  messageId: string,
+  params?: ConversationsControllerFindRepliesParams,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<MessagePage> => {
+  return apiFetch<MessagePage>(
+    getConversationsControllerFindRepliesUrl(id, messageId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getConversationsControllerFindRepliesQueryKey = (
+  id: string,
+  messageId: string,
+  params?: ConversationsControllerFindRepliesParams,
+) => {
+  return [
+    `/api/conversations/${id}/messages/${messageId}/replies`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getConversationsControllerFindRepliesQueryOptions = <
+  TData = Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  messageId: string,
+  params?: ConversationsControllerFindRepliesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getConversationsControllerFindRepliesQueryKey(id, messageId, params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof conversationsControllerFindReplies>>
+  > = ({ signal }) =>
+    conversationsControllerFindReplies(id, messageId, params, {
+      signal,
+      ...requestOptions,
+    });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled:
+      id !== null &&
+      id !== undefined &&
+      messageId !== null &&
+      messageId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type ConversationsControllerFindRepliesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof conversationsControllerFindReplies>>
+>;
+export type ConversationsControllerFindRepliesQueryError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+
+export function useConversationsControllerFindReplies<
+  TData = Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  messageId: string,
+  params: undefined | ConversationsControllerFindRepliesParams,
+  options: {
+    query: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+          TError,
+          Awaited<ReturnType<typeof conversationsControllerFindReplies>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerFindReplies<
+  TData = Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  messageId: string,
+  params?: ConversationsControllerFindRepliesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+          TError,
+          Awaited<ReturnType<typeof conversationsControllerFindReplies>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerFindReplies<
+  TData = Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  messageId: string,
+  params?: ConversationsControllerFindRepliesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerFindReplies<
+  TData = Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  messageId: string,
+  params?: ConversationsControllerFindRepliesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindReplies>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getConversationsControllerFindRepliesQueryOptions(
+    id,
+    messageId,
     params,
     options,
   );

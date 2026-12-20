@@ -1,3 +1,4 @@
+import { MessageIdSchema } from '@app/shared';
 import {
   Body,
   Controller,
@@ -141,7 +142,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessagePageSchema,
     description:
-      'A page of history, oldest first: the latest messages, or those before `beforeSeq`.',
+      'A page of the root messages’ history, oldest first: the latest roots, or those before `beforeSeq`. Replies are not included; read a root’s thread with `GET /api/conversations/{id}/messages/{messageId}/replies`.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -162,5 +163,33 @@ export class ConversationsController {
     @Query({ schema: MessageHistoryQuerySchema }) query: MessageHistoryQuery,
   ): Promise<MessagePage> {
     return this.messages.findPage(user.id, id, query);
+  }
+
+  @Get('conversations/:id/messages/:messageId/replies')
+  @ApiOkResponse({
+    standardSchema: MessagePageSchema,
+    description:
+      'A page of the replies to a root user message, oldest first: the latest replies, or those before `beforeSeq`. An empty thread answers an empty `messages` array.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`messageId\` is not a positive decimal bigint; \`beforeSeq\` is not a decimal number; or \`limit\` is not 1–100.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation, or the current user is not in it or no longer a member of its workspace; or `messageId` is not a root user message of that conversation (a missing message, a reply or a system message). One answer for all.',
+  })
+  findReplies(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+    @Query({ schema: MessageHistoryQuerySchema }) query: MessageHistoryQuery,
+  ): Promise<MessagePage> {
+    return this.messages.findReplies(user.id, id, messageId, query);
   }
 }

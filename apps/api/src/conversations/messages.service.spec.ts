@@ -42,10 +42,18 @@ describe('MessagesService', () => {
     text: 'Hi',
     savedFromConversationId: null as string | null,
     savedFromMessageId: null as string | null,
+    parentId: null as string | null,
     createdAt,
     ...overrides,
   });
-  const asMessage = (r: ReturnType<typeof row>) => ({
+  const asMessage = (
+    r: ReturnType<typeof row>,
+    summary: {
+      replyCount?: number;
+      lastReplyAt?: string | null;
+      replyParticipantIds?: string[];
+    } = {},
+  ) => ({
     id: r.id,
     conversationId: r.conversationId,
     seq: r.seq,
@@ -61,6 +69,10 @@ describe('MessagesService', () => {
             messageId: r.savedFromMessageId,
           }
         : null,
+    parentId: r.parentId,
+    replyCount: summary.replyCount ?? 0,
+    lastReplyAt: summary.lastReplyAt ?? null,
+    replyParticipantIds: summary.replyParticipantIds ?? [],
     createdAt: r.createdAt.toISOString(),
   });
 
@@ -86,7 +98,7 @@ describe('MessagesService', () => {
 
     it('returns the saved message on a retry with the same clientId', async () => {
       const saved = row('2', { clientId });
-      const messages = service([[conversation], [saved]]);
+      const messages = service([[conversation], [saved], [], []]);
 
       expect(await messages.send(me, payload)).toEqual({
         ok: true,
@@ -95,15 +107,54 @@ describe('MessagesService', () => {
       expect(writes()).toEqual([]);
     });
 
+    it('returns the current thread summary when a root is returned on retry', async () => {
+      const saved = row('2', { clientId });
+      const replyAt = new Date('2026-12-01T12:05:00Z');
+      const messages = service([
+        [conversation],
+        [saved],
+        [{ parentId: saved.id, replyCount: 2, lastReplyAt: replyAt }],
+        [
+          {
+            parentId: saved.id,
+            userId: other,
+            createdAt: new Date('2026-12-01T12:03:00Z'),
+            seq: '5',
+            id: 'm-5',
+          },
+          {
+            parentId: saved.id,
+            userId: me,
+            createdAt: replyAt,
+            seq: '6',
+            id: 'm-6',
+          },
+        ],
+      ]);
+
+      expect(await messages.send(me, payload)).toEqual({
+        ok: true,
+        message: asMessage(saved, {
+          replyCount: 2,
+          lastReplyAt: replyAt.toISOString(),
+          replyParticipantIds: [me, other],
+        }),
+      });
+      expect(writes()).toEqual([]);
+    });
+
     it('refuses a clientId already used in another conversation', async () => {
       const saved = row('2', { clientId, conversationId: 'c-2' });
-      const messages = service([[conversation], [saved]]);
+      const messages = service([[conversation], [saved], [], []]);
 
       expect(await messages.send(me, payload)).toEqual({
         ok: false,
         error: 'invalid_payload',
       });
       expect(writes()).toEqual([]);
+      // The conversation check comes before the thread summary: no aggregate
+      // queries for a conversation other than the locked target.
+      expect(queries).toHaveLength(2);
     });
 
     it('answers read_only when the other person has left the workspace', async () => {
@@ -139,7 +190,67 @@ describe('MessagesService', () => {
         text: 'Hi',
         savedFromConversationId: null,
         savedFromMessageId: null,
+        parentId: null,
       });
+    });
+
+    it('saves a reply to a root user message of the same conversation', async () => {
+      const parent = row('1');
+      const reply = row('5', {
+        clientId,
+        parentId: parent.id,
+        text: 'Reply',
+      });
+      const messages = service([
+        [selfConversation],
+        [],
+        [{ id: parent.id }],
+        [{ lastSeq: '5', lastMessageAt: createdAt }],
+        [reply],
+      ]);
+
+      const ack = await messages.sendWithKind(me, {
+        ...payload,
+        text: 'Reply',
+        parentId: parent.id,
+      });
+
+      expect(ack).toEqual({
+        ok: true,
+        message: asMessage(reply),
+        conversationKind: 'self',
+      });
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'insert']);
+      expect(writes()[1].args.values).toMatchObject({
+        parentId: parent.id,
+        seq: '5',
+        changeSeq: '5',
+        text: 'Reply',
+      });
+    });
+
+    it('refuses a parent that is not a root user message of the conversation', async () => {
+      const messages = service([[selfConversation], [], []]);
+
+      expect(await messages.send(me, { ...payload, parentId: '42' })).toEqual({
+        ok: false,
+        error: 'invalid_payload',
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('returns the saved reply with its own parentId on a retry with another parentId', async () => {
+      const saved = row('5', { clientId, parentId: 'm-1' });
+      const messages = service([[conversation], [saved]]);
+
+      expect(await messages.send(me, { ...payload, parentId: '999' })).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
+      expect(writes()).toEqual([]);
+      // Only access and the clientId lookup: the parent in the retry was not
+      // checked (and did not need to exist).
+      expect(queries).toHaveLength(2);
     });
 
     it('saves the source and the source text of a copy in the self chat', async () => {
@@ -175,6 +286,7 @@ describe('MessagesService', () => {
         text: 'Original text',
         savedFromConversationId: sourceConversationId,
         savedFromMessageId: '7',
+        parentId: null,
       });
     });
 
@@ -244,6 +356,8 @@ describe('MessagesService', () => {
         [],
         [selfConversation],
         [saved],
+        [],
+        [],
       ]);
 
       expect(await messages.send(me, { ...payload, savedFrom })).toEqual({
@@ -268,6 +382,8 @@ describe('MessagesService', () => {
         [],
         [selfConversation],
         [saved],
+        [],
+        [],
       ]);
 
       expect(await messages.send(me, { ...payload, savedFrom })).toEqual({
@@ -323,7 +439,16 @@ describe('MessagesService', () => {
       it('returns the message saved by the other try', async () => {
         const saved = row('4', { clientId });
         const messages = racing(
-          [[saved], [{ kind: 'dm' }], [saved], [{ kind: 'dm' }]],
+          [
+            [saved],
+            [],
+            [],
+            [{ kind: 'dm' }],
+            [saved],
+            [],
+            [],
+            [{ kind: 'dm' }],
+          ],
           uniqueViolation(),
         );
 
@@ -340,7 +465,7 @@ describe('MessagesService', () => {
 
       it('refuses it when that message is in another conversation', async () => {
         const saved = row('4', { clientId, conversationId: 'c-2' });
-        const messages = racing([[saved], [{ kind: 'dm' }]], uniqueViolation());
+        const messages = racing([[saved], [], []], uniqueViolation());
 
         expect(await messages.send(me, payload)).toEqual({
           ok: false,
@@ -417,12 +542,42 @@ describe('MessagesService', () => {
       });
     });
 
-    it('gives the changes and the counter read with them', async () => {
-      const messages = service([[conversation], [row('2'), row('3')]]);
+    it('gives the changes and the counter read with them, with the root summary', async () => {
+      const root = row('2');
+      const reply = row('3', { parentId: root.id });
+      const replyAt = new Date('2026-12-01T12:05:00Z');
+      const messages = service([
+        [conversation],
+        [root, reply],
+        [{ parentId: root.id, replyCount: 2, lastReplyAt: replyAt }],
+        [
+          {
+            parentId: root.id,
+            userId: other,
+            createdAt: new Date('2026-12-01T12:04:00Z'),
+            seq: '4',
+            id: 'm-4',
+          },
+          {
+            parentId: root.id,
+            userId: me,
+            createdAt: replyAt,
+            seq: '3',
+            id: 'm-3',
+          },
+        ],
+      ]);
 
       expect(await messages.sync(me, request)).toEqual({
         ok: true,
-        messages: [asMessage(row('2')), asMessage(row('3'))],
+        messages: [
+          asMessage(root, {
+            replyCount: 2,
+            lastReplyAt: replyAt.toISOString(),
+            replyParticipantIds: [me, other],
+          }),
+          asMessage(reply),
+        ],
         hasMore: false,
         lastChangeSeq: '3',
       });
@@ -432,7 +587,7 @@ describe('MessagesService', () => {
       const rows = Array.from({ length: SYNC_PAGE_SIZE + 1 }, (_, i) =>
         row(String(i + 2)),
       );
-      const messages = service([[conversation], rows]);
+      const messages = service([[conversation], rows, [], []]);
 
       const ack = await messages.sync(me, request);
 
@@ -471,6 +626,10 @@ describe('MessagesService', () => {
         userId: null,
         text: 'Ann присоединился',
         savedFrom: null,
+        parentId: null,
+        replyCount: 0,
+        lastReplyAt: null,
+        replyParticipantIds: [],
         createdAt: createdAt.toISOString(),
       });
       const [update, insert] = fake.queries;
@@ -483,6 +642,7 @@ describe('MessagesService', () => {
         seq: '4',
         changeSeq: '4',
         text: 'Ann присоединился',
+        parentId: null,
         createdAt,
       });
       expect(insert.args.values).toHaveProperty('clientId');
@@ -501,11 +661,13 @@ describe('MessagesService', () => {
       expect((error as HttpException).getStatus()).toBe(404);
     });
 
-    it('gives the latest messages oldest first and says there are older ones', async () => {
+    it('gives the latest root messages oldest first and says there are older ones', async () => {
       // The query gives the newest first, one more than the limit.
       const messages = service([
         [conversation],
         [row('3'), row('2'), row('1')],
+        [],
+        [],
       ]);
 
       expect(await messages.findPage(me, conversationId, { limit: 2 })).toEqual(
@@ -517,8 +679,83 @@ describe('MessagesService', () => {
       );
     });
 
+    it('fills the thread summary of roots on the page', async () => {
+      const root = row('2');
+      const replyAt = new Date('2026-12-01T12:05:00Z');
+      const messages = service([
+        [conversation],
+        [root],
+        [{ parentId: root.id, replyCount: 1, lastReplyAt: replyAt }],
+        [
+          {
+            parentId: root.id,
+            userId: other,
+            createdAt: replyAt,
+            seq: '5',
+            id: 'm-5',
+          },
+        ],
+      ]);
+
+      expect(await messages.findPage(me, conversationId, { limit: 2 })).toEqual(
+        {
+          messages: [
+            asMessage(root, {
+              replyCount: 1,
+              lastReplyAt: replyAt.toISOString(),
+              replyParticipantIds: [other],
+            }),
+          ],
+          hasMore: false,
+          lastChangeSeq: '3',
+        },
+      );
+    });
+
+    it('orders reply participants by their own latest reply, newest first', async () => {
+      const root = row('2');
+      const replyAt = new Date('2026-12-01T12:05:00Z');
+      const messages = service([
+        [conversation],
+        [root],
+        [{ parentId: root.id, replyCount: 4, lastReplyAt: replyAt }],
+        [
+          // One row per author with their latest reply; same time is broken
+          // by the later seq.
+          {
+            parentId: root.id,
+            userId: me,
+            createdAt: replyAt,
+            seq: '4',
+            id: '40',
+          },
+          {
+            parentId: root.id,
+            userId: other,
+            createdAt: replyAt,
+            seq: '5',
+            id: '50',
+          },
+        ],
+      ]);
+
+      expect(await messages.findPage(me, conversationId, { limit: 2 })).toEqual(
+        {
+          messages: [
+            asMessage(root, {
+              replyCount: 4,
+              lastReplyAt: replyAt.toISOString(),
+              replyParticipantIds: [other, me],
+            }),
+          ],
+          hasMore: false,
+          lastChangeSeq: '3',
+        },
+      );
+    });
+
     it('says there is nothing older on the last page', async () => {
-      const messages = service([[conversation], [row('1')]]);
+      const messages = service([[conversation], [row('1')], [], []]);
 
       expect(
         await messages.findPage(me, conversationId, {
@@ -526,6 +763,63 @@ describe('MessagesService', () => {
           beforeSeq: '2',
         }),
       ).toMatchObject({ hasMore: false, messages: [asMessage(row('1'))] });
+    });
+  });
+
+  describe('findReplies', () => {
+    it('answers 404 without access', async () => {
+      const messages = service([[]]);
+
+      const error: unknown = await messages
+        .findReplies(me, conversationId, 'm-1', { limit: 50 })
+        .catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(404);
+    });
+
+    it('answers 404 when messageId is not a root user message of the conversation', async () => {
+      const messages = service([[conversation], []]);
+
+      const error: unknown = await messages
+        .findReplies(me, conversationId, 'm-1', { limit: 50 })
+        .catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(404);
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers an empty thread', async () => {
+      const messages = service([[conversation], [{ id: 'm-1' }], []]);
+
+      expect(
+        await messages.findReplies(me, conversationId, 'm-1', { limit: 50 }),
+      ).toEqual({
+        messages: [],
+        hasMore: false,
+        lastChangeSeq: '3',
+      });
+    });
+
+    it('gives replies oldest first with the empty summary and says there are older ones', async () => {
+      const root = row('1');
+      const reply2 = row('4', { parentId: root.id });
+      const reply3 = row('5', { parentId: root.id });
+      const reply4 = row('6', { parentId: root.id });
+      const messages = service([
+        [conversation],
+        [{ id: root.id }],
+        [reply4, reply3, reply2],
+      ]);
+
+      expect(
+        await messages.findReplies(me, conversationId, root.id, { limit: 2 }),
+      ).toEqual({
+        messages: [asMessage(reply3), asMessage(reply4)],
+        hasMore: true,
+        lastChangeSeq: '3',
+      });
     });
   });
 });
