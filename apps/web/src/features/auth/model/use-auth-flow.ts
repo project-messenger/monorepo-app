@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import type { User } from "@/shared/api";
 
@@ -26,6 +26,7 @@ const initialFlowState: AuthFlowState = {
  * нет). Email и пароль после 202 регистрации / 403 email_not_verified живут
  * только в памяти страницы (RAM) — для автозаполнения формы подтверждения
  * и возврата к форме; никуда, кроме React Query-кэша, они не сохраняются.
+ * Адрес возврата после входа читает guest AuthGuard напрямую из URL.
  */
 export function useAuthFlow() {
   const { finish } = useAuthSuccess();
@@ -34,6 +35,18 @@ export function useAuthFlow() {
   // счётчик: по нему хак проверки сбрасывает старое состояние и отбрасывает
   // ответы запросов прошлой попытки.
   const [attempt, setAttempt] = useState(0);
+
+  // При скрытии страницы (Activity, cacheComponents) шаг/почта/пароль и состояние
+  // попытки верификации сбрасываются, чтобы возврат (в т.ч. Back) показывал чистую
+  // форму; attempt+1 — существующий механизм сброса состояния верификации и отброса
+  // ответов прошлой попытки (см. комментарий у attempt).
+  useLayoutEffect(
+    () => () => {
+      setFlow(initialFlowState);
+      setAttempt((value) => value + 1);
+    },
+    [],
+  );
 
   // Регистрация принята (202): письмо отправлено, показываем ввод кода.
   function handleAccepted(email: string, password: string) {

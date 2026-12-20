@@ -3,13 +3,18 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useForm } from "react-hook-form";
+import { useRouter } from "next/navigation";
 
-import { ApiError } from "@/shared/api";
+import { clearSession } from "@/features/auth";
 import {
+  ApiError,
   getWorkspacesControllerFindMineQueryKey,
+  sessionQueryKey,
   useInvitationsControllerFindMine,
   useWorkspacesControllerCreate,
+  type User,
 } from "@/shared/api";
+import { ROUTES } from "@/shared/config";
 
 import {
   createWorkspaceResolver,
@@ -19,6 +24,7 @@ import {
 
 function useCreateWorkspaceForm() {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const createWorkspace = useWorkspacesControllerCreate();
   const invitationsQuery = useInvitationsControllerFindMine();
   const {
@@ -33,6 +39,11 @@ function useCreateWorkspaceForm() {
   });
 
   async function onSubmit(values: CreateWorkspaceData) {
+    // Сессия на момент отправки: если за время запроса пользователь вошёл заново,
+    // поздний 401 не должен сбрасывать новую сессию.
+    const sessionUserIdAtSubmit = queryClient.getQueryData<User | null>(
+      sessionQueryKey,
+    )?.id;
     try {
       const workspace = await createWorkspace.mutateAsync({ data: values });
       reset();
@@ -40,9 +51,20 @@ function useCreateWorkspaceForm() {
         queryKey: getWorkspacesControllerFindMineQueryKey(),
       });
       toast.success(`Пространство «${workspace.name}» создано`);
+      router.push(ROUTES.workspaceMembers(workspace.id));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
+        const currentSessionUserId = queryClient.getQueryData<User | null>(
+          sessionQueryKey,
+        )?.id;
+        // Сессия изменилась, пока запрос был в полёте (например, пользователь
+        // вошёл заново): 401 относится к старой сессии — тихо выходим.
+        if (currentSessionUserId !== sessionUserIdAtSubmit) return;
+
         toast.error("Войдите в аккаунт, чтобы создать пространство.");
+        // Protected AuthGuard владеет переходом и сохраняет текущие pathname и
+        // query в returnTo; mutation hook только сбрасывает истёкшую сессию.
+        await clearSession(queryClient);
         return;
       }
 

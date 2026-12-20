@@ -9,6 +9,14 @@ export const ROUTES = {
   CREATE_WORKSPACE: "/create-workspace",
   /** Страница участников пространства: `/:workspaceId/members`. */
   workspaceMembers: (workspaceId: string) => `/${workspaceId}/members`,
+  /** Страница проекта: `/:workspaceId/projects/:projectId`. */
+  workspaceProject: (workspaceId: string, projectId: string) =>
+    `/${workspaceId}/projects/${projectId}`,
   /** Страница создания проекта: `/:workspaceId/projects/new`. */
   workspaceNewProject: (workspaceId: string) => `/${workspaceId}/projects/new`,
+  /** Страница переписки: `/:workspaceId/direct-messages/:conversationId`. */
+  workspaceDirectMessage: (workspaceId: string, conversationId: string) =>
+    `/${workspaceId}/direct-messages/${conversationId}`,
+  /** Страница приглашения по ссылке из письма: `/invite/:token`. */
+  invite: (token: string) => `/invite/${token}`,
 } as const;
