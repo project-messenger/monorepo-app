@@ -12,10 +12,10 @@ type AuthFlowProps = {
 
 /**
  * Сценарий входа и регистрации на одной странице: переключает форму и экран
- * подтверждения почты внутри текущей страницы, URL не меняется.
+ * подтверждения почты внутри текущей страницы, URL не меняется. Адрес возврата
+ * после входа из `?returnTo=` читает guest AuthGuard.
  */
-function AuthFlow(props: AuthFlowProps) {
-  const { mode } = props;
+function AuthFlow({ mode }: AuthFlowProps) {
   const flow = useAuthFlow();
 
   if (flow.step === "verification") {

@@ -1,12 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
 import { useRegister } from "./use-register";
+
+const navigation = vi.hoisted(() => ({ pathname: "/register" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => navigation.pathname,
+}));
 
 const registerUrl = `${API_URL}/api/auth/register`;
 
@@ -20,16 +25,19 @@ function setup() {
   const queryClient = new QueryClient();
   const onAccepted = vi.fn();
 
-  const { result } = renderHook(() => useRegister({ onAccepted }), {
+  const { result, rerender } = renderHook(() => useRegister({ onAccepted }), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),
   });
 
-  return { onAccepted, result };
+  return { onAccepted, result, rerender };
 }
 
 describe("useRegister", () => {
+  beforeEach(() => {
+    navigation.pathname = "/register";
+  });
   it.each([200, 202])(
     "при успехе (%i) зовёт onAccepted с email и паролем",
     async (status) => {
@@ -125,6 +133,44 @@ describe("useRegister", () => {
     act(() => result.current.clearError());
 
     expect(result.current.error).toBeUndefined();
+    expect(onAccepted).not.toHaveBeenCalled();
+  });
+
+  it("не записывает ошибку поля позднего ответа после сброса формы", async () => {
+    let releaseResponse: (() => void) | undefined;
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    let markRequestStarted: (() => void) | undefined;
+    const requestStarted = new Promise<void>((resolve) => {
+      markRequestStarted = resolve;
+    });
+    server.use(
+      http.post(registerUrl, async () => {
+        markRequestStarted?.();
+        await responseGate;
+        return new HttpResponse(JSON.stringify({ errorCode: "email_taken" }), {
+          status: 400,
+        });
+      }),
+    );
+    const { onAccepted, result, rerender } = setup();
+
+    let submitPromise = Promise.resolve();
+    act(() => {
+      submitPromise = result.current.submit(registerData);
+    });
+    await requestStarted;
+
+    navigation.pathname = "/";
+    act(() => rerender());
+    await act(async () => {
+      releaseResponse?.();
+      await submitPromise;
+    });
+
+    expect(result.current.error).toBeUndefined();
+    expect(result.current.fieldErrors).toBeUndefined();
     expect(onAccepted).not.toHaveBeenCalled();
   });
 });

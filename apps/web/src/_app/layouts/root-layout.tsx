@@ -6,6 +6,7 @@ import { ThemeProvider } from "next-themes";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { Toaster } from "@/shared/ui/sonner";
+import { AuthProvider } from "@/features/auth";
 import { QueryProvider } from "../api/query-provider";
 
 const inter = Inter({
@@ -51,7 +52,9 @@ export function RootLayout({ children }: LayoutProps<"/">) {
           disableTransitionOnChange
         >
           <NuqsAdapter>
-            <QueryProvider>{children}</QueryProvider>
+            <QueryProvider>
+              <AuthProvider>{children}</AuthProvider>
+            </QueryProvider>
           </NuqsAdapter>
           <Toaster />
         </ThemeProvider>

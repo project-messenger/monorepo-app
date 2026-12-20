@@ -22,6 +22,17 @@ function PasswordField({
 }: PasswordFieldProps) {
   const invalid = !!error || undefined;
   const errorId = `${id}-error`;
+  const descriptionText =
+    !error && description ? (
+      <Typography variant="caption" className="text-muted-foreground">
+        {description}
+      </Typography>
+    ) : null;
+  const fieldMessage = error ? (
+    <FieldError id={errorId} errors={[error]} />
+  ) : (
+    descriptionText
+  );
 
   return (
     <Field data-invalid={invalid}>
@@ -41,12 +52,9 @@ function PasswordField({
         aria-invalid={invalid}
         aria-describedby={error ? errorId : undefined}
       />
-      <FieldError id={errorId} errors={[error]} />
-      {!error && description && (
-        <Typography variant="caption" className="text-muted-foreground">
-          {description}
-        </Typography>
-      )}
+      {/* Зарезервированная строка под полем (максимум строк ошибки/описания,
+          line-height body-small): появление ошибки не сдвигает верстку. */}
+      <div className="min-h-[1.178rem]">{fieldMessage}</div>
     </Field>
   );
 }

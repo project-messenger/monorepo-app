@@ -1,23 +1,48 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 
-import { sessionQueryKey, useAuthControllerLogout } from "@/shared/api";
+import { ApiError, useAuthControllerLogout } from "@/shared/api";
+
+import { clearSession, handleExpiredSession } from "./handle-expired-session";
+
+type UseLogoutOptions = {
+  // Куда увести после выхода вместо /login (например, обратно на страницу приглашения).
+  redirectTo?: string;
+};
 
 /**
- * Выход: POST /api/auth/logout, затем чистим кэш, чтобы следующий
- * пользователь на этом устройстве не увидел чужие данные.
+ * Выход: POST /api/auth/logout. И успешный выход, и 401 очищают приватный кэш.
+ * Обычный выход только сбрасывает сессию с признаком explicit logout: чистый
+ * /login выбирает текущий AuthGuard либо обзор, поэтому переход выполняется
+ * один раз. Для публичного приглашения options.redirectTo остаётся явным
+ * переходом обратно на приглашение.
+ *
+ * Промис очистки сессии возвращается из onSuccess/onError, поэтому
+ * mutateAsync завершается после сброса кэша.
  */
-export function useLogout() {
+export function useLogout(options?: UseLogoutOptions) {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const redirectTo = options?.redirectTo;
+
+  const finishLogout = () => {
+    if (redirectTo === undefined) {
+      return clearSession(queryClient, { explicitLogout: true });
+    }
+    return handleExpiredSession(queryClient, router, redirectTo);
+  };
 
   return useAuthControllerLogout({
     mutation: {
       onSuccess: () => {
-        queryClient.removeQueries({
-          predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
-        });
-        queryClient.setQueryData(sessionQueryKey, null);
+        return finishLogout();
+      },
+      onError: (error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          return finishLogout();
+        }
       },
     },
   });
