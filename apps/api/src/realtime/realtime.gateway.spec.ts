@@ -329,6 +329,12 @@ describe('RealtimeGateway', () => {
       seq: '1',
       changeSeq: '1',
       userId: 'user-1',
+      kind: 'user',
+      savedFrom: null,
+      parentId: null,
+      replyCount: 0,
+      lastReplyAt: null,
+      replyParticipantIds: [],
       createdAt: '2026-12-01T12:00:00.000Z',
     };
 
@@ -360,6 +366,29 @@ describe('RealtimeGateway', () => {
         'user:user-1',
       ]);
       expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+    });
+
+    it('sends a reply in the same conversation room with its parentId', async () => {
+      const socket = await connected();
+      const replyPayload = { ...payload, parentId: '42' };
+      const reply = { ...message, parentId: '42' };
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message: reply,
+        conversationKind: 'dm',
+      });
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        replyPayload,
+      );
+
+      expect(ack).toEqual({ ok: true, message: reply });
+      expect(sendWithKind).toHaveBeenCalledWith('user-1', replyPayload);
+      expect(socket.to).toHaveBeenCalledWith([
+        `chat:${payload.conversationId}`,
+      ]);
+      expect(socket.emit).toHaveBeenCalledWith('message:new', reply);
     });
 
     it('sends a message of another conversation kind only to the conversation room', async () => {

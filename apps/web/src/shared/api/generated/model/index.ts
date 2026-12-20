@@ -21,6 +21,7 @@ export * from "./channelMember.zod.ts";
 export * from "./channelsControllerAddMemberBody.zod.ts";
 export * from "./channelsControllerCreateBody.zod.ts";
 export * from "./conversationsControllerFindMessagesParams.zod.ts";
+export * from "./conversationsControllerFindRepliesParams.zod.ts";
 export * from "./conversationsControllerOpenDirectMessageBody.zod.ts";
 export * from "./createChannelRequest.zod.ts";
 export * from "./createChecklistItemRequest.zod.ts";

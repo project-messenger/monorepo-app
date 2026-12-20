@@ -245,6 +245,11 @@ export const messages = pgTable(
     // conversation a new last_seq, so message:sync delivers the cleared link.
     savedFromConversationId: uuid('saved_from_conversation_id'),
     savedFromMessageId: bigint('saved_from_message_id', { mode: 'string' }),
+    // The root user message this replies to (KAN-123): one-level threads.
+    // Null for a root message; a composite FK keeps the parent in the same
+    // conversation. Deleting messages is outside the current scope, so no
+    // ON DELETE action is set and a root with replies cannot be deleted.
+    parentId: bigint('parent_id', { mode: 'string' }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -272,12 +277,32 @@ export const messages = pgTable(
       columns: [t.savedFromConversationId, t.savedFromMessageId],
       foreignColumns: [t.conversationId, t.id],
     }).onDelete('set null'),
+    // A reply's parent is a message of the same conversation (KAN-123). The
+    // existing unique `(conversation_id, id)` serves as the target; NULL
+    // `parent_id` skips the check. No ON DELETE action: deleting messages is
+    // not implemented, and RESTRICT keeps replies from losing their root.
+    foreignKey({
+      name: 'messages_parent_id_fk',
+      columns: [t.conversationId, t.parentId],
+      foreignColumns: [t.conversationId, t.id],
+    }),
     // Clearing links when a source message is deleted (ON DELETE SET NULL)
     // looks copies up by this pair; partial, because most messages are not
     // saved copies.
     index('messages_saved_from_idx')
       .on(t.savedFromConversationId, t.savedFromMessageId)
       .where(sql`${t.savedFromConversationId} IS NOT NULL`),
+    // Thread reads by root and main history of roots only (KAN-123).
+    index('messages_thread_replies_idx')
+      .on(t.conversationId, t.parentId, t.seq)
+      .where(sql`${t.parentId} IS NOT NULL`),
+    index('messages_root_history_idx')
+      .on(t.conversationId, t.seq)
+      .where(sql`${t.parentId} IS NULL`),
+    check(
+      'messages_parent_not_self',
+      sql`${t.parentId} IS NULL OR ${t.parentId} <> ${t.id}`,
+    ),
     check(
       'messages_saved_from_pair',
       sql`(${t.savedFromConversationId} IS NULL) = (${t.savedFromMessageId} IS NULL)`,
