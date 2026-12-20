@@ -207,6 +207,7 @@ describe('Reply threads (e2e, PostgreSQL, Redis)', () => {
     const project = await http(owner)
       .post(`/api/workspaces/${workspaceId}/projects`)
       .send({
+        key: 'SITE',
         name: 'Site',
         members: [
           { userId: ann.id, role: 'project_admin' },
