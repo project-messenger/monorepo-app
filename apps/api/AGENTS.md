@@ -155,7 +155,9 @@ each author's latest reply, latest first) is computed in the same snapshot for a
 never stored, and does not change the root's `changeSeq`; replies always carry the empty summary.
 `GET /api/conversations/:id/messages` returns only roots; `GET /api/conversations/:id/messages/:messageId/replies`
 pages one root's replies (404 without access or for a message that is not a root user message of the
-conversation); `message:sync` returns changed roots and replies. System messages are never replies.
+conversation); `message:sync` returns changed roots and replies. A `MessagePage.lastChangeSeq` cursor only catches
+changes after its snapshot — it is not confirmation that existing replies were loaded, so read a root's thread via
+`/replies`. System messages are never replies.
 
 ### Database
 
