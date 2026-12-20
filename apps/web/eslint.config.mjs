@@ -6,6 +6,12 @@ import prettier from "eslint-config-prettier/flat";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  // Запрещает вложенные тернарные операторы, чтобы код оставался читаемым.
+  {
+    rules: {
+      "no-nested-ternary": "error",
+    },
+  },
   // Отключает правила ESLint, которые конфликтуют с Prettier. Должен идти последним.
   prettier,
   // Override default ignores of eslint-config-next.
