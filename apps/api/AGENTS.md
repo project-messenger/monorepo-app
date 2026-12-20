@@ -214,7 +214,8 @@ holds the counters for every API instance.
 - `RateLimitGuard` is a global `APP_GUARD` that acts only on `@RateLimit` routes. Every request increments the IP
   counter and, if the body has a valid email, the IP-and-email counter too (both even when one is blocked; a missing
   or invalid email counts only IP). The email counter is keyed by the IP + email pair, so the same email from another
-  IP has its own quota. Over either limit it answers 429 `ErrorResponse` with `errorCode: rate_limited`
+  IP has its own quota; IPv6 addresses are normalized by `/64` subnet (IPv4-mapped IPv6 becomes IPv4), so different
+  addresses in one `/64` share that counter. Over either limit it answers 429 `ErrorResponse` with `errorCode: rate_limited`
   before validation, the handler, hashing or mail; `Retry-After` (whole seconds, at least 1) and `X-RateLimit-Limit`,
   `X-RateLimit-Remaining`, `X-RateLimit-Reset` describe the blocking counter (the longest wait when both block).
   Successful responses carry the headers of the counter closest to its limit. A 429 sets no cookie. Existing
