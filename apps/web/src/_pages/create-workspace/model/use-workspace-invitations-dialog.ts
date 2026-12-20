@@ -1,9 +1,11 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import type { IncomingInvitation } from "@/shared/api";
+import { ROUTES } from "@/shared/config";
 import {
   ApiError,
   getInvitationsControllerFindMineQueryKey,
@@ -25,6 +27,7 @@ function useWorkspaceInvitationsDialog({
   onOpenChange,
 }: UseWorkspaceInvitationsDialogProps) {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const invitationsQuery = useInvitationsControllerFindMine();
   const invitations = invitationsQuery.data ?? [];
 
@@ -85,6 +88,8 @@ function useWorkspaceInvitationsDialog({
       });
       toast.success(`Вы присоединились к пространству «${workspace.name}»`);
       if (invitations.length === 1) onOpenChange(false);
+      // После принятия уходим в это пространство, как на схеме путей пользователя
+      router.push(ROUTES.workspaceMembers(workspace.id));
     } catch (error) {
       handleInvitationError(
         error,
