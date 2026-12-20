@@ -56,6 +56,11 @@ export const ErrorCodeSchema = z
     // expired, replaced by a newer one, or the password changed since it was
     // sent. The package doesn't tell these apart. Ask for a new link.
     'invalid_reset_token',
+    // 429 on a rate-limited public auth route (KAN-124): too many requests
+    // from this IP or for this IP and email in the current fixed window.
+    // Retry after `Retry-After` seconds; the X-RateLimit-* headers describe
+    // the counter that ran out.
+    'rate_limited',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

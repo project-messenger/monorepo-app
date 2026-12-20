@@ -45,6 +45,7 @@ export const BadRequestResponse = zod.union([
         "already_group_member",
         "group_member_limit",
         "invalid_reset_token",
+        "rate_limited",
       ])
       .optional(),
   }),

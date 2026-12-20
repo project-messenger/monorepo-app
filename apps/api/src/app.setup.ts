@@ -9,6 +9,7 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createValidationPipe } from './common/validation.js';
 import { standardSchemaConverter } from './common/openapi-standard-schema.js';
 import type { Env } from './config/env.schema.js';
+import { RATE_LIMIT_EXPOSED_HEADERS } from './rate-limit/rate-limit.headers.js';
 import {
   IO_ADAPTER_OPTIONS,
   RedisIoAdapter,
@@ -24,14 +25,28 @@ export function setupApp(app: INestApplication): void {
   // Every route starts with /api: GET /api/health, not GET /health.
   app.setGlobalPrefix('api');
 
+  // Express `trust proxy` decides whose address `req.ip` is (KAN-124). With 0
+  // (default) X-Forwarded-For is ignored and the socket address counts; with 1
+  // the API trusts the nearest reverse proxy (the dev Nginx), which overwrites
+  // X-Forwarded-For with the client's address. Never trust more hops than
+  // there are proxies in front, or clients can pick their rate-limit IP.
+  const trustProxy = config.get('TRUST_PROXY', { infer: true });
+  const expressApp: { set(setting: string, value: unknown): unknown } = app
+    .getHttpAdapter()
+    .getInstance();
+  expressApp.set('trust proxy', trustProxy);
+
   // An array (not a string) makes the server answer only to a matching Origin;
   // other origins get no Access-Control-Allow-Origin header. `credentials` lets
   // the frontend (another origin: :3000 → :3001) send and receive the session
   // cookie with `fetch(..., { credentials: 'include' })`, see ADR-0013.
+  // `exposedHeaders` lets the browser read the rate-limit headers of a 429
+  // (Retry-After, X-RateLimit-*; KAN-124); without it fetch sees none.
   const frontendOrigin = config.get('CORS_ORIGIN', { infer: true });
   app.enableCors({
     origin: [frontendOrigin],
     credentials: true,
+    exposedHeaders: [...RATE_LIMIT_EXPOSED_HEADERS],
   });
 
   // CSRF: CORS alone does not stop a foreign site — the browser still sends its

@@ -43,6 +43,19 @@ describe("authStatusErrorMessage", () => {
     ).toBe("Неверный email или пароль");
   });
 
+  it("объясняет превышение лимита запросов", () => {
+    expect(
+      authStatusErrorMessage(
+        apiError(429, {
+          statusCode: 429,
+          errorCode: "rate_limited",
+          message: "Too many requests. Please wait before trying again.",
+          error: "Too Many Requests",
+        }),
+      ),
+    ).toBe("Слишком много попыток, попробуйте позже");
+  });
+
   it("не показывает ошибку при переключении шага", () => {
     expect(
       authStatusErrorMessage(
