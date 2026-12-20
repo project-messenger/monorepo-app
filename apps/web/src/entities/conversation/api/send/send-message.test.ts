@@ -7,7 +7,11 @@ import type {
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MessagePage } from "@/shared/api";
+import {
+  getConversationsControllerFindDirectMessagesQueryKey,
+  type DirectMessage,
+  type MessagePage,
+} from "@/shared/api";
 import {
   disposeSocket,
   getSocket,
@@ -211,7 +215,33 @@ describe("sendMessage", () => {
     },
   );
 
-  it("подтверждает отправку без создания незагруженной истории", async () => {
+  it("подтверждает отправку и обновляет список без создания истории", async () => {
+    const workspaceId = "6f1c1c3e-0000-4000-8000-000000000005";
+
+    const listQueryKey =
+      getConversationsControllerFindDirectMessagesQueryKey(workspaceId);
+
+    const conversation: DirectMessage = {
+      id: payload.conversationId,
+      workspaceId,
+      otherUser: {
+        id: "6f1c1c3e-0000-4000-8000-000000000006",
+        name: "Максим",
+        isMember: true,
+      },
+      lastChangeSeq: "0",
+      lastMessageAt: null,
+      createdAt: "2026-12-20T09:00:00.000Z",
+    };
+
+    await queryClient.fetchQuery({
+      queryKey: listQueryKey,
+      queryFn: () => Promise.resolve([conversation]),
+      meta: {
+        directMessagesWorkspaceId: workspaceId,
+      },
+    });
+
     socketMock.emitWithAck.mockResolvedValueOnce({
       ok: true,
       message,
@@ -222,6 +252,14 @@ describe("sendMessage", () => {
     expect(result.message).toEqual(message);
     expect(await result.historyUpdate).toBe(false);
     expect(queryClient.getQueryState(queryKey)).toBeUndefined();
+
+    expect(queryClient.getQueryData(listQueryKey)).toEqual([
+      {
+        ...conversation,
+        lastChangeSeq: message.changeSeq,
+        lastMessageAt: message.createdAt,
+      },
+    ]);
   });
 
   it("применяет только актуальные отложенные обновления истории", async () => {

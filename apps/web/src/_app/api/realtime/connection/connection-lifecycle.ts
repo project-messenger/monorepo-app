@@ -1,11 +1,16 @@
 import type { Message, SocketException } from "@app/shared";
 import type { QueryClient } from "@tanstack/react-query";
-import { updateMessageHistory } from "@/entities/conversation";
+import {
+  updateMessageHistory,
+  updateDirectMessagesCache,
+  refreshDirectMessagesLists,
+} from "@/entities/conversation";
 
 import { sessionQueryKey, type User } from "@/shared/api";
 import {
   disposeSocket,
   getSocket,
+  getActiveConnection,
   registerActiveConnection,
   useConnectionStore,
 } from "@/shared/realtime";
@@ -172,6 +177,11 @@ function setupRealtimeConnection(
     setStatus("connected");
 
     messageSyncManager.onConnect();
+    const connection = getActiveConnection();
+
+    if (connection) {
+      refreshDirectMessagesLists(queryClient, connection.isCurrent);
+    }
   }
 
   function handleDisconnect(reason: string) {
@@ -235,7 +245,20 @@ function setupRealtimeConnection(
       return;
     }
 
-    void updateMessageHistory(queryClient, message.conversationId, [message]);
+    const connection = getActiveConnection();
+
+    if (!connection || connection.socket !== socket) {
+      return;
+    }
+
+    void updateMessageHistory(
+      queryClient,
+      message.conversationId,
+      [message],
+      connection.isCurrent,
+    );
+
+    updateDirectMessagesCache(queryClient, message, connection.isCurrent);
   }
 
   socket.on("connect", handleConnect);

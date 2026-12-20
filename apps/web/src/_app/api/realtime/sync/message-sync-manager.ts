@@ -126,7 +126,12 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
         afterChangeSeq: state.cursor.lastChangeSeq.toString(),
         isCurrent,
         applyMessages: (messages) =>
-          updateMessageHistory(queryClient, state.conversationId, messages),
+          updateMessageHistory(
+            queryClient,
+            state.conversationId,
+            messages,
+            isCurrent,
+          ),
       });
 
       if (!isCurrent()) {

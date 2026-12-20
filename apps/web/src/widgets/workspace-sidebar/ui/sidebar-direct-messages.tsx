@@ -27,8 +27,16 @@ function SidebarDirectMessages(props: SidebarDirectMessagesProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const openDirectMessage = useOpenDirectMessage();
 
-  const directMessagesQuery =
-    useConversationsControllerFindDirectMessages(workspaceId);
+  const directMessagesQuery = useConversationsControllerFindDirectMessages(
+    workspaceId,
+    {
+      query: {
+        meta: {
+          directMessagesWorkspaceId: workspaceId,
+        },
+      },
+    },
+  );
 
   const directMessages = directMessagesQuery.data ?? [];
 

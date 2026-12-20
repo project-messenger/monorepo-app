@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTES } from "@/shared/config";
 import { recoverSession } from "./connection/session-recovery";
 
-import { sessionQueryKey, type MessagePage, type User } from "@/shared/api";
+import {
+  getConversationsControllerFindDirectMessagesQueryKey,
+  sessionQueryKey,
+  type DirectMessage,
+  type MessagePage,
+  type User,
+} from "@/shared/api";
 import { disposeSocket, useConnectionStore } from "@/shared/realtime";
 
 import { RealtimeConnection } from "./realtime-connection";
@@ -429,13 +435,48 @@ describe("RealtimeConnection", () => {
     );
   });
 
-  it("не создаёт историю незагруженной переписки", () => {
+  it("обновляет список переписок без создания незагруженной истории", async () => {
     const { queryClient } = renderConnection(user);
 
+    const workspaceId = "6f1c1c3e-0000-4000-8000-000000000006";
+
+    const listQueryKey =
+      getConversationsControllerFindDirectMessagesQueryKey(workspaceId);
+
+    const conversation: DirectMessage = {
+      id: conversationId,
+      workspaceId,
+      otherUser: {
+        id: "6f1c1c3e-0000-4000-8000-000000000002",
+        name: "Максим",
+        isMember: true,
+      },
+      lastChangeSeq: "0",
+      lastMessageAt: null,
+      createdAt: "2026-12-19T09:00:00.000Z",
+    };
+
     emitSocketEvent("connect");
+
+    await queryClient.fetchQuery({
+      queryKey: listQueryKey,
+      queryFn: () => Promise.resolve([conversation]),
+      meta: {
+        directMessagesWorkspaceId: workspaceId,
+      },
+    });
+
     emitSocketEvent("message:new", incomingMessage);
 
     expect(queryClient.getQueryState(historyQueryKey)).toBeUndefined();
+
+    expect(queryClient.getQueryData(listQueryKey)).toEqual([
+      {
+        ...conversation,
+        lastChangeSeq: incomingMessage.changeSeq,
+        lastMessageAt: incomingMessage.createdAt,
+      },
+    ]);
   });
 
   it("не обновляет историю во время восстановления сессии", async () => {

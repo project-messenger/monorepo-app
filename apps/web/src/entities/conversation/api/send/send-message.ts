@@ -6,10 +6,9 @@ import type {
 } from "@app/shared";
 
 import { getActiveConnection } from "@/shared/realtime";
-
 import type { QueryClient } from "@tanstack/react-query";
-
 import { updateMessageHistory } from "../history/message-history-cache";
+import { updateDirectMessagesCache } from "../direct-messages/direct-messages-cache";
 
 const SEND_ACK_TIMEOUT_MS = 10_000;
 
@@ -74,6 +73,11 @@ async function sendMessage(
   }
 
   const { message } = ack;
+  try {
+    updateDirectMessagesCache(queryClient, message, connection.isCurrent);
+  } catch (error) {
+    console.error("Не удалось обновить список личных переписок", error);
+  }
 
   const historyUpdate = Promise.resolve()
     .then(() =>

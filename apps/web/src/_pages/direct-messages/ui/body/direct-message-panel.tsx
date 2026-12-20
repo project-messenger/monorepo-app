@@ -10,6 +10,7 @@ import { MessageComposer } from "../message-composer/message-composer";
 import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
 import { useMessageHistory } from "../../model/use-message-history";
+import { DirectMessageConnectionStatus } from "./connection-status";
 
 type DirectMessagePanelProps = {
   conversationId: string;
@@ -156,7 +157,10 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
       {currentUser && !hasAccessError && (
         <>
           <TypingIndicator name={otherUser.name} />
-          <MessageComposer placeholder="Сообщение…" />
+          <div className="flex flex-col gap-2">
+            <DirectMessageConnectionStatus />
+            <MessageComposer placeholder="Сообщение…" />
+          </div>
         </>
       )}
     </div>
