@@ -57,19 +57,22 @@ export const CreateTaskRequest = zod.object({
     )
     .optional(),
   source: zod
-    .object({
-      conversationId: zod
-        .uuid()
-        .regex(createTaskRequestSourceOneConversationIdRegExp),
-      messageId: zod
-        .string()
-        .max(createTaskRequestSourceOneMessageIdMax)
-        .regex(createTaskRequestSourceOneMessageIdRegExp)
-        .describe(
-          "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
-        ),
-    })
-    .nullish(),
+    .union([
+      zod.object({
+        conversationId: zod
+          .uuid()
+          .regex(createTaskRequestSourceOneConversationIdRegExp),
+        messageId: zod
+          .string()
+          .max(createTaskRequestSourceOneMessageIdMax)
+          .regex(createTaskRequestSourceOneMessageIdRegExp)
+          .describe(
+            "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
+          ),
+      }),
+      zod.literal(null),
+    ])
+    .optional(),
 });
 
 export type CreateTaskRequest = zod.input<typeof CreateTaskRequest>;

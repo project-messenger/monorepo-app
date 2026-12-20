@@ -10,73 +10,37 @@ function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function refName(ref: unknown): string | undefined {
-  if (typeof ref !== 'string') return undefined;
-  for (const prefix of [
-    '#/definitions/',
-    '#/$defs/',
-    '#/components/schemas/',
-  ]) {
-    if (ref.startsWith(prefix)) return ref.slice(prefix.length);
-  }
-  return undefined;
-}
-
-function referencedType(
-  ref: unknown,
-  definitions: JsonObject,
-  seen = new Set<string>(),
-): string | undefined {
-  const name = refName(ref);
-  if (name === undefined || seen.has(name)) return undefined;
-  const target = definitions[name];
-  if (!isJsonObject(target)) return undefined;
-  if (typeof target.type === 'string') return target.type;
-  seen.add(name);
-  return referencedType(target.$ref, definitions, seen);
-}
-
-function typeForAllOf(
-  allOf: unknown[],
-  definitions: JsonObject,
-): string | undefined {
-  for (const member of allOf) {
-    if (!isJsonObject(member)) continue;
-    if (typeof member.type === 'string') return member.type;
-    if (typeof member.$ref === 'string') {
-      const type = referencedType(member.$ref, definitions);
-      if (type !== undefined) return type;
-    }
-  }
-  return undefined;
-}
-
 /**
- * OpenAPI 3.0 applies `nullable` to `type` in the same schema object, while
- * Zod renders `X.nullable()` for an object or enum as
- * `{ nullable: true, allOf: [{ $ref: ... }] }` without `type`. Copy the
- * referenced schema's type into the nullable wrapper (`object` for TaskUser,
- * `string` for ProjectRole), so strict 3.0 readers accept both the value and
- * `null`.
+ * OpenAPI 3.0 applies `nullable` only to a `type` in the same Schema Object,
+ * and every `allOf` member keeps its own constraints. Zod renders
+ * `X.nullable()` for an object or enum as
+ * `{ nullable: true, allOf: [{ $ref: ... }] }`: adding a type there is not
+ * enough, because the referenced schema still rejects `null`. Replace the
+ * `allOf` wrapper with an `anyOf` that keeps the non-null composition and adds
+ * an explicit null-only branch (`enum: [null]`), leaving shared definitions
+ * non-nullable. Orval recognizes this OpenAPI 3.0 spelling of a nullable
+ * composition for the generated client.
  */
-function addTypesToNullableRefs(
-  value: unknown,
-  definitions: JsonObject,
-): unknown {
+function makeNullableCompositionsOas30(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => addTypesToNullableRefs(item, definitions));
+    return value.map((item) => makeNullableCompositionsOas30(item));
   }
   if (!isJsonObject(value)) return value;
   const result: JsonObject = {};
   for (const [key, child] of Object.entries(value)) {
-    result[key] = addTypesToNullableRefs(child, definitions);
+    result[key] = makeNullableCompositionsOas30(child);
   }
   if (
     result.nullable === true &&
-    result.type === undefined &&
-    Array.isArray(result.allOf)
+    Array.isArray(result.allOf) &&
+    result.anyOf === undefined
   ) {
-    result.type = typeForAllOf(result.allOf, definitions) ?? 'object';
+    const allOf = result.allOf;
+    delete result.allOf;
+    result.anyOf = [
+      ...(allOf.length === 1 ? allOf : [{ allOf }]),
+      { enum: [null] },
+    ];
   }
   return result;
 }
@@ -94,7 +58,7 @@ function standardJsonSchemaOf(schema: unknown): JsonObject | undefined {
 
 /**
  * Schema converter for SwaggerModule.createDocument(): Zod's standard JSON
- * Schema conversion with nullable references made OpenAPI 3.0 shaped. Other
+ * Schema conversion with nullable references made OpenAPI 3.0 valid. Other
  * schemas are left to the Nest default (returning undefined).
  */
 export const standardSchemaConverter: StandardSchemaConverter = (
@@ -115,7 +79,7 @@ export const standardSchemaConverter: StandardSchemaConverter = (
     : isJsonObject(raw.definitions)
       ? raw.definitions
       : {};
-  const fixedDefinitions = addTypesToNullableRefs(definitions, definitions);
+  const fixedDefinitions = makeNullableCompositionsOas30(definitions);
   if (!isJsonObject(fixedDefinitions)) return undefined;
   const {
     $defs: _defs,
@@ -124,7 +88,7 @@ export const standardSchemaConverter: StandardSchemaConverter = (
     ...rest
   } = raw;
   return {
-    schema: addTypesToNullableRefs(rest, definitions),
+    schema: makeNullableCompositionsOas30(rest),
     components: fixedDefinitions,
   };
 };

@@ -36,12 +36,13 @@ export const Message = zod.object({
   kind: zod.enum(["user", "system"]),
   userId: zod.uuid().regex(messageUserIdRegExp).nullable(),
   text: zod.string(),
-  savedFrom: zod
-    .object({
+  savedFrom: zod.union([
+    zod.object({
       conversationId: zod.uuid().regex(messageSavedFromOneConversationIdRegExp),
       messageId: zod.string().regex(messageSavedFromOneMessageIdRegExp),
-    })
-    .nullable(),
+    }),
+    zod.literal(null),
+  ]),
   createdAt: zod.iso.datetime({ offset: true }).regex(messageCreatedAtRegExp),
 });
 

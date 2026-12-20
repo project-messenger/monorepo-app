@@ -62,18 +62,19 @@ export const Task = zod.object({
   priority: zod.enum(["low", "medium", "high", "urgent"]),
   dueDate: zod.iso.date().regex(taskDueDateRegExp).nullable(),
   position: zod.string(),
-  assignee: zod
-    .object({
+  assignee: zod.union([
+    zod.object({
       id: zod.uuid().regex(taskAssigneeOneIdRegExp),
       name: zod.string(),
-    })
-    .nullable(),
+    }),
+    zod.literal(null),
+  ]),
   author: zod.object({
     id: zod.uuid().regex(taskAuthorIdRegExp),
     name: zod.string(),
   }),
-  source: zod
-    .object({
+  source: zod.union([
+    zod.object({
       conversationId: zod.uuid().regex(taskSourceOneConversationIdRegExp),
       messageId: zod
         .string()
@@ -82,8 +83,9 @@ export const Task = zod.object({
         .describe(
           "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
         ),
-    })
-    .nullable(),
+    }),
+    zod.literal(null),
+  ]),
   createdAt: zod.iso.datetime({ offset: true }).regex(taskCreatedAtRegExp),
   updatedAt: zod.iso.datetime({ offset: true }).regex(taskUpdatedAtRegExp),
   description: zod.string(),

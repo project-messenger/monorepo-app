@@ -67,19 +67,22 @@ export const TasksControllerCreateBody = zod.object({
     )
     .optional(),
   source: zod
-    .object({
-      conversationId: zod
-        .uuid()
-        .regex(tasksControllerCreateBodySourceOneConversationIdRegExp),
-      messageId: zod
-        .string()
-        .max(tasksControllerCreateBodySourceOneMessageIdMax)
-        .regex(tasksControllerCreateBodySourceOneMessageIdRegExp)
-        .describe(
-          "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
-        ),
-    })
-    .nullish(),
+    .union([
+      zod.object({
+        conversationId: zod
+          .uuid()
+          .regex(tasksControllerCreateBodySourceOneConversationIdRegExp),
+        messageId: zod
+          .string()
+          .max(tasksControllerCreateBodySourceOneMessageIdMax)
+          .regex(tasksControllerCreateBodySourceOneMessageIdRegExp)
+          .describe(
+            "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
+          ),
+      }),
+      zod.literal(null),
+    ])
+    .optional(),
 });
 
 export type TasksControllerCreateBody = zod.input<

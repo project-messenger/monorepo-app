@@ -15,7 +15,10 @@ export const Project = zod.object({
   key: zod.string(),
   name: zod.string(),
   description: zod.string(),
-  role: zod.enum(["project_admin", "developer"]).nullable(),
+  role: zod.union([
+    zod.enum(["project_admin", "developer"]),
+    zod.literal(null),
+  ]),
 });
 
 export type Project = zod.input<typeof Project>;

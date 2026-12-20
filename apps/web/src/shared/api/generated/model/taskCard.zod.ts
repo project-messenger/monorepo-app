@@ -55,18 +55,19 @@ export const TaskCard = zod.object({
   priority: zod.enum(["low", "medium", "high", "urgent"]),
   dueDate: zod.iso.date().regex(taskCardDueDateRegExp).nullable(),
   position: zod.string(),
-  assignee: zod
-    .object({
+  assignee: zod.union([
+    zod.object({
       id: zod.uuid().regex(taskCardAssigneeOneIdRegExp),
       name: zod.string(),
-    })
-    .nullable(),
+    }),
+    zod.literal(null),
+  ]),
   author: zod.object({
     id: zod.uuid().regex(taskCardAuthorIdRegExp),
     name: zod.string(),
   }),
-  source: zod
-    .object({
+  source: zod.union([
+    zod.object({
       conversationId: zod.uuid().regex(taskCardSourceOneConversationIdRegExp),
       messageId: zod
         .string()
@@ -75,8 +76,9 @@ export const TaskCard = zod.object({
         .describe(
           "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
         ),
-    })
-    .nullable(),
+    }),
+    zod.literal(null),
+  ]),
   createdAt: zod.iso.datetime({ offset: true }).regex(taskCardCreatedAtRegExp),
   updatedAt: zod.iso.datetime({ offset: true }).regex(taskCardUpdatedAtRegExp),
 });

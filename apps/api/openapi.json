@@ -5678,12 +5678,16 @@
           },
           "savedFrom": {
             "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/SavedFrom"
+              },
+              {
+                "enum": [
+                  null
+                ]
               }
-            ],
-            "type": "object"
+            ]
           },
           "createdAt": {
             "type": "string",
@@ -5982,12 +5986,16 @@
           },
           "role": {
             "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/ProjectRole"
+              },
+              {
+                "enum": [
+                  null
+                ]
               }
-            ],
-            "type": "string"
+            ]
           }
         },
         "required": [
@@ -6167,24 +6175,32 @@
           },
           "assignee": {
             "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TaskUser"
+              },
+              {
+                "enum": [
+                  null
+                ]
               }
-            ],
-            "type": "object"
+            ]
           },
           "author": {
             "$ref": "#/components/schemas/TaskUser"
           },
           "source": {
             "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TaskSource"
+              },
+              {
+                "enum": [
+                  null
+                ]
               }
-            ],
-            "type": "object"
+            ]
           },
           "createdAt": {
             "type": "string",
@@ -6318,12 +6334,16 @@
           },
           "source": {
             "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TaskSource"
+              },
+              {
+                "enum": [
+                  null
+                ]
               }
-            ],
-            "type": "object"
+            ]
           }
         },
         "required": [
@@ -6387,24 +6407,32 @@
           },
           "assignee": {
             "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TaskUser"
+              },
+              {
+                "enum": [
+                  null
+                ]
               }
-            ],
-            "type": "object"
+            ]
           },
           "author": {
             "$ref": "#/components/schemas/TaskUser"
           },
           "source": {
             "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TaskSource"
+              },
+              {
+                "enum": [
+                  null
+                ]
               }
-            ],
-            "type": "object"
+            ]
           },
           "createdAt": {
             "type": "string",
@@ -6534,12 +6562,16 @@
           },
           "author": {
             "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/TaskUser"
+              },
+              {
+                "enum": [
+                  null
+                ]
               }
-            ],
-            "type": "object"
+            ]
           },
           "field": {
             "$ref": "#/components/schemas/TaskHistoryField"

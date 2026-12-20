@@ -1697,26 +1697,35 @@ describe('Tasks (e2e)', () => {
     });
 
     const schemas = doc.components.schemas;
-    const nullable = (name: string, property: string) => {
+    const nullable = (name: string, property: string, ref: string) => {
       const schema = schemas[name].properties[property];
-      expect(schema).toMatchObject({ nullable: true });
-      expect(schema.type).toEqual(expect.any(String));
+      expect(schema).toEqual({
+        nullable: true,
+        anyOf: [{ $ref: `#/components/schemas/${ref}` }, { enum: [null] }],
+      });
     };
-    for (const [name, property] of [
-      ['TaskCard', 'assignee'],
-      ['TaskCard', 'source'],
-      ['Task', 'assignee'],
-      ['Task', 'source'],
-      ['CreateTaskRequest', 'source'],
-      ['TaskHistoryEntry', 'author'],
-      ['Message', 'savedFrom'],
+    for (const [name, property, ref] of [
+      ['TaskCard', 'assignee', 'TaskUser'],
+      ['TaskCard', 'source', 'TaskSource'],
+      ['Task', 'assignee', 'TaskUser'],
+      ['Task', 'source', 'TaskSource'],
+      ['CreateTaskRequest', 'source', 'TaskSource'],
+      ['TaskHistoryEntry', 'author', 'TaskUser'],
+      ['Message', 'savedFrom', 'SavedFrom'],
+      ['Project', 'role', 'ProjectRole'],
     ] as const) {
-      nullable(name, property);
+      nullable(name, property, ref);
     }
-    expect(schemas.Project.properties.role).toMatchObject({
-      nullable: true,
-      type: 'string',
+    expect(schemas.TaskUser).toMatchObject({ type: 'object' });
+    expect(schemas.TaskUser).not.toHaveProperty('nullable');
+    expect(schemas.TaskCard.properties.author).toEqual({
+      $ref: '#/components/schemas/TaskUser',
     });
+    expect(schemas.ProjectRole).toMatchObject({
+      type: 'string',
+      enum: ['project_admin', 'developer'],
+    });
+    expect(schemas.ProjectRole).not.toHaveProperty('nullable');
     expect(schemas.TaskSource.properties.messageId).toMatchObject({
       type: 'string',
       maxLength: 19,

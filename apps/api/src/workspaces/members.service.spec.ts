@@ -140,7 +140,7 @@ describe('MembersService', () => {
 
       await members.remove(me, workspace.id, other);
 
-      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'delete']);
       expect(leaveWorkspaceRooms).toHaveBeenCalledWith(other, workspace.id, []);
       expect(removeFromWorkspaceChannels).toHaveBeenCalledWith(
         expect.anything(),
@@ -190,7 +190,6 @@ describe('MembersService', () => {
         ...signedInAs('owner'),
         target('member'),
         [{ name: 'Target member' }],
-        [{ id: 'pr-1' }, { id: 'pr-2' }],
         [{ id: 'task-1' }],
         [],
         [],
@@ -319,7 +318,6 @@ describe('MembersService', () => {
       const members = service([
         ...signedInAs('member'),
         [{ name: 'Lena Member' }],
-        [{ id: 'pr-1' }, { id: 'pr-2' }],
         [{ id: 'task-1' }],
         [],
         [],

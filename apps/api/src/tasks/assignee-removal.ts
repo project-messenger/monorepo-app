@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Transaction } from '../database/database.js';
 import { projects } from '../projects/projects.table.js';
 import { users } from '../users/users.table.js';
@@ -14,6 +14,11 @@ import { taskHistory, tasks } from './tasks.table.js';
  * hooks clear assignees before deleting `workspace_members`; project member
  * removal clears after it has verified the target membership. The hook itself
  * reads only the user, projects and tasks.
+ *
+ * A workspace scope filters projects in SQL (`EXISTS`), not an `IN` list of
+ * ids read into the application: the parameter count then does not depend on
+ * the number of projects in the workspace. Project member removal passes its
+ * single project id directly.
  */
 export async function clearAssigneeForExcludedMember(
   tx: Transaction,
@@ -26,24 +31,14 @@ export async function clearAssigneeForExcludedMember(
     .where(eq(users.id, userId));
   if (!user) return;
 
-  let projectIds: string[];
-  if (scope.projectId !== undefined) {
-    projectIds = [scope.projectId];
-  } else {
-    const rows = await tx
-      .select({ id: projects.id })
-      .from(projects)
-      .where(eq(projects.workspaceId, scope.workspaceId));
-    projectIds = rows.map((row) => row.id);
-    if (projectIds.length === 0) return;
-  }
-
+  const taskScope =
+    scope.projectId !== undefined
+      ? eq(tasks.projectId, scope.projectId)
+      : sql`exists (select 1 from ${projects} where ${projects.id} = ${tasks.projectId} and ${projects.workspaceId} = ${scope.workspaceId})`;
   const affected = await tx
     .update(tasks)
     .set({ assigneeId: null, updatedAt: new Date() })
-    .where(
-      and(eq(tasks.assigneeId, userId), inArray(tasks.projectId, projectIds)),
-    )
+    .where(and(eq(tasks.assigneeId, userId), taskScope))
     .returning({ id: tasks.id });
   if (affected.length === 0) return;
 
