@@ -11,7 +11,8 @@ import { ChannelsService } from '../conversations/channels.service.js';
 import type { Database } from '../database/database.js';
 import { isUniqueViolation } from '../database/constraint-violation.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
-import { tasks } from '../tasks/tasks.table.js';
+import { DEFAULT_TASK_STATUSES } from '../tasks/task-statuses.js';
+import { tasks, taskStatuses } from '../tasks/tasks.table.js';
 import {
   lockMembership,
   workspaceNotFound,
@@ -144,8 +145,6 @@ export class ProjectsService {
             );
           }
         }
-        // Key is always given here, so projects_key_fill does not run; a taken
-        // key still violates projects_workspace_id_key_unique.
         const [project] = await tx
           .insert(projects)
           .values({
@@ -160,9 +159,14 @@ export class ProjectsService {
             name: projects.name,
             description: projects.description,
           });
-        // Every project gets the four base task statuses from the
-        // projects_default_task_statuses trigger (KAN-122): that also covers
-        // project creation by an API version that predates tasks.
+        // Every project starts with the four base task statuses (KAN-122).
+        await tx.insert(taskStatuses).values(
+          DEFAULT_TASK_STATUSES.map((status) => ({
+            projectId: project.id,
+            name: status.name,
+            position: status.position,
+          })),
+        );
         await tx.insert(projectMembers).values([
           { projectId: project.id, workspaceId, userId, role: 'project_admin' },
           ...members.map((member) => ({

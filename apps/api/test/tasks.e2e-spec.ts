@@ -490,33 +490,6 @@ describe('Tasks (e2e)', () => {
               })),
             );
           }
-
-          // An API version without tasks inserts a project without a key:
-          // the compatibility trigger fills the key and creates the statuses.
-          const legacyProject = randomUUID();
-          await tx.execute(sql`
-            insert into projects (id, workspace_id, name, description)
-            values (${legacyProject}, ${ids.ws1}, 'Сайт', '')
-          `);
-          const [legacy] = await tx
-            .select({ key: projects.key })
-            .from(projects)
-            .where(eq(projects.id, legacyProject));
-          expect(legacy.key).toBe('SAIT3');
-          const legacyStatuses = await tx
-            .select({
-              name: taskStatuses.name,
-              position: taskStatuses.position,
-            })
-            .from(taskStatuses)
-            .where(eq(taskStatuses.projectId, legacyProject))
-            .orderBy(asc(taskStatuses.position), asc(taskStatuses.id));
-          expect(legacyStatuses).toEqual(
-            DEFAULT_TASK_STATUSES.map(({ name, position }) => ({
-              name,
-              position,
-            })),
-          );
         });
       } finally {
         await db.execute(sql.raw(`DROP SCHEMA "${schema}" CASCADE`));
