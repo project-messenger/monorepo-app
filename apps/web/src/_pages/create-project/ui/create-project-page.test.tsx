@@ -395,6 +395,7 @@ describe("CreateProjectPage", () => {
         return HttpResponse.json(
           {
             id: projectId,
+            key: "SITE",
             name: projectName,
             description: "",
             role: "project_admin",
@@ -425,10 +426,7 @@ describe("CreateProjectPage", () => {
     );
     const unsubscribe = observer.subscribe(() => {});
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     // POST уже прошёл, но список проектов ещё не обновился: форма в pending-состоянии.
