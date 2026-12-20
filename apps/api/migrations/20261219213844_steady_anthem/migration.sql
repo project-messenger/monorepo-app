@@ -63,6 +63,9 @@ ALTER TABLE "projects" ADD COLUMN "key" text;--> statement-breakpoint
 -- keeps only A-Z and 0-9, upper case, up to 10 characters; an empty result or a
 -- digit at the start uses base P; a collision gets a numeric suffix within 10
 -- characters. A fallback P<n> is the same mechanism when the base is too short.
+-- The next suffix is cached per (workspace_id, base): repeated names don't
+-- rescan from the start, while the EXISTS check still catches a key produced by
+-- another base after truncation.
 DO $$
 DECLARE
   p record;
@@ -70,6 +73,8 @@ DECLARE
   base text;
   candidate text;
   suffix integer;
+  suffix_cache jsonb := '{}'::jsonb;
+  cache_key text;
 BEGIN
   FOR p IN
     SELECT id, workspace_id, name
@@ -121,12 +126,15 @@ BEGIN
     ELSE
       base := raw;
     END IF;
-    candidate := base;
-    IF char_length(base) < 2 THEN
+    cache_key := p.workspace_id::text || ':' || base;
+    IF suffix_cache ? cache_key THEN
+      suffix := (suffix_cache ->> cache_key)::integer;
+    ELSIF char_length(base) < 2 THEN
       suffix := 1;
     ELSE
       suffix := 2;
     END IF;
+    candidate := base;
     WHILE char_length(candidate) < 2
       OR EXISTS (
         SELECT 1 FROM projects q
@@ -142,6 +150,12 @@ BEGIN
       END IF;
       suffix := suffix + 1;
     END LOOP;
+    suffix_cache := jsonb_set(
+      suffix_cache,
+      ARRAY[cache_key],
+      to_jsonb(suffix),
+      true
+    );
     UPDATE projects SET key = candidate WHERE id = p.id;
   END LOOP;
 END $$;
