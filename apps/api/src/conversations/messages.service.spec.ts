@@ -152,6 +152,9 @@ describe('MessagesService', () => {
         error: 'invalid_payload',
       });
       expect(writes()).toEqual([]);
+      // The conversation check comes before the thread summary: no aggregate
+      // queries for a conversation other than the locked target.
+      expect(queries).toHaveLength(2);
     });
 
     it('answers read_only when the other person has left the workspace', async () => {

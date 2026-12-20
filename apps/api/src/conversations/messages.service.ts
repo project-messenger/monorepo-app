@@ -157,7 +157,7 @@ export class MessagesService {
       }
       return {
         ok: true,
-        message: existing,
+        message: await this.withThreadSummary(this.db, existing),
         conversationKind: await this.conversationKindOf(
           this.db,
           existing.conversationId,
@@ -403,7 +403,7 @@ export class MessagesService {
     // passes another parentId.
     const existing = await this.findByClientId(tx, userId, clientId);
     if (existing) {
-      return retryAnswer(existing, conversationId, conversation.kind);
+      return this.retryAnswer(tx, existing, conversationId, conversation.kind);
     }
 
     // One-level threads (KAN-123): the parent is a root user message of this
@@ -502,7 +502,7 @@ export class MessagesService {
     if (!target) return { ok: false, error: 'not_found' };
     const existing = await this.findByClientId(tx, userId, clientId);
     return existing
-      ? retryAnswer(existing, conversationId, target.kind)
+      ? this.retryAnswer(tx, existing, conversationId, target.kind)
       : { ok: false, error: 'not_found' };
   }
 
@@ -517,16 +517,43 @@ export class MessagesService {
     return row?.kind ?? null;
   }
 
+  /**
+   * A saved message by author and clientId, without its thread summary: a
+   * retry with another conversation returns invalid_payload, so the caller
+   * checks the conversation before summarizing a root.
+   */
   private async findByClientId(
     db: Database | Transaction,
     userId: string,
     clientId: string,
-  ): Promise<Message | undefined> {
+  ): Promise<MessageRow | undefined> {
     const [row] = await db
       .select(messageColumns)
       .from(messages)
       .where(and(eq(messages.userId, userId), eq(messages.clientId, clientId)));
-    if (!row) return undefined;
+    return row;
+  }
+
+  private async retryAnswer(
+    db: Database | Transaction,
+    existing: MessageRow,
+    conversationId: string,
+    conversationKind: ConversationKind,
+  ): Promise<SendMessageResult> {
+    if (existing.conversationId !== conversationId) {
+      return { ok: false, error: 'invalid_payload' };
+    }
+    return {
+      ok: true,
+      message: await this.withThreadSummary(db, existing),
+      conversationKind,
+    };
+  }
+
+  private async withThreadSummary(
+    db: Database | Transaction,
+    row: MessageRow,
+  ): Promise<Message> {
     const [message] = await this.withThreadSummaries(db, row.conversationId, [
       row,
     ]);
@@ -656,16 +683,6 @@ function compareBigIntDesc(a: string, b: string): number {
 
 function messageNotFound() {
   return new NotFoundException('Message not found');
-}
-
-function retryAnswer(
-  existing: Message,
-  conversationId: string,
-  conversationKind: ConversationKind,
-): SendMessageResult {
-  return existing.conversationId === conversationId
-    ? { ok: true, message: existing, conversationKind }
-    : { ok: false, error: 'invalid_payload' };
 }
 
 // The database gives a Date; the contract has an ISO string. The two source
