@@ -9,6 +9,7 @@ export {
   loginRedirectTarget,
   markLogoutRedirect,
 } from "./model/logout-redirect";
+export { rateLimitedErrorMessage } from "./model/auth-api-errors";
 export { storeSessionUser } from "./model/store-session-user";
 export { useEmailVerification } from "./model/use-email-verification";
 export { useLogout } from "./model/use-logout";

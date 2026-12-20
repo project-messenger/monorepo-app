@@ -17,7 +17,7 @@ import {
   emailVerificationCopy,
   formatResendCountdown,
 } from "../config/email-verification";
-import { authErrorCodeOf } from "./auth-api-errors";
+import { authErrorCodeOf, rateLimitedErrorMessage } from "./auth-api-errors";
 import {
   emailVerificationCodeSchema,
   emailVerificationFormSchema,
@@ -144,6 +144,8 @@ function useEmailVerification(props: UseEmailVerificationProps) {
           EMAIL_VERIFICATION_TOAST_OPTIONS,
         );
         onInvalidCredentials?.();
+      } else if (errorCode === "rate_limited") {
+        toast.error(rateLimitedErrorMessage, EMAIL_VERIFICATION_TOAST_OPTIONS);
       } else {
         toast.error(
           emailVerificationCopy.verifyError,
@@ -225,11 +227,13 @@ function useEmailVerification(props: UseEmailVerificationProps) {
         emailVerificationCopy.resendSent,
         EMAIL_VERIFICATION_TOAST_OPTIONS,
       );
-    } catch {
+    } catch (error) {
       if (attemptRef.current !== requestAttempt) return;
 
       toast.error(
-        emailVerificationCopy.resendError,
+        authErrorCodeOf(error) === "rate_limited"
+          ? rateLimitedErrorMessage
+          : emailVerificationCopy.resendError,
         EMAIL_VERIFICATION_TOAST_OPTIONS,
       );
     }

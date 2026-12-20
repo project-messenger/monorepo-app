@@ -1,20 +1,11 @@
 import { z } from 'zod';
+import { normalizedEmailSchema } from '../common/email.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
 
 // One rule for register, login and the stored value (PR 2: the unique index is
 // on the normalized email): trim → Unicode NFC → lower case, the same rule
-// @nestjs/authentication uses. ` Foo@Bar.com ` and `foo@bar.com` are one
-// account. The overwrites run in order before `.check(z.email())`; `z.email()`
-// as the base type would check the format first and reject the spaces. The
-// check keeps `format: email` in OpenAPI (a `.pipe()` would drop it).
-// https://zod.dev/packages/core?id=checks
-const email = z
-  .string()
-  .trim()
-  .normalize('NFC')
-  .toLowerCase()
-  .check(z.email())
-  .max(254);
+// @nestjs/authentication uses (src/common/email.schema.ts).
+const email = normalizedEmailSchema;
 
 export const UserSchema = z
   .object({

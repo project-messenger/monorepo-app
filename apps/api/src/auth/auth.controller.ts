@@ -18,12 +18,15 @@ import {
   ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiOkResponse,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import {
   BadRequestResponseSchema,
   ErrorResponseSchema,
 } from '../common/error.schema.js';
+import { RATE_LIMITED } from '../rate-limit/rate-limit.description.js';
+import { RateLimit } from '../rate-limit/rate-limit.decorator.js';
 import {
   ForgotPasswordRequestSchema,
   LoginRequestSchema,
@@ -69,6 +72,7 @@ export class AuthController {
 
   @Post('register')
   @Public()
+  @RateLimit('register')
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiAcceptedResponse({
     standardSchema: RegisterResponseSchema,
@@ -83,6 +87,10 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
   })
+  @ApiTooManyRequestsResponse({
+    standardSchema: ErrorResponseSchema,
+    description: RATE_LIMITED,
+  })
   register(
     @Body({ schema: RegisterRequestSchema }) body: RegisterRequest,
   ): Promise<RegisterResponse> {
@@ -91,6 +99,7 @@ export class AuthController {
 
   @Post('login')
   @Public()
+  @RateLimit('login')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({
     standardSchema: UserSchema,
@@ -109,6 +118,10 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: `The password is right, but the email is not verified: \`errorCode: email_not_verified\`, no session. A new code is sent unless one went out less than 60 s ago; show the code screen. Without \`errorCode\`: ${CROSS_ORIGIN_REFUSED}`,
   })
+  @ApiTooManyRequestsResponse({
+    standardSchema: ErrorResponseSchema,
+    description: RATE_LIMITED,
+  })
   login(
     @Body({ schema: LoginRequestSchema }) body: LoginRequest,
   ): Promise<User> {
@@ -117,6 +130,7 @@ export class AuthController {
 
   @Post('verify-email')
   @Public()
+  @RateLimit('verify-email')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({
     standardSchema: UserSchema,
@@ -136,6 +150,10 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
   })
+  @ApiTooManyRequestsResponse({
+    standardSchema: ErrorResponseSchema,
+    description: RATE_LIMITED,
+  })
   verifyEmail(
     @Body({ schema: VerifyEmailRequestSchema }) body: VerifyEmailRequest,
   ): Promise<User> {
@@ -144,6 +162,7 @@ export class AuthController {
 
   @Post('verify-email/resend')
   @Public()
+  @RateLimit('verify-email-resend')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
@@ -157,6 +176,10 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
   })
+  @ApiTooManyRequestsResponse({
+    standardSchema: ErrorResponseSchema,
+    description: RATE_LIMITED,
+  })
   resendCode(
     @Body({ schema: ResendVerificationCodeRequestSchema })
     body: ResendVerificationCodeRequest,
@@ -166,6 +189,7 @@ export class AuthController {
 
   @Post('forgot-password')
   @Public()
+  @RateLimit('forgot-password')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
@@ -179,6 +203,10 @@ export class AuthController {
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
   })
+  @ApiTooManyRequestsResponse({
+    standardSchema: ErrorResponseSchema,
+    description: RATE_LIMITED,
+  })
   forgotPassword(
     @Body({ schema: ForgotPasswordRequestSchema }) body: ForgotPasswordRequest,
   ): void {
@@ -189,6 +217,7 @@ export class AuthController {
 
   @Post('reset-password')
   @Public()
+  @RateLimit('reset-password')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
@@ -201,6 +230,10 @@ export class AuthController {
   @ApiForbiddenResponse({
     standardSchema: ErrorResponseSchema,
     description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiTooManyRequestsResponse({
+    standardSchema: ErrorResponseSchema,
+    description: RATE_LIMITED,
   })
   async resetPassword(
     @Body({ schema: ResetPasswordRequestSchema }) body: ResetPasswordRequest,

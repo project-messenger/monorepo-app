@@ -16,9 +16,12 @@ import {
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { z } from 'zod';
+import { RATE_LIMITED } from '../rate-limit/rate-limit.description.js';
+import { RateLimit } from '../rate-limit/rate-limit.decorator.js';
 import { UserSchema, type User } from '../auth/auth.schema.js';
 import {
   BadRequestResponseSchema,
@@ -189,6 +192,7 @@ export class InvitationsController {
 
   @Post('by-token/:token/register')
   @Public()
+  @RateLimit('invitation-register')
   @ApiCreatedResponse({
     standardSchema: UserSchema,
     description:
@@ -210,6 +214,10 @@ export class InvitationsController {
     standardSchema: ErrorResponseSchema,
     description:
       'The invitation email has an account already: `errorCode: email_taken`. Sign in and accept the invitation instead.',
+  })
+  @ApiTooManyRequestsResponse({
+    standardSchema: ErrorResponseSchema,
+    description: RATE_LIMITED,
   })
   registerByToken(
     @Param('token', { schema: InvitationTokenSchema }) token: string,
