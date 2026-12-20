@@ -229,6 +229,45 @@ describe("InviteScreen", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("429 rate_limited при регистрации показывает сообщение о лимите", async () => {
+    server.use(
+      http.get(previewUrl, () => HttpResponse.json(PREVIEW)),
+      http.post(registerUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 429,
+            errorCode: "rate_limited",
+            message: "Too many requests. Please wait before trying again.",
+          },
+          { status: 429 },
+        ),
+      ),
+    );
+
+    renderScreen();
+
+    await userEvent.type(
+      await screen.findByLabelText("Имя"),
+      "Новый Пользователь",
+    );
+    await userEvent.type(screen.getByLabelText("Пароль"), "secret-pass-1");
+    await userEvent.type(
+      screen.getByLabelText("Подтверждение пароля"),
+      "secret-pass-1",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Слишком много попыток, попробуйте позже",
+    );
+    expect(
+      screen.getByRole("button", { name: "Создать аккаунт и войти" }),
+    ).toBeVisible();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it("5xx при регистрации: показывает восстановление, вход ведёт в пространство", async () => {
     server.use(
       http.get(previewUrl, () => HttpResponse.json(PREVIEW)),

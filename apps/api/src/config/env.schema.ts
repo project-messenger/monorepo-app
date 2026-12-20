@@ -43,6 +43,13 @@ const envObject = z.object({
     .trim()
     .min(1)
     .default('Messenger <noreply@messenger.test>'),
+  // Rate limiting of public auth routes (KAN-124). false turns it off
+  // completely: no Redis calls and no rate-limit headers.
+  RATE_LIMIT_ENABLED: z.stringbool().default(true),
+  // How many reverse proxies in front of the API may set X-Forwarded-For.
+  // Passed to Express `trust proxy`: 0 ignores the header (the socket address
+  // is the client), 1 trusts the nearest proxy (e.g. the dev Nginx).
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
 });
 
 // SMTP_USER and SMTP_PASSWORD are checked together, so the rule is on the whole object.

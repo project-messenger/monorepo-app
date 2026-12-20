@@ -97,6 +97,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password and invitation registration count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -151,6 +161,16 @@
           },
           "403": {
             "description": "The password is right, but the email is not verified: `errorCode: email_not_verified`, no session. A new code is sent unless one went out less than 60 s ago; show the code screen. Without `errorCode`: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password and invitation registration count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
             "content": {
               "application/json": {
                 "schema": {
@@ -219,6 +239,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password and invitation registration count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -256,6 +286,16 @@
           },
           "403": {
             "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password and invitation registration count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
             "content": {
               "application/json": {
                 "schema": {
@@ -307,6 +347,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password and invitation registration count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -344,6 +394,16 @@
           },
           "403": {
             "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password and invitation registration count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1796,6 +1856,16 @@
           },
           "409": {
             "description": "The invitation email has an account already: `errorCode: email_taken`. Sign in and accept the invitation instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password and invitation registration count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4197,7 +4267,8 @@
           "already_channel_member",
           "already_group_member",
           "group_member_limit",
-          "invalid_reset_token"
+          "invalid_reset_token",
+          "rate_limited"
         ]
       },
       "LoginRequest": {
