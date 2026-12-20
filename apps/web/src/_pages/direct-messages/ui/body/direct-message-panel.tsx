@@ -11,6 +11,7 @@ import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
 import { useMessageHistory } from "../../model/use-message-history";
 import { DirectMessageConnectionStatus } from "./connection-status";
+import { useDirectMessageComposer } from "../../model/use-direct-message-composer";
 
 type DirectMessagePanelProps = {
   conversationId: string;
@@ -23,6 +24,11 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
 
   const sessionQuery = useSession();
   const currentUser = sessionQuery.data;
+  const composer = useDirectMessageComposer(
+    currentUser?.id,
+    conversationId,
+    otherUser.isMember,
+  );
 
   const historyQuery = useMessageHistory(conversationId, !!currentUser);
 
@@ -159,7 +165,18 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
           <TypingIndicator name={otherUser.name} />
           <div className="flex flex-col gap-2">
             <DirectMessageConnectionStatus />
-            <MessageComposer placeholder="Сообщение…" />
+            <MessageComposer
+              placeholder="Сообщение…"
+              value={composer.draft}
+              onValueChange={composer.handleDraftChange}
+              onSend={() => void composer.handleSend()}
+              canSend={composer.canSend}
+              disabled={
+                !composer.isReady || composer.isSending || !otherUser.isMember
+              }
+              isSending={composer.isSending}
+              validationError={composer.validationError}
+            />
           </div>
         </>
       )}

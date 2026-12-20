@@ -1,4 +1,6 @@
 import { ApiError } from "@/shared/api";
+import { MESSAGE_TEXT_MAX_LENGTH } from "@app/shared";
+import type { ZodError } from "zod";
 
 const DIRECT_MESSAGE_UNAVAILABLE_MESSAGE =
   "Переписка не найдена или недоступна";
@@ -51,4 +53,21 @@ function getDirectMessageQueryError(error: unknown): DirectMessageQueryError {
   }
 }
 
-export { DIRECT_MESSAGE_UNAVAILABLE_MESSAGE, getDirectMessageQueryError };
+/** Определяет текст ошибки валидации сообщения. */
+function getMessageTextValidationError(error: ZodError): string | undefined {
+  if (error.issues.some((issue) => issue.code === "too_big")) {
+    return `Максимальная длина сообщения — ${MESSAGE_TEXT_MAX_LENGTH} символов`;
+  }
+
+  if (error.issues.some((issue) => issue.code === "custom")) {
+    return "Сообщение содержит недопустимые символы";
+  }
+
+  return undefined;
+}
+
+export {
+  DIRECT_MESSAGE_UNAVAILABLE_MESSAGE,
+  getDirectMessageQueryError,
+  getMessageTextValidationError,
+};

@@ -11,16 +11,21 @@ import { formatReplyCount } from "../../lib/format-reply-count";
 
 const messageItemVariants = cva("min-w-0 rounded-sm", {
   variants: {
+    variant: {
+      message: "",
+      "incoming-message": "mr-auto w-fit max-w-[80%]",
+      "outgoing-message": "ml-auto w-fit max-w-[80%]",
+    },
     selected: {
       true: "bg-muted",
       false: "",
     },
   },
   defaultVariants: {
+    variant: "message",
     selected: false,
   },
 });
-
 const messageTimeFormatter = new Intl.DateTimeFormat("ru-RU", {
   hour: "2-digit",
   minute: "2-digit",
@@ -28,6 +33,7 @@ const messageTimeFormatter = new Intl.DateTimeFormat("ru-RU", {
 });
 
 type MessageItemProps = {
+  variant?: "message" | "incoming-message" | "outgoing-message";
   authorName: string;
   message: Pick<Message, "text" | "createdAt">;
   isEdited?: boolean;
@@ -40,6 +46,7 @@ type MessageItemProps = {
 /** Карточка отдельного сообщения. */
 function MessageItem(props: MessageItemProps) {
   const {
+    variant = "message",
     authorName,
     message,
     isEdited = false,
@@ -52,12 +59,13 @@ function MessageItem(props: MessageItemProps) {
   return (
     <article
       className={messageItemVariants({
+        variant,
         selected: isThreadSelected,
       })}
     >
       <UserIdentity
         name={authorName}
-        variant="message"
+        variant={variant}
         meta={
           <div className="flex items-center gap-1 text-caption-small text-muted-foreground">
             <time dateTime={message.createdAt}>

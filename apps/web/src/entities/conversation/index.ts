@@ -8,3 +8,4 @@ export {
   updateDirectMessagesCache,
   refreshDirectMessagesLists,
 } from "./api/direct-messages/direct-messages-cache";
+export { useDirectMessageDraftStore } from "./model/direct-message-draft-store";

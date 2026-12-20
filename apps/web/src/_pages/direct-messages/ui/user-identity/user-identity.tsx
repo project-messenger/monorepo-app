@@ -10,13 +10,26 @@ const userIdentityVariants = cva("flex min-w-0 gap-3", {
     variant: {
       header: "items-center",
       message: "items-start",
+      "incoming-message": "items-start",
+      "outgoing-message": "flex-row-reverse items-start",
+    },
+  },
+});
+
+const userIdentityContentVariants = cva("flex min-w-0 flex-1 flex-col", {
+  variants: {
+    variant: {
+      header: "",
+      message: "",
+      "incoming-message": "rounded-lg bg-muted px-3 py-2",
+      "outgoing-message": "rounded-lg bg-primary/15 px-3 py-2",
     },
   },
 });
 
 type UserIdentityProps = {
   name: string;
-  variant: "header" | "message";
+  variant: "header" | "message" | "incoming-message" | "outgoing-message";
   meta?: ReactNode;
   children?: ReactNode;
 };
@@ -26,6 +39,8 @@ function UserIdentity(props: UserIdentityProps) {
   const { name, variant, meta, children } = props;
 
   const isHeader = variant === "header";
+  const isBubble =
+    variant === "incoming-message" || variant === "outgoing-message";
 
   return (
     <div className={userIdentityVariants({ variant })}>
@@ -33,7 +48,7 @@ function UserIdentity(props: UserIdentityProps) {
         <AvatarFallback>{getInitials(name)}</AvatarFallback>
       </Avatar>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={userIdentityContentVariants({ variant })}>
         <div className="flex items-start justify-between gap-2">
           <Typography
             as={isHeader ? "h1" : "span"}
@@ -43,10 +58,12 @@ function UserIdentity(props: UserIdentityProps) {
             {name}
           </Typography>
 
-          {meta && <div className="shrink-0">{meta}</div>}
+          {!isBubble && meta && <div className="shrink-0">{meta}</div>}
         </div>
 
         {children}
+
+        {isBubble && meta && <div className="mt-1 self-end">{meta}</div>}
       </div>
     </div>
   );

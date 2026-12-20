@@ -53,6 +53,12 @@ function buildMessageListEntries(
       type: "message",
       id: message.id,
       item: {
+        variant:
+          message.kind === "system" || !currentUser
+            ? "message"
+            : message.userId === currentUser.id
+              ? "outgoing-message"
+              : "incoming-message",
         authorName: getMessageAuthorName(
           message.userId,
           currentUser,
