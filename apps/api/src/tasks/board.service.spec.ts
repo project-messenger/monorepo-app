@@ -37,9 +37,11 @@ describe('BoardService', () => {
   });
 
   let queries: FakeQuery[];
+  let transactions: Record<string, string>[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
+    transactions = fake.transactions;
     return new BoardService(
       fake.db,
       projectRooms as unknown as ProjectRoomsService,
@@ -84,7 +86,7 @@ describe('BoardService', () => {
   }
 
   describe('findBoard', () => {
-    it('returns every column including empty ones with its active cards', async () => {
+    it('returns every column including empty ones with its active cards in one snapshot', async () => {
       const tasks = service([
         access(),
         [status1, status2],
@@ -93,6 +95,9 @@ describe('BoardService', () => {
 
       const board = await tasks.findBoard(me, workspace.id, project.id, {});
 
+      expect(transactions).toEqual([
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ]);
       expect(board).toEqual([
         {
           ...status1,

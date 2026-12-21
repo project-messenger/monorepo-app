@@ -89,4 +89,33 @@ describe('clearAssigneeForExcludedMember', () => {
 
     expect(fake.queries.map((query) => query.kind)).toEqual(['select']);
   });
+
+  it('inserts history and selects cards in batches to stay under the parameter limit', async () => {
+    const affected = Array.from({ length: 1001 }, (_, index) => ({
+      id: `task-${index + 1}`,
+    }));
+    const fake = fakeDatabase([[{ name: 'Ann' }], affected, [], [], [], []]);
+
+    const cards = await clearAssigneeForExcludedMember(
+      fake.db as unknown as Transaction,
+      { workspaceId },
+      userId,
+    );
+
+    expect(cards).toEqual([]);
+    expect(fake.queries.map((query) => query.kind)).toEqual([
+      'select',
+      'update',
+      'insert',
+      'insert',
+      'select',
+      'select',
+    ]);
+    expect(fake.queries[2]?.args.values).toHaveLength(1000);
+    expect(fake.queries[3]?.args.values).toHaveLength(1);
+    const firstCards = sqlOf(fake.queries[4]!);
+    const secondCards = sqlOf(fake.queries[5]!);
+    expect(firstCards.params).toHaveLength(1000);
+    expect(secondCards.params).toEqual(['task-1001']);
+  });
 });

@@ -27,6 +27,14 @@ import {
 } from './tasks.schema.js';
 import { tasks, taskStatuses } from './tasks.table.js';
 
+// A read only snapshot: columns and cards are read as of one moment, so a
+// concurrent column creation and move cannot hide an active task from the
+// answer (the task moved into a column the first query did not see).
+const SNAPSHOT = {
+  isolationLevel: 'repeatable read',
+  accessMode: 'read only',
+} as const;
+
 const boardColumnColumns = {
   id: taskStatuses.id,
   name: taskStatuses.name,
@@ -58,42 +66,44 @@ export class BoardService {
     projectId: string,
     query: BoardQuery,
   ): Promise<BoardColumnWithTasks[]> {
-    await findProjectMemberAccess(this.db, userId, workspaceId, projectId);
-    const columns = await this.selectColumns(this.db, projectId);
-    const conditions: SQL[] = [
-      eq(tasks.projectId, projectId),
-      isNull(tasks.archivedAt),
-    ];
-    if (query.assigneeId !== undefined) {
-      conditions.push(
-        query.assigneeId === 'none'
-          ? isNull(tasks.assigneeId)
-          : eq(tasks.assigneeId, query.assigneeId),
-      );
-    }
-    if (query.priority !== undefined) {
-      conditions.push(eq(tasks.priority, query.priority));
-    }
-    if (query.dueFrom !== undefined) {
-      conditions.push(gte(tasks.dueDate, query.dueFrom));
-    }
-    if (query.dueTo !== undefined) {
-      conditions.push(lte(tasks.dueDate, query.dueTo));
-    }
-    const rows = await taskQuery(this.db)
-      .where(and(...conditions))
-      .orderBy(asc(tasks.position), asc(tasks.id));
-    const byColumn = new Map<string, BoardColumnWithTasks['tasks']>();
-    for (const row of rows) {
-      const cards = byColumn.get(row.statusId);
-      const card = toTaskCard(row);
-      if (cards) cards.push(card);
-      else byColumn.set(row.statusId, [card]);
-    }
-    return columns.map((column) => ({
-      ...column,
-      tasks: byColumn.get(column.id) ?? [],
-    }));
+    return this.db.transaction(async (tx) => {
+      await findProjectMemberAccess(tx, userId, workspaceId, projectId);
+      const columns = await this.selectColumns(tx, projectId);
+      const conditions: SQL[] = [
+        eq(tasks.projectId, projectId),
+        isNull(tasks.archivedAt),
+      ];
+      if (query.assigneeId !== undefined) {
+        conditions.push(
+          query.assigneeId === 'none'
+            ? isNull(tasks.assigneeId)
+            : eq(tasks.assigneeId, query.assigneeId),
+        );
+      }
+      if (query.priority !== undefined) {
+        conditions.push(eq(tasks.priority, query.priority));
+      }
+      if (query.dueFrom !== undefined) {
+        conditions.push(gte(tasks.dueDate, query.dueFrom));
+      }
+      if (query.dueTo !== undefined) {
+        conditions.push(lte(tasks.dueDate, query.dueTo));
+      }
+      const rows = await taskQuery(tx)
+        .where(and(...conditions))
+        .orderBy(asc(tasks.position), asc(tasks.id));
+      const byColumn = new Map<string, BoardColumnWithTasks['tasks']>();
+      for (const row of rows) {
+        const cards = byColumn.get(row.statusId);
+        const card = toTaskCard(row);
+        if (cards) cards.push(card);
+        else byColumn.set(row.statusId, [card]);
+      }
+      return columns.map((column) => ({
+        ...column,
+        tasks: byColumn.get(column.id) ?? [],
+      }));
+    }, SNAPSHOT);
   }
 
   /** Appends a column to the board. Only a Project Admin. */
