@@ -48,8 +48,8 @@ export const MessageTextSchema = z
 // A UUID in lower case, as PostgreSQL returns it (see idSchema in apps/api).
 const IdSchema = z.uuid().toLowerCase();
 
-// Messages have a positive bigint `id`, sent as a decimal string.
-const MessageIdSchema = z
+/** Messages have a positive bigint `id`, sent as a decimal string. */
+export const MessageIdSchema = z
   .string()
   .regex(/^[1-9][0-9]{0,18}$/)
   // Only digits reach BigInt: Zod runs refine even when the regex failed.
@@ -105,6 +105,20 @@ export const MessageSchema = z
     text: z.string(),
     /** The source of a saved copy; `null` for an ordinary message. */
     savedFrom: SavedFromSchema.nullable(),
+    /** `id` of the root message this replies to; `null` for a root message. */
+    parentId: MessageIdSchema.nullable(),
+    /** Number of replies in the thread; `0` for a reply. */
+    replyCount: z.number().int().min(0),
+    /**
+     * When the latest reply in the thread was created; `null` when there are no
+     * replies or this message is a reply.
+     */
+    lastReplyAt: z.iso.datetime().nullable(),
+    /**
+     * Distinct authors of the thread's replies, the latest reply's author
+     * first; empty for a reply or a root without replies.
+     */
+    replyParticipantIds: z.array(z.uuid()),
     createdAt: z.iso.datetime(),
   })
   .meta({ id: "Message" });
@@ -114,8 +128,10 @@ export type Message = z.infer<typeof MessageSchema>;
  * Why the server did not do what the client asked:
  *
  * - `invalid_payload`: the payload failed its schema, the `clientId` was
- *   already used for a message in another conversation, or `savedFrom` was
- *   sent to a conversation other than the user's own self chat. A bug in the
+ *   already used for a message in another conversation, `savedFrom` was sent
+ *   to a conversation other than the user's own self chat, or `parentId` is
+ *   not a root user message of the same conversation (a reply to a reply, a
+ *   system message or a message of another conversation). A bug in the
  *   client; don't retry.
  * - `not_found`: no such conversation, or the user is not in it or no longer
  *   in its workspace; or `savedFrom` points to a source conversation or
@@ -136,12 +152,15 @@ export type MessageError = z.infer<typeof MessageErrorSchema>;
 /**
  * `message:send`: the client makes `clientId` with `crypto.randomUUID()`.
  * `savedFrom` is allowed only in the user's own self chat ("Избранное").
+ * `parentId` makes the message a reply in the thread of that root message;
+ * without it the message is a root.
  */
 export const SendMessagePayloadSchema = z.object({
   conversationId: IdSchema,
   clientId: IdSchema,
   text: MessageTextSchema,
   savedFrom: SavedFromSchema.optional(),
+  parentId: MessageIdSchema.optional(),
 });
 export type SendMessagePayload = z.infer<typeof SendMessagePayloadSchema>;
 
