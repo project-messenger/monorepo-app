@@ -44,6 +44,8 @@ export * from "./errorCode.zod.ts";
 export * from "./errorResponse.zod.ts";
 export * from "./fieldError.zod.ts";
 export * from "./forgotPasswordRequest.zod.ts";
+export * from "./githubAuthControllerCallbackParams.zod.ts";
+export * from "./githubAuthControllerStartParams.zod.ts";
 export * from "./githubAuthLinkControllerCallbackParams.zod.ts";
 export * from "./githubAuthLinkControllerStartLinkParams.zod.ts";
 export * from "./githubAutoTransitions.zod.ts";
