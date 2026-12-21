@@ -555,6 +555,12 @@ describe('Board, moves and blocked tasks (e2e, PostgreSQL, Redis)', () => {
         .put(`${columnsPath()}/order`)
         .send({ columnIds: [reversedIds[0], reversedIds[0]] })
         .expect(400);
+      await http(lead)
+        .put(`${columnsPath()}/order`)
+        .send({
+          columnIds: [reversedIds[0], reversedIds[0], ...reversedIds.slice(2)],
+        })
+        .expect(400);
       const reordered = await http(lead)
         .put(`${columnsPath()}/order`)
         .send({ columnIds: reversedIds })

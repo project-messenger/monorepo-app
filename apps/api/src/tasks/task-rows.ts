@@ -9,13 +9,13 @@ import { tasks, taskStatuses } from './tasks.table.js';
 export const taskAuthor = alias(users, 'task_author');
 export const taskAssignee = alias(users, 'task_assignee');
 
-export const taskRowColumns = {
+/** Columns of a task card: everything the board and task list return. */
+export const taskCardColumns = {
   id: tasks.id,
   projectId: tasks.projectId,
   projectKey: projects.key,
   number: tasks.number,
   title: tasks.title,
-  description: tasks.description,
   statusId: tasks.statusId,
   statusName: taskStatuses.name,
   authorId: tasks.authorId,
@@ -33,13 +33,18 @@ export const taskRowColumns = {
   updatedAt: tasks.updatedAt,
 };
 
-export type TaskRow = {
+/** Full-task columns, adding the description read only for a full task. */
+export const taskRowColumns = {
+  ...taskCardColumns,
+  description: tasks.description,
+};
+
+export type TaskCardRow = {
   id: string;
   projectId: string;
   projectKey: string;
   number: number;
   title: string;
-  description: string;
   statusId: string;
   statusName: string;
   authorId: string;
@@ -57,6 +62,11 @@ export type TaskRow = {
   updatedAt: Date;
 };
 
+export type TaskRow = TaskCardRow & {
+  description: string;
+};
+
+/** Tasks with every card field and the description, for full-task reads. */
 export function taskQuery(db: Database | Transaction) {
   return (
     db
@@ -64,6 +74,26 @@ export function taskQuery(db: Database | Transaction) {
       .from(tasks)
       // The key is read with the tasks themselves: a concurrent key change of
       // an empty project must not yield cards with a stale key.
+      .innerJoin(projects, eq(projects.id, tasks.projectId))
+      .innerJoin(
+        taskStatuses,
+        and(
+          eq(taskStatuses.id, tasks.statusId),
+          eq(taskStatuses.projectId, tasks.projectId),
+        ),
+      )
+      .innerJoin(taskAuthor, eq(taskAuthor.id, tasks.authorId))
+      .leftJoin(taskAssignee, eq(taskAssignee.id, tasks.assigneeId))
+  );
+}
+
+/** Tasks with only card fields, so board and list reads skip descriptions. */
+export function taskCardQuery(db: Database | Transaction) {
+  return (
+    db
+      .select(taskCardColumns)
+      .from(tasks)
+      // Same joins as taskQuery(): the project key and names come with the cards.
       .innerJoin(projects, eq(projects.id, tasks.projectId))
       .innerJoin(
         taskStatuses,
@@ -88,7 +118,18 @@ export async function findTaskRow(
   return row;
 }
 
-export function toTaskCard(row: TaskRow): TaskCard {
+export async function findTaskCardRow(
+  db: Database | Transaction,
+  projectId: string,
+  taskId: string,
+): Promise<TaskCardRow | undefined> {
+  const [row] = await taskCardQuery(db)
+    .where(and(eq(tasks.projectId, projectId), eq(tasks.id, taskId)))
+    .limit(1);
+  return row;
+}
+
+export function toTaskCard(row: TaskCardRow): TaskCard {
   return {
     id: row.id,
     key: `${row.projectKey}-${row.number}`,

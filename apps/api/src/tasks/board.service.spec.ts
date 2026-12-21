@@ -65,7 +65,6 @@ describe('BoardService', () => {
       projectKey: project.key,
       number: 1,
       title: 'Task',
-      description: '',
       statusId: status1.id,
       statusName: status1.name,
       authorId: me,
@@ -95,6 +94,18 @@ describe('BoardService', () => {
 
       const board = await tasks.findBoard(me, workspace.id, project.id, {});
 
+      const selectedTaskFields = queries
+        .map((query) => query.args.select)
+        .find(
+          (fields): fields is Record<string, unknown> =>
+            typeof fields === 'object' &&
+            fields !== null &&
+            'title' in fields &&
+            'number' in fields &&
+            'statusName' in fields,
+        );
+      expect(selectedTaskFields).toBeDefined();
+      expect(selectedTaskFields).not.toHaveProperty('description');
       expect(transactions).toEqual([
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       ]);
@@ -265,6 +276,20 @@ describe('BoardService', () => {
         await errorOf(
           tasks.reorderColumns(me, workspace.id, project.id, {
             columnIds: [status1.id],
+          }),
+        ),
+      ).toMatchObject({ status: 400 });
+      expect(writes()).toEqual([]);
+      expect(projectRooms.emitBoardColumnsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 when the list repeats a column even with the same length', async () => {
+      const tasks = service([...locked, [status1, status2]]);
+
+      expect(
+        await errorOf(
+          tasks.reorderColumns(me, workspace.id, project.id, {
+            columnIds: [status1.id, status1.id],
           }),
         ),
       ).toMatchObject({ status: 400 });

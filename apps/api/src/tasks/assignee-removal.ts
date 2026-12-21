@@ -3,7 +3,7 @@ import type { TaskCard } from '@app/shared';
 import type { Transaction } from '../database/database.js';
 import { projects } from '../projects/projects.table.js';
 import { users } from '../users/users.table.js';
-import { taskQuery, toTaskCard } from './task-rows.js';
+import { taskCardQuery, toTaskCard } from './task-rows.js';
 import { taskHistory, tasks } from './tasks.table.js';
 
 /**
@@ -65,7 +65,7 @@ export async function clearAssigneeForExcludedMember(
   const affectedIds = affected.map((task) => task.id);
   const cards: TaskCard[] = [];
   for (let i = 0; i < affectedIds.length; i += BATCH_SIZE) {
-    const rows = await taskQuery(tx).where(
+    const rows = await taskCardQuery(tx).where(
       inArray(tasks.id, affectedIds.slice(i, i + BATCH_SIZE)),
     );
     cards.push(...rows.map(toTaskCard));

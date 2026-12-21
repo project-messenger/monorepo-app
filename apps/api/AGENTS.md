@@ -352,7 +352,9 @@ socket.io in `src/realtime/` ([ADR-0018](../../docs/adr/0018-websocket-gateway.m
   that reason; other kinds use only their conversation room).
 - Project rooms `project:<projectId>` (`ProjectRoomsService`, `src/realtime/project-rooms.ts`, KAN-121) carry board
   and task events. A socket joins all its user's project rooms on connection with the same read-join-recheck
-  reconciliation (including the delayed retry after a failed check) as conversations. `ProjectsService.create()` joins the initial members, `ProjectMembersService.add()`
+  reconciliation as conversations, but a failed project read keeps the chat socket connected: it leaves the project
+  rooms already joined and retries the join-recheck after a pause (fail closed meanwhile; a failed conversation read
+  still closes the socket). `ProjectsService.create()` joins the initial members, `ProjectMembersService.add()`
   joins an added member, and removal/leaving from a project or workspace leaves those rooms using the same
   check-before-and-after join and compensating leave as channel rooms (ADR-0020); deleting a project or workspace
   clears the affected project rooms on every instance. Task and column mutations emit after commit through

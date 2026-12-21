@@ -16,7 +16,7 @@ import { canManageBoardColumns } from '../projects/project-permissions.js';
 import { projects } from '../projects/projects.table.js';
 import { ProjectRoomsService } from '../realtime/project-rooms.js';
 import { lockMembership } from '../workspaces/workspace-locks.js';
-import { taskQuery, toTaskCard } from './task-rows.js';
+import { taskCardQuery, toTaskCard } from './task-rows.js';
 import { POSITION_STEP } from './task-statuses.js';
 import {
   type BoardColumnWithTasks,
@@ -89,7 +89,7 @@ export class BoardService {
       if (query.dueTo !== undefined) {
         conditions.push(lte(tasks.dueDate, query.dueTo));
       }
-      const rows = await taskQuery(tx)
+      const rows = await taskCardQuery(tx)
         .where(and(...conditions))
         .orderBy(asc(tasks.position), asc(tasks.id));
       const byColumn = new Map<string, BoardColumnWithTasks['tasks']>();
@@ -212,6 +212,7 @@ export class BoardService {
         const currentIds = new Set(current.map((column) => column.id));
         if (
           body.columnIds.length !== current.length ||
+          new Set(body.columnIds).size !== current.length ||
           body.columnIds.some((id) => !currentIds.has(id))
         ) {
           throw new BadRequestException(

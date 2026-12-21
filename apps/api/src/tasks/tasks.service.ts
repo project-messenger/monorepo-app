@@ -41,8 +41,9 @@ import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import { POSITION_STEP } from './task-statuses.js';
 import {
   asTaskCard,
+  findTaskCardRow,
   findTaskRow,
-  taskQuery,
+  taskCardQuery,
   toTaskCard,
   type TaskRow,
 } from './task-rows.js';
@@ -243,7 +244,7 @@ export class TasksService {
     if (query.sourceMessageId !== undefined) {
       conditions.push(eq(tasks.sourceMessageId, query.sourceMessageId));
     }
-    const rows = await taskQuery(this.db)
+    const rows = await taskCardQuery(this.db)
       .where(and(...conditions))
       .orderBy(
         asc(taskStatuses.position),
@@ -527,7 +528,7 @@ export class TasksService {
           projectId,
         );
         await lockProject(tx, projectId);
-        const current = await findTaskRow(tx, projectId, taskId);
+        const current = await findTaskCardRow(tx, projectId, taskId);
         if (!current) throw taskNotFound();
         if (!canArchiveTask(projectRole)) {
           throw new ForbiddenException(
@@ -587,7 +588,7 @@ export class TasksService {
           projectId,
         );
         await lockProject(tx, projectId);
-        const current = await findTaskRow(tx, projectId, taskId);
+        const current = await findTaskCardRow(tx, projectId, taskId);
         if (!current) throw taskNotFound();
         if (!canArchiveTask(projectRole)) {
           throw new ForbiddenException(
@@ -650,7 +651,7 @@ export class TasksService {
           projectId,
         );
         await lockProject(tx, projectId);
-        const current = await findTaskRow(tx, projectId, taskId);
+        const current = await findTaskCardRow(tx, projectId, taskId);
         if (!current) throw taskNotFound();
         if (!canDeleteTask(projectRole)) {
           throw new ForbiddenException('Only a Project Admin may delete tasks');
@@ -683,7 +684,7 @@ export class TasksService {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
         await lockProject(tx, projectId);
-        const current = await findTaskRow(tx, projectId, taskId);
+        const current = await findTaskCardRow(tx, projectId, taskId);
         if (!current) throw taskNotFound();
         if (current.archivedAt !== null) throw taskArchived();
 
@@ -800,7 +801,7 @@ export class TasksService {
             newValue: { id: target.id, label: target.name },
           });
         }
-        const row = await findTaskRow(tx, projectId, taskId);
+        const row = await findTaskCardRow(tx, projectId, taskId);
         if (!row) throw taskNotFound();
         return {
           result: {

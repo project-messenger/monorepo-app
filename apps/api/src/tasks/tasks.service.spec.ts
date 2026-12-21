@@ -142,6 +142,18 @@ describe('TasksService', () => {
 
       const result = await tasks.findAll(me, workspace.id, project.id, {});
 
+      const selectedTaskFields = queries
+        .map((query) => query.args.select)
+        .find(
+          (fields): fields is Record<string, unknown> =>
+            typeof fields === 'object' &&
+            fields !== null &&
+            'title' in fields &&
+            'number' in fields &&
+            'statusName' in fields,
+        );
+      expect(selectedTaskFields).toBeDefined();
+      expect(selectedTaskFields).not.toHaveProperty('description');
       expect(result).toEqual([
         {
           id: 'task-1',
@@ -208,6 +220,17 @@ describe('TasksService', () => {
           { id: 'item-2', position: '2048' },
         ],
       });
+      const selectedTaskFields = queries
+        .map((query) => query.args.select)
+        .find(
+          (fields): fields is Record<string, unknown> =>
+            typeof fields === 'object' &&
+            fields !== null &&
+            'title' in fields &&
+            'number' in fields &&
+            'statusName' in fields,
+        );
+      expect(selectedTaskFields).toHaveProperty('description');
     });
 
     it('answers 404 for a missing task', async () => {
