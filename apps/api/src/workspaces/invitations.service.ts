@@ -16,6 +16,7 @@ import { ConversationsService } from '../conversations/conversations.service.js'
 import type { Database, Transaction } from '../database/database.js';
 import { invitationEmail } from '../mail/invitation-email.js';
 import { describeMailError } from '../mail/mail-error.js';
+import { notifications } from '../notifications/notifications.table.js';
 import { MailService } from '../mail/mail.service.js';
 import { UsersService, type PublicUser } from '../users/users.service.js';
 import { users } from '../users/users.table.js';
@@ -151,6 +152,17 @@ export class InvitationsService {
             'The email has a pending invitation to this workspace',
             { errorCode: 'invitation_pending' },
           );
+        }
+        const [recipient] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.email, email), isNotNull(users.emailVerifiedAt)));
+        if (recipient) {
+          await tx.insert(notifications).values({
+            recipientId: recipient.id,
+            type: 'workspace_invitation',
+            invitationId: created.id,
+          });
         }
         return { invitation: created, workspaceName: workspace.name };
       },

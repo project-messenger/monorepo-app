@@ -10,3 +10,4 @@ export * from '../workspaces/workspaces.table.js';
 export * from '../conversations/conversations.table.js';
 export * from '../projects/projects.table.js';
 export * from '../tasks/tasks.table.js';
+export * from '../notifications/notifications.table.js';

@@ -155,6 +155,25 @@ describe('InvitationsService', () => {
       });
     });
 
+    it('stores a notification for the verified recipient', async () => {
+      const invitations = service([
+        ...signedInAs('owner'),
+        [],
+        [invitation],
+        [{ id: 'user-bob' }],
+        [],
+        [],
+      ]);
+
+      await invitations.create(inviter, workspace.id, body);
+
+      expect(writes('insert')[1].args.values).toEqual({
+        recipientId: 'user-bob',
+        type: 'workspace_invitation',
+        invitationId: invitation.id,
+      });
+    });
+
     it('answers failed when the email fails, and logs no token or address', async () => {
       mail.send.mockRejectedValue(
         new Error(`550 rejected: ${invitation.email}`),
@@ -163,6 +182,7 @@ describe('InvitationsService', () => {
         ...signedInAs('owner'),
         [],
         [invitation],
+        [],
         [],
       ]);
 
@@ -181,7 +201,12 @@ describe('InvitationsService', () => {
 
     it('still answers with the status when storing it fails', async () => {
       // No answer left for the status UPDATE: fakeDatabase rejects it.
-      const invitations = service([...signedInAs('owner'), [], [invitation]]);
+      const invitations = service([
+        ...signedInAs('owner'),
+        [],
+        [invitation],
+        [],
+      ]);
 
       const created = await invitations.create(inviter, workspace.id, body);
 

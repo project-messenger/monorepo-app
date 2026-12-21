@@ -377,6 +377,74 @@ describe('Invitations (e2e)', () => {
     });
   });
 
+  describe('invite notifications', () => {
+    const path = '/api/notifications';
+    let invitee: TestUser;
+
+    beforeEach(async () => {
+      invitee = await createUser('Notification Recipient');
+      await db
+        .update(users)
+        .set({ emailVerifiedAt: new Date() })
+        .where(eq(users.id, invitee.id));
+    });
+
+    async function createInvitation(email = invitee.email): Promise<string> {
+      const { body } = await signedIn()
+        .post(invitationsPath)
+        .send({ email, role: 'member' })
+        .expect(201);
+      return body.id as string;
+    }
+
+    it('lists only the recipient’s notification and keeps the first read time', async () => {
+      const invitationId = await createInvitation();
+      await createInvitation(stranger.email);
+      await createInvitation(newEmail());
+      await signedIn(stranger).get(path).expect(200, []);
+      await signedIn(owner).get(path).expect(200, []);
+      const { body } = await signedIn(invitee).get(path).expect(200);
+      expect(body).toEqual([
+        {
+          id: expect.any(String),
+          type: 'workspace_invitation',
+          data: {
+            invitationId,
+            workspace: { id: workspaceId, name: 'Dev team' },
+          },
+          createdAt: expect.any(String),
+          readAt: null,
+        },
+      ]);
+      const readPath = `${path}/${body[0].id}/read`;
+      await signedIn(stranger).patch(readPath).expect(404);
+      const first = await signedIn(invitee).patch(readPath).expect(200);
+      expect(first.body).toEqual({
+        id: body[0].id,
+        readAt: expect.any(String),
+      });
+      await signedIn(invitee).patch(readPath).expect(200, first.body);
+      await signedIn(invitee)
+        .get(path)
+        .expect(200, [{ ...body[0], readAt: first.body.readAt }]);
+    });
+
+    it.each(['accept', 'decline', 'revoke'] as const)(
+      'removes the notification on %s',
+      async (action) => {
+        const id = await createInvitation();
+        if (action === 'revoke') {
+          await signedIn().delete(`${invitationsPath}/${id}`).expect(204);
+        } else {
+          await signedIn(invitee)
+            .post(`/api/invitations/${id}/${action}`)
+            .expect(action === 'accept' ? 200 : 204);
+        }
+        await signedIn(invitee).get(path).expect(200, []);
+      },
+    );
+  });
+
   describe('the recipient, by id', () => {
     let invitee: TestUser;
 

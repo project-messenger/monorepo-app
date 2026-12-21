@@ -1,9 +1,4 @@
-import {
-  Controller,
-  Get,
-  NotImplementedException,
-  Patch,
-} from '@nestjs/common';
+import { Controller, Get, Param, Patch } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiForbiddenResponse,
@@ -13,6 +8,10 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { z } from 'zod';
+import { CurrentUser } from '@nestjs/authentication';
+import { idSchema } from '../common/id.schema.js';
+import type { PublicUser } from '../users/users.service.js';
+import { NotificationsService } from './notifications.service.js';
 import {
   BadRequestResponseSchema,
   ErrorResponseSchema,
@@ -35,13 +34,14 @@ import {
   description: UNAUTHORIZED,
 })
 export class NotificationsController {
+  constructor(private readonly notifications: NotificationsService) {}
   @Get()
   @ApiOkResponse({
     standardSchema: z.array(NotificationSchema),
     description: 'The current user’s notifications, newest first.',
   })
-  findMine(): Promise<Notification[]> {
-    throw new NotImplementedException();
+  findMine(@CurrentUser() user: PublicUser): Promise<Notification[]> {
+    return this.notifications.findMine(user.id);
   }
 
   @Patch(':id/read')
@@ -63,7 +63,10 @@ export class NotificationsController {
     standardSchema: ErrorResponseSchema,
     description: 'No notification with this id for the current user.',
   })
-  markRead(): Promise<NotificationRead> {
-    throw new NotImplementedException();
+  markRead(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: idSchema }) id: string,
+  ): Promise<NotificationRead> {
+    return this.notifications.markRead(user.id, id);
   }
 }
