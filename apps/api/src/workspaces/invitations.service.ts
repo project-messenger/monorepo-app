@@ -18,6 +18,7 @@ import { invitationEmail } from '../mail/invitation-email.js';
 import { describeMailError } from '../mail/mail-error.js';
 import { notifications } from '../notifications/notifications.table.js';
 import { MailService } from '../mail/mail.service.js';
+import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { UsersService, type PublicUser } from '../users/users.service.js';
 import { users } from '../users/users.table.js';
 import {
@@ -86,6 +87,7 @@ export class InvitationsService {
     private readonly passwords: PasswordHasher,
     private readonly signInService: SignInService,
     private readonly conversations: ConversationsService,
+    private readonly realtime: RealtimeRooms,
   ) {}
 
   // The Owner and Admins.
@@ -102,7 +104,7 @@ export class InvitationsService {
     { email, role }: CreateInvitationRequest,
   ): Promise<WorkspaceInvitation> {
     const token = generateInvitationToken();
-    const { invitation, workspaceName } = await this.db.transaction(
+    const { invitation, workspaceName, recipient } = await this.db.transaction(
       async (tx) => {
         const { workspace, role: inviterRole } = await lockMembership(
           tx,
@@ -164,9 +166,19 @@ export class InvitationsService {
             invitationId: created.id,
           });
         }
-        return { invitation: created, workspaceName: workspace.name };
+        return {
+          invitation: created,
+          workspaceName: workspace.name,
+          recipient,
+        };
       },
     );
+    if (recipient) {
+      this.realtime.emitNotificationChanged(recipient.id, {
+        kind: 'created',
+        invitationId: invitation.id,
+      });
+    }
     return this.sendEmail(invitation, token, inviter.name, workspaceName);
   }
 
@@ -254,15 +266,26 @@ export class InvitationsService {
     workspaceId: string,
     invitationId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
+    const recipient = await this.db.transaction(async (tx) => {
       const { role } = await lockMembership(tx, userId, workspaceId);
       if (!canManageInvitations(role)) throw memberForbidden();
+      const [recipient] = await tx
+        .select({ id: notifications.recipientId })
+        .from(notifications)
+        .where(eq(notifications.invitationId, invitationId));
       const [deleted] = await tx
         .delete(invitations)
         .where(inWorkspace(workspaceId, invitationId))
         .returning({ id: invitations.id });
       if (!deleted) throw invitationNotFound();
+      return recipient;
     });
+    if (recipient) {
+      this.realtime.emitNotificationChanged(recipient.id, {
+        kind: 'removed',
+        invitationId,
+      });
+    }
   }
 
   // The recipient, by id: a signed-in user and the invitations to their email.
@@ -307,6 +330,10 @@ export class InvitationsService {
       )
       .returning({ id: invitations.id });
     if (!deleted) throw invitationNotFound();
+    this.realtime.emitNotificationChanged(user.id, {
+      kind: 'removed',
+      invitationId,
+    });
   }
 
   // The recipient, by the token from the email link.
@@ -391,20 +418,29 @@ export class InvitationsService {
     user: PublicUser,
     where: SQL | undefined,
   ): Promise<Workspace> {
-    const workspace = await this.db.transaction(async (tx) => {
-      const invitation = await takeInvitation(tx, where);
-      // The throw rolls the DELETE back: the invitation stays for its owner.
-      if (invitation.email !== user.email) {
-        throw new ForbiddenException('The invitation is for another email', {
-          errorCode: 'invitation_email_mismatch',
-        });
-      }
-      await addMember(tx, invitation, user.id);
-      return { ...invitation.workspace, role: invitation.role };
-    });
+    const { workspace, invitationId } = await this.db.transaction(
+      async (tx) => {
+        const invitation = await takeInvitation(tx, where);
+        // The throw rolls the DELETE back: the invitation stays for its owner.
+        if (invitation.email !== user.email) {
+          throw new ForbiddenException('The invitation is for another email', {
+            errorCode: 'invitation_email_mismatch',
+          });
+        }
+        await addMember(tx, invitation, user.id);
+        return {
+          workspace: { ...invitation.workspace, role: invitation.role },
+          invitationId: invitation.id,
+        };
+      },
+    );
     // After the commit: someone removed before and invited again gets the
     // messages of their old direct conversations on open sockets at once,
     // without reconnecting (ADR-0019).
+    this.realtime.emitNotificationChanged(user.id, {
+      kind: 'removed',
+      invitationId,
+    });
     await this.conversations.joinWorkspaceRooms(user.id, workspace.id);
     return workspace;
   }
@@ -484,7 +520,11 @@ async function takeInvitation(tx: Transaction, where: SQL | undefined) {
   const [invitation] = await tx
     .delete(invitations)
     .where(and(where, eq(invitations.workspaceId, found.workspaceId)))
-    .returning({ email: invitations.email, role: invitations.role });
+    .returning({
+      id: invitations.id,
+      email: invitations.email,
+      role: invitations.role,
+    });
   // No workspace: it was deleted, and its invitations with it.
   if (!workspace || !invitation) throw invitationNotFound();
   return { workspace, ...invitation };

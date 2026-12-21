@@ -58,6 +58,12 @@ export interface ClientToServerEvents {
   ) => void;
 }
 
+export const NotificationChangedSchema = z.object({
+  kind: z.enum(['created', 'read', 'removed']),
+  invitationId: z.uuid(),
+});
+export type NotificationChanged = z.infer<typeof NotificationChangedSchema>;
+
 /** Events the server sends. */
 export interface ServerToClientEvents {
   /**
@@ -66,6 +72,7 @@ export interface ServerToClientEvents {
    * `message:sync`. An older or repeated number is not a gap.
    */
   'message:new': (message: Message) => void;
+  'notification:changed': (change: NotificationChanged) => void;
   /** See `SocketExceptionSchema`. */
   exception: (error: SocketException) => void;
 }

@@ -9,6 +9,7 @@ import { NotificationsService } from './notifications/notifications.service.js';
 import { NotificationsController } from './notifications/notifications.controller.js';
 import { ProjectsModule } from './projects/projects.module.js';
 import { RateLimitModule } from './rate-limit/rate-limit.module.js';
+import { RealtimeRoomsModule } from './realtime/realtime-rooms.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
@@ -33,6 +34,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     ProjectsModule,
     TasksModule,
     RealtimeModule,
+    RealtimeRoomsModule,
   ],
 })
 export class AppModule {}

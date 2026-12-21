@@ -19,6 +19,7 @@ import {
   workspaces,
 } from './../src/workspaces/workspaces.table.js';
 import { countMessages, findMessage, findMessages } from './mailpit.js';
+import { connectSocket, type TestSocket } from './socket-client.js';
 
 // Contract KAN-74, implementation KAN-79. Most routes need a session (KAN-58),
 // so the tests sign in as fresh users; the link preview and registration by
@@ -427,6 +428,52 @@ describe('Invitations (e2e)', () => {
       await signedIn(invitee)
         .get(path)
         .expect(200, [{ ...body[0], readAt: first.body.readAt }]);
+    });
+
+    it('sends creation, read and removal to both recipient tabs only', async () => {
+      await app.listen(0, '127.0.0.1');
+      const port = Number(new URL(await app.getUrl()).port);
+      const event = 'notification:changed';
+      const sockets: TestSocket[] = [];
+      try {
+        for (const user of [invitee, invitee, stranger]) {
+          const result = await connectSocket(port, {
+            cookie: user.cookie,
+            origin: 'http://localhost:3000',
+          });
+          if (!result.connected) throw new Error(result.error);
+          sockets.push(result.socket);
+        }
+        const [first, second, unrelated] = sockets;
+        const invitationId = await createInvitation();
+        const tabs = [first, second];
+        for (const tab of tabs) {
+          expect(await tab.waitFor(event)).toEqual({
+            kind: 'created',
+            invitationId,
+          });
+        }
+        const { body } = await signedIn(invitee).get(path).expect(200);
+        await signedIn(invitee).patch(`${path}/${body[0].id}/read`).expect(200);
+        for (const tab of tabs) {
+          expect(await tab.waitFor(event, 2)).toEqual({
+            kind: 'read',
+            invitationId,
+          });
+        }
+        await signedIn()
+          .delete(`${invitationsPath}/${invitationId}`)
+          .expect(204);
+        for (const tab of tabs) {
+          expect(await tab.waitFor(event, 3)).toEqual({
+            kind: 'removed',
+            invitationId,
+          });
+        }
+        expect(unrelated.received(event)).toEqual([]);
+      } finally {
+        for (const socket of sockets) socket.close();
+      }
     });
 
     it.each(['accept', 'decline', 'revoke'] as const)(

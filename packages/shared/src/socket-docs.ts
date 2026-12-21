@@ -8,6 +8,7 @@ import {
   type MessageError,
 } from "./schemas/message.ts";
 import {
+  NotificationChangedSchema,
   SocketExceptionSchema,
   type ClientToServerEvents,
   type ServerToClientEvents,
@@ -178,6 +179,20 @@ export const serverToClientEventDocs = {
         replyParticipantIds:
           "Для корня — уникальные `userId` авторов ответов, от недавних к ранним; у ответа всегда `[]`.",
         createdAt: "Время создания, ISO 8601.",
+      },
+    },
+  },
+  "notification:changed": {
+    summary: "Изменилось уведомление о приглашении. Событие получают все соединения адресата.",
+    notes: [
+      "Событие отправляется после фиксации изменения в БД. Перечитайте уведомления и входящие приглашения по HTTP также после подключения и переподключения.",
+    ],
+    payload: {
+      schema: NotificationChangedSchema,
+      typeName: "NotificationChanged",
+      fields: {
+        kind: "Создано (`created`), прочитано (`read`) или удалено (`removed`).",
+        invitationId: "UUID входящего приглашения.",
       },
     },
   },

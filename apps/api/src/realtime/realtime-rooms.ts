@@ -1,4 +1,4 @@
-import type { Message } from '@app/shared';
+import type { Message, NotificationChanged } from '@app/shared';
 import { Injectable, Module } from '@nestjs/common';
 import { chatRoom, userRoom } from './rooms.js';
 import type { AppServer } from './socket.types.js';
@@ -41,6 +41,11 @@ export class RealtimeRooms {
     const from = userRoom(userId);
     this.server.local.in(from).socketsLeave([...rooms]);
     this.server.in(from).socketsLeave([...rooms]);
+  }
+
+  /** Sends a notification change to all the recipient's connections. */
+  emitNotificationChanged(userId: string, change: NotificationChanged): void {
+    this.server?.to(userRoom(userId)).emit('notification:changed', change);
   }
 
   /**

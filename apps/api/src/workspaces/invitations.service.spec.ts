@@ -4,6 +4,7 @@ import type { ConfigService } from '@nestjs/config';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { Env } from '../config/env.schema.js';
 import type { ConversationsService } from '../conversations/conversations.service.js';
+import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import type { MailService } from '../mail/mail.service.js';
 import type { UsersService } from '../users/users.service.js';
 import { hashInvitationToken } from './invitation-token.js';
@@ -61,6 +62,7 @@ describe('InvitationsService', () => {
       passwords,
       signInService as unknown as SignInService,
       conversations as unknown as ConversationsService,
+      new RealtimeRooms(),
     );
   }
   const writes = (kind: string) =>
@@ -259,7 +261,7 @@ describe('InvitationsService', () => {
   });
 
   it('cancel answers 404 when nothing was deleted', async () => {
-    const invitations = service([...signedInAs('owner'), []]);
+    const invitations = service([...signedInAs('owner'), [], []]);
 
     expect(
       await errorOf(invitations.cancel(inviter.id, workspace.id, 'inv-x')),
