@@ -67,6 +67,13 @@ function errorCodeOf(error: unknown): string | undefined {
   return (error.body as ErrorBody).errorCode;
 }
 
+// Приоритет: несовпадение email важнее устаревшей ссылки, иначе — общий текст.
+function acceptErrorMessage(code: string | undefined, is404: boolean): string {
+  if (code === "invitation_email_mismatch") return ACCEPT_ERROR_EMAIL_MISMATCH;
+  if (is404) return LINK_STALE_TEXT;
+  return ACCEPT_ERROR_GENERIC;
+}
+
 // Состояния страницы /invite/[token]: то, что показывает UI, выводится из
 // preview-запроса, сессии и состояния мутаций.
 // Те же ключи кэша, что сбрасывает refresh на /overview: список пространств
@@ -233,13 +240,7 @@ export function useInvitePage(token: string) {
         onError: (error) => {
           const code = errorCodeOf(error);
           const is404 = error instanceof ApiError && error.status === 404;
-          setAcceptError(
-            code === "invitation_email_mismatch"
-              ? ACCEPT_ERROR_EMAIL_MISMATCH
-              : is404
-                ? LINK_STALE_TEXT
-                : ACCEPT_ERROR_GENERIC,
-          );
+          setAcceptError(acceptErrorMessage(code, is404));
         },
       },
     );
