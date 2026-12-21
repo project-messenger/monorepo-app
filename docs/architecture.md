@@ -85,8 +85,9 @@ Swagger UI — `/api/docs` на запущенном бэкенде, а файл
 Вход по email и паролю, сессия на сервере в `httpOnly`-cookie (пакет `@nestjs/authentication`), без JWT. Решение,
 контракт эндпоинтов `/api/auth/*` и формат ошибок — [ADR-0013](./adr/0013-auth-server-session.md). Фронтенд ходит
 к API через `apiFetch` с `credentials: 'include'` и не хранит токен сам —
-[«Запросы к бэкенду»](../apps/web/docs/state-and-data.md#запросы-к-бэкенду-хуки-orval). Вход через GitHub — позже,
-отдельной задачей.
+[«Запросы к бэкенду»](../apps/web/docs/state-and-data.md#запросы-к-бэкенду-хуки-orval). Вход через GitHub (KAN-56) —
+OAuth2 GitHub App на тех же серверных сессиях; поток для фронтенда — в
+[«Регистрация и вход»](./auth-flows.md#вход-через-github).
 
 ## Переменные окружения
 

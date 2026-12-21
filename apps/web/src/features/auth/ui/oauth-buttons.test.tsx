@@ -21,7 +21,7 @@ describe("OAuthButtons", () => {
   it("показывает только кнопку GitHub для входа", () => {
     render(<OAuthButtons intent="login" />);
 
-    expect(hrefOf("Войти через GitHub").pathname).toBe("/auth/github");
+    expect(hrefOf("Войти через GitHub").pathname).toBe("/api/auth/github");
 
     expect(
       screen.queryByRole("button", { name: "Войти через Google" }),

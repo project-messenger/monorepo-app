@@ -10,7 +10,10 @@
 Способ входа выбран: email и пароль, серверная сессия в `httpOnly`-cookie —
 [ADR-0013](../adr/0013-auth-server-session.md). Бэкенд сделан в KAN-58: регистрация, вход, выход и `GET /api/auth/me`
 работают по контракту. В KAN-78 добавлен код из письма: сессия только после него —
-[ADR-0017](../adr/0017-email-verification-code.md). Здесь — что осталось.
+[ADR-0017](../adr/0017-email-verification-code.md). В KAN-56 добавлен вход через GitHub (OAuth2 GitHub App):
+`GET /api/auth/github` и `GET /api/auth/github/callback`, таблица `user_github_accounts`, привязка по `github_id` или
+подтверждённому email; контракт и поток — в [`docs/auth-flows.md`](../auth-flows.md#вход-через-github). Здесь — что
+осталось.
 
 ## Бэкенд
 

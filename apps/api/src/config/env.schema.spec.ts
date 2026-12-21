@@ -89,6 +89,8 @@ describe('envSchema', () => {
     'SMTP_USER',
     'SMTP_PASSWORD',
     'MAIL_FROM',
+    'GITHUB_CLIENT_ID',
+    'GITHUB_CLIENT_SECRET',
   ])('rejects an empty %s', (key) => {
     const result = envSchema.safeParse({ [key]: '' });
 
@@ -169,6 +171,44 @@ describe('envSchema', () => {
 
       expect(result.success).toBe(false);
       expect(result.error?.issues[0]?.path).toEqual(['SMTP_PASSWORD']);
+    },
+  );
+
+  it('accepts GitHub OAuth credentials with an optional callback URL', () => {
+    expect(
+      envSchema.parse({
+        GITHUB_CLIENT_ID: ' client ',
+        GITHUB_CLIENT_SECRET: 'secret',
+        GITHUB_OAUTH_CALLBACK_URL:
+          'http://localhost:3001/api/auth/github/callback',
+      }),
+    ).toMatchObject({
+      GITHUB_CLIENT_ID: 'client',
+      GITHUB_CLIENT_SECRET: 'secret',
+      GITHUB_OAUTH_CALLBACK_URL:
+        'http://localhost:3001/api/auth/github/callback',
+    });
+  });
+
+  it.each([{ GITHUB_CLIENT_ID: 'id' }, { GITHUB_CLIENT_SECRET: 'secret' }])(
+    'rejects only one of GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET: %o',
+    (env) => {
+      const result = envSchema.safeParse(env);
+
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]?.path).toEqual(['GITHUB_CLIENT_SECRET']);
+    },
+  );
+
+  it.each(['', 'not-a-url', 'ftp://github.example/callback'])(
+    'rejects GITHUB_OAUTH_CALLBACK_URL=%s',
+    (value) => {
+      const result = envSchema.safeParse({ GITHUB_OAUTH_CALLBACK_URL: value });
+
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]?.path).toEqual([
+        'GITHUB_OAUTH_CALLBACK_URL',
+      ]);
     },
   );
 });

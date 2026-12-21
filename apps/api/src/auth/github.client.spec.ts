@@ -1,0 +1,283 @@
+import type { ConfigService } from '@nestjs/config';
+import type { Env } from '../config/env.schema.js';
+import { GithubOAuthClient, GithubOAuthError } from './github.client.js';
+
+const CLIENT_ID = 'client-id-test';
+const CLIENT_SECRET = 'client-secret-test';
+const TOKEN = 'gho_secret_access_token';
+
+type ConfigValues = Partial<Record<keyof Env, string | undefined>>;
+
+function config(values: ConfigValues): ConfigService<Env, true> {
+  return {
+    get: (key: keyof Env) => values[key],
+  } as unknown as ConfigService<Env, true>;
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('GithubOAuthClient', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  describe('configuration', () => {
+    it('needs both the client id and the secret', () => {
+      expect(
+        new GithubOAuthClient(
+          config({ GITHUB_CLIENT_ID: CLIENT_ID }),
+        ).isConfigured(),
+      ).toBe(false);
+      expect(
+        new GithubOAuthClient(
+          config({ GITHUB_CLIENT_SECRET: CLIENT_SECRET }),
+        ).isConfigured(),
+      ).toBe(false);
+      expect(
+        new GithubOAuthClient(
+          config({
+            GITHUB_CLIENT_ID: CLIENT_ID,
+            GITHUB_CLIENT_SECRET: CLIENT_SECRET,
+          }),
+        ).isConfigured(),
+      ).toBe(true);
+    });
+
+    it('builds the authorize URL with the state and callback', () => {
+      const client = new GithubOAuthClient(
+        config({
+          GITHUB_CLIENT_ID: CLIENT_ID,
+          GITHUB_CLIENT_SECRET: CLIENT_SECRET,
+        }),
+      );
+
+      const url = new URL(
+        client.authorizeUrl(
+          'state-123',
+          'http://localhost:3001/api/auth/github/callback',
+        ),
+      );
+
+      expect(url.origin + url.pathname).toBe(
+        'https://github.com/login/oauth/authorize',
+      );
+      expect(url.searchParams.get('client_id')).toBe(CLIENT_ID);
+      expect(url.searchParams.get('state')).toBe('state-123');
+      expect(url.searchParams.get('redirect_uri')).toBe(
+        'http://localhost:3001/api/auth/github/callback',
+      );
+      expect(url.searchParams.get('scope')).toBeNull();
+    });
+
+    it('throws a fixed error without credentials when not configured', () => {
+      const client = new GithubOAuthClient(config({}));
+      expect(() =>
+        client.authorizeUrl('state-123', 'http://localhost/cb'),
+      ).toThrow(new GithubOAuthError('GitHub OAuth is not configured'));
+    });
+  });
+
+  describe('exchangeCode', () => {
+    const configured = () =>
+      new GithubOAuthClient(
+        config({
+          GITHUB_CLIENT_ID: CLIENT_ID,
+          GITHUB_CLIENT_SECRET: CLIENT_SECRET,
+        }),
+      );
+
+    it('posts the code on the server and returns the access token', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ access_token: TOKEN, token_type: 'bearer' }),
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(
+        configured().exchangeCode('code-123', 'http://localhost:3001/cb'),
+      ).resolves.toBe(TOKEN);
+
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://github.com/login/oauth/access_token');
+      expect(init.method).toBe('POST');
+      expect(init.headers).toMatchObject({
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      });
+      expect(init.body).toBe(
+        new URLSearchParams({
+          client_id: CLIENT_ID,
+          client_secret: CLIENT_SECRET,
+          code: 'code-123',
+          redirect_uri: 'http://localhost:3001/cb',
+        }).toString(),
+      );
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it.each([
+      ['an HTTP error', () => jsonResponse({}, 500), /failed with 500/],
+      [
+        'an OAuth error body',
+        () => jsonResponse({ error: 'bad_verification_code' }),
+        /returned no token/,
+      ],
+      [
+        'an empty token',
+        () => jsonResponse({ access_token: '' }),
+        /returned no token/,
+      ],
+      [
+        'invalid JSON',
+        () => new Response('not-json', { status: 200 }),
+        /invalid JSON/,
+      ],
+    ])(
+      'fails on %s without leaking values',
+      async (_name, response, message) => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response()));
+
+        const error = await configured()
+          .exchangeCode('secret-code', 'http://localhost/cb')
+          .then(
+            () => undefined,
+            (err: unknown) => err,
+          );
+
+        expect(error).toBeInstanceOf(GithubOAuthError);
+        expect((error as Error).message).toMatch(message);
+        expect((error as Error).message).not.toContain('secret-code');
+        expect((error as Error).message).not.toContain(CLIENT_SECRET);
+        expect((error as Error).message).not.toContain(TOKEN);
+      },
+    );
+
+    it('turns a network error into a fixed error', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockRejectedValue(new Error(`request failed for code-123 ${TOKEN}`)),
+      );
+
+      const error = await configured()
+        .exchangeCode('code-123', 'http://localhost/cb')
+        .then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+
+      expect(error).toBeInstanceOf(GithubOAuthError);
+      expect((error as Error).message).toBe(
+        'GitHub token exchange request failed',
+      );
+    });
+  });
+
+  describe('fetchUser and fetchEmails', () => {
+    const configured = () =>
+      new GithubOAuthClient(
+        config({
+          GITHUB_CLIENT_ID: CLIENT_ID,
+          GITHUB_CLIENT_SECRET: CLIENT_SECRET,
+        }),
+      );
+
+    it('reads the numeric id, login and name with the Bearer token', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ id: 123456789, login: ' ann ', name: 'Ann Smith' }),
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(configured().fetchUser(TOKEN)).resolves.toEqual({
+        id: '123456789',
+        login: 'ann',
+        name: 'Ann Smith',
+      });
+
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://api.github.com/user');
+      expect(init.headers).toMatchObject({
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${TOKEN}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+      });
+    });
+
+    it('accepts a decimal string id and a missing name', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            jsonResponse({ id: '9007199254740993', login: 'ann' }),
+          ),
+      );
+
+      await expect(configured().fetchUser(TOKEN)).resolves.toEqual({
+        id: '9007199254740993',
+        login: 'ann',
+        name: null,
+      });
+    });
+
+    it.each([
+      { id: 0, login: 'ann' },
+      { id: -1, login: 'ann' },
+      { id: 1.5, login: 'ann' },
+      { id: Number.MAX_SAFE_INTEGER + 1, login: 'ann' },
+      { id: 'abc', login: 'ann' },
+      { id: 1, login: ' ' },
+    ])('rejects an invalid user response %j', async (body) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(body)));
+
+      await expect(configured().fetchUser(TOKEN)).rejects.toThrow(
+        'GitHub user response is invalid',
+      );
+    });
+
+    it('filters the email list down to well-formed entries', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            jsonResponse([
+              { email: 'ann@example.com', primary: true, verified: true },
+              { email: 'broken' },
+              null,
+            ]),
+          ),
+      );
+
+      await expect(configured().fetchEmails(TOKEN)).resolves.toEqual([
+        { email: 'ann@example.com', primary: true, verified: true },
+      ]);
+    });
+
+    it('fails on non-2xx and invalid responses', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, 403)));
+      await expect(configured().fetchUser(TOKEN)).rejects.toThrow(
+        'GitHub user request failed with 403',
+      );
+
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, 404)));
+      await expect(configured().fetchEmails(TOKEN)).rejects.toThrow(
+        'GitHub email request failed with 404',
+      );
+
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({})));
+      await expect(configured().fetchEmails(TOKEN)).rejects.toThrow(
+        'GitHub email response is invalid',
+      );
+    });
+  });
+});
