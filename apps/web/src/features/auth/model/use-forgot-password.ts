@@ -55,7 +55,19 @@ export function useForgotPassword(
     };
   }, [now, resendAvailableAt]);
 
+  const secondsRemaining =
+    resendAvailableAt === null
+      ? 0
+      : Math.max(0, Math.ceil((resendAvailableAt - now) / 1000));
+  const canRequest = !requestAccepted || secondsRemaining === 0;
+  const timeLabel = formatPasswordResetCountdown(secondsRemaining);
+
   const onFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    if (!canRequest) {
+      event.preventDefault();
+      return;
+    }
+
     if (submitInFlight.current) {
       event.preventDefault();
       return;
@@ -98,13 +110,6 @@ export function useForgotPassword(
       clearErrors("email");
     },
   });
-
-  const secondsRemaining =
-    resendAvailableAt === null
-      ? 0
-      : Math.max(0, Math.ceil((resendAvailableAt - now) / 1000));
-  const canRequest = !requestAccepted || secondsRemaining === 0;
-  const timeLabel = formatPasswordResetCountdown(secondsRemaining);
 
   return {
     requestAccepted,

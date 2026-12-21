@@ -71,17 +71,20 @@ describe("ForgotPasswordForm", () => {
         "Если аккаунт с таким email зарегистрирован, мы отправили на него ссылку для сброса пароля.",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("Отправить ещё раз через 00:01"),
-    ).toBeInTheDocument();
+    const resendButton = screen.getByRole("button", {
+      name: "Отправить ещё раз через 00:01",
+    });
+    expect(resendButton).toBeDisabled();
 
-    const resendButton = await screen.findByRole("button", {
+    await user.click(emailInput);
+    await user.keyboard("{Enter}");
+    expect(request).toHaveBeenCalledTimes(1);
+
+    const availableButton = await screen.findByRole("button", {
       name: "Отправить ссылку",
     });
-    await user.click(resendButton);
-    expect(
-      screen.getByText("Отправить ещё раз через 00:01"),
-    ).toBeInTheDocument();
+    expect(availableButton).toBeEnabled();
+    await user.click(availableButton);
     expect(request).toHaveBeenCalledTimes(2);
     expect(requestBodies).toEqual([
       { email: "you@company.ru" },

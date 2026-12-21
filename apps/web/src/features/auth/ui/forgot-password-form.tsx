@@ -61,31 +61,27 @@ export function ForgotPasswordForm({
             {...emailField}
           />
 
-          {canRequest ? (
-            <Button
-              type="submit"
-              size="auth"
-              className="w-full justify-between"
-              disabled={isPending}
-            >
-              {isPending
-                ? passwordResetCopy.forgot.submitting
-                : passwordResetCopy.forgot.submit}
-              {isPending ? (
-                <LoaderCircle
-                  data-icon="inline-end"
-                  className="animate-spin"
-                  aria-hidden="true"
-                />
-              ) : (
-                <ArrowRight data-icon="inline-end" aria-hidden="true" />
-              )}
-            </Button>
-          ) : (
-            <Typography variant="body-small" className="text-muted-foreground">
-              {passwordResetCopy.forgot.resendCountdown(timeLabel)}
-            </Typography>
-          )}
+          <Button
+            type="submit"
+            size="auth"
+            className="w-full justify-between"
+            disabled={isPending || !canRequest}
+          >
+            {isPending
+              ? passwordResetCopy.forgot.submitting
+              : canRequest
+                ? passwordResetCopy.forgot.submit
+                : passwordResetCopy.forgot.resendCountdown(timeLabel)}
+            {isPending ? (
+              <LoaderCircle
+                data-icon="inline-end"
+                className="animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <ArrowRight data-icon="inline-end" aria-hidden="true" />
+            )}
+          </Button>
         </FieldGroup>
       </form>
 
