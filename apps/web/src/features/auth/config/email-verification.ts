@@ -1,4 +1,5 @@
 import { AUTH_TOAST_OPTIONS } from "./auth";
+import { formatCountdown } from "./countdown";
 
 export const EMAIL_VERIFICATION_RESEND_DELAY_SECONDS = 60;
 export const EMAIL_VERIFICATION_TOAST_OPTIONS = AUTH_TOAST_OPTIONS;
@@ -34,8 +35,4 @@ export const emailVerificationCopy = {
   verifyError: "Не удалось подтвердить код. Попробуйте ещё раз.",
 } as const;
 
-export function formatResendCountdown(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = seconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
-}
+export { formatCountdown as formatResendCountdown };

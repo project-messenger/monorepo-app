@@ -92,8 +92,10 @@ describe("ForgotPasswordForm", () => {
     ]);
   });
 
-  it("starts the default 60-second countdown and resets it when the email changes", async () => {
+  it("keeps each email's accepted state and cooldown when switching between emails", async () => {
     const user = userEvent.setup();
+    const sentAt = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(sentAt);
     server.use(
       http.post(
         forgotPasswordUrl,
@@ -120,6 +122,26 @@ describe("ForgotPasswordForm", () => {
     expect(
       screen.getByRole("button", { name: "Отправить ссылку" }),
     ).toBeInTheDocument();
+
+    vi.spyOn(Date, "now").mockReturnValue(sentAt + 5_000);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await user.clear(emailInput);
+    await user.type(emailInput, " YOU@COMPANY.RU ");
+
+    expect(
+      screen.getByText(
+        "Если аккаунт с таким email зарегистрирован, мы отправили на него ссылку для сброса пароля.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Отправить ещё раз через 00:55",
+      }),
+    ).toBeDisabled();
   });
 
   it("recalculates the cooldown from elapsed time when the tab becomes visible", async () => {
@@ -212,6 +234,9 @@ describe("ForgotPasswordForm", () => {
         { duration: 5000, closeButton: true },
       ),
     );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Не удалось отправить письмо. Попробуйте ещё раз",
+    );
     expect(
       screen.queryByText("Trusted origin configuration details"),
     ).not.toBeInTheDocument();
@@ -222,10 +247,19 @@ describe("ForgotPasswordForm", () => {
       screen.queryByText(/Отправить ещё раз через/),
     ).not.toBeInTheDocument();
 
+    const emailInput = screen.getByRole("textbox", { name: "Email" });
+    await user.type(emailInput, "x");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
     server.use(http.post(forgotPasswordUrl, () => HttpResponse.error()));
+    await user.clear(emailInput);
+    await user.type(emailInput, "you@company.ru");
     await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
 
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Не удалось отправить письмо. Попробуйте ещё раз",
+    );
   });
 
   it("disables the input and submit button while the request is pending", async () => {

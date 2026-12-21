@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
 import { useAuthControllerForgotPassword } from "@/shared/api";
 
 import { AUTH_TOAST_OPTIONS } from "../config/auth";
+import { formatCountdown } from "../config/countdown";
 import {
-  formatPasswordResetCountdown,
   PASSWORD_RESET_RESEND_DELAY_SECONDS,
   passwordResetCopy,
 } from "../config/password-reset";
@@ -19,10 +19,10 @@ import type { ForgotPasswordData, ForgotPasswordFormValues } from "./schemas";
 export function useForgotPassword(
   resendDelaySeconds = PASSWORD_RESET_RESEND_DELAY_SECONDS,
 ) {
-  const [requestAccepted, setRequestAccepted] = useState(false);
-  const [resendAvailableAt, setResendAvailableAt] = useState<number | null>(
-    null,
-  );
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [resendDeadlines, setResendDeadlines] = useState<
+    Record<string, number>
+  >({});
   const [now, setNow] = useState(0);
   const forgotPassword = useAuthControllerForgotPassword();
   const submitInFlight = useRef(false);
@@ -31,18 +31,29 @@ export function useForgotPassword(
     handleSubmit: validateForm,
     setError,
     clearErrors,
+    control,
     formState: { errors },
   } = useForm<ForgotPasswordFormValues, unknown, ForgotPasswordData>({
     resolver: forgotPasswordResolver,
     defaultValues: { email: "" },
   });
 
+  const email = useWatch({ control, name: "email", defaultValue: "" });
+  const currentEmail = normalizeEmail(email);
+  const resendAvailableAt = resendDeadlines[currentEmail] ?? null;
+  const requestAccepted = resendAvailableAt !== null;
+  const futureDeadlines = Object.values(resendDeadlines).filter(
+    (deadline) => deadline > now,
+  );
+  const nextResendAvailableAt =
+    futureDeadlines.length > 0 ? Math.min(...futureDeadlines) : null;
+
   useEffect(() => {
-    if (resendAvailableAt === null || resendAvailableAt <= now) return;
+    if (nextResendAvailableAt === null) return;
 
     const timeoutId = window.setTimeout(
       () => setNow(Date.now()),
-      Math.min(1000, resendAvailableAt - Date.now()),
+      Math.min(1000, nextResendAvailableAt - Date.now()),
     );
     const updateWhenVisible = () => {
       if (document.visibilityState === "visible") setNow(Date.now());
@@ -53,14 +64,14 @@ export function useForgotPassword(
       window.clearTimeout(timeoutId);
       document.removeEventListener("visibilitychange", updateWhenVisible);
     };
-  }, [now, resendAvailableAt]);
+  }, [now, nextResendAvailableAt]);
 
   const secondsRemaining =
     resendAvailableAt === null
       ? 0
       : Math.max(0, Math.ceil((resendAvailableAt - now) / 1000));
   const canRequest = !requestAccepted || secondsRemaining === 0;
-  const timeLabel = formatPasswordResetCountdown(secondsRemaining);
+  const timeLabel = formatCountdown(secondsRemaining);
 
   const onFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     if (!canRequest) {
@@ -82,18 +93,24 @@ export function useForgotPassword(
       try {
         await forgotPassword.mutateAsync({ data });
         const requestAcceptedAt = Date.now();
+        const resendDeadline = requestAcceptedAt + resendDelaySeconds * 1000;
         setNow(requestAcceptedAt);
-        setRequestAccepted(true);
-        setResendAvailableAt(requestAcceptedAt + resendDelaySeconds * 1000);
+        setResendDeadlines((deadlines) => ({
+          ...deadlines,
+          [normalizeEmail(data.email)]: resendDeadline,
+        }));
+        setStatusError(null);
       } catch (caught) {
         if (authErrorCodeOf(caught) === "validation_failed") {
           const fieldErrors = authServerFieldErrors(caught);
           if (fieldErrors?.email) {
+            setStatusError(null);
             setError("email", { type: "server", message: fieldErrors.email });
             return;
           }
         }
 
+        setStatusError(passwordResetCopy.forgot.requestError);
         toast.error(passwordResetCopy.forgot.requestError, AUTH_TOAST_OPTIONS);
       }
     });
@@ -105,8 +122,7 @@ export function useForgotPassword(
 
   const emailField = register("email", {
     onChange: () => {
-      setRequestAccepted(false);
-      setResendAvailableAt(null);
+      setStatusError(null);
       clearErrors("email");
     },
   });
@@ -118,6 +134,11 @@ export function useForgotPassword(
     timeLabel,
     emailField,
     emailError: errors.email,
+    statusError,
     onFormSubmit,
   };
+}
+
+function normalizeEmail(email: string): string {
+  return email.trim().normalize("NFC").toLowerCase();
 }

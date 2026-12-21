@@ -25,8 +25,8 @@ const requiredText = (message: string) =>
 const requiredPassword = (message: string) =>
   z.string().min(1, { error: message });
 
-// Новый пароль при регистрации и сбросе использует одну политику API.
-const newPasswordField = requiredPassword("Введите пароль").pipe(
+// Поле пароля регистрации использует сгенерированный API-контракт регистрации.
+const registerPasswordField = requiredPassword("Введите пароль").pipe(
   RegisterRequestSchema.shape.password,
 );
 
@@ -62,7 +62,9 @@ export const forgotPasswordResolver = zodResolver(forgotPasswordSchema, {
 export const newPasswordSchema = ResetPasswordRequestSchema.pick({
   password: true,
 }).extend({
-  password: newPasswordField,
+  password: requiredPassword("Введите пароль").pipe(
+    ResetPasswordRequestSchema.shape.password,
+  ),
 });
 
 export type NewPasswordFormValues = z.input<typeof newPasswordSchema>;
@@ -75,7 +77,7 @@ export const newPasswordResolver = zodResolver(newPasswordSchema, {
 const registerFields = RegisterRequestSchema.extend({
   name: requiredText("Введите имя").pipe(RegisterRequestSchema.shape.name),
   email: requiredText("Введите email").pipe(RegisterRequestSchema.shape.email),
-  password: newPasswordField,
+  password: registerPasswordField,
   confirm: z.string().min(1, { error: "Повторите пароль" }),
 });
 

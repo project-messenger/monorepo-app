@@ -1,16 +1,13 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, LoaderCircle } from "lucide-react";
-
-import { ROUTES } from "@/shared/config";
-import { Button } from "@/shared/ui/button";
 import { FieldGroup } from "@/shared/ui/field";
-import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
 import { useForgotPassword } from "../model/use-forgot-password";
 import { passwordResetCopy } from "../config/password-reset";
+import { AuthSubmitButton } from "./auth-submit-button";
 import { AuthHeader } from "./auth-header";
+import { ReturnToLoginLink } from "./return-to-login-link";
 import { TextField } from "./text-field";
 
 type ForgotPasswordFormProps = {
@@ -28,6 +25,7 @@ export function ForgotPasswordForm({
     onFormSubmit,
     emailField,
     emailError,
+    statusError,
   } = useForgotPassword(resendDelaySeconds);
 
   return (
@@ -61,39 +59,29 @@ export function ForgotPasswordForm({
             {...emailField}
           />
 
-          <Button
-            type="submit"
-            size="auth"
-            className="w-full justify-between"
-            disabled={isPending || !canRequest}
-          >
-            {isPending
-              ? passwordResetCopy.forgot.submitting
-              : canRequest
+          <AuthSubmitButton
+            isPending={isPending}
+            disabled={!canRequest}
+            label={
+              canRequest
                 ? passwordResetCopy.forgot.submit
-                : passwordResetCopy.forgot.resendCountdown(timeLabel)}
-            {isPending ? (
-              <LoaderCircle
-                data-icon="inline-end"
-                className="animate-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <ArrowRight data-icon="inline-end" aria-hidden="true" />
-            )}
-          </Button>
+                : passwordResetCopy.forgot.resendCountdown(timeLabel)
+            }
+            pendingLabel={passwordResetCopy.forgot.submitting}
+          />
+          {statusError && (
+            <Typography
+              role="alert"
+              variant="body-small"
+              className="text-destructive"
+            >
+              {statusError}
+            </Typography>
+          )}
         </FieldGroup>
       </form>
 
-      <Link
-        href={ROUTES.LOGIN}
-        className="mt-10 inline-flex w-fit items-center gap-2 text-primary hover:text-primary hover:underline"
-      >
-        <ArrowLeft aria-hidden="true" className="size-4" />
-        <Typography as="span" variant="body-small">
-          {passwordResetCopy.returnToLogin}
-        </Typography>
-      </Link>
+      <ReturnToLoginLink />
     </div>
   );
 }
