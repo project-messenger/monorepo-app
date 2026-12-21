@@ -1,3 +1,4 @@
+import type { TaskCard } from '@app/shared';
 import {
   ConflictException,
   ForbiddenException,
@@ -6,7 +7,10 @@ import {
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq } from 'drizzle-orm';
+import { ChannelsService } from '../conversations/channels.service.js';
 import type { Database, Transaction } from '../database/database.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
+import { clearAssigneeForExcludedMember } from '../tasks/assignee-removal.js';
 import { users } from '../users/users.table.js';
 import { lockMember, lockMembership } from '../workspaces/workspace-locks.js';
 import { findProjectAccess } from './project-access.js';
@@ -35,7 +39,11 @@ const memberColumns = {
  */
 @Injectable()
 export class ProjectMembersService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly channels: ChannelsService,
+    private readonly projectRooms: ProjectRoomsService,
+  ) {}
 
   /**
    * Every project member may see the list. 403 for a workspace Owner or
@@ -76,7 +84,8 @@ export class ProjectMembersService {
     targetId: string,
     role: ProjectRole,
   ): Promise<ProjectMember> {
-    return this.db.transaction(async (tx) => {
+    let channelIds: string[] = [];
+    const member = await this.db.transaction(async (tx) => {
       await lockMembership(tx, userId, workspaceId);
       const access = await findProjectAccess(
         tx,
@@ -111,8 +120,19 @@ export class ProjectMembersService {
       await tx
         .insert(projectMembers)
         .values({ projectId, workspaceId, userId: targetId, role });
+      // A new project member enters every open channel at once (KAN-106).
+      channelIds = await this.channels.addToPublicChannels(
+        tx,
+        projectId,
+        targetId,
+      );
       return this.findMember(tx, projectId, targetId);
     });
+    if (channelIds.length > 0) {
+      await this.channels.joinChannelRooms(targetId, channelIds);
+    }
+    await this.projectRooms.joinProjectRooms(projectId, [targetId]);
+    return member;
   }
 
   /**
@@ -166,6 +186,8 @@ export class ProjectMembersService {
     projectId: string,
     targetId: string,
   ): Promise<void> {
+    let channelIds: string[] = [];
+    let updatedTasks: TaskCard[] = [];
     await this.db.transaction(async (tx) => {
       await lockMembership(tx, userId, workspaceId);
       const { projectRole } = await findProjectAccess(
@@ -177,15 +199,42 @@ export class ProjectMembersService {
       if (!canRemoveProjectMember(projectRole)) {
         throw new ForbiddenException('Only a Project Admin removes members');
       }
-      // Only the membership. Tasks don't exist yet; their tasks will lose the
-      // assignee here (docs/permissions.md, "Исключение пользователя и
-      // сохранение истории").
+      // Only the membership: the user, their messages and tasks stay
+      // (docs/permissions.md, "Исключение пользователя и сохранение
+      // истории"). First check the target is in the project, then clear
+      // their tasks' assignee with an automatic history entry in the same
+      // transaction (KAN-122); the hook does not read project_members.
       const removed = await tx
         .delete(projectMembers)
         .where(membership(projectId, targetId))
         .returning({ userId: projectMembers.userId });
       if (removed.length === 0) throw projectMemberNotFound();
+      updatedTasks = await clearAssigneeForExcludedMember(
+        tx,
+        { workspaceId, projectId },
+        targetId,
+      );
+      // Leaving the project leaves every channel of the project, open and
+      // closed (KAN-106).
+      channelIds = await this.channels.removeFromProjectChannels(
+        tx,
+        projectId,
+        targetId,
+      );
     });
+    // Leave the project room before announcing the auto-unassignment, so the
+    // removed user no longer receives the project's events (KAN-121).
+    const channelLeave =
+      channelIds.length > 0
+        ? this.channels.leaveChannelRooms(targetId, channelIds)
+        : Promise.resolve();
+    const projectLeave = this.projectRooms.leaveProjectRooms(targetId, [
+      projectId,
+    ]);
+    await Promise.all([channelLeave, projectLeave]);
+    for (const task of updatedTasks) {
+      this.projectRooms.emitTaskUpdated(task.projectId, task);
+    }
   }
 
   private async findMember(

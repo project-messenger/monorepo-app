@@ -1,8 +1,17 @@
+import { Activity, StrictMode } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { AuthForm } from "./auth-form";
+
+// Имитируем pathname App Router: тесты «ходят» на главную и обратно,
+// меняя поле объекта, чтобы useAuthForm сбросил состояние валидации.
+const navigation = vi.hoisted(() => ({ pathname: "/login" }));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => navigation.pathname,
+}));
 
 describe("AuthForm", () => {
   it("передаёт корректные данные регистрации в onSubmit", async () => {
@@ -135,5 +144,125 @@ describe("AuthForm", () => {
         "Продолжая, вы принимаете условия использования и политику конфиденциальности.",
       ),
     ).not.toBeInTheDocument();
+  });
+
+  it("сбрасывает ошибки валидации и введённые значения при возврате на страницу входа", async () => {
+    const user = userEvent.setup();
+
+    const { rerender } = render(<AuthForm mode="login" onSubmit={vi.fn()} />);
+
+    await user.type(screen.getByLabelText("Рабочая почта"), "you@company.ru");
+    await user.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByText("Введите пароль")).toBeInTheDocument();
+
+    navigation.pathname = "/";
+    rerender(<AuthForm mode="login" onSubmit={vi.fn()} />);
+
+    navigation.pathname = "/login";
+    rerender(<AuthForm mode="login" onSubmit={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.queryByText("Введите пароль")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Пароль")).not.toHaveAccessibleDescription(
+        "Введите пароль",
+      );
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue("");
+    });
+  });
+
+  it("сохранённые defaults из initialValues не воскрешаются после ухода и возврата", async () => {
+    const initialValues = {
+      email: "saved@company.ru",
+      password: "saved-password",
+    };
+
+    const { rerender } = render(
+      <AuthForm
+        mode="login"
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+      />,
+    );
+
+    expect(screen.getByLabelText("Рабочая почта")).toHaveValue(
+      initialValues.email,
+    );
+    expect(screen.getByLabelText("Пароль")).toHaveValue(initialValues.password);
+
+    navigation.pathname = "/register";
+    rerender(
+      <AuthForm
+        mode="login"
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+      />,
+    );
+
+    navigation.pathname = "/login";
+    rerender(
+      <AuthForm
+        mode="login"
+        onSubmit={vi.fn()}
+        initialValues={initialValues}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue("");
+      expect(screen.getByLabelText("Пароль")).toHaveValue("");
+    });
+  });
+
+  it("после скрытия страницы Activity и повторного показа форма пуста", async () => {
+    const user = userEvent.setup();
+
+    const tree = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <AuthForm mode="login" onSubmit={vi.fn()} />
+      </Activity>
+    );
+
+    const { rerender } = render(tree("visible"));
+
+    await user.type(screen.getByLabelText("Рабочая почта"), "you@company.ru");
+    await user.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByText("Введите пароль")).toBeInTheDocument();
+
+    rerender(tree("hidden"));
+    rerender(tree("visible"));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue("");
+      expect(screen.getByLabelText("Пароль")).toHaveValue("");
+      expect(screen.queryByText("Введите пароль")).not.toBeInTheDocument();
+    });
+  });
+
+  it("двойной вызов эффектов в StrictMode не стирает сохранённые initialValues", async () => {
+    const initialValues = {
+      email: "saved@company.ru",
+      password: "saved-password",
+    };
+
+    render(
+      <StrictMode>
+        <AuthForm
+          mode="login"
+          onSubmit={vi.fn()}
+          initialValues={initialValues}
+        />
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Рабочая почта")).toHaveValue(
+        initialValues.email,
+      );
+      expect(screen.getByLabelText("Пароль")).toHaveValue(
+        initialValues.password,
+      );
+    });
   });
 });

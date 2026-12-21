@@ -1,14 +1,27 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+} from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
-import { type WorkspaceMember, sessionQueryKey } from "@/shared/api";
+import {
+  type Project,
+  type WorkspaceMember,
+  getProjectsControllerFindAllQueryKey,
+  getProjectsControllerFindAllQueryOptions,
+  sessionQueryKey,
+} from "@/shared/api";
 import { API_URL, ROUTES } from "@/shared/config";
 
-import { MEMBERS_RETRY_LABEL } from "../model/create-project-form";
+import {
+  MEMBERS_RETRY_LABEL,
+  SUBMIT_PROJECT_PENDING_LABEL,
+} from "../model/create-project-form";
 import { CREATE_PROJECT_SUCCESS_MESSAGE } from "../model/use-create-project-form";
 import { CreateProjectPage } from "./create-project-page";
 
@@ -93,6 +106,14 @@ async function findSubmitButton() {
   return button;
 }
 
+async function fillProjectFields(
+  user: ReturnType<typeof userEvent.setup>,
+  { key = "SITE", name = projectName }: { key?: string; name?: string } = {},
+) {
+  await user.type(await screen.findByLabelText("Ключ проекта"), key);
+  await user.type(await screen.findByLabelText("Название проекта"), name);
+}
+
 beforeEach(() => {
   push.mockClear();
   toastSuccess.mockClear();
@@ -144,6 +165,7 @@ describe("CreateProjectPage", () => {
           {
             id: projectId,
             name: projectName,
+            key: "SITE",
             description: "",
             role: "project_admin",
           },
@@ -171,6 +193,122 @@ describe("CreateProjectPage", () => {
     expect(posted).toBe(false);
   });
 
+  it("не отправляет форму с пустым ключом", async () => {
+    let posted = false;
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () => {
+        posted = true;
+
+        return HttpResponse.json(
+          {
+            id: projectId,
+            key: "SITE",
+            name: projectName,
+            description: "",
+            role: "project_admin",
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(
+      await screen.findByLabelText("Название проекта"),
+      projectName,
+    );
+    expect(screen.getByLabelText("Ключ проекта")).toBeRequired();
+    await user.click(await findSubmitButton());
+
+    expect(await screen.findByText("Введите ключ проекта")).toBeInTheDocument();
+    expect(posted).toBe(false);
+  });
+
+  it("показывает подсказку формата ключа и не отправляет форму", async () => {
+    let posted = false;
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () => {
+        posted = true;
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user, { key: "1SITE" });
+    await user.click(await findSubmitButton());
+
+    expect(
+      await screen.findByText(
+        "Ключ проекта: 2–10 символов A–Z и 0–9, начиная с буквы",
+      ),
+    ).toBeInTheDocument();
+    expect(posted).toBe(false);
+  });
+
+  it("отправляет очищенный ключ в верхнем регистре", async () => {
+    let postedBody: unknown;
+    mockApi();
+    server.use(
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects`,
+        async ({ request }) => {
+          postedBody = await request.json();
+
+          return HttpResponse.json(
+            {
+              id: projectId,
+              key: "SITE",
+              name: projectName,
+              description: "",
+              role: "project_admin",
+            },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user, { key: "  site " });
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
+    );
+    expect(postedBody).toMatchObject({ key: "SITE", name: projectName });
+  });
+
+  it("показывает toast, если ключ проекта уже занят", async () => {
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () =>
+        HttpResponse.json(
+          { errorCode: "project_key_taken", message: "Key taken" },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith("Проект с таким ключом уже есть"),
+    );
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it("не отправляет форму с пустым названием", async () => {
     let posted = false;
     mockApi();
@@ -179,7 +317,13 @@ describe("CreateProjectPage", () => {
         posted = true;
 
         return HttpResponse.json(
-          { id: projectId, name: "", description: "", role: "project_admin" },
+          {
+            id: projectId,
+            key: "SITE",
+            name: "",
+            description: "",
+            role: "project_admin",
+          },
           { status: 201 },
         );
       }),
@@ -209,6 +353,7 @@ describe("CreateProjectPage", () => {
             {
               id: projectId,
               name: projectName,
+              key: "SITE",
               description: "",
               role: "project_admin",
             },
@@ -219,12 +364,10 @@ describe("CreateProjectPage", () => {
     );
 
     const user = userEvent.setup();
-    renderPage();
+    const { queryClient } = renderPage();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -233,6 +376,77 @@ describe("CreateProjectPage", () => {
     const body = postedBody as { name?: string } | null;
     expect(body).toMatchObject({ name: projectName });
     expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
+    // Список проектов сбрасывается, чтобы сайдбар увидел новый проект.
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: getProjectsControllerFindAllQueryKey(workspaceId),
+      }),
+    );
+    invalidateSpy.mockRestore();
+  });
+
+  it("держит форму занятой, пока список проектов не обновился", async () => {
+    let postCount = 0;
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () => {
+        postCount += 1;
+
+        return HttpResponse.json(
+          {
+            id: projectId,
+            key: "SITE",
+            name: projectName,
+            description: "",
+            role: "project_admin",
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    // Обновление списка висит до ручного резолва: до этого форма должна оставаться занятой.
+    let resolveProjects!: (projects: Project[]) => void;
+    const projectsPending = new Promise<Project[]>((resolve) => {
+      resolveProjects = resolve;
+    });
+    server.use(
+      http.get(`${API_URL}/api/workspaces/${workspaceId}/projects`, async () =>
+        HttpResponse.json(await projectsPending),
+      ),
+    );
+
+    const user = userEvent.setup();
+    const { queryClient } = renderPage();
+    // Инвалидация перезапрашивает только активные запросы, поэтому подписываемся
+    // на список проектов, как это делает сайдбар.
+    const observer = new QueryObserver(
+      queryClient,
+      getProjectsControllerFindAllQueryOptions(workspaceId),
+    );
+    const unsubscribe = observer.subscribe(() => {});
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    // POST уже прошёл, но список проектов ещё не обновился: форма в pending-состоянии.
+    const pendingButton = await screen.findByRole("button", {
+      name: SUBMIT_PROJECT_PENDING_LABEL,
+    });
+    await waitFor(() => expect(pendingButton).toBeDisabled());
+    expect(postCount).toBe(1);
+    // Повторный клик не создаёт дубль проекта.
+    await user.click(pendingButton);
+    expect(postCount).toBe(1);
+
+    await act(async () => {
+      resolveProjects([]);
+    });
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId)),
+    );
+
+    unsubscribe();
   });
 
   it("создаёт проект с выбранным участником и его ролью", async () => {
@@ -248,6 +462,7 @@ describe("CreateProjectPage", () => {
             {
               id: projectId,
               name: projectName,
+              key: "SITE",
               description: "",
               role: "project_admin",
             },
@@ -260,10 +475,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await screen.findByRole("button", { name: "+ Добавить" }));
     await screen.findByText(colleague.name);
 
@@ -303,6 +515,7 @@ describe("CreateProjectPage", () => {
           {
             id: projectId,
             name: projectName,
+            key: "SITE",
             description: "",
             role: "project_admin",
           },
@@ -314,10 +527,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -337,10 +547,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -360,12 +567,10 @@ describe("CreateProjectPage", () => {
     );
 
     const user = userEvent.setup();
-    renderPage();
+    const { queryClient } = renderPage();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -374,6 +579,9 @@ describe("CreateProjectPage", () => {
       ),
     );
     expect(push).not.toHaveBeenCalled();
+    // При ошибке список проектов не сбрасываем.
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    invalidateSpy.mockRestore();
   });
 
   it("показывает ошибку, если пространство не загрузилось", async () => {
@@ -435,10 +643,7 @@ describe("CreateProjectPage", () => {
     const { queryClient } = renderPage();
     const user = userEvent.setup();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
 
     server.use(
       http.get(`${API_URL}/api/auth/me`, () =>
@@ -513,10 +718,7 @@ describe("CreateProjectPage", () => {
 
     renderPage();
     const user = userEvent.setup();
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await findSubmitButton());
 
     await waitFor(() =>
@@ -550,10 +752,7 @@ describe("CreateProjectPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(
-      await screen.findByLabelText("Название проекта"),
-      projectName,
-    );
+    await fillProjectFields(user);
     await user.click(await screen.findByRole("button", { name: "+ Добавить" }));
 
     const dialog = await screen.findByRole("dialog");

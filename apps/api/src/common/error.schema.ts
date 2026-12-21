@@ -37,10 +37,41 @@ export const ErrorCodeSchema = z
     'invitation_email_mismatch',
     // 409 on adding a project member: the user is in the project already.
     'already_project_member',
+    // 409 on creating or renaming a project: another project of the workspace
+    // has this key (KAN-122).
+    'project_key_taken',
+    // 409 on renaming a project: the project has tasks already, so its key is
+    // immutable (KAN-122).
+    'project_key_locked',
+    // 409 on editing an archived task or its checklist: restore it first.
+    'task_archived',
+    // 409 on creating or renaming a board column: another column of the
+    // project has this name (in any case) (KAN-121).
+    'column_name_taken',
+    // 409 on deleting a board column: it still has tasks, active or archived
+    // (KAN-121).
+    'column_not_empty',
+    // 409 on deleting a board column: a project always keeps at least one
+    // column (KAN-121). Checked before `column_not_empty`.
+    'last_column',
+    // 409 on creating a channel: a channel with this name (in any case) is
+    // already in the project, public or private.
+    'channel_name_taken',
+    // 409 on adding a channel member: the user is in the channel already.
+    'already_channel_member',
+    // 409 on adding a group member: the user is in the group already.
+    'already_group_member',
+    // 409 on adding a group member: the group already has 100 participants.
+    'group_member_limit',
     // 400 on reset-password: the link does not work. It is unknown, used,
     // expired, replaced by a newer one, or the password changed since it was
     // sent. The package doesn't tell these apart. Ask for a new link.
     'invalid_reset_token',
+    // 429 on a rate-limited public auth route (KAN-124): too many requests
+    // from this IP or for this IP and email in the current fixed window.
+    // Retry after `Retry-After` seconds; the X-RateLimit-* headers describe
+    // the counter that ran out.
+    'rate_limited',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

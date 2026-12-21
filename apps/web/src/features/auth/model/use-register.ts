@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { useAuthControllerRegister } from "@/shared/api";
 
@@ -9,6 +9,7 @@ import {
   authStatusErrorMessage,
 } from "./auth-api-errors";
 import type { RegisterData } from "./schemas";
+import { useResetOnPageRestore } from "./use-reset-on-page-restore";
 import type { AuthFormFieldName } from "./types";
 
 type UseRegisterParams = {
@@ -29,16 +30,22 @@ export function useRegister(params: UseRegisterParams) {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
   // Двойной сабмит: Enter в поле даёт implicit submit, disabled кнопки не спасает.
   const submitInFlight = useRef(false);
+  // Сброс формы при смене pathname/восстановлении Activity увеличивает
+  // поколение: поздний ответ запроса не должен писать ошибку в очищенную форму.
+  const resetGeneration = useRef(0);
 
   async function submit(data: RegisterData) {
     if (submitInFlight.current) return;
     submitInFlight.current = true;
+    const generation = resetGeneration.current;
     setError(undefined);
     setFieldErrors(undefined);
 
     try {
       await register.mutateAsync({ data });
     } catch (caught) {
+      if (generation !== resetGeneration.current) return;
+
       const serverFieldErrors = authServerFieldErrors(caught);
       if (serverFieldErrors) {
         setFieldErrors(serverFieldErrors);
@@ -57,7 +64,7 @@ export function useRegister(params: UseRegisterParams) {
 
   // Правка поля сбрасывает серверную ошибку этого поля; "confirm" не имеет
   // записи в fieldErrors, а без аргумента очищаются все ошибки (старый вызов).
-  function clearError(field?: AuthFormFieldName) {
+  const clearError = useCallback((field?: AuthFormFieldName) => {
     setError(undefined);
 
     if (field === undefined) {
@@ -73,7 +80,17 @@ export function useRegister(params: UseRegisterParams) {
       delete next[field];
       return Object.keys(next).length > 0 ? next : undefined;
     });
-  }
+  }, []);
+
+  const resetOnRestore = useCallback(() => {
+    resetGeneration.current += 1;
+    clearError();
+  }, [clearError]);
+
+  // Экземпляр формы переживает soft-navigation и скрытие Activity: при
+  // возврате на страницу и восстановлении из Activity сбрасываем серверные
+  // ошибки прошлой попытки регистрации и отменяем запись позднего ответа.
+  useResetOnPageRestore(resetOnRestore);
 
   return {
     submit,

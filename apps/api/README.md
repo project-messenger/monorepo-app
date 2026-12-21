@@ -16,8 +16,9 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 через Drizzle (см. [«База данных»](#база-данных)). Для писем есть `MailService` из
 [`src/mail/`](./src/mail/), SMTP ([ADR-0015](../../docs/adr/0015-email-smtp-nodemailer.md)); пока его никто не вызывает. WebSocket — socket.io на том же порту, путь
 `/socket.io`, только транспорт `websocket`; между инстансами — через Redis ([`src/realtime/`](./src/realtime/),
-[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Личные переписки участников пространства — HTTP и события
-`message:*` ([`src/conversations/`](./src/conversations/), [ADR-0019](../../docs/adr/0019-direct-messages.md)). Без Redis API не запускается, как и без PostgreSQL. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
+[ADR-0018](../../docs/adr/0018-websocket-gateway.md)). Личные и групповые переписки, «Избранное» и каналы проектов — HTTP и события
+`message:*` ([`src/conversations/`](./src/conversations/), [ADR-0019](../../docs/adr/0019-direct-messages.md),
+[ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)). Без Redis API не запускается, как и без PostgreSQL. Открытые решения, которые касаются бэкенда, — в [`docs/adr/`](../../docs/adr/README.md).
 
 `GET /api/ready` — отдельная публичная проверка PostgreSQL (`SELECT 1`) и Redis (`PING`). Успех —
 200 `{"status":"ok"}`, отказ или общий таймаут 2 секунды — 503 `{"status":"unavailable"}` без деталей подключения.
@@ -36,30 +37,33 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 2. `.env` в корне репозитория.
 3. Значения по умолчанию из схемы.
 
-| Переменная          | По умолчанию                         | Назначение                                                                |
-| ------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
-| `PORT`              | `3001`                               | HTTP-порт API                                                             |
-| `CORS_ORIGIN`       | `http://localhost:3000`              | Адрес фронтенда без пути и завершающего `/`                               |
-| `POSTGRES_HOST`     | `127.0.0.1`                          | Адрес PostgreSQL для API на компьютере разработчика                       |
-| `POSTGRES_PORT`     | `5432`                               | Опубликованный порт PostgreSQL, общий с Compose                           |
-| `POSTGRES_DB`       | `messenger`                          | База PostgreSQL                                                           |
-| `POSTGRES_USER`     | `messenger`                          | Пользователь PostgreSQL                                                   |
-| `POSTGRES_PASSWORD` | `messenger_local`                    | Открытый пример пароля для локальной базы                                 |
-| `REDIS_HOST`        | `127.0.0.1`                          | Адрес Redis для API на компьютере разработчика                            |
-| `REDIS_PORT`        | `6379`                               | Опубликованный порт Redis, общий с Compose                                |
-| `REDIS_DB`          | `0`                                  | Номер базы Redis, целое неотрицательное число                             |
-| `SMTP_HOST`         | `127.0.0.1`                          | Адрес SMTP-сервера; по умолчанию — локальный Mailpit                      |
-| `SMTP_PORT`         | `1025`                               | Порт SMTP; локально совпадает с `MAILPIT_SMTP_PORT`                       |
-| `SMTP_SECURE`       | `false`                              | `true` — TLS сразу (порт 465), `false` — STARTTLS, если сервер предлагает |
-| `SMTP_USER`         | —                                    | Логин SMTP; задаётся вместе с `SMTP_PASSWORD` или не задаётся             |
-| `SMTP_PASSWORD`     | —                                    | Пароль SMTP; секрет, в `.env.example` не пишется                          |
-| `MAIL_FROM`         | `Messenger <noreply@messenger.test>` | Отправитель всех писем                                                    |
+| Переменная           | По умолчанию                         | Назначение                                                                                                                                                             |
+| -------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`               | `3001`                               | HTTP-порт API                                                                                                                                                          |
+| `CORS_ORIGIN`        | `http://localhost:3000`              | Адрес фронтенда без пути и завершающего `/`                                                                                                                            |
+| `POSTGRES_HOST`      | `127.0.0.1`                          | Адрес PostgreSQL для API на компьютере разработчика                                                                                                                    |
+| `POSTGRES_PORT`      | `5432`                               | Опубликованный порт PostgreSQL, общий с Compose                                                                                                                        |
+| `POSTGRES_DB`        | `messenger`                          | База PostgreSQL                                                                                                                                                        |
+| `POSTGRES_USER`      | `messenger`                          | Пользователь PostgreSQL                                                                                                                                                |
+| `POSTGRES_PASSWORD`  | `messenger_local`                    | Открытый пример пароля для локальной базы                                                                                                                              |
+| `REDIS_HOST`         | `127.0.0.1`                          | Адрес Redis для API на компьютере разработчика                                                                                                                         |
+| `REDIS_PORT`         | `6379`                               | Опубликованный порт Redis, общий с Compose                                                                                                                             |
+| `REDIS_DB`           | `0`                                  | Номер базы Redis, целое неотрицательное число                                                                                                                          |
+| `SMTP_HOST`          | `127.0.0.1`                          | Адрес SMTP-сервера; по умолчанию — локальный Mailpit                                                                                                                   |
+| `SMTP_PORT`          | `1025`                               | Порт SMTP; локально совпадает с `MAILPIT_SMTP_PORT`                                                                                                                    |
+| `SMTP_SECURE`        | `false`                              | `true` — TLS сразу (порт 465), `false` — STARTTLS, если сервер предлагает                                                                                              |
+| `SMTP_USER`          | —                                    | Логин SMTP; задаётся вместе с `SMTP_PASSWORD` или не задаётся                                                                                                          |
+| `SMTP_PASSWORD`      | —                                    | Пароль SMTP; секрет, в `.env.example` не пишется                                                                                                                       |
+| `MAIL_FROM`          | `Messenger <noreply@messenger.test>` | Отправитель всех писем                                                                                                                                                 |
+| `RATE_LIMIT_ENABLED` | `true`                               | Ограничение частоты публичных запросов авторизации; `false` — полностью выключено (без Redis и заголовков)                                                             |
+| `TRUST_PROXY`        | `0`                                  | Сколько обратных прокси перед API может задавать `X-Forwarded-For` (Express `trust proxy`); `0` — заголовок игнорируется, `1` — доверять ближайшему прокси (dev-Nginx) |
 
 Локальный Redis работает без аутентификации. Запуск сервисов, смена портов и работа с существующими данными —
 в [инструкции Docker Compose](../../README.md#локальные-postgresql-и-redis).
 
 Загрузка работает через `pnpm dev:api` и `pnpm dev`. Для `pnpm dev` задача `api#dev` в `turbo.json` разрешает
-передачу `PORT`, `CORS_ORIGIN`, `POSTGRES_*`, `REDIS_*`, `SMTP_*` и `MAIL_FROM` из терминала только в API.
+передачу `PORT`, `CORS_ORIGIN`, `POSTGRES_*`, `REDIS_*`, `SMTP_*`, `MAIL_FROM`, `RATE_LIMIT_ENABLED` и `TRUST_PROXY` из
+терминала только в API.
 При каждом перезапуске API в watch-режиме корневой `.env` читается заново. Изменение самого `.env` автоматически не
 перезапускает Nest: после правки остановите dev-команду через Ctrl+C и запустите снова.
 
@@ -82,7 +86,7 @@ PostgreSQL через Drizzle v1 (`1.0.0-rc.6`) и `@nestjs/drizzle`. Почем
 [ADR-0012](../../docs/adr/0012-orm-drizzle.md). Это RC, поэтому сверяйтесь с
 [документацией v1](https://orm.drizzle.team/docs/overview), а не с примерами для 0.x.
 
-- [`src/database/`](./src/database/) — подключение (`DatabaseModule`), тип `Database`, `isUniqueViolation`.
+- [`src/database/`](./src/database/) — подключение (`DatabaseModule`), тип `Database`, `isUniqueViolation`, `isForeignKeyViolation`.
 - `src/<домен>/<домен>.table.ts` — таблицы домена. Каждый такой файл добавьте в
   [`src/database/schema.ts`](./src/database/schema.ts), иначе `drizzle-kit` его не увидит.
 - [`migrations/`](./migrations/) — миграции, по папке на каждую. Настройки `drizzle-kit` —
@@ -144,6 +148,49 @@ curl -b /tmp/jar localhost:3001/api/auth/me
 При разработке cookie называется `sid`, а не `__Host-sid` — почему, см. ADR-0013. По `http://` открывайте фронтенд
 только на `localhost`: с другого адреса (например, `http://192.168.1.10:3000` с телефона) браузер отбросит
 `Secure`-cookie, вход ответит 200, но `/me` — 401. Для такого случая нужен HTTPS.
+
+## Ограничение частоты запросов
+
+Публичные маршруты авторизации и регистрации по ссылке приглашения ограничены ([`src/rate-limit/`](./src/rate-limit/),
+KAN-124) на `@nestjs/throttler` с собственным Redis-хранилищем. Окно фиксированное: оно начинается с первого запроса
+в окне и не продлевается следующими; счётчики общие для всех экземпляров API (Redis). Ключ —
+`ratelimit:<namespace>:<policy>:<ip|email>:<sha256>`: трекер (нормализованный IP или пара «нормализованный IP +
+email») хранится только как SHA-256, сами IP и email в Redis не попадают.
+
+| Маршрут                                           | Лимит по IP  | Лимит по IP + email |
+| ------------------------------------------------- | ------------ | ------------------- |
+| `POST /api/auth/login`                            | 30 за 15 мин | 10 за 15 мин        |
+| `POST /api/auth/register`                         | 20 за 1 ч    | 3 за 1 ч            |
+| `POST /api/auth/verify-email`                     | 20 за 10 мин | 10 за 10 мин        |
+| `POST /api/auth/verify-email/resend`              | 10 за 1 ч    | 3 за 1 ч            |
+| `POST /api/auth/forgot-password`                  | 10 за 1 ч    | 3 за 1 ч            |
+| `POST /api/auth/reset-password`                   | 10 за 15 мин | —                   |
+| `POST /api/invitations/by-token/{token}/register` | 10 за 1 ч    | —                   |
+
+Каждый запрос увеличивает счётчик IP и, если у политики есть лимит по email и в теле есть корректный email (после
+trim, NFC и нижнего регистра), счётчик пары IP + email. Один и тот же email с другого IP имеет отдельный счётчик
+пары; IPv6-адреса нормализуются по подсети `/64`, поэтому разные адреса из одной подсети `/64` делят общий счётчик
+пары (IPv4-mapped IPv6 приводится к IPv4). Email в теле невалидный или отсутствует — считается только IP.
+Превышение любого счётчика даёт
+`429` с телом `ErrorResponse` и `errorCode: rate_limited`: `Retry-After` (целые секунды, не меньше 1) и заголовки
+`X-RateLimit-Limit`, `X-RateLimit-Remaining` (0), `X-RateLimit-Reset` описывают счётчик, который исчерпан (при обоих
+исчерпанных — максимальное ожидание). Ответ 429 приходит до валидации тела, обработчика, отправки писем и хеширования
+пароля и не ставит cookie; успешные ответы защищённых маршрутов несут заголовки ближайшего к лимиту счётчика.
+Браузер видит эти заголовки благодаря `exposedHeaders` в CORS. Существующие 60-секундные паузы остаются в
+сервисах: `verify-email/resend` и `forgot-password` в течение 60 с после письма отвечают `204` и не отправляют
+новое письмо (бизнес-`429` эти маршруты не возвращают); повторная отправка приглашения
+(`POST /api/workspaces/{id}/invitations/{invitationId}/resend`, вне лимитов KAN-124) по-прежнему отвечает
+бизнес-`429` без `errorCode`.
+
+Если Redis недоступен, отвечает по таймауту или хотя бы один счётчик запроса завершился ошибкой, лимит не блокирует
+запрос (fail-open, без заголовков); в лог пишется не больше одного предупреждения в минуту и только имя ошибки — без
+ключей, IP и email. Клиент Redis создаётся лениво при первом запросе к защищённому маршруту; зависшие или упавшие
+клиенты принудительно закрываются через `destroy()`, а при остановке приложения `close()` ждёт ограниченное время и
+затем тоже вызывает `destroy()`. Выключить
+ограничение полностью — `RATE_LIMIT_ENABLED=false` (Redis не вызывается, заголовков нет). `TRUST_PROXY` передаётся
+в Express `trust proxy`: `0` (по умолчанию) игнорирует `X-Forwarded-For` и считает адрес сокета, `1` доверяет
+ближайшему прокси (dev-стенд за Nginx, `deploy/dev/compose.yml`). Ставить больше прокси, чем их реально перед API,
+нельзя — иначе клиент подделает IP и обойдёт лимит.
 
 ## Команды
 

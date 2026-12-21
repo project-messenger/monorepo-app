@@ -14,6 +14,9 @@ import { API_URL } from "@/shared/config";
 
 import { WorkspaceInvitationsNotice } from "./workspace-invitations-notice";
 
+const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+
 vi.mock("sonner", () => ({
   toast: {
     error: vi.fn(),
@@ -221,6 +224,7 @@ async function expectStaleInvitationRemoved({
 describe("WorkspaceInvitationsNotice", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    push.mockReset();
   });
 
   it("открывает список приглашений и закрывает модалку", async () => {
@@ -400,6 +404,9 @@ describe("WorkspaceInvitationsNotice", () => {
         true,
       );
     });
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith(`/${invitation.workspace.id}/members`),
+    );
   });
 
   it("отклоняет приглашение и обновляет список", async () => {

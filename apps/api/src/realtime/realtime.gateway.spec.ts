@@ -4,8 +4,11 @@ import type { WsAuthenticator } from '@nestjs/authentication';
 import { SessionEndings } from '../auth/session-endings.js';
 import { SESSION_IDLE_TTL_MS } from '../auth/session-lifetime.js';
 import type { DrizzleSessionStore } from '../auth/session.store.js';
+import type { ChannelsService } from '../conversations/channels.service.js';
 import type { ConversationsService } from '../conversations/conversations.service.js';
 import type { MessagesService } from '../conversations/messages.service.js';
+import type { ProjectRoomsService } from './project-rooms.js';
+import { PROJECT_ROOM_RECONCILE_RETRY_MS } from './project-rooms.js';
 import { RealtimeRooms } from './realtime-rooms.js';
 import {
   MAX_TIMER_DELAY_MS,
@@ -23,7 +26,10 @@ describe('RealtimeGateway', () => {
   const getSession = vi.fn();
   const authenticateConnection = vi.fn();
   const accessibleIds = vi.fn();
-  const send = vi.fn();
+  const projectAccessibleIds = vi.fn();
+  const leaveProjectRooms = vi.fn();
+  const leaveChannelRooms = vi.fn();
+  const sendWithKind = vi.fn();
   const sync = vi.fn();
   let rooms: RealtimeRooms;
   let attach: MockInstance<RealtimeRooms['attach']>;
@@ -85,6 +91,9 @@ describe('RealtimeGateway', () => {
     vi.useFakeTimers({ now });
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     accessibleIds.mockResolvedValue([]);
+    projectAccessibleIds.mockResolvedValue([]);
+    leaveProjectRooms.mockResolvedValue(undefined);
+    leaveChannelRooms.mockResolvedValue(undefined);
     endings = new SessionEndings();
     rooms = new RealtimeRooms();
     attach = vi.spyOn(rooms, 'attach');
@@ -93,8 +102,13 @@ describe('RealtimeGateway', () => {
       { getSession } as unknown as DrizzleSessionStore,
       endings,
       rooms,
+      {
+        accessibleIds: projectAccessibleIds,
+        leaveProjectRooms,
+      } as unknown as ProjectRoomsService,
       { accessibleIds } as unknown as ConversationsService,
-      { send, sync } as unknown as MessagesService,
+      { leaveChannelRooms } as unknown as ChannelsService,
+      { sendWithKind, sync } as unknown as MessagesService,
     );
     server = fakeServer();
     gateway.afterInit(server as unknown as AppServer);
@@ -172,7 +186,7 @@ describe('RealtimeGateway', () => {
       expect(socket.leave).not.toHaveBeenCalled();
     });
 
-    it('leaves a conversation the user lost while joining', async () => {
+    it('reconciles a conversation the user lost while joining through the channel service', async () => {
       getSession.mockResolvedValue(sessionEndingIn(HOUR));
       accessibleIds
         .mockResolvedValueOnce(['c-1', 'c-2'])
@@ -181,8 +195,9 @@ describe('RealtimeGateway', () => {
 
       await gateway.handleConnection(socket as unknown as AppSocket);
 
-      expect(socket.leave).toHaveBeenCalledWith('chat:c-1');
-      expect(socket.leave).toHaveBeenCalledTimes(1);
+      expect(leaveChannelRooms).toHaveBeenCalledWith('user-1', ['c-1']);
+      expect(leaveChannelRooms).toHaveBeenCalledTimes(1);
+      expect(socket.leave).not.toHaveBeenCalled();
     });
 
     it('closes the socket when its conversations cannot be read', async () => {
@@ -202,6 +217,139 @@ describe('RealtimeGateway', () => {
       await gateway.handleConnection(socket as unknown as AppSocket);
 
       expect(socket.disconnect).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe('project rooms', () => {
+    async function connected(socket = fakeSocket()) {
+      await gateway.handleConnection(socket as unknown as AppSocket);
+      await vi.advanceTimersByTimeAsync(0);
+      return socket;
+    }
+
+    it('joins the rooms of the projects the user belongs to and reconciles a lost project', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      projectAccessibleIds
+        .mockResolvedValueOnce(['p-1', 'p-2'])
+        .mockResolvedValueOnce(['p-2']);
+
+      const socket = await connected();
+
+      expect(socket.join).toHaveBeenCalledWith(['project:p-1', 'project:p-2']);
+      expect(leaveProjectRooms).toHaveBeenCalledWith('user-1', ['p-1']);
+    });
+
+    it('does not hold chat readiness or session checks behind the project read', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      accessibleIds.mockResolvedValue(['c-1']);
+      projectAccessibleIds.mockReturnValue(new Promise(() => undefined));
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message: { id: '1' },
+        conversationKind: 'dm',
+      });
+      const socket = fakeSocket();
+      const payload = {
+        conversationId: '2b0c9f3e-6a52-4a8e-9a43-2c1b0f8f7d11',
+        clientId: '8c7e5a1d-3f2b-4c6d-9e8f-1a2b3c4d5e6f',
+        text: 'Hello',
+      };
+
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await connecting;
+
+      expect(ack).toEqual({ ok: true, message: { id: '1' } });
+      expect(sendWithKind).toHaveBeenCalledWith('user-1', payload);
+      expect(getSession).toHaveBeenCalledTimes(1);
+      expect(socket.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('keeps chat connected and retries the project rooms after a database error', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      accessibleIds.mockResolvedValue(['c-1']);
+      projectAccessibleIds
+        .mockRejectedValueOnce(new Error('connection refused'))
+        .mockResolvedValue(['p-1']);
+
+      const socket = await connected();
+
+      expect(socket.disconnect).not.toHaveBeenCalled();
+      expect(socket.join).toHaveBeenCalledWith(['chat:c-1']);
+      expect(projectAccessibleIds).toHaveBeenCalledTimes(1);
+      const joinsBeforeRetry = socket.join.mock.calls.length;
+
+      await vi.advanceTimersByTimeAsync(PROJECT_ROOM_RECONCILE_RETRY_MS);
+
+      expect(socket.disconnect).not.toHaveBeenCalled();
+      expect(socket.join).toHaveBeenCalledTimes(joinsBeforeRetry + 1);
+      expect(socket.join).toHaveBeenLastCalledWith(['project:p-1']);
+      expect(projectAccessibleIds).toHaveBeenCalledTimes(3);
+    });
+
+    it('leaves the joined project rooms and retries when the re-check fails', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      projectAccessibleIds
+        .mockResolvedValueOnce(['p-1'])
+        .mockRejectedValueOnce(new Error('connection refused'))
+        .mockResolvedValue(['p-1']);
+
+      const socket = await connected();
+
+      expect(socket.disconnect).not.toHaveBeenCalled();
+      expect(socket.join).toHaveBeenCalledWith(['project:p-1']);
+      expect(socket.leave).toHaveBeenCalledWith('project:p-1');
+      expect(socket.leave).toHaveBeenCalledTimes(1);
+      const joinsBeforeRetry = socket.join.mock.calls.length;
+
+      await vi.advanceTimersByTimeAsync(PROJECT_ROOM_RECONCILE_RETRY_MS);
+
+      expect(socket.join).toHaveBeenCalledTimes(joinsBeforeRetry + 1);
+      expect(socket.join).toHaveBeenLastCalledWith(['project:p-1']);
+      expect(projectAccessibleIds).toHaveBeenCalledTimes(4);
+      expect(socket.leave).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps retrying the project rooms while the database is down', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      projectAccessibleIds.mockRejectedValue(new Error('connection refused'));
+
+      const socket = await connected();
+      expect(projectAccessibleIds).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(PROJECT_ROOM_RECONCILE_RETRY_MS);
+      expect(projectAccessibleIds).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(PROJECT_ROOM_RECONCILE_RETRY_MS);
+      expect(projectAccessibleIds).toHaveBeenCalledTimes(3);
+      expect(socket.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('stops retrying the project rooms once the socket disconnected', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      projectAccessibleIds.mockRejectedValue(new Error('connection refused'));
+      const socket = await connected();
+
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      await vi.advanceTimersByTimeAsync(2 * PROJECT_ROOM_RECONCILE_RETRY_MS);
+
+      expect(projectAccessibleIds).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops retrying the project rooms once the app shut down', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      projectAccessibleIds.mockRejectedValue(new Error('connection refused'));
+      await connected();
+
+      gateway.onModuleDestroy();
+      await vi.advanceTimersByTimeAsync(2 * PROJECT_ROOM_RECONCILE_RETRY_MS);
+
+      expect(projectAccessibleIds).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -324,6 +472,12 @@ describe('RealtimeGateway', () => {
       seq: '1',
       changeSeq: '1',
       userId: 'user-1',
+      kind: 'user',
+      savedFrom: null,
+      parentId: null,
+      replyCount: 0,
+      lastReplyAt: null,
+      replyParticipantIds: [],
       createdAt: '2026-12-01T12:00:00.000Z',
     };
 
@@ -334,9 +488,13 @@ describe('RealtimeGateway', () => {
       return socket;
     }
 
-    it('saves the message, answers the ack and sends it to the others in the room', async () => {
+    it('saves the message, answers the ack and sends it to the room and the sender’s other tabs in a self chat', async () => {
       const socket = await connected();
-      send.mockResolvedValue({ ok: true, message });
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'self',
+      });
 
       const ack = await gateway.sendMessage(
         socket as unknown as AppSocket,
@@ -344,8 +502,75 @@ describe('RealtimeGateway', () => {
       );
 
       expect(ack).toEqual({ ok: true, message });
-      expect(send).toHaveBeenCalledWith('user-1', payload);
-      expect(socket.to).toHaveBeenCalledWith(`chat:${payload.conversationId}`);
+      expect(sendWithKind).toHaveBeenCalledWith('user-1', payload);
+      expect(sendWithKind).toHaveBeenCalledTimes(1);
+      expect(socket.to).toHaveBeenCalledWith([
+        `chat:${payload.conversationId}`,
+        'user:user-1',
+      ]);
+      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+    });
+
+    it('sends a reply in the same conversation room with its parentId', async () => {
+      const socket = await connected();
+      const replyPayload = { ...payload, parentId: '42' };
+      const reply = { ...message, parentId: '42' };
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message: reply,
+        conversationKind: 'dm',
+      });
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        replyPayload,
+      );
+
+      expect(ack).toEqual({ ok: true, message: reply });
+      expect(sendWithKind).toHaveBeenCalledWith('user-1', replyPayload);
+      expect(socket.to).toHaveBeenCalledWith([
+        `chat:${payload.conversationId}`,
+      ]);
+      expect(socket.emit).toHaveBeenCalledWith('message:new', reply);
+    });
+
+    it('sends a message of another conversation kind only to the conversation room', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: true, message });
+      expect(socket.to).toHaveBeenCalledWith([
+        `chat:${payload.conversationId}`,
+      ]);
+      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+    });
+
+    it('uses the conversation room alone when the kind could not be read', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: null,
+      });
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: true, message });
+      expect(socket.to).toHaveBeenCalledWith([
+        `chat:${payload.conversationId}`,
+      ]);
       expect(socket.emit).toHaveBeenCalledWith('message:new', message);
     });
 
@@ -358,12 +583,12 @@ describe('RealtimeGateway', () => {
       });
 
       expect(ack).toEqual({ ok: false, error: 'invalid_payload' });
-      expect(send).not.toHaveBeenCalled();
+      expect(sendWithKind).not.toHaveBeenCalled();
     });
 
     it('sends nothing to the room when the service refuses', async () => {
       const socket = await connected();
-      send.mockResolvedValue({ ok: false, error: 'read_only' });
+      sendWithKind.mockResolvedValue({ ok: false, error: 'read_only' });
 
       const ack = await gateway.sendMessage(
         socket as unknown as AppSocket,
@@ -376,7 +601,7 @@ describe('RealtimeGateway', () => {
 
     it('answers `unavailable` when the database fails', async () => {
       const socket = await connected();
-      send.mockRejectedValue(new Error('connection refused'));
+      sendWithKind.mockRejectedValue(new Error('connection refused'));
 
       const ack = await gateway.sendMessage(
         socket as unknown as AppSocket,
@@ -394,7 +619,11 @@ describe('RealtimeGateway', () => {
           answer = resolve;
         }),
       );
-      send.mockResolvedValue({ ok: true, message });
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
       const socket = fakeSocket();
       const connecting = gateway.handleConnection(
         socket as unknown as AppSocket,
@@ -405,7 +634,7 @@ describe('RealtimeGateway', () => {
         payload,
       );
       await vi.advanceTimersByTimeAsync(0);
-      expect(send).not.toHaveBeenCalled();
+      expect(sendWithKind).not.toHaveBeenCalled();
 
       answer([payload.conversationId]);
       await connecting;

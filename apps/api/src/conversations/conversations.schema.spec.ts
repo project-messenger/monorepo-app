@@ -1,9 +1,14 @@
 import {
+  MessageSchema,
   SendMessagePayloadSchema,
   SeqSchema,
   SyncMessagesPayloadSchema,
 } from '@app/shared';
-import { MessageHistoryQuerySchema } from './conversations.schema.js';
+import {
+  CreateGroupRequestSchema,
+  MessageHistoryQuerySchema,
+  UpdateGroupRequestSchema,
+} from './conversations.schema.js';
 
 // The payload schemas of the socket events live in @app/shared, which has no
 // test runner: they are checked here, where the gateway uses them.
@@ -22,6 +27,7 @@ describe('SeqSchema', () => {
     ['a number', 1],
     ['more than a bigint', '9223372036854775808'],
     ['20 digits', '10000000000000000000'],
+    ['a huge string of digits', '1'.repeat(100000)],
   ])('refuses %s', (_, value) => {
     expect(SeqSchema.safeParse(value).success).toBe(false);
   });
@@ -72,6 +78,118 @@ describe('SendMessagePayloadSchema', () => {
       }).success,
     ).toBe(false);
   });
+
+  it('takes a savedFrom pair, lower-casing the conversation id', () => {
+    expect(
+      SendMessagePayloadSchema.parse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        savedFrom: { conversationId, messageId: '42' },
+      }).savedFrom,
+    ).toEqual({
+      conversationId: conversationId.toLowerCase(),
+      messageId: '42',
+    });
+  });
+
+  it.each([
+    ['a missing messageId', { conversationId }],
+    ['a missing conversationId', { messageId: '42' }],
+    ['a non-numeric messageId', { conversationId, messageId: 'm-42' }],
+    ['zero as messageId', { conversationId, messageId: '0' }],
+    [
+      'a messageId above bigint',
+      { conversationId, messageId: '9223372036854775808' },
+    ],
+    ['a huge messageId', { conversationId, messageId: '1'.repeat(100000) }],
+  ])('refuses savedFrom with %s', (_, savedFrom) => {
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        savedFrom,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('takes an optional parentId as a positive bigint string', () => {
+    expect(
+      SendMessagePayloadSchema.parse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        parentId: '42',
+      }).parentId,
+    ).toBe('42');
+  });
+
+  it.each([
+    ['null', null],
+    ['a missing value in another type', 42],
+    ['zero', '0'],
+    ['a negative number', '-1'],
+    ['a non-numeric id', 'm-42'],
+    ['an id above bigint', '9223372036854775808'],
+    ['a huge id', '1'.repeat(100000)],
+  ])('refuses parentId with %s', (_, parentId) => {
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        parentId,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('MessageSchema', () => {
+  const message = {
+    id: '1',
+    conversationId: conversationId.toLowerCase(),
+    seq: '1',
+    changeSeq: '1',
+    clientId,
+    kind: 'user',
+    userId: conversationId.toLowerCase(),
+    text: 'Hi',
+    savedFrom: null,
+    parentId: null,
+    replyCount: 0,
+    lastReplyAt: null,
+    replyParticipantIds: [],
+    createdAt: '2026-12-01T12:00:00.000Z',
+  };
+
+  it('requires the thread fields', () => {
+    expect(MessageSchema.safeParse(message).success).toBe(true);
+    for (const field of [
+      'parentId',
+      'replyCount',
+      'lastReplyAt',
+      'replyParticipantIds',
+    ]) {
+      const copy: Record<string, unknown> = { ...message };
+      delete copy[field];
+      expect(MessageSchema.safeParse(copy).success, field).toBe(false);
+    }
+  });
+
+  it('refuses a negative or fractional replyCount and non-UUID participants', () => {
+    for (const replyCount of [-1, 1.5]) {
+      expect(MessageSchema.safeParse({ ...message, replyCount }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      MessageSchema.safeParse({
+        ...message,
+        replyParticipantIds: ['not-a-uuid'],
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe('SyncMessagesPayloadSchema', () => {
@@ -87,6 +205,74 @@ describe('SyncMessagesPayloadSchema', () => {
   it('requires afterChangeSeq: a missing one is a client bug', () => {
     expect(
       SyncMessagesPayloadSchema.safeParse({ conversationId }).success,
+    ).toBe(false);
+  });
+});
+
+describe('CreateGroupRequestSchema', () => {
+  it('accepts an omitted or empty name and trims a given one', () => {
+    expect(
+      CreateGroupRequestSchema.parse({ participantIds: [conversationId] }),
+    ).toEqual({ participantIds: [conversationId.toLowerCase()] });
+    expect(
+      CreateGroupRequestSchema.parse({
+        name: '   ',
+        participantIds: [conversationId],
+      }).name,
+    ).toBe('');
+    expect(
+      CreateGroupRequestSchema.parse({
+        name: '  Team  ',
+        participantIds: [conversationId],
+      }).name,
+    ).toBe('Team');
+  });
+
+  it('refuses a name longer than 100 after trim or with NUL', () => {
+    for (const name of ['a'.repeat(101), 'a\u0000b']) {
+      expect(
+        CreateGroupRequestSchema.safeParse({
+          name,
+          participantIds: [conversationId],
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it('accepts no or omitted participants: a group of one is allowed', () => {
+    expect(CreateGroupRequestSchema.parse({})).toEqual({ participantIds: [] });
+    expect(CreateGroupRequestSchema.parse({ participantIds: [] })).toEqual({
+      participantIds: [],
+    });
+  });
+
+  it('accepts up to 99 other participants without repeats', () => {
+    expect(
+      CreateGroupRequestSchema.safeParse({
+        participantIds: [conversationId, conversationId.toUpperCase()],
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateGroupRequestSchema.safeParse({
+        participantIds: Array.from({ length: 100 }, () => crypto.randomUUID()),
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateGroupRequestSchema.safeParse({
+        participantIds: Array.from({ length: 99 }, () => crypto.randomUUID()),
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe('UpdateGroupRequestSchema', () => {
+  it('requires a name, accepts null and refuses a name longer than 100', () => {
+    expect(UpdateGroupRequestSchema.safeParse({}).success).toBe(false);
+    expect(UpdateGroupRequestSchema.parse({ name: null })).toEqual({
+      name: null,
+    });
+    expect(
+      UpdateGroupRequestSchema.safeParse({ name: 'a'.repeat(101) }).success,
     ).toBe(false);
   });
 });

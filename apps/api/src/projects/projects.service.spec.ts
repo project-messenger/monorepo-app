@@ -1,5 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { ChannelsService } from '../conversations/channels.service.js';
+import type { ProjectRoomsService } from '../realtime/project-rooms.js';
 import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
 import type { ProjectRole } from './projects.schema.js';
 import { ProjectsService } from './projects.service.js';
@@ -11,7 +13,7 @@ describe('ProjectsService', () => {
   const me = 'user-me';
   const other = 'user-other';
   const workspace = { id: 'ws-1', name: 'Dev team' };
-  const project = { id: 'pr-1', name: 'Site', description: '' };
+  const project = { id: 'pr-1', key: 'SITE', name: 'Site', description: '' };
   // The answers of lockMembership(): the workspace row, then the caller's role.
   const signedInAs = (role: WorkspaceRole) => [[workspace], [{ role }]];
   // The answer of findProjectAccess(): the project with the caller's roles.
@@ -20,13 +22,31 @@ describe('ProjectsService', () => {
     projectRole: ProjectRole | null,
   ) => [{ ...project, workspaceRole, projectRole }];
 
+  const createDefaultChannel = vi.fn(() => Promise.resolve('channel-1'));
+  const joinProjectChannelRooms = vi.fn(() => Promise.resolve());
+  const channels = { createDefaultChannel, joinProjectChannelRooms };
+  const joinProjectRooms = vi.fn(() => Promise.resolve());
+  const clearProjectRoom = vi.fn();
+  const projectRooms = { joinProjectRooms, clearProjectRoom };
+
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new ProjectsService(fake.db);
+    return new ProjectsService(
+      fake.db,
+      channels as unknown as ChannelsService,
+      projectRooms as unknown as ProjectRoomsService,
+    );
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
+
+  beforeEach(() => {
+    createDefaultChannel.mockClear();
+    joinProjectChannelRooms.mockClear();
+    joinProjectRooms.mockClear();
+    clearProjectRoom.mockClear();
+  });
 
   async function errorOf(promise: Promise<unknown>) {
     const error: unknown = await promise.then(
@@ -76,16 +96,41 @@ describe('ProjectsService', () => {
         [{ userId: other }],
         created,
         [],
+        [],
       ]);
 
       const result = await projects.create(me, workspace.id, {
+        key: 'SITE',
         name: 'Site',
         members: [{ userId: other, role: 'developer' }],
       });
 
       expect(result).toEqual({ ...project, role: 'project_admin' });
+      expect(createDefaultChannel).toHaveBeenCalledWith(
+        expect.anything(),
+        project.id,
+        workspace.id,
+        [me, other],
+      );
+      expect(joinProjectChannelRooms).toHaveBeenCalledWith(
+        project.id,
+        'channel-1',
+        [me, other],
+      );
+      expect(joinProjectRooms).toHaveBeenCalledWith(project.id, [me, other]);
       expect(writes().map((query) => query.args.values)).toEqual([
-        { workspaceId: workspace.id, name: 'Site', description: '' },
+        {
+          workspaceId: workspace.id,
+          key: 'SITE',
+          name: 'Site',
+          description: '',
+        },
+        [
+          { projectId: project.id, name: 'Нужно сделать', position: '1024' },
+          { projectId: project.id, name: 'В работе', position: '2048' },
+          { projectId: project.id, name: 'На проверке', position: '3072' },
+          { projectId: project.id, name: 'Готово', position: '4096' },
+        ],
         [
           {
             projectId: project.id,
@@ -104,23 +149,37 @@ describe('ProjectsService', () => {
     });
 
     it('does not look the members up when there are none', async () => {
-      const projects = service([...signedInAs('owner'), created, []]);
+      const projects = service([...signedInAs('owner'), created, [], []]);
 
-      await projects.create(me, workspace.id, { name: 'Site' });
+      await projects.create(me, workspace.id, { key: 'SITE', name: 'Site' });
 
       expect(queries.map((query) => query.kind)).toEqual([
         'select',
         'select',
         'insert',
         'insert',
+        'insert',
       ]);
+      expect(createDefaultChannel).toHaveBeenCalledWith(
+        expect.anything(),
+        project.id,
+        workspace.id,
+        [me],
+      );
+      expect(joinProjectChannelRooms).toHaveBeenCalledWith(
+        project.id,
+        'channel-1',
+        [me],
+      );
     });
 
     it('answers 403 to a Member', async () => {
       const projects = service(signedInAs('member'));
 
       expect(
-        await errorOf(projects.create(me, workspace.id, { name: 'Site' })),
+        await errorOf(
+          projects.create(me, workspace.id, { key: 'SITE', name: 'Site' }),
+        ),
       ).toMatchObject({ status: 403 });
       expect(writes()).toEqual([]);
     });
@@ -130,6 +189,7 @@ describe('ProjectsService', () => {
 
       const error = await errorOf(
         projects.create(me, workspace.id, {
+          key: 'SITE',
           name: 'Site',
           members: [{ userId: other, role: 'developer' }],
         }),
@@ -144,6 +204,7 @@ describe('ProjectsService', () => {
 
       const error = await errorOf(
         projects.create(me, workspace.id, {
+          key: 'SITE',
           name: 'Site',
           members: [{ userId: me, role: 'developer' }],
         }),
@@ -160,6 +221,7 @@ describe('ProjectsService', () => {
       expect(
         await errorOf(
           projects.create(me, workspace.id, {
+            key: 'SITE',
             name: 'Site',
             members: [{ userId: me, role: 'developer' }],
           }),
@@ -200,6 +262,7 @@ describe('ProjectsService', () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
+        [{ id: project.id, key: project.key }],
         [{ ...project, description: 'New' }],
       ]);
 
@@ -217,6 +280,77 @@ describe('ProjectsService', () => {
         description: 'New',
         updatedAt: expect.any(Date),
       });
+    });
+
+    it('changes the key and resets numbering when there are no tasks', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [
+          {
+            id: project.id,
+            key: project.key,
+            name: project.name,
+            description: project.description,
+          },
+        ],
+        [],
+        [{ ...project, key: 'NEW' }],
+      ]);
+
+      const result = await projects.update(me, workspace.id, project.id, {
+        key: 'NEW',
+      });
+
+      expect(result).toEqual({ ...project, key: 'NEW', role: 'project_admin' });
+      expect(writes()[0].args.set).toEqual({
+        key: 'NEW',
+        nextTaskNumber: 1,
+        updatedAt: expect.any(Date),
+      });
+    });
+
+    it('refuses to change the key while the project has tasks', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [{ id: project.id, key: project.key }],
+        [{ id: 'task-1' }],
+      ]);
+
+      expect(
+        await errorOf(
+          projects.update(me, workspace.id, project.id, { key: 'NEW' }),
+        ),
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: 'project_key_locked' },
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('treats the same normalized key as a no-op even while tasks exist', async () => {
+      const projects = service([
+        ...signedInAs('member'),
+        access('member', 'project_admin'),
+        [
+          {
+            id: project.id,
+            key: project.key,
+            name: project.name,
+            description: project.description,
+          },
+        ],
+      ]);
+
+      const result = await projects.update(me, workspace.id, project.id, {
+        key: 'SITE',
+      });
+
+      expect(result).toEqual({ ...project, role: 'project_admin' });
+      // No task lookup and no UPDATE: the response keeps the stored values.
+      expect(queries).toHaveLength(4);
+      expect(writes()).toEqual([]);
     });
 
     it.each([
@@ -245,6 +379,7 @@ describe('ProjectsService', () => {
       await projects.remove(me, workspace.id, project.id);
 
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(clearProjectRoom).toHaveBeenCalledWith(project.id);
     });
 
     it('answers 403 to a Project Admin who is a workspace Member', async () => {

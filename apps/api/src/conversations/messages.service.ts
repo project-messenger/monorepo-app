@@ -1,21 +1,29 @@
+import { randomUUID } from 'node:crypto';
 import type {
   Message,
+  MessageError,
   SendMessageAck,
   SendMessagePayload,
   SyncMessagesAck,
   SyncMessagesPayload,
 } from '@app/shared';
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
-import { isUniqueViolation } from '../database/unique-violation.js';
+import { withDeadlockRetry } from '../database/deadlock-retry.js';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from '../database/constraint-violation.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import {
   conversationNotFound,
   findAccessibleConversation,
+  findAccessibleMessage,
 } from './conversation-access.js';
 import type {
+  ConversationKind,
   MessageHistoryQuery,
   MessagePage,
 } from './conversations.schema.js';
@@ -24,15 +32,60 @@ import { conversations, messages } from './conversations.table.js';
 /** Most messages in one `message:sync` answer. */
 export const SYNC_PAGE_SIZE = 100;
 
+/**
+ * The result of saving a message for the gateway: the usual ack plus the kind
+ * of the target conversation read while saving. The gateway uses the kind to
+ * choose delivery rooms without another read after the commit (KAN-108).
+ */
+export type SendMessageResult =
+  | {
+      ok: true;
+      message: Message;
+      conversationKind: ConversationKind | null;
+    }
+  | { ok: false; error: MessageError };
+
 const messageColumns = {
   id: messages.id,
   conversationId: messages.conversationId,
   seq: messages.seq,
   changeSeq: messages.changeSeq,
   clientId: messages.clientId,
+  kind: messages.kind,
   userId: messages.userId,
   text: messages.text,
+  savedFromConversationId: messages.savedFromConversationId,
+  savedFromMessageId: messages.savedFromMessageId,
+  parentId: messages.parentId,
   createdAt: messages.createdAt,
+};
+
+type MessageRow = {
+  id: string;
+  conversationId: string;
+  seq: string;
+  changeSeq: string;
+  clientId: string;
+  kind: 'user' | 'system';
+  userId: string | null;
+  text: string;
+  savedFromConversationId: string | null;
+  savedFromMessageId: string | null;
+  parentId: string | null;
+  createdAt: Date;
+};
+
+/** The summary of a root message's thread, not stored in the database. */
+interface ThreadSummary {
+  replyCount: number;
+  lastReplyAt: Date | null;
+  replyParticipantIds: string[];
+}
+
+const EMPTY_THREAD_SUMMARY: ThreadSummary = {
+  replyCount: 0,
+  lastReplyAt: null,
+  replyParticipantIds: [],
 };
 
 // A read only snapshot: the messages and the conversation's counter are read
@@ -60,11 +113,36 @@ export class MessagesService {
     userId: string,
     payload: SendMessagePayload,
   ): Promise<SendMessageAck> {
+    const result = await this.sendWithKind(userId, payload);
+    return result.ok
+      ? { ok: true, message: result.message }
+      : { ok: false, error: result.error };
+  }
+
+  /**
+   * Same as send(), with the target conversation's kind from the save, so
+   * the gateway can route `message:new` without a query after the commit.
+   * The kind is null only when a concurrent `clientId` retry finds the
+   * conversation gone between the two reads; the gateway then uses the chat
+   * room alone.
+   */
+  async sendWithKind(
+    userId: string,
+    payload: SendMessagePayload,
+  ): Promise<SendMessageResult> {
     try {
-      return await this.db.transaction((tx) =>
-        this.sendInTransaction(tx, userId, payload),
+      return await withDeadlockRetry(() =>
+        this.db.transaction((tx) =>
+          this.sendInTransaction(tx, userId, payload),
+        ),
       );
     } catch (err) {
+      // The source of a saved copy was deleted between the check and the
+      // INSERT: the FK points nowhere, so the copy cannot be saved. The text
+      // is saved only when the source existed at send time.
+      if (isForeignKeyViolation(err, 'messages_saved_from_fk')) {
+        return { ok: false, error: 'not_found' };
+      }
       // The same `clientId` in another conversation at the same moment: the
       // conversation locks don't make them wait for each other, the unique
       // index does.
@@ -74,10 +152,17 @@ export class MessagesService {
         userId,
         payload.clientId,
       );
-      if (existing?.conversationId !== payload.conversationId) {
+      if (!existing || existing.conversationId !== payload.conversationId) {
         return { ok: false, error: 'invalid_payload' };
       }
-      return { ok: true, message: existing };
+      return {
+        ok: true,
+        message: await this.withThreadSummary(this.db, existing),
+        conversationKind: await this.conversationKindOf(
+          this.db,
+          existing.conversationId,
+        ),
+      };
     }
   }
 
@@ -109,13 +194,57 @@ export class MessagesService {
         )
         .orderBy(asc(messages.changeSeq))
         .limit(SYNC_PAGE_SIZE + 1);
+      const page = rows.slice(0, SYNC_PAGE_SIZE);
       return {
         ok: true,
-        messages: rows.slice(0, SYNC_PAGE_SIZE).map(toMessage),
+        messages: await this.withThreadSummaries(tx, conversationId, page),
         hasMore: rows.length > SYNC_PAGE_SIZE,
         lastChangeSeq: conversation.lastSeq,
       };
     }, SNAPSHOT);
+  }
+
+  /**
+   * Writes a system message inside the caller's transaction (KAN-106): the
+   * server chooses the text, the author is none. The caller broadcasts it as
+   * `message:new` after the commit (`RealtimeRooms.emitNewMessage`).
+   */
+  async addSystemMessage(
+    tx: Transaction,
+    conversationId: string,
+    text: string,
+  ): Promise<Message> {
+    const [updated] = await tx
+      .update(conversations)
+      .set({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+        lastMessageAt: sql`clock_timestamp()`,
+      })
+      .where(eq(conversations.id, conversationId))
+      .returning({
+        lastSeq: conversations.lastSeq,
+        lastMessageAt: conversations.lastMessageAt,
+      });
+    if (!updated) throw conversationNotFound();
+    const { lastSeq, lastMessageAt } = updated;
+    const [row] = await tx
+      .insert(messages)
+      .values({
+        conversationId,
+        kind: 'system',
+        userId: null,
+        // Random: no client retries a system message. The unique index on
+        // (user_id, client_id) ignores NULL user_id rows anyway.
+        clientId: randomUUID(),
+        seq: lastSeq,
+        changeSeq: lastSeq,
+        text,
+        // System messages are never replies (KAN-123).
+        parentId: null,
+        createdAt: lastMessageAt ?? undefined,
+      })
+      .returning(messageColumns);
+    return toMessage(row);
   }
 
   /** A page of history, oldest first. 404 without access. */
@@ -131,20 +260,79 @@ export class MessagesService {
         conversationId,
       );
       if (!conversation) throw conversationNotFound();
-      // The latest `limit` before `beforeSeq`, then turned oldest first.
+      // The latest `limit` roots before `beforeSeq`, then turned oldest first
+      // (KAN-123: replies are only in their own thread page).
       const rows = await tx
         .select(messageColumns)
         .from(messages)
         .where(
           and(
             eq(messages.conversationId, conversationId),
+            isNull(messages.parentId),
+            beforeSeq === undefined ? undefined : lt(messages.seq, beforeSeq),
+          ),
+        )
+        .orderBy(desc(messages.seq))
+        .limit(limit + 1);
+      const page = rows.slice(0, limit).reverse();
+      return {
+        messages: await this.withThreadSummaries(tx, conversationId, page),
+        hasMore: rows.length > limit,
+        lastChangeSeq: conversation.lastSeq,
+      };
+    }, SNAPSHOT);
+  }
+
+  /**
+   * A page of the replies in a root user message's thread, oldest first
+   * (KAN-123). 404 without access to the conversation, or when `messageId` is
+   * not a root user message of it (a reply, a system message, a message of
+   * another conversation or a missing one).
+   */
+  async findReplies(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    { beforeSeq, limit }: MessageHistoryQuery,
+  ): Promise<MessagePage> {
+    return this.db.transaction(async (tx) => {
+      const conversation = await findAccessibleConversation(
+        tx,
+        userId,
+        conversationId,
+      );
+      if (!conversation) throw conversationNotFound();
+      const [root] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, messageId),
+            eq(messages.conversationId, conversationId),
+            eq(messages.kind, 'user'),
+            isNull(messages.parentId),
+          ),
+        );
+      if (!root) throw messageNotFound();
+      const rows = await tx
+        .select(messageColumns)
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, conversationId),
+            eq(messages.parentId, messageId),
             beforeSeq === undefined ? undefined : lt(messages.seq, beforeSeq),
           ),
         )
         .orderBy(desc(messages.seq))
         .limit(limit + 1);
       return {
-        messages: rows.slice(0, limit).reverse().map(toMessage),
+        // A reply has no thread of its own: toMessage() fills the empty
+        // summary (0, null, []).
+        messages: rows
+          .slice(0, limit)
+          .reverse()
+          .map((row) => toMessage(row)),
         hasMore: rows.length > limit,
         lastChangeSeq: conversation.lastSeq,
       };
@@ -154,8 +342,52 @@ export class MessagesService {
   private async sendInTransaction(
     tx: Transaction,
     userId: string,
-    { conversationId, clientId, text }: SendMessagePayload,
-  ): Promise<SendMessageAck> {
+    { conversationId, clientId, text, savedFrom, parentId }: SendMessagePayload,
+  ): Promise<SendMessageResult> {
+    // Saving a copy is allowed only in the personal self chat (KAN-108). The
+    // source message is checked and locked FOR KEY SHARE before the self chat
+    // row: deleting the source clears existing copies and its trigger updates
+    // the copy conversation's counter, so locking the self chat first would
+    // let a deletion and a copy send wait for each other. The stored columns
+    // stay generic, so forwarding can allow other target kinds later.
+    let savedText: string | undefined;
+    if (savedFrom) {
+      const target = await findAccessibleConversation(
+        tx,
+        userId,
+        conversationId,
+      );
+      if (!target) return { ok: false, error: 'not_found' };
+      if (target.kind !== 'self') {
+        return { ok: false, error: 'invalid_payload' };
+      }
+      // Access to the source and its message are checked in one statement,
+      // against one snapshot, and locked FOR KEY SHARE before the target: a
+      // concurrent source deletion finishes first (its ON DELETE SET NULL and
+      // trigger update wait for nothing here), then this check finds no row
+      // and answers not_found. It also cannot copy a message that became
+      // visible only after access to the source was revoked (READ COMMITTED
+      // would give a second SELECT a newer snapshot). The copy's text comes
+      // from the source row, not from the client payload, so the server
+      // guarantees the saved copy matches the original.
+      const sourceMessage = await findAccessibleMessage(
+        tx,
+        userId,
+        savedFrom.conversationId,
+        savedFrom.messageId,
+        { lock: true },
+      );
+      if (!sourceMessage) {
+        return this.retryAfterSourceUnavailable(
+          tx,
+          userId,
+          clientId,
+          conversationId,
+        );
+      }
+      savedText = sourceMessage.text;
+    }
+
     // Locked first: sends to one conversation take numbers one at a time, in
     // the order they commit, and a retry waits for the first try to finish.
     const conversation = await findAccessibleConversation(
@@ -167,11 +399,29 @@ export class MessagesService {
     if (!conversation) return { ok: false, error: 'not_found' };
 
     // A retry: the first try is committed, the lock above waited for it.
+    // It returns the saved message with its own parentId, even if the retry
+    // passes another parentId.
     const existing = await this.findByClientId(tx, userId, clientId);
     if (existing) {
-      return existing.conversationId === conversationId
-        ? { ok: true, message: existing }
-        : { ok: false, error: 'invalid_payload' };
+      return this.retryAnswer(tx, existing, conversationId, conversation.kind);
+    }
+
+    // One-level threads (KAN-123): the parent is a root user message of this
+    // same conversation. Checked before taking the next seq; a rejected
+    // parent leaves the conversation counter untouched.
+    if (parentId !== undefined) {
+      const [parent] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, parentId),
+            eq(messages.conversationId, conversationId),
+            isNull(messages.parentId),
+            eq(messages.kind, 'user'),
+          ),
+        );
+      if (!parent) return { ok: false, error: 'invalid_payload' };
     }
 
     // A direct conversation is read-only once the other person has left the
@@ -215,28 +465,254 @@ export class MessagesService {
         clientId,
         seq: lastSeq,
         changeSeq: lastSeq,
-        text,
+        text: savedText ?? text,
+        savedFromConversationId: savedFrom?.conversationId ?? null,
+        savedFromMessageId: savedFrom?.messageId ?? null,
+        parentId: parentId ?? null,
         // Set just above, so never null here.
         createdAt: lastMessageAt ?? undefined,
       })
       .returning(messageColumns);
-    return { ok: true, message: toMessage(row) };
+    return {
+      ok: true,
+      message: toMessage(row),
+      conversationKind: conversation.kind,
+    };
   }
 
+  /**
+   * The source is inaccessible or gone. A first send may already hold the
+   * target lock and still be about to commit the same `clientId`: lock the
+   * target first so the retry waits for it and returns the saved copy. The
+   * normal path keeps source → target, which avoids a deadlock with source
+   * deletion; only here there is no source lock to wait on.
+   */
+  private async retryAfterSourceUnavailable(
+    tx: Transaction,
+    userId: string,
+    clientId: string,
+    conversationId: string,
+  ): Promise<SendMessageResult> {
+    const target = await findAccessibleConversation(
+      tx,
+      userId,
+      conversationId,
+      { lock: true },
+    );
+    if (!target) return { ok: false, error: 'not_found' };
+    const existing = await this.findByClientId(tx, userId, clientId);
+    return existing
+      ? this.retryAnswer(tx, existing, conversationId, target.kind)
+      : { ok: false, error: 'not_found' };
+  }
+
+  private async conversationKindOf(
+    db: Database,
+    conversationId: string,
+  ): Promise<ConversationKind | null> {
+    const [row] = await db
+      .select({ kind: conversations.kind })
+      .from(conversations)
+      .where(eq(conversations.id, conversationId));
+    return row?.kind ?? null;
+  }
+
+  /**
+   * A saved message by author and clientId, without its thread summary: a
+   * retry with another conversation returns invalid_payload, so the caller
+   * checks the conversation before summarizing a root.
+   */
   private async findByClientId(
     db: Database | Transaction,
     userId: string,
     clientId: string,
-  ): Promise<Message | undefined> {
+  ): Promise<MessageRow | undefined> {
     const [row] = await db
       .select(messageColumns)
       .from(messages)
       .where(and(eq(messages.userId, userId), eq(messages.clientId, clientId)));
-    return row && toMessage(row);
+    return row;
+  }
+
+  private async retryAnswer(
+    db: Database | Transaction,
+    existing: MessageRow,
+    conversationId: string,
+    conversationKind: ConversationKind,
+  ): Promise<SendMessageResult> {
+    if (existing.conversationId !== conversationId) {
+      return { ok: false, error: 'invalid_payload' };
+    }
+    return {
+      ok: true,
+      message: await this.withThreadSummary(db, existing),
+      conversationKind,
+    };
+  }
+
+  private async withThreadSummary(
+    db: Database | Transaction,
+    row: MessageRow,
+  ): Promise<Message> {
+    const [message] = await this.withThreadSummaries(db, row.conversationId, [
+      row,
+    ]);
+    return message ?? toMessage(row);
+  }
+
+  /**
+   * Adds the thread summary to root user messages (KAN-123): two batched
+   * queries for the whole page, in the caller's snapshot. A reply has the
+   * empty summary; a system root cannot have replies.
+   */
+  private async withThreadSummaries(
+    db: Database | Transaction,
+    conversationId: string,
+    rows: MessageRow[],
+  ): Promise<Message[]> {
+    const rootIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.kind === 'user' && row.parentId === null)
+          .map((row) => row.id),
+      ),
+    ];
+    if (rootIds.length === 0) return rows.map((row) => toMessage(row));
+
+    const counts = await db
+      .select({
+        parentId: messages.parentId,
+        replyCount: sql<number>`count(*)::int`,
+        // Raw SQL keeps the driver's string for timestamptz, unlike a selected
+        // column; normalized to Date below.
+        lastReplyAt: sql<string | Date | null>`max(${messages.createdAt})`,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          inArray(messages.parentId, rootIds),
+        ),
+      )
+      .groupBy(messages.parentId);
+    // One row per distinct author of replies per root: their latest reply
+    // (by time, then seq/id), used to order the authors and drop duplicates.
+    const authors = await db
+      .selectDistinctOn([messages.parentId, messages.userId], {
+        parentId: messages.parentId,
+        userId: messages.userId,
+        createdAt: messages.createdAt,
+        seq: messages.seq,
+        id: messages.id,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          inArray(messages.parentId, rootIds),
+          eq(messages.kind, 'user'),
+        ),
+      )
+      .orderBy(
+        asc(messages.parentId),
+        asc(messages.userId),
+        desc(messages.createdAt),
+        desc(messages.seq),
+        desc(messages.id),
+      );
+
+    const summaries = new Map<string, ThreadSummary>();
+    for (const row of counts) {
+      if (row.parentId === null) continue;
+      summaries.set(row.parentId, {
+        replyCount: Number(row.replyCount),
+        lastReplyAt:
+          row.lastReplyAt === null ? null : new Date(row.lastReplyAt),
+        replyParticipantIds: [],
+      });
+    }
+    const latestByRoot = new Map<
+      string,
+      { userId: string; createdAt: Date; seq: string; id: string }[]
+    >();
+    for (const row of authors) {
+      if (row.parentId === null || row.userId === null) continue;
+      const latest = latestByRoot.get(row.parentId) ?? [];
+      latest.push({
+        userId: row.userId,
+        createdAt: row.createdAt,
+        seq: row.seq,
+        id: row.id,
+      });
+      latestByRoot.set(row.parentId, latest);
+    }
+    for (const [parentId, latest] of latestByRoot) {
+      latest.sort(compareLatestReplies);
+      const summary = summaries.get(parentId) ?? {
+        replyCount: latest.length,
+        lastReplyAt: latest[0]?.createdAt ?? null,
+        replyParticipantIds: [],
+      };
+      summary.replyParticipantIds = latest.map((author) => author.userId);
+      summaries.set(parentId, summary);
+    }
+
+    return rows.map((row) =>
+      row.kind === 'user' && row.parentId === null
+        ? toMessage(row, summaries.get(row.id) ?? EMPTY_THREAD_SUMMARY)
+        : toMessage(row),
+    );
   }
 }
 
-// The database gives a Date; the contract has an ISO string.
-function toMessage(row: Omit<Message, 'createdAt'> & { createdAt: Date }) {
-  return { ...row, createdAt: row.createdAt.toISOString() };
+function compareLatestReplies(
+  a: { createdAt: Date; seq: string; id: string },
+  b: { createdAt: Date; seq: string; id: string },
+): number {
+  const byTime = b.createdAt.getTime() - a.createdAt.getTime();
+  if (byTime !== 0) return byTime;
+  const bySeq = compareBigIntDesc(a.seq, b.seq);
+  return bySeq !== 0 ? bySeq : compareBigIntDesc(a.id, b.id);
+}
+
+function compareBigIntDesc(a: string, b: string): number {
+  const left = BigInt(a);
+  const right = BigInt(b);
+  return left === right ? 0 : left < right ? 1 : -1;
+}
+
+function messageNotFound() {
+  return new NotFoundException('Message not found');
+}
+
+// The database gives a Date; the contract has an ISO string. The two source
+// columns become one nullable `savedFrom` object (never leak the raw columns).
+// `summary` is computed for roots by withThreadSummaries(); replies and system
+// messages keep the empty summary.
+function toMessage(
+  row: MessageRow,
+  summary: ThreadSummary = EMPTY_THREAD_SUMMARY,
+): Message {
+  return {
+    id: row.id,
+    conversationId: row.conversationId,
+    seq: row.seq,
+    changeSeq: row.changeSeq,
+    clientId: row.clientId,
+    kind: row.kind,
+    userId: row.userId,
+    text: row.text,
+    savedFrom:
+      row.savedFromConversationId && row.savedFromMessageId
+        ? {
+            conversationId: row.savedFromConversationId,
+            messageId: row.savedFromMessageId,
+          }
+        : null,
+    parentId: row.parentId,
+    replyCount: summary.replyCount,
+    lastReplyAt: summary.lastReplyAt?.toISOString() ?? null,
+    replyParticipantIds: summary.replyParticipantIds,
+    createdAt: row.createdAt.toISOString(),
+  };
 }

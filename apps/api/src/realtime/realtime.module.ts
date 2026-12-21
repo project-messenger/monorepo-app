@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
 import { ConversationsModule } from '../conversations/conversations.module.js';
+import { ProjectRoomsModule } from './project-rooms.module.js';
 import { RealtimeRoomsModule } from './realtime-rooms.js';
 import { RealtimeGateway } from './realtime.gateway.js';
 
@@ -11,7 +12,12 @@ import { RealtimeGateway } from './realtime.gateway.js';
  * adapter.
  */
 @Module({
-  imports: [AuthModule, ConversationsModule, RealtimeRoomsModule],
+  imports: [
+    AuthModule,
+    ConversationsModule,
+    RealtimeRoomsModule,
+    ProjectRoomsModule,
+  ],
   providers: [RealtimeGateway],
 })
 export class RealtimeModule {}

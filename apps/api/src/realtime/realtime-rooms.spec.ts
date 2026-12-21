@@ -6,10 +6,15 @@ import type { AppServer } from './socket.types.js';
 describe('RealtimeRooms', () => {
   function fakeServer() {
     const local = { socketsJoin: vi.fn(), socketsLeave: vi.fn() };
-    const all = { socketsJoin: vi.fn(), socketsLeave: vi.fn() };
+    const all = {
+      socketsJoin: vi.fn(),
+      socketsLeave: vi.fn(),
+      emit: vi.fn(),
+    };
     const server = {
       in: vi.fn(() => all),
       local: { in: vi.fn(() => local) },
+      to: vi.fn(() => all),
     };
     return { server, local, all };
   }
@@ -53,12 +58,25 @@ describe('RealtimeRooms', () => {
     expect(server.local.in).not.toHaveBeenCalled();
   });
 
+  it('broadcasts a new message to the conversation room', () => {
+    const { server, all } = fakeServer();
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+    const message = { id: 'm-1', conversationId: 'c-1' };
+
+    rooms.emitNewMessage('c-1', message as never);
+
+    expect(server.to).toHaveBeenCalledWith('chat:c-1');
+    expect(all.emit).toHaveBeenCalledWith('message:new', message);
+  });
+
   it('does nothing before the server starts', () => {
     const rooms = new RealtimeRooms();
 
     expect(() => {
       rooms.join(['u-1'], ['chat:c-1']);
       rooms.leave('u-1', ['chat:c-1']);
+      rooms.emitNewMessage('c-1', { id: 'm-1' } as never);
     }).not.toThrow();
   });
 });

@@ -1,3 +1,4 @@
+import { MessageIdSchema } from '@app/shared';
 import {
   Body,
   Controller,
@@ -36,10 +37,12 @@ import {
   MessageHistoryQuerySchema,
   MessagePageSchema,
   OpenDirectMessageRequestSchema,
+  SelfChatSchema,
   type DirectMessage,
   type MessageHistoryQuery,
   type MessagePage,
   type OpenDirectMessageRequest,
+  type SelfChat,
 } from './conversations.schema.js';
 import { ConversationsService } from './conversations.service.js';
 import { MessagesService } from './messages.service.js';
@@ -85,6 +88,31 @@ export class ConversationsController {
     return this.conversations.openDirectMessage(user.id, id, body.userId);
   }
 
+  @Get('workspaces/:id/self-chat')
+  @ApiOkResponse({
+    standardSchema: SelfChatSchema,
+    description:
+      'The current user’s personal conversation with themselves (“Избранное”): the existing one, or a new one without messages, created lazily. Calling again returns the same conversation with its current data. Only its owner may read and write it.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: NOT_FOUND,
+  })
+  openSelfChat(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+  ): Promise<SelfChat> {
+    return this.conversations.openSelfChat(user.id, id);
+  }
+
   @Get('workspaces/:id/direct-messages')
   @ApiOkResponse({
     standardSchema: z.array(DirectMessageSchema),
@@ -114,7 +142,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessagePageSchema,
     description:
-      'A page of history, oldest first: the latest messages, or those before `beforeSeq`.',
+      'A page of the root messages’ history, oldest first: the latest roots, or those before `beforeSeq`. Replies are not included; read a root’s thread with `GET /api/conversations/{id}/messages/{messageId}/replies`.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -135,5 +163,33 @@ export class ConversationsController {
     @Query({ schema: MessageHistoryQuerySchema }) query: MessageHistoryQuery,
   ): Promise<MessagePage> {
     return this.messages.findPage(user.id, id, query);
+  }
+
+  @Get('conversations/:id/messages/:messageId/replies')
+  @ApiOkResponse({
+    standardSchema: MessagePageSchema,
+    description:
+      'A page of the replies to a root user message, oldest first: the latest replies, or those before `beforeSeq`. An empty thread answers an empty `messages` array.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`messageId\` is not a positive decimal bigint; \`beforeSeq\` is not a decimal number; or \`limit\` is not 1–100.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation, or the current user is not in it or no longer a member of its workspace; or `messageId` is not a root user message of that conversation (a missing message, a reply or a system message). One answer for all.',
+  })
+  findReplies(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+    @Query({ schema: MessageHistoryQuerySchema }) query: MessageHistoryQuery,
+  ): Promise<MessagePage> {
+    return this.messages.findReplies(user.id, id, messageId, query);
   }
 }

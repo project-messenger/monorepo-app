@@ -28,7 +28,9 @@
         "POSTGRES_*",
         "REDIS_*",
         "SMTP_*",
-        "MAIL_FROM"
+        "MAIL_FROM",
+        "RATE_LIMIT_ENABLED",
+        "TRUST_PROXY"
       ]
     }
   }

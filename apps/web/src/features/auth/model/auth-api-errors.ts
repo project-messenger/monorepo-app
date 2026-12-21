@@ -43,6 +43,10 @@ export function authErrorCodeOf(error: unknown): string | undefined {
 const genericStatusErrorMessage =
   "Не удалось выполнить запрос, попробуйте ещё раз";
 
+/** Текст превышения лимита запросов (`errorCode: rate_limited`). */
+export const rateLimitedErrorMessage =
+  "Слишком много попыток, попробуйте позже";
+
 /**
  * Текст статусной ошибки под кнопкой отправки. `undefined` — ошибка не про
  * тексты: переключение шага (`email_not_verified`) или ошибки полей,
@@ -55,6 +59,8 @@ export function authStatusErrorMessage(error: unknown): string | undefined {
     case "invalid_credentials":
     case "missing_credentials":
       return "Неверный email или пароль";
+    case "rate_limited":
+      return rateLimitedErrorMessage;
     case "email_not_verified":
       return undefined;
     case "validation_failed":

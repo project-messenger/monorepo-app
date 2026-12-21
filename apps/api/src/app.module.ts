@@ -6,7 +6,9 @@ import { envSchema } from './config/env.schema.js';
 import { DatabaseModule } from './database/database.module.js';
 import { HealthModule } from './health/health.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
+import { RateLimitModule } from './rate-limit/rate-limit.module.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
+import { TasksModule } from './tasks/tasks.module.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
 
 @Module({
@@ -21,9 +23,11 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     }),
     DatabaseModule,
     HealthModule,
+    RateLimitModule,
     AuthModule,
     WorkspacesModule,
     ProjectsModule,
+    TasksModule,
     RealtimeModule,
   ],
 })

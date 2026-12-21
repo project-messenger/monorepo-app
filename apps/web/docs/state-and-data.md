@@ -113,9 +113,12 @@ useXControllerCreate({
 - Импорт хуков и ключей — из `@/shared/api`. Мутацию с обновлением кэша оформляют хуком в `features/*/model`,
   как `features/auth/model/use-logout.ts`.
 - Исключение — сессия: у `useSession` свой ключ `sessionQueryKey`, а не `getAuthControllerMeQueryKey()` (почему — в
-  комментарии в `src/shared/api/use-session.ts`). После входа в него записывают пользователя:
-  `queryClient.setQueryData(sessionQueryKey, user)`. Выход — только через `useLogout()` из `@/features/auth`: он
-  стирает остальной кэш и записывает в сессию `null`.
+  комментарии в `src/shared/api/use-session.ts`). После входа пользователя записывает общий хелпер `storeSessionUser`
+  из `@/features/auth` (`features/auth/model/store-session-user.ts`): отменяет запрос сессии и активные приватные
+  запросы, удаляет приватные query и только затем кладёт `user` в `sessionQueryKey` — одинаково для логина,
+  подтверждения почты и входа/регистрации по приглашению. Публичные query с `meta.visibility === "public"`
+  (например, preview приглашения) сохраняются и не запрашиваются повторно. Выход — только через `useLogout()` из
+  `@/features/auth`: общий `clearSession` стирает приватный кэш и записывает в сессию `null`.
 
 ### Ошибки
 
@@ -143,7 +146,32 @@ if (error instanceof ApiError && typeof error.body === "object") {
 
 Кто вошёл — `useSession()` из `@/shared/api`: `User` или `null`, если не вошёл (бэкенд ответил 401). Не используйте
 для этого `useAuthControllerMe` напрямую: у него 401 — ошибка. Выход — `useLogout()` из `@/features/auth`: он ещё
-и чистит кэш прошлого пользователя.
+и чистит кэш прошлого пользователя. Обычный выход только сбрасывает сессию с признаком явного выхода, а текущий
+protected guard или эффект обзора один раз уводит на чистый `/login` без `returnTo`. Переход с явным `redirectTo`
+(публичное приглашение) по-прежнему выполняет сам `useLogout`; перед ним завершается очистка сессии.
+
+- **`AuthProvider`** (`features/auth/ui/auth-provider.tsx`) монтируется в `root-layout` один раз, внутри
+  `QueryProvider`, и вызывает `useSession()` один раз на загрузке приложения — остальные видят сессию из
+  контекста и не делают лишних запросов. Consumers читают её через `useAuth()`: вне провайдера он бросает
+  ошибку разработчика, а не возвращает «нет сессии».
+- **`AuthGuard`** (`features/auth/ui/auth-guard.tsx`) ограждает страницы по режиму. `protected` — только для
+  вошедших: без сессии guard уводит на `/login`; адрес решает `loginRedirectTarget` из
+  `features/auth/model/logout-redirect.ts` — после явного выхода (`useLogout` вызывает
+  `markLogoutRedirect(queryClient)`) это чистый `/login` без `returnTo`, иначе
+  `/login?returnTo=<текущий путь с query-параметрами>`. Признак живёт в текущем `QueryClient`, читается без
+  одноразового сброса и удаляется общей очисткой при следующем входе. Возврат на `/login` и `/register`
+  отбрасывается, чтобы не было петли. Используется в `CreateWorkspaceLayout` и `WorkspaceLayout`.
+  `guest` — только для невошедших: с сессией по списку пространств уходит на страницу участников первого,
+  если пространств нет — на экран создания `/create-workspace`, а если запрос списка упал — на `/overview`
+  (используется в `AuthLayout`). Пока сессия проверяется, children не рендерятся; на ошибке проверки
+  показывается кнопка повтора (`refetch`).
+- **Лендинг `/` намеренно публичный**: он не обёрнут в `AuthGuard`.
+- **Куда вести после входа** — решение принимает только `guest`-guard. Сначала он читает безопасный `returnTo`
+  из URL `/login`; иначе использует `getAuthDestination` (`features/auth/model/auth-destination.ts`): первое
+  пространство → `/<id>/members`, пространств нет → `/create-workspace`; если список не загрузился — `/overview`.
+  `finish()` после логина и подтверждения почты лишь вызывает `storeSessionUser` и не делает собственный переход.
+- **Принятие приглашения** в списке на `/overview` и в диалоге на `/create-workspace` сразу уводит в принятое
+  пространство (`ROUTES.workspaceMembers(id)`); отклонение оставляет на месте, приглашение скрывается.
 
 ### Бэкенд поменял API
 
@@ -172,7 +200,16 @@ export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
 - **Проверки полей не переписывайте — берите их из контракта.** Схему формы (`features/*/model/schemas.ts`)
   собирайте через `extend` от сгенерированной модели, а лимиты и форматы подключайте `.pipe(Model.shape.<поле>)`:
   проверка остаётся одна — из `generated/model/*.zod.ts`. В схеме формы только то, чего в контракте нет: `trim`,
-  проверка на пустоту, `confirm`:
+  проверка на пустоту, `confirm`.
+- **`trim()` — до проверки контракта.** Бэкенд обрезает пробелы по краям у текстовых полей (имена, названия,
+  email) и проверяет длину уже после `trim()`. В OpenAPI и сгенерированной zod-схеме `trim` не выражается, поэтому
+  `min`/`max` там считаются по исходной строке. Сначала обрезайте пробелы и только потом передавайте значение в
+  `.pipe(...)`: иначе, например, название группы из 100 букв с пробелами по краям сгенерированная схема отклонит,
+  хотя API его примет. Для необязательного названия группы:
+  `z.string().trim().optional().pipe(CreateGroupRequestSchema.shape.name)` (или
+  `z.string().trim().nullable().pipe(...)` для переименования). `.optional()` нужен до `.pipe(...)`: без него
+  `z.string()` отклонит отсутствующее имя, хотя API принимает создание группы без `name`. Не проверяйте длину до
+  `trim()` и не переносите `trim()` после `.pipe(...)`.
 
 ```ts
 import { z } from "zod";
@@ -251,11 +288,12 @@ export const registerSchema = registerFields
 
 ## WebSocket (socket.io) — realtime
 
-Соединение ещё не реализовано. Договорённость, как его делать:
+Соединение ещё не реализовано. Договорённость, как его делать. Справочник всех событий с payload, ack и кодами
+ошибок — [`docs/websocket.md`](../../../docs/websocket.md):
 
 ```mermaid
 flowchart LR
-    BE["Бэкенд"] -- "message:receive" --> Sock["socket.io-client<br/>одно соединение на приложение"]
+    BE["Бэкенд"] -- "message:new" --> Sock["socket.io-client<br/>одно соединение на приложение"]
     Sock -- "setQueryData / invalidateQueries" --> Q["Кэш TanStack Query"]
     Sock -- "connected / reconnecting" --> Z["Zustand: статус соединения"]
     Q --> UI["Компоненты"]
@@ -266,7 +304,8 @@ flowchart LR
 - Событие с сервера **обновляет кэш TanStack Query** (`queryClient.setQueryData`), а не отдельный store:
   компоненты продолжают читать данные через свои хуки запросов.
 - Статус соединения — в отдельном Zustand-store: по нему показываем «Переподключение…».
-- После переподключения нужно догрузить пропущенные сообщения (требование ТЗ) — инвалидировать запросы открытых каналов.
+- После переподключения нужно догрузить пропущенные сообщения (требование ТЗ) — на каждом `connect` вызывать
+  `message:sync` для открытых переписок (подробно — [ADR-0019](../../../docs/adr/0019-direct-messages.md)).
 - Имена и данные событий — из интерфейсов `ClientToServerEvents` и `ServerToClientEvents` в `@app/shared` (дженерики
   socket.io), а не строки в коде: так фронт и бэк не разойдутся. События сообщений — [ADR-0019](../../../docs/adr/0019-direct-messages.md).
 - У отправляемого сообщения — id, сгенерированный на клиенте (`crypto.randomUUID()`): повторная отправка после

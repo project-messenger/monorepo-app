@@ -10,6 +10,9 @@ Realtime в ТЗ — socket.io. Swagger описывает только HTTP, п
 события TypeScript подсветит обе стороны.
 
 Отдельный документ (например, AsyncAPI) не нужен: для одной монорепы на TypeScript типов в `@app/shared` достаточно.
+Для фронтенда справочник событий генерируется в [`docs/websocket.md`](../websocket.md) из реестра
+`packages/shared/src/socket-docs.ts` (`pnpm --filter @app/shared docs:generate`); при добавлении события обновляйте
+реестр вместе со схемой.
 
 ## Что сделать
 
@@ -18,9 +21,11 @@ Realtime в ТЗ — socket.io. Swagger описывает только HTTP, п
 выход из комнат после исключения, `clientId` против дублей. Осталось — в задачах своих функций:
 
 - [ ] `message:updated` и поля `editedAt`, `deletedAt` — задача правки и удаления сообщений.
-- [ ] `reactions` — задача реакций; `parentId` и счётчик ответов — задача тредов.
+- [ ] `reactions` — задача реакций.
+- [x] Ответы в ветках: `parentId`, `replyCount`, `lastReplyAt` и `replyParticipantIds` у `Message` (KAN-123).
 - [ ] `ai:stream` — задача ИИ-ассистента.
-- [ ] Каналы и групповые переписки: те же события, свой `kind` в таблице `conversations` (ADR-0019).
+- [x] Каналы и групповые переписки: те же события, свой `kind` в таблице `conversations` (ADR-0019; KAN-106,
+      KAN-107).
 
 ## Набросок контракта (из прототипа KAN-33)
 

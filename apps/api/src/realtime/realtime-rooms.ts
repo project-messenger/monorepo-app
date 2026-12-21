@@ -1,13 +1,20 @@
+import type {
+  BoardColumn,
+  Message,
+  TaskCard,
+  TaskDeletedPayload,
+  TaskMoveResult,
+} from '@app/shared';
 import { Injectable, Module } from '@nestjs/common';
-import { userRoom } from './rooms.js';
+import { chatRoom, projectRoom, userRoom } from './rooms.js';
 import type { AppServer } from './socket.types.js';
 
 /**
  * Moves the sockets of a user into rooms and out of them, on every backend
  * instance: services call it after a commit that changes who may see a
- * conversation (ADR-0019). A separate provider, so a service needs neither
- * the gateway nor socket.io: RealtimeGateway gives it the server when the
- * server starts.
+ * conversation (ADR-0019) or a project board (KAN-121). A separate provider,
+ * so a service needs neither the gateway nor socket.io: RealtimeGateway gives
+ * it the server when the server starts.
  *
  * The Redis adapter only publishes `socketsJoin()` and `socketsLeave()`,
  * even for this instance's sockets, which move when the message comes back.
@@ -40,6 +47,67 @@ export class RealtimeRooms {
     const from = userRoom(userId);
     this.server.local.in(from).socketsLeave([...rooms]);
     this.server.in(from).socketsLeave([...rooms]);
+  }
+
+  /**
+   * Takes every socket out of a room, here and on other instances. Used when
+   * a project is deleted (KAN-121).
+   */
+  clearRoom(room: string): void {
+    if (!this.server) return;
+    this.server.local.in(room).socketsLeave([room]);
+    this.server.in(room).socketsLeave([room]);
+  }
+
+  /**
+   * Sends `message:new` to every socket in the conversation's room, here and
+   * on other instances. System messages have no sending socket to exclude, so
+   * services broadcast them with this after the commit (KAN-106).
+   */
+  emitNewMessage(conversationId: string, message: Message): void {
+    if (!this.server) return;
+    this.server.to(chatRoom(conversationId)).emit('message:new', message);
+  }
+
+  /** Board and task events of a project go to `project:<projectId>`. */
+  emitTaskCreated(projectId: string, task: TaskCard): void {
+    if (!this.server) return;
+    this.server.to(projectRoom(projectId)).emit('task:created', task);
+  }
+
+  emitTaskUpdated(projectId: string, task: TaskCard): void {
+    if (!this.server) return;
+    this.server.to(projectRoom(projectId)).emit('task:updated', task);
+  }
+
+  emitTaskArchived(projectId: string, task: TaskCard): void {
+    if (!this.server) return;
+    this.server.to(projectRoom(projectId)).emit('task:archived', task);
+  }
+
+  emitTaskRestored(projectId: string, task: TaskCard): void {
+    if (!this.server) return;
+    this.server.to(projectRoom(projectId)).emit('task:restored', task);
+  }
+
+  emitTaskDeleted(projectId: string, payload: TaskDeletedPayload): void {
+    if (!this.server) return;
+    this.server.to(projectRoom(projectId)).emit('task:deleted', payload);
+  }
+
+  emitTaskMoved(projectId: string, payload: TaskMoveResult): void {
+    if (!this.server) return;
+    this.server.to(projectRoom(projectId)).emit('task:moved', payload);
+  }
+
+  emitBoardColumnsUpdated(
+    projectId: string,
+    columns: readonly BoardColumn[],
+  ): void {
+    if (!this.server) return;
+    this.server
+      .to(projectRoom(projectId))
+      .emit('board:columns_updated', [...columns]);
   }
 }
 
