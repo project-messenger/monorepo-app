@@ -675,12 +675,28 @@ describe('TasksService', () => {
           [workspace],
           [{ role: 'member' }],
           access('member', 'developer'),
+          [{ id: project.id }],
+          [taskRow()],
         ]);
         expect(
           await errorOf(
             developer[method](me, workspace.id, project.id, 'task-1'),
           ),
         ).toMatchObject({ status: 403 });
+        expect(writes()).toEqual([]);
+
+        const developerMissing = service([
+          [workspace],
+          [{ role: 'member' }],
+          access('member', 'developer'),
+          [{ id: project.id }],
+          [],
+        ]);
+        expect(
+          await errorOf(
+            developerMissing[method](me, workspace.id, project.id, 'missing'),
+          ),
+        ).toMatchObject({ status: 404 });
         expect(writes()).toEqual([]);
 
         const outsider = service([
@@ -697,7 +713,7 @@ describe('TasksService', () => {
     );
 
     it('permanently deletes a task and answers 404 when it is already gone', async () => {
-      const tasks = service([...locked, [{ id: 'task-1' }]]);
+      const tasks = service([...locked, [taskRow()], []]);
 
       await tasks.remove(me, workspace.id, project.id, 'task-1');
       expect(writes().map((query) => query.kind)).toEqual(['delete']);

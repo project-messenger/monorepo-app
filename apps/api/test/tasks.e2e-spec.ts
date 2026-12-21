@@ -1419,9 +1419,13 @@ describe('Tasks (e2e)', () => {
         await http(lead)
           .post(`${taskPath(randomUUID())}/${action}`)
           .expect(404);
+        await http(dev)
+          .post(`${taskPath(randomUUID())}/${action}`)
+          .expect(404);
       }
       await http(lead).delete(taskPath('bad')).expect(400);
       await http(lead).delete(taskPath(randomUUID())).expect(404);
+      await http(dev).delete(taskPath(randomUUID())).expect(404);
     });
 
     it('deletes a task permanently, cascades checklist and history, and never reuses its number', async () => {

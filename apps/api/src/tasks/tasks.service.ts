@@ -598,14 +598,14 @@ export class TasksService {
           workspaceId,
           projectId,
         );
+        await lockProject(tx, projectId);
+        const current = await findTaskRow(tx, projectId, taskId);
+        if (!current) throw taskNotFound();
         if (!canArchiveTask(projectRole)) {
           throw new ForbiddenException(
             'Only a Project Admin may archive tasks',
           );
         }
-        await lockProject(tx, projectId);
-        const current = await findTaskRow(tx, projectId, taskId);
-        if (!current) throw taskNotFound();
         if (current.archivedAt !== null) {
           return loadFullTask(tx, projectId, taskId);
         }
@@ -646,14 +646,14 @@ export class TasksService {
           workspaceId,
           projectId,
         );
+        await lockProject(tx, projectId);
+        const current = await findTaskRow(tx, projectId, taskId);
+        if (!current) throw taskNotFound();
         if (!canArchiveTask(projectRole)) {
           throw new ForbiddenException(
             'Only a Project Admin may restore tasks',
           );
         }
-        await lockProject(tx, projectId);
-        const current = await findTaskRow(tx, projectId, taskId);
-        if (!current) throw taskNotFound();
         if (current.archivedAt === null) {
           return loadFullTask(tx, projectId, taskId);
         }
@@ -694,15 +694,15 @@ export class TasksService {
           workspaceId,
           projectId,
         );
+        await lockProject(tx, projectId);
+        const current = await findTaskRow(tx, projectId, taskId);
+        if (!current) throw taskNotFound();
         if (!canDeleteTask(projectRole)) {
           throw new ForbiddenException('Only a Project Admin may delete tasks');
         }
-        await lockProject(tx, projectId);
-        const deleted = await tx
+        await tx
           .delete(tasks)
-          .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)))
-          .returning({ id: tasks.id });
-        if (deleted.length === 0) throw taskNotFound();
+          .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)));
       }),
     );
   }

@@ -60,9 +60,10 @@ closed-channel membership), otherwise the same 404; messages deleted later clear
 closed channel. `PATCH` records one `task_history` row per field whose value really changes (no row on no-op;
 checklist changes are not in history; author is null for automatic changes), storing status/user `{ id, label }`
 labels at the time of change; an actual status change moves the task to the end of the target status. Archiving,
-restoring and deleting are Project Admin only (`canArchiveTask()`, `canDeleteTask()`; Developer gets 403, non-members
-404). `tasks.archived_at` is null while active; `POST .../archive` sets it and records an `archived` history entry
-(false → true), `POST .../restore` clears it (true → false); both are idempotent no-ops without history when repeated.
+restoring and deleting are Project Admin only (`canArchiveTask()`, `canDeleteTask()`; Developer gets 403 on an
+existing task, non-members and a missing task get 404). `tasks.archived_at` is null while active; `POST .../archive`
+sets it and records an `archived` history entry (false → true), `POST .../restore` clears it (true → false); both
+are idempotent no-ops without history when repeated.
 `GET /tasks` returns active tasks only by default and archived tasks with `?archived=true`; `GET` by id and history
 work for archived tasks, while `PATCH` and checklist mutations answer `409 task_archived` until restored. `DELETE`
 hard-deletes the task; checklist and history go by `ON DELETE CASCADE`, the task number is never reused and the
@@ -153,7 +154,6 @@ membership leave the joined rooms at once (fail closed). There is no background 
 could read membership after a return and join after the next removal's leave, leaving an excluded socket in the room
 if the process stops before its re-check. A member who is still in the workspace may miss events until reconnecting or
 opening the chat (`message:sync` catches up). Two remote orderings are possible:
-
 - A late `socketsLeave` after a join from another instance can leave a DM socket out of `chat:<id>` until the socket
   reconnects or the chat is opened again (`openDirectMessage`/`openSelfChat` reconcile for an active member);
   `message:sync` catches up. In a self chat `message:send` additionally broadcasts `message:new` only for
@@ -168,13 +168,13 @@ opening the chat (`message:sync` catches up). Two remote orderings are possible:
   `openDirectMessage()`/`openSelfChat()` return 404 before any room reconciliation, so opening the chat does
   not remove that subscription; reconnecting the socket does (the old connection closes and the new one gets
   only current rooms). History, send and `message:sync` still check access in the DB, not in the room.
-  An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
-  from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
-  The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
-  subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
-  only to `chat:<id>`. Account deletion is not implemented yet
-  (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
-  `owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
+An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
+from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
+The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
+subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
+only to `chat:<id>`. Account deletion is not implemented yet
+(ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
+`owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
 Threads (`MessagesService`, KAN-123): one-level replies. `messages.parent_id` points at a root user message
 (`parent_id IS NULL`, `kind = 'user'`) of the same conversation. A composite FK
