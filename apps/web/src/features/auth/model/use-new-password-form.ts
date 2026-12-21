@@ -45,6 +45,9 @@ export function useNewPasswordForm(token: string) {
           setError("password", { type: "server", message: passwordError });
           return;
         }
+      } else if (authErrorCodeOf(caught) === "invalid_reset_token") {
+        router.replace("/reset-password");
+        return;
       }
 
       toast.error(SEND_ERROR_MESSAGE, TOAST_OPTIONS);

@@ -2,14 +2,32 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
 import { NewPasswordForm } from "./new-password-form";
 
+const { routerReplace, toastError, toastSuccess } = vi.hoisted(() => ({
+  routerReplace: vi.fn(),
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: routerReplace }),
+}));
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: toastSuccess },
+}));
+
 const resetPasswordUrl = `${API_URL}/api/auth/reset-password`;
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
 
 function renderForm(token = "test-token") {
   const queryClient = new QueryClient({
@@ -74,5 +92,31 @@ describe("NewPasswordForm", () => {
         password: "newpassword1",
       }),
     );
+  });
+
+  it("replaces an invalid reset link without showing a generic error toast", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(resetPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            errorCode: "invalid_reset_token",
+            message: "Internal reset token details",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderForm("expired-token");
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/reset-password"),
+    );
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 });
