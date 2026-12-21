@@ -97,16 +97,21 @@ function settings(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderProject(options: { installationId?: string } = {}) {
+function renderProject(
+  options: { installationId?: string; initialTab?: string | null } = {},
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const initialTab =
+    options.initialTab === null ? undefined : (options.initialTab ?? "github");
   return render(
     <QueryClientProvider client={queryClient}>
       <ProjectPage
         workspaceId={workspaceId}
         projectId={projectId}
         initialInstallationId={options.installationId}
+        initialTab={initialTab}
       />
     </QueryClientProvider>,
   );
@@ -116,6 +121,7 @@ describe("ProjectPage GitHub settings", () => {
   beforeEach(() => {
     toastSuccess.mockClear();
     toastError.mockClear();
+    window.history.replaceState(null, "", "/");
   });
 
   it("показывает разработчику проект и не запрашивает настройки GitHub", async () => {

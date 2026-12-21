@@ -1,29 +1,75 @@
 "use client";
 
+import { useState } from "react";
+
 import { useProjectsControllerFindOne } from "@/shared/api";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Container } from "@/shared/ui/container";
 import { Spinner } from "@/shared/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Typography } from "@/shared/ui/typography";
 
 import { GithubSettingsPanel } from "./github-settings-panel";
+import { ProjectTasksPanel } from "./project-tasks-panel";
 import {
   PROJECT_PAGE_TEXTS,
   projectLoadErrorMessage,
 } from "../model/project-page";
 
+type ProjectTab = "tasks" | "github";
+
 type ProjectPageProps = {
   workspaceId: string;
   projectId: string;
   initialInstallationId?: string;
+  initialTab?: string;
   githubResult?: string;
 };
 
+function isProjectTab(value: string): value is ProjectTab {
+  return value === "tasks" || value === "github";
+}
+
+function initialProjectTab(
+  tab: string | undefined,
+  installationId: string | undefined,
+  githubResult: string | undefined,
+): ProjectTab {
+  if (tab !== undefined && isProjectTab(tab)) return tab;
+  if (installationId !== undefined || githubResult) return "github";
+  return "tasks";
+}
+
+function updateTabInUrl(tab: ProjectTab) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("tab", tab);
+  window.history.replaceState(
+    null,
+    "",
+    `${url.pathname}${url.search}${url.hash}`,
+  );
+}
+
 function ProjectPage(props: ProjectPageProps) {
-  const { workspaceId, projectId, initialInstallationId, githubResult } = props;
+  const {
+    workspaceId,
+    projectId,
+    initialInstallationId,
+    initialTab,
+    githubResult,
+  } = props;
   const projectQuery = useProjectsControllerFindOne(workspaceId, projectId);
+  const [activeTab, setActiveTab] = useState<ProjectTab>(() =>
+    initialProjectTab(initialTab, initialInstallationId, githubResult),
+  );
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+
+  function selectTab(tab: ProjectTab) {
+    setActiveTab(tab);
+    updateTabInUrl(tab);
+  }
 
   return (
     <div className="flex flex-col">
@@ -67,13 +113,34 @@ function ProjectPage(props: ProjectPageProps) {
           </Alert>
         )}
         {projectQuery.data && (
-          <GithubSettingsPanel
-            workspaceId={workspaceId}
-            projectId={projectId}
-            canManage={projectQuery.data.role === "project_admin"}
-            initialInstallationId={initialInstallationId}
-            githubResult={githubResult}
-          />
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => {
+              if (isProjectTab(value)) selectTab(value);
+            }}
+          >
+            <TabsList>
+              <TabsTrigger value="tasks">Задачи</TabsTrigger>
+              <TabsTrigger value="github">GitHub</TabsTrigger>
+            </TabsList>
+            <TabsContent value="tasks">
+              <ProjectTasksPanel
+                workspaceId={workspaceId}
+                projectId={projectId}
+                selectedTaskId={selectedTaskId}
+                onSelectTask={setSelectedTaskId}
+              />
+            </TabsContent>
+            <TabsContent value="github">
+              <GithubSettingsPanel
+                workspaceId={workspaceId}
+                projectId={projectId}
+                canManage={projectQuery.data.role === "project_admin"}
+                initialInstallationId={initialInstallationId}
+                githubResult={githubResult}
+              />
+            </TabsContent>
+          </Tabs>
         )}
       </Container>
     </div>

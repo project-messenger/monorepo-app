@@ -26,6 +26,7 @@ async function ProjectRoute(props: ProjectRouteProps) {
       initialInstallationId={normalizeGithubInstallationId(
         firstValue(query.installationId) ?? firstValue(query.installation_id),
       )}
+      initialTab={firstValue(query.tab)}
       githubResult={firstValue(query.github)}
     />
   );
