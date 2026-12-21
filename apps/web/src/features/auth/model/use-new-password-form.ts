@@ -1,6 +1,8 @@
 "use client";
 import { useRef } from "react";
 import { useForm } from "react-hook-form";
+import { useRouter } from "next/navigation";
+import { ROUTES } from "@/shared/config";
 
 import { newPasswordResolver } from "./schemas";
 import type { NewPasswordData, NewPasswordFormValues } from "./schemas";
@@ -10,6 +12,7 @@ import { authErrorCodeOf, authServerFieldErrors } from "./auth-api-errors";
 
 const TOAST_OPTIONS = { duration: 5000, closeButton: true } as const;
 const SEND_ERROR_MESSAGE = "Не удалось изменить пароль. Попробуйте ещё раз";
+const SEND_SUCCESS_MESSAGE = "Пароль изменён. Войдите с новым паролем.";
 
 export function useNewPasswordForm(token: string) {
   const {
@@ -24,6 +27,7 @@ export function useNewPasswordForm(token: string) {
   });
   const resetPassword = useAuthControllerResetPassword();
   const submitInFlight = useRef(false);
+  const router = useRouter();
 
   const submitValidatedForm = validateForm(async (data) => {
     clearErrors("password");
@@ -32,6 +36,8 @@ export function useNewPasswordForm(token: string) {
       await resetPassword.mutateAsync({
         data: { ...data, token },
       });
+      toast.success(SEND_SUCCESS_MESSAGE, TOAST_OPTIONS);
+      router.replace(ROUTES.LOGIN);
     } catch (caught) {
       if (authErrorCodeOf(caught) === "validation_failed") {
         const passwordError = authServerFieldErrors(caught)?.password;
