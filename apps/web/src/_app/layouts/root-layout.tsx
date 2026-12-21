@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
 import "../styles/globals.css";
 import { cn } from "@/shared/lib/utils";
-import { ThemeProvider } from "next-themes";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
+import { ThemeProvider } from "@/_app/api/theme-provider";
 import { Toaster } from "@/shared/ui/sonner";
 import { QueryProvider } from "../api/query-provider";
 

@@ -23,7 +23,7 @@ export function useForgotPassword(
   const [resendAvailableAt, setResendAvailableAt] = useState<number | null>(
     null,
   );
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(0);
   const forgotPassword = useAuthControllerForgotPassword();
   const submitInFlight = useRef(false);
   const {
@@ -62,16 +62,17 @@ export function useForgotPassword(
     }
 
     submitInFlight.current = true;
-    const requestStartedAt = Date.now();
-    setNow(requestStartedAt);
+    setNow(Date.now());
 
     const submitValidatedForm = validateForm(async (data) => {
       clearErrors("email");
 
       try {
         await forgotPassword.mutateAsync({ data });
+        const requestAcceptedAt = Date.now();
+        setNow(requestAcceptedAt);
         setRequestAccepted(true);
-        setResendAvailableAt(requestStartedAt + resendDelaySeconds * 1000);
+        setResendAvailableAt(requestAcceptedAt + resendDelaySeconds * 1000);
       } catch (caught) {
         if (authErrorCodeOf(caught) === "validation_failed") {
           const fieldErrors = authServerFieldErrors(caught);

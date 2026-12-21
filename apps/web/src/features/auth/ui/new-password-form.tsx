@@ -1,3 +1,5 @@
+"use client";
+
 import { ArrowRight, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/shared/ui/button";
