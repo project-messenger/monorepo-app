@@ -1,1 +1,5 @@
-export { ProjectPage as default } from "@/_pages/project";
+import { ProjectRoute } from "@/_pages/project";
+
+export { metadata } from "@/_pages/project";
+
+export default ProjectRoute;

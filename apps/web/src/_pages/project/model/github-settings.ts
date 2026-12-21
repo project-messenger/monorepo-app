@@ -1,0 +1,178 @@
+import { ApiError } from "@/shared/api";
+import { API_URL, ROUTES } from "@/shared/config";
+
+import type { SingleSelectOption } from "@/shared/ui/single-select";
+
+export const GITHUB_NO_STATUS_VALUE = "none";
+
+export const GITHUB_SETTINGS_TEXTS = {
+  title: "GitHub",
+  description:
+    "Подключите репозиторий проекта, выберите канал уведомлений и автоматические переходы задач.",
+  adminOnly:
+    "Настраивать GitHub-интеграцию может только администратор проекта.",
+  notConfigured:
+    "GitHub App пока не настроен на сервере. Обратитесь к администратору пространства.",
+  accountTitle: "GitHub-аккаунт",
+  accountConnected: (login: string) => `Подключён аккаунт @${login}`,
+  accountMissing:
+    "Подключите GitHub-аккаунт, чтобы выбирать репозитории и видеть детали приватных PR.",
+  accountUnavailable:
+    "Подключение аккаунта станет доступно после настройки GitHub App на сервере.",
+  accountLinkLabel: "Подключить GitHub",
+  installTitle: "Установите GitHub App",
+  installDescription:
+    "Установите приложение на нужный репозиторий, затем вернитесь сюда и укажите ID установки.",
+  installAppLabel: "Установить GitHub App",
+  connectTitle: "Выберите репозиторий и канал",
+  installationIdLabel: "ID установки",
+  installationIdPlaceholder: "Например, 123456789",
+  installationIdRequired: "Введите ID установки",
+  installationIdInvalid: "Проверьте ID установки: он должен быть числом",
+  findRepositoriesLabel: "Показать репозитории",
+  repositoriesLoading: "Загружаем репозитории…",
+  repositoriesEmpty: "В этой установке нет доступных репозиториев.",
+  repositoriesError: "Не удалось загрузить репозитории",
+  repositoriesNotLoaded:
+    "Сначала загрузите репозитории для указанной установки",
+  repositoriesTitle: "Репозиторий",
+  channelsLoading: "Загружаем каналы…",
+  channelsError: "Не удалось загрузить каналы проекта",
+  channelsEmpty: "В проекте нет доступных каналов",
+  channelLabel: "Канал уведомлений",
+  connectLabel: "Подключить репозиторий",
+  connectingLabel: "Подключаем…",
+  connectionTitle: "Подключённый репозиторий",
+  channelRequired: "Выберите канал уведомлений",
+  repositoryRequired: "Выберите репозиторий",
+  autoTransitionsTitle: "Автоматические переходы",
+  autoTransitionsDescription:
+    "PR открыт или переоткрыт, PR влит и PR закрыт без merge переводят связанные задачи в выбранные колонки.",
+  openedLabel: "PR открыт или переоткрыт",
+  mergedLabel: "PR влит",
+  closedLabel: "PR закрыт без merge",
+  noStatusLabel: "Не менять",
+  saveLabel: "Сохранить",
+  savingLabel: "Сохраняем…",
+  statusesLoading: "Загружаем колонки задач…",
+  disconnectLabel: "Отключить репозиторий",
+  disconnectConfirmTitle: "Отключить GitHub-репозиторий?",
+  disconnectConfirmDescription:
+    "Сохранённые PR, связи с задачами и настройки интеграции проекта будут удалены. Уже отправленные сообщения останутся в истории.",
+  disconnectConfirmLabel: "Отключить",
+  cancelLabel: "Отмена",
+  statusesError: "Не удалось загрузить колонки задач",
+  settingsLoading: "Загружаем настройки GitHub…",
+  settingsError: "Не удалось загрузить настройки GitHub",
+  retryLabel: "Повторить",
+  privateRepository: "приватный",
+  publicRepository: "публичный",
+  openRepository: (fullName: string) =>
+    `Открыть репозиторий ${fullName} на GitHub`,
+} as const;
+
+const GITHUB_RESULT_MESSAGES: Record<string, string> = {
+  connected: "GitHub-аккаунт подключён.",
+  access_denied: "Подключение GitHub отменено: доступ не предоставлен.",
+  oauth_failed: "Не удалось подключить GitHub-аккаунт. Попробуйте ещё раз.",
+};
+
+export function githubAccountResultMessage(
+  result: string | undefined,
+): string | null {
+  if (!result || !Object.hasOwn(GITHUB_RESULT_MESSAGES, result)) return null;
+  return GITHUB_RESULT_MESSAGES[result] ?? null;
+}
+
+export function githubAccountResultIsSuccess(
+  result: string | undefined,
+): boolean {
+  return result === "connected";
+}
+
+export function githubAccountReturnToPath(
+  workspaceId: string,
+  projectId: string,
+): string {
+  return `${ROUTES.workspaceProject(workspaceId, projectId)}?tab=github`;
+}
+
+export function buildGithubAccountLinkUrl(returnTo: string): string {
+  const url = new URL(`${API_URL}/api/auth/github/link`);
+  url.searchParams.set("returnTo", returnTo);
+  return url.toString();
+}
+
+function errorCodeOf(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const body = error.body;
+  if (typeof body !== "object" || body === null || !("errorCode" in body)) {
+    return undefined;
+  }
+  return typeof body.errorCode === "string" ? body.errorCode : undefined;
+}
+
+export function githubSettingsErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return "Нет сети, попробуйте позже";
+
+  const code = errorCodeOf(error);
+  switch (code) {
+    case "github_not_configured":
+      return "GitHub App не настроен на сервере";
+    case "github_authorization_required":
+      return "Подключите GitHub-аккаунт и повторите действие";
+    case "github_repository_access_denied":
+      return "У вашего GitHub-аккаунта нет доступа к этому репозиторию";
+    case "github_installation_not_found":
+      return "Установка GitHub не найдена или недоступна";
+    case "github_repository_not_found":
+      return "Репозиторий не найден в этой установке";
+    case "github_repository_taken":
+      return "Этот репозиторий уже подключён к другому проекту";
+    case "github_already_connected":
+      return "У проекта уже есть подключённый репозиторий";
+    case "github_not_connected":
+      return "Репозиторий уже отключён";
+    case "github_unavailable":
+      return "GitHub временно недоступен, попробуйте позже";
+    default:
+      break;
+  }
+
+  if (error.status === 401) return "Сессия истекла, войдите заново";
+  if (error.status === 403) return "Недостаточно прав для этого действия";
+  if (error.status === 404) return "Проект не найден";
+  if (error.status === 400) return "Проверьте введённые данные";
+  if (error.status === 409)
+    return "Настройки уже изменились, обновите страницу";
+  if (error.status === 503)
+    return "Сервис временно недоступен, попробуйте позже";
+  return "Не удалось выполнить действие, попробуйте позже";
+}
+
+export function githubResultVariant(
+  result: string | undefined,
+): "success" | "destructive" | null {
+  if (!githubAccountResultMessage(result)) return null;
+  return githubAccountResultIsSuccess(result) ? "success" : "destructive";
+}
+
+export function statusSelectOptions(
+  statuses: ReadonlyArray<{ id: string; name: string }>,
+): SingleSelectOption[] {
+  return [
+    {
+      value: GITHUB_NO_STATUS_VALUE,
+      label: GITHUB_SETTINGS_TEXTS.noStatusLabel,
+    },
+    ...statuses.map((status) => ({ value: status.id, label: status.name })),
+  ];
+}
+
+export function toStatusSelectValue(statusId: string | null): string {
+  return statusId ?? GITHUB_NO_STATUS_VALUE;
+}
+
+export function fromStatusSelectValue(value: string): string | null {
+  return value === GITHUB_NO_STATUS_VALUE ? null : value;
+}
