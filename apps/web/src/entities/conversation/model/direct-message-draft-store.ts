@@ -23,10 +23,14 @@ type DirectMessageDraftStore = {
   setUser: (userId: string | null) => void;
   setDraft: (userId: string, conversationId: string, text: string) => void;
   startSend: (userId: string, payload: SendMessagePayload) => boolean;
+  startRetry: (
+    userId: string,
+    conversationId: string,
+  ) => SendMessagePayload | undefined;
   finishSend: (
     userId: string,
     payload: SendMessagePayload,
-    result: SendMessageResult,
+    result: { status: "sent" } | Exclude<SendState, { status: "sending" }>,
   ) => void;
 };
 
@@ -119,6 +123,29 @@ const useDirectMessageDraftStore = create<DirectMessageDraftStore>()(
         return true;
       },
 
+      startRetry: (userId, conversationId) => {
+        const state = get();
+        const pendingMessage = state.pendingMessages[conversationId];
+
+        if (
+          !state.isInitialized ||
+          state.userId !== userId ||
+          !pendingMessage ||
+          state.sendStates[conversationId]?.status === "sending"
+        ) {
+          return undefined;
+        }
+
+        set({
+          sendStates: {
+            ...state.sendStates,
+            [conversationId]: { status: "sending" },
+          },
+        });
+
+        return pendingMessage.payload;
+      },
+
       finishSend: (userId, payload, result) => {
         const state = get();
         const { conversationId, clientId } = payload;
@@ -146,7 +173,7 @@ const useDirectMessageDraftStore = create<DirectMessageDraftStore>()(
         } else {
           sendStates[conversationId] = result;
 
-          if (result.status === "failed") {
+          if (result.status === "failed" && result.reason !== "not_found") {
             delete pendingMessages[conversationId];
           }
         }

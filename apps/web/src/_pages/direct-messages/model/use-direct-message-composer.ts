@@ -2,13 +2,15 @@
 
 import { MessageTextSchema, type SendMessagePayload } from "@app/shared";
 import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import {
+  refreshDirectMessagesLists,
   sendMessage,
   type SendMessageResult,
   useDirectMessageDraftStore,
 } from "@/entities/conversation";
-import { sessionQueryKey, type User } from "@/shared/api";
+import { sessionQueryKey, type MessagePage, type User } from "@/shared/api";
 import { useConnectionStore } from "@/shared/realtime";
 
 import { getMessageTextValidationError } from "./error-messages";
@@ -18,6 +20,7 @@ function useDirectMessageComposer(
   userId: string | undefined,
   conversationId: string,
   canWrite: boolean,
+  historyPages?: readonly MessagePage[],
 ) {
   const queryClient = useQueryClient();
 
@@ -55,13 +58,39 @@ function useDirectMessageComposer(
     ? undefined
     : getMessageTextValidationError(validation.error);
 
-  const canSend =
-    isReady &&
-    canWrite &&
-    connectionStatus === "connected" &&
-    validation.success &&
-    !pendingMessage &&
-    !isSending;
+  const canTransmit =
+    isReady && canWrite && connectionStatus === "connected" && !isSending;
+
+  const canSend = canTransmit && validation.success && !pendingMessage;
+
+  const canRetry = canTransmit && !!pendingMessage;
+
+  useEffect(() => {
+    if (!userId || !pendingMessage || !historyPages) {
+      return;
+    }
+
+    if (queryClient.getQueryData<User | null>(sessionQueryKey)?.id !== userId) {
+      return;
+    }
+
+    const { payload } = pendingMessage;
+
+    const isConfirmed = historyPages.some((page) =>
+      page.messages.some(
+        (message) =>
+          message.clientId === payload.clientId &&
+          message.userId === userId &&
+          message.conversationId === payload.conversationId,
+      ),
+    );
+
+    if (isConfirmed) {
+      useDirectMessageDraftStore
+        .getState()
+        .finishSend(userId, payload, { status: "sent" });
+    }
+  }, [historyPages, pendingMessage, queryClient, userId]);
 
   function handleDraftChange(text: string) {
     if (userId && isReady && canWrite) {
@@ -69,17 +98,48 @@ function useDirectMessageComposer(
     }
   }
 
-  async function handleSend() {
-    if (!userId || !canSend) {
-      return;
+  function isConnectionAvailable(ownerId: string) {
+    return (
+      queryClient.getQueryData<User | null>(sessionQueryKey)?.id === ownerId &&
+      useConnectionStore.getState().status === "connected"
+    );
+  }
+
+  async function sendPayload(ownerId: string, payload: SendMessagePayload) {
+    let result: SendMessageResult;
+
+    try {
+      result = await sendMessage(queryClient, payload);
+    } catch {
+      result = {
+        status: "retry",
+        reason: "ack_failed",
+      };
     }
 
-    const currentUser = queryClient.getQueryData<User | null>(sessionQueryKey);
-
     if (
-      currentUser?.id !== userId ||
-      useConnectionStore.getState().status !== "connected"
+      queryClient.getQueryData<User | null>(sessionQueryKey)?.id === ownerId
     ) {
+      useDirectMessageDraftStore
+        .getState()
+        .finishSend(ownerId, payload, result);
+
+      if (
+        result.status === "failed" &&
+        (result.reason === "read_only" || result.reason === "not_found")
+      ) {
+        refreshDirectMessagesLists(
+          queryClient,
+          () =>
+            queryClient.getQueryData<User | null>(sessionQueryKey)?.id ===
+            ownerId,
+        );
+      }
+    }
+  }
+
+  async function handleSend() {
+    if (!userId || !canSend || !isConnectionAvailable(userId)) {
       return;
     }
 
@@ -107,20 +167,23 @@ function useDirectMessageComposer(
       return;
     }
 
-    let result: SendMessageResult;
+    await sendPayload(userId, payload);
+  }
 
-    try {
-      result = await sendMessage(queryClient, payload);
-    } catch {
-      result = {
-        status: "retry",
-        reason: "ack_failed",
-      };
+  async function handleRetry() {
+    if (!userId || !canRetry || !isConnectionAvailable(userId)) {
+      return;
     }
 
-    if (queryClient.getQueryData<User | null>(sessionQueryKey)?.id === userId) {
-      useDirectMessageDraftStore.getState().finishSend(userId, payload, result);
+    const payload = useDirectMessageDraftStore
+      .getState()
+      .startRetry(userId, conversationId);
+
+    if (!payload) {
+      return;
     }
+
+    await sendPayload(userId, payload);
   }
 
   return {
@@ -128,9 +191,13 @@ function useDirectMessageComposer(
     isReady,
     isSending,
     canSend,
+    canRetry,
+    sendState,
+    pendingMessage,
     validationError,
     handleDraftChange,
     handleSend,
+    handleRetry,
   };
 }
 

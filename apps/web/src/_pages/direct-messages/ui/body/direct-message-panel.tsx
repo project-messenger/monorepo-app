@@ -12,6 +12,8 @@ import { buildMessageListEntries } from "../../lib/build-message-list-entries";
 import { useMessageHistory } from "../../model/use-message-history";
 import { DirectMessageConnectionStatus } from "./connection-status";
 import { useDirectMessageComposer } from "../../model/use-direct-message-composer";
+import { DirectMessageSendError } from "../errors/direct-message-send-error";
+import { getMessageSendError } from "../../model/error-messages";
 
 type DirectMessagePanelProps = {
   conversationId: string;
@@ -24,13 +26,20 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
 
   const sessionQuery = useSession();
   const currentUser = sessionQuery.data;
+
+  const historyQuery = useMessageHistory(conversationId, !!currentUser);
+
   const composer = useDirectMessageComposer(
     currentUser?.id,
     conversationId,
     otherUser.isMember,
+    historyQuery.data?.pages,
   );
 
-  const historyQuery = useMessageHistory(conversationId, !!currentUser);
+  const sendError =
+    composer.sendState?.status === "sending"
+      ? undefined
+      : getMessageSendError(composer.sendState, !!composer.pendingMessage);
 
   const entries =
     currentUser && historyQuery.data
@@ -165,6 +174,22 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
           <TypingIndicator name={otherUser.name} />
           <div className="flex flex-col gap-2">
             <DirectMessageConnectionStatus />
+            {!otherUser.isMember && (
+              <Typography
+                variant="body-small"
+                className="text-muted-foreground"
+              >
+                Переписка доступна только для чтения.
+              </Typography>
+            )}
+            {sendError && (
+              <DirectMessageSendError
+                message={sendError}
+                pendingText={composer.pendingMessage?.payload.text}
+                canRetry={composer.canRetry}
+                onRetry={() => void composer.handleRetry()}
+              />
+            )}
             <MessageComposer
               placeholder="Сообщение…"
               value={composer.draft}

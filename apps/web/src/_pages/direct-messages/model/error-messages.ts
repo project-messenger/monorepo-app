@@ -1,6 +1,7 @@
 import { ApiError } from "@/shared/api";
 import { MESSAGE_TEXT_MAX_LENGTH } from "@app/shared";
 import type { ZodError } from "zod";
+import type { SendMessageResult } from "@/entities/conversation";
 
 const DIRECT_MESSAGE_UNAVAILABLE_MESSAGE =
   "Переписка не найдена или недоступна";
@@ -66,8 +67,45 @@ function getMessageTextValidationError(error: ZodError): string | undefined {
   return undefined;
 }
 
+/** Определяет текст ошибки или неподтверждённой отправки. */
+function getMessageSendError(
+  result: Exclude<SendMessageResult, { status: "sent" }> | undefined,
+  hasPendingMessage: boolean,
+): string | undefined {
+  if (!result) {
+    return hasPendingMessage
+      ? "Сохранение сообщения не подтверждено"
+      : undefined;
+  }
+
+  if (result.status === "cancelled") {
+    return "Отправка прервана. Сохранение сообщения не подтверждено";
+  }
+
+  switch (result.reason) {
+    case "connection_unavailable":
+      return "Нет соединения с сервером";
+
+    case "ack_failed":
+      return "Не удалось получить подтверждение отправки";
+
+    case "unavailable":
+      return "Сервер временно недоступен";
+
+    case "invalid_payload":
+      return "Сервер отклонил запрос на отправку сообщения";
+
+    case "not_found":
+      return DIRECT_MESSAGE_UNAVAILABLE_MESSAGE;
+
+    case "read_only":
+      return "Переписка доступна только для чтения";
+  }
+}
+
 export {
   DIRECT_MESSAGE_UNAVAILABLE_MESSAGE,
   getDirectMessageQueryError,
   getMessageTextValidationError,
+  getMessageSendError,
 };
