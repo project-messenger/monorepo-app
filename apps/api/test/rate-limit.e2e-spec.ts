@@ -194,6 +194,7 @@ describe('Rate limiting of public auth routes (e2e, Redis, PostgreSQL)', () => {
   const ipRoutes: Array<{
     policy: RateLimitPolicyName;
     path: string;
+    method?: 'post' | 'get';
   }> = [
     { policy: 'login', path: '/api/auth/login' },
     { policy: 'register', path: '/api/auth/register' },
@@ -207,6 +208,12 @@ describe('Rate limiting of public auth routes (e2e, Redis, PostgreSQL)', () => {
     {
       policy: 'invitation-register',
       path: `/api/invitations/by-token/${TOKEN}/register`,
+    },
+    { policy: 'github-start', path: '/api/auth/github', method: 'get' },
+    {
+      policy: 'github-callback',
+      path: '/api/auth/github/callback',
+      method: 'get',
     },
   ];
 
@@ -227,16 +234,18 @@ describe('Rate limiting of public auth routes (e2e, Redis, PostgreSQL)', () => {
   describe('per-IP counter of every protected route', () => {
     it.each(ipRoutes)(
       '$policy allows its limit and answers 429 above it',
-      async ({ policy, path }) => {
+      async ({ policy, path, method = 'post' }) => {
         const { limit, windowMs } = RATE_LIMIT_POLICIES[policy].ip;
         const maxWindowSeconds = Math.ceil(windowMs / 1000);
+        const send = () =>
+          method === 'get' ? http().get(path) : post(path, {});
 
         for (let i = 1; i <= limit; i++) {
-          const response = await post(path, {});
+          const response = await send();
           expectAllowed(response, limit, limit - i);
         }
 
-        const blocked = await post(path, {});
+        const blocked = await send();
         expectRateLimited(blocked, limit, maxWindowSeconds);
       },
     );

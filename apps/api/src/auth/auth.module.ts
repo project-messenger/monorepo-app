@@ -7,6 +7,11 @@ import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { DrizzleEmailTokenStore } from './email-token.store.js';
+import { GithubAccountsService } from './github-accounts.service.js';
+import { GithubAuthController } from './github-auth.controller.js';
+import { GithubAuthService } from './github-auth.service.js';
+import { GithubOAuthStateStore } from './github-oauth-state.store.js';
+import { GithubOAuthClient } from './github.client.js';
 import {
   PASSWORD_RESET_TTL_MINUTES,
   PasswordResetAccountHandler,
@@ -52,7 +57,7 @@ import { VerificationCodeService } from './verification-code.service.js';
     UsersModule,
     MailModule,
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, GithubAuthController],
   // DrizzleSessionStore, DrizzleEmailTokenStore, SessionAuth and
   // PasswordResetAccountHandler register themselves with the package in their
   // constructors.
@@ -64,6 +69,19 @@ import { VerificationCodeService } from './verification-code.service.js';
     SessionAuth,
     PasswordResetAccountHandler,
     SessionEndings,
+    GithubOAuthClient,
+    GithubAccountsService,
+    GithubAuthService,
+    {
+      provide: GithubOAuthStateStore,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) =>
+        new GithubOAuthStateStore({
+          host: config.get('REDIS_HOST', { infer: true }),
+          port: config.get('REDIS_PORT', { infer: true }),
+          db: config.get('REDIS_DB', { infer: true }),
+        }),
+    },
   ],
   // For the WebSocket gateway (src/realtime/): it reads sessions and closes
   // sockets of ended ones.
