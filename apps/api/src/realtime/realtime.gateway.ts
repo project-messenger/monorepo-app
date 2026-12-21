@@ -127,6 +127,10 @@ export class RealtimeGateway
     const ready = this.joinRooms(socket);
     this.ready.set(socket.id, ready);
     await ready;
+    // Project rooms are not part of chat readiness: a slow membership read
+    // must not hold up message handlers or the session check. The join
+    // schedules its own retry when the database is unavailable.
+    void this.joinProjectRooms(socket);
     // Checked again after joining: a sign-out between the handshake and the
     // join called `disconnectSockets()` before this socket was in the room
     // (ADR-0013, "WebSocket после выхода").
@@ -215,9 +219,9 @@ export class RealtimeGateway
    * Joins the user's rooms and the rooms of their conversations. Never
    * rejects; closes the socket when the conversations cannot be read, so the
    * client reconnects instead of missing messages. Project rooms are joined
-   * separately: a database error there leaves the chat connected and retries
-   * the project rooms after a pause, without the project subscriptions that
-   * could not be re-checked.
+   * separately in `handleConnection()`: a database problem there leaves the
+   * chat connected and retries the project rooms after a pause, without
+   * holding up chat readiness or the session check.
    *
    * The conversations are read after joining `user:<id>`, and read again
    * after joining their rooms, because services move sockets through that
@@ -244,9 +248,7 @@ export class RealtimeGateway
         `Could not read the conversations of a new socket, closing it: ${describeDatabaseError(err)}`,
       );
       socket.disconnect(true);
-      return;
     }
-    await this.joinProjectRooms(socket);
   }
 
   /**
@@ -275,9 +277,9 @@ export class RealtimeGateway
       }
     } catch (err) {
       await Promise.allSettled(
-        joined.map((projectId) =>
-          Promise.resolve(socket.leave(projectRoom(projectId))),
-        ),
+        joined.map(async (projectId) => {
+          await Promise.resolve(socket.leave(projectRoom(projectId)));
+        }),
       );
       this.logger.warn(
         `Could not read the projects of a new socket, retrying in ${PROJECT_ROOM_RECONCILE_RETRY_MS / 1000} s: ${describeDatabaseError(err)}`,
