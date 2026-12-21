@@ -20,7 +20,7 @@ function PasswordResetPreview(
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
       <QueryClientProvider client={queryClient}>
-        <AuthLayout params={Promise.resolve({})}>
+        <AuthLayout params={Promise.resolve({})} withGuestGuard={false}>
           {props.state === "new-password" ? (
             <PasswordResetScreen state={props.state} token={props.token} />
           ) : (
@@ -35,7 +35,7 @@ function PasswordResetPreview(
 const meta = {
   title: "Auth/Password reset",
   component: PasswordResetPreview,
-  parameters: { layout: "fullscreen" },
+  parameters: { layout: "fullscreen", nextjs: { appDirectory: true } },
 } satisfies Meta<typeof PasswordResetPreview>;
 
 export default meta;

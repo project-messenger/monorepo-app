@@ -1,3 +1,4 @@
+import { Activity } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,6 +19,7 @@ const { routerReplace, toastError, toastSuccess } = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: routerReplace }),
+  usePathname: () => "/reset-password",
 }));
 
 vi.mock("sonner", () => ({
@@ -145,6 +147,30 @@ describe("NewPasswordForm", () => {
     await vi.waitFor(() =>
       expect(routerReplace).toHaveBeenCalledWith("/login"),
     );
+  });
+
+  it("clears the new password when restored from a hidden Activity", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const tree = (mode: "visible" | "hidden") => (
+      <QueryClientProvider client={queryClient}>
+        <Activity mode={mode}>
+          <NewPasswordForm token="test-token" />
+        </Activity>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(tree("visible"));
+    const passwordInput = screen.getByLabelText("Новый пароль");
+    await user.type(passwordInput, "private-password123");
+    expect(passwordInput).toHaveValue("private-password123");
+
+    rerender(tree("hidden"));
+    rerender(tree("visible"));
+
+    await vi.waitFor(() => expect(passwordInput).toHaveValue(""));
   });
 
   it("replaces an invalid reset link without showing a generic error toast", async () => {

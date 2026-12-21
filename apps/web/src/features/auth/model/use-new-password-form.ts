@@ -1,18 +1,21 @@
 "use client";
-import { useRef } from "react";
-import { useForm } from "react-hook-form";
+
+import { useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+
+import { useAuthControllerResetPassword } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
-import { sessionQueryKey } from "@/shared/api";
 
 import { AUTH_TOAST_OPTIONS } from "../config/auth";
 import { passwordResetCopy } from "../config/password-reset";
+import { clearSession } from "./handle-expired-session";
 import { newPasswordResolver } from "./schemas";
 import type { NewPasswordData, NewPasswordFormValues } from "./schemas";
-import { toast } from "sonner";
-import { useAuthControllerResetPassword } from "@/shared/api";
 import { authErrorCodeOf, authServerFieldErrors } from "./auth-api-errors";
+import { useResetOnPageRestore } from "./use-reset-on-page-restore";
+import { toast } from "sonner";
 
 export function useNewPasswordForm(token: string) {
   const {
@@ -20,6 +23,7 @@ export function useNewPasswordForm(token: string) {
     handleSubmit: validateForm,
     setError,
     clearErrors,
+    reset,
     formState: { errors },
   } = useForm<NewPasswordFormValues, unknown, NewPasswordData>({
     resolver: newPasswordResolver,
@@ -37,10 +41,7 @@ export function useNewPasswordForm(token: string) {
       await resetPassword.mutateAsync({
         data: { ...data, token },
       });
-      queryClient.removeQueries({
-        predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
-      });
-      queryClient.setQueryData(sessionQueryKey, null);
+      await clearSession(queryClient);
       toast.success(passwordResetCopy.reset.requestSuccess, AUTH_TOAST_OPTIONS);
       router.replace(ROUTES.LOGIN);
     } catch (caught) {
@@ -76,6 +77,11 @@ export function useNewPasswordForm(token: string) {
       clearErrors("password");
     },
   });
+
+  const resetForm = useCallback(() => {
+    reset({ password: "" });
+  }, [reset]);
+  useResetOnPageRestore(resetForm);
 
   return {
     passwordField,
