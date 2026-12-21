@@ -7,6 +7,7 @@ import type { DrizzleSessionStore } from '../auth/session.store.js';
 import type { ChannelsService } from '../conversations/channels.service.js';
 import type { ConversationsService } from '../conversations/conversations.service.js';
 import type { MessagesService } from '../conversations/messages.service.js';
+import type { ProjectRoomsService } from './project-rooms.js';
 import { RealtimeRooms } from './realtime-rooms.js';
 import {
   MAX_TIMER_DELAY_MS,
@@ -24,6 +25,8 @@ describe('RealtimeGateway', () => {
   const getSession = vi.fn();
   const authenticateConnection = vi.fn();
   const accessibleIds = vi.fn();
+  const projectAccessibleIds = vi.fn();
+  const leaveProjectRooms = vi.fn();
   const leaveChannelRooms = vi.fn();
   const sendWithKind = vi.fn();
   const sync = vi.fn();
@@ -87,6 +90,8 @@ describe('RealtimeGateway', () => {
     vi.useFakeTimers({ now });
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     accessibleIds.mockResolvedValue([]);
+    projectAccessibleIds.mockResolvedValue([]);
+    leaveProjectRooms.mockResolvedValue(undefined);
     leaveChannelRooms.mockResolvedValue(undefined);
     endings = new SessionEndings();
     rooms = new RealtimeRooms();
@@ -96,6 +101,10 @@ describe('RealtimeGateway', () => {
       { getSession } as unknown as DrizzleSessionStore,
       endings,
       rooms,
+      {
+        accessibleIds: projectAccessibleIds,
+        leaveProjectRooms,
+      } as unknown as ProjectRoomsService,
       { accessibleIds } as unknown as ConversationsService,
       { leaveChannelRooms } as unknown as ChannelsService,
       { sendWithKind, sync } as unknown as MessagesService,

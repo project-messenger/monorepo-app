@@ -1,0 +1,165 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "d4867d05-759c-49e2-b229-e2a6306e07b9",
+  "prevIds": [
+    "cc252481-67e7-465d-a7c3-f7b2b1e38192"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "task_history_field"
+      ],
+      "writes": [
+        "s|enum|public.task_history_field"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "tasks",
+        "blocked_reason"
+      ],
+      "writes": [
+        "s|col|public.tasks.blocked_reason",
+        "n|col|public.tasks.blocked_reason",
+        "e|col|public.tasks.blocked_reason"
+      ],
+      "reads": [
+        "n|tbl|public.tasks",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "task_statuses",
+        "task_statuses_project_position_idx"
+      ],
+      "writes": [
+        "s|idx|public.task_statuses_project_position_idx",
+        "n|idx|public.task_statuses_project_position_idx",
+        "e|idx|public.task_statuses_project_position_idx",
+        "n|rel|public.task_statuses_project_position_idx"
+      ],
+      "reads": [
+        "n|tbl|public.task_statuses",
+        "n|sch|public",
+        "n|col|public.task_statuses.project_id",
+        "n|col|public.task_statuses.position",
+        "n|col|public.task_statuses.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "tasks"
+      ],
+      "writes": [
+        "s|ck|public.tasks.tasks_blocked_reason_length",
+        "n|ck|public.tasks.tasks_blocked_reason_length",
+        "e|ck|public.tasks.tasks_blocked_reason_length",
+        "n|con|public.tasks.tasks_blocked_reason_length"
+      ],
+      "reads": [
+        "n|tbl|public.tasks",
+        "n|sch|public",
+        "n|col|public.tasks.blocked_reason"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "blocked_reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "task_statuses",
+        "name": "task_statuses_project_position_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "project_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "position",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "tasks_blocked_reason_length",
+        "value": "\"blocked_reason\" IS NULL OR char_length(\"blocked_reason\") BETWEEN 1 AND 200",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"task_history_field\"]",
+      "set": {
+        "values": [
+          "title",
+          "description",
+          "status",
+          "priority",
+          "dueDate",
+          "assignee",
+          "blocked",
+          "archived"
+        ]
+      }
+    }
+  ]
+}

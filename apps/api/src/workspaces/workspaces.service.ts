@@ -3,6 +3,7 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
 import { lockMembership, workspaceNotFound } from './workspace-locks.js';
 import {
   canDeleteWorkspace,
@@ -20,7 +21,10 @@ const workspaceColumns = {
 
 @Injectable()
 export class WorkspacesService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly projectRooms: ProjectRoomsService,
+  ) {}
 
   /** Creates a workspace with `userId` as its Owner. */
   async create(userId: string, name: string): Promise<Workspace> {
@@ -88,6 +92,7 @@ export class WorkspacesService {
    * with the workspace (ON DELETE CASCADE).
    */
   async remove(userId: string, id: string): Promise<void> {
+    let projectIds: string[] = [];
     await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         const { role } = await lockMembership(tx, userId, id);
@@ -96,8 +101,12 @@ export class WorkspacesService {
             'Only the Owner may delete the workspace',
           );
         }
+        // Read before the cascade: the rooms of every deleted project
+        // (KAN-121).
+        projectIds = await this.projectRooms.workspaceProjectIds(tx, id);
         await tx.delete(workspaces).where(eq(workspaces.id, id));
       }),
     );
+    this.projectRooms.clearProjectRooms(projectIds);
   }
 }

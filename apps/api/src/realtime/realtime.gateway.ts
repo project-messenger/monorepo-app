@@ -26,8 +26,9 @@ import {
   type SendMessageResult,
 } from '../conversations/messages.service.js';
 import { describeDatabaseError } from '../database/database-error.js';
+import { ProjectRoomsService } from './project-rooms.js';
 import { RealtimeRooms } from './realtime-rooms.js';
-import { chatRoom, sessionRoom, userRoom } from './rooms.js';
+import { chatRoom, projectRoom, sessionRoom, userRoom } from './rooms.js';
 import { authenticateHandshake } from './socket-auth.js';
 import type { AppServer, AppSocket } from './socket.types.js';
 
@@ -76,6 +77,7 @@ export class RealtimeGateway
     private readonly sessions: DrizzleSessionStore,
     private readonly endings: SessionEndings,
     private readonly rooms: RealtimeRooms,
+    private readonly projectRooms: ProjectRoomsService,
     private readonly conversations: ConversationsService,
     private readonly channels: ChannelsService,
     private readonly messages: MessagesService,
@@ -223,6 +225,17 @@ export class RealtimeGateway
       // lose its room to this stale leave (ADR-0020).
       if (lost.length > 0) {
         await this.channels.leaveChannelRooms(userId, lost);
+      }
+      const projectIds = await this.projectRooms.accessibleIds(userId);
+      if (projectIds.length > 0) {
+        await socket.join(projectIds.map(projectRoom));
+      }
+      const stillProjects = new Set(
+        await this.projectRooms.accessibleIds(userId),
+      );
+      const lostProjects = projectIds.filter((id) => !stillProjects.has(id));
+      if (lostProjects.length > 0) {
+        await this.projectRooms.leaveProjectRooms(userId, lostProjects);
       }
     } catch (err) {
       this.logger.warn(

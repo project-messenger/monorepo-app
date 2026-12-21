@@ -22,7 +22,7 @@ describe('clearAssigneeForExcludedMember', () => {
   }
 
   it('filters workspace tasks in SQL by workspace instead of listing project ids', async () => {
-    const fake = fakeDatabase([[{ name: 'Ann' }], [{ id: 'task-1' }], []]);
+    const fake = fakeDatabase([[{ name: 'Ann' }], [{ id: 'task-1' }], [], []]);
 
     await clearAssigneeForExcludedMember(
       fake.db as unknown as Transaction,
@@ -34,6 +34,7 @@ describe('clearAssigneeForExcludedMember', () => {
       'select',
       'update',
       'insert',
+      'select',
     ]);
     const update = fake.queries[1];
     if (!update) throw new Error('No update query');

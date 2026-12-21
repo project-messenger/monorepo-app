@@ -18,7 +18,6 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
 import {
   conversationMembers,
   conversations,
@@ -35,19 +34,30 @@ import {
   canDeleteTask,
 } from '../projects/project-permissions.js';
 import { projectMembers, projects } from '../projects/projects.table.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
 import { users } from '../users/users.table.js';
 import { lockMembership } from '../workspaces/workspace-locks.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import { POSITION_STEP } from './task-statuses.js';
 import {
+  asTaskCard,
+  findTaskRow,
+  taskQuery,
+  toTaskCard,
+  type TaskRow,
+} from './task-rows.js';
+import {
   type CreateChecklistItemRequest,
   type CreateTaskRequest,
   type HistoryValue,
+  type MoveTaskRequest,
   type Task,
   type TaskCard,
   type TaskChecklistItem,
   type TaskHistoryEntry,
   type TaskListQuery,
+  type TaskMoveResult,
+  type TaskPosition,
   type TaskStatus,
   type UpdateChecklistItemRequest,
   type UpdateTaskRequest,
@@ -59,32 +69,6 @@ import {
   taskStatuses,
 } from './tasks.table.js';
 
-const taskAuthor = alias(users, 'task_author');
-const taskAssignee = alias(users, 'task_assignee');
-
-const taskRowColumns = {
-  id: tasks.id,
-  projectId: tasks.projectId,
-  projectKey: projects.key,
-  number: tasks.number,
-  title: tasks.title,
-  description: tasks.description,
-  statusId: tasks.statusId,
-  statusName: taskStatuses.name,
-  authorId: tasks.authorId,
-  authorName: taskAuthor.name,
-  assigneeId: tasks.assigneeId,
-  assigneeName: taskAssignee.name,
-  priority: tasks.priority,
-  dueDate: tasks.dueDate,
-  position: tasks.position,
-  sourceConversationId: tasks.sourceConversationId,
-  sourceMessageId: tasks.sourceMessageId,
-  archivedAt: tasks.archivedAt,
-  createdAt: tasks.createdAt,
-  updatedAt: tasks.updatedAt,
-};
-
 const checklistColumns = {
   id: taskChecklistItems.id,
   text: taskChecklistItems.text,
@@ -92,29 +76,6 @@ const checklistColumns = {
   position: taskChecklistItems.position,
   createdAt: taskChecklistItems.createdAt,
   updatedAt: taskChecklistItems.updatedAt,
-};
-
-type TaskRow = {
-  id: string;
-  projectId: string;
-  projectKey: string;
-  number: number;
-  title: string;
-  description: string;
-  statusId: string;
-  statusName: string;
-  authorId: string;
-  authorName: string;
-  assigneeId: string | null;
-  assigneeName: string | null;
-  priority: Task['priority'];
-  dueDate: string | null;
-  position: string;
-  sourceConversationId: string | null;
-  sourceMessageId: string | null;
-  archivedAt: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
 };
 
 type ChecklistRow = {
@@ -134,41 +95,11 @@ type PendingHistory = {
     | 'priority'
     | 'dueDate'
     | 'assignee'
+    | 'blocked'
     | 'archived';
   oldValue: HistoryValue;
   newValue: HistoryValue;
 };
-
-function taskQuery(db: Database | Transaction) {
-  return (
-    db
-      .select(taskRowColumns)
-      .from(tasks)
-      // The key is read with the tasks themselves: a concurrent key change of
-      // an empty project must not yield cards with a stale key.
-      .innerJoin(projects, eq(projects.id, tasks.projectId))
-      .innerJoin(
-        taskStatuses,
-        and(
-          eq(taskStatuses.id, tasks.statusId),
-          eq(taskStatuses.projectId, tasks.projectId),
-        ),
-      )
-      .innerJoin(taskAuthor, eq(taskAuthor.id, tasks.authorId))
-      .leftJoin(taskAssignee, eq(taskAssignee.id, tasks.assigneeId))
-  );
-}
-
-async function findTaskRow(
-  db: Database | Transaction,
-  projectId: string,
-  taskId: string,
-): Promise<TaskRow | undefined> {
-  const [row] = await taskQuery(db)
-    .where(and(eq(tasks.projectId, projectId), eq(tasks.id, taskId)))
-    .limit(1);
-  return row;
-}
 
 async function selectChecklist(
   db: Database | Transaction,
@@ -191,35 +122,6 @@ async function loadFullTask(
   if (!row) throw taskNotFound();
   const checklist = await selectChecklist(db, taskId);
   return toTask(row, checklist);
-}
-
-function toTaskCard(row: TaskRow): TaskCard {
-  return {
-    id: row.id,
-    key: `${row.projectKey}-${row.number}`,
-    number: row.number,
-    projectId: row.projectId,
-    title: row.title,
-    status: { id: row.statusId, name: row.statusName },
-    priority: row.priority,
-    dueDate: row.dueDate,
-    position: row.position,
-    assignee:
-      row.assigneeId === null
-        ? null
-        : { id: row.assigneeId, name: row.assigneeName ?? '' },
-    author: { id: row.authorId, name: row.authorName },
-    source:
-      row.sourceConversationId !== null && row.sourceMessageId !== null
-        ? {
-            conversationId: row.sourceConversationId,
-            messageId: row.sourceMessageId,
-          }
-        : null,
-    archivedAt: row.archivedAt === null ? null : row.archivedAt.toISOString(),
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
 }
 
 function toTask(row: TaskRow, checklist: TaskChecklistItem[]): Task {
@@ -300,7 +202,10 @@ async function nextChecklistPosition(
  */
 @Injectable()
 export class TasksService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly projectRooms: ProjectRoomsService,
+  ) {}
 
   async findAll(
     userId: string,
@@ -382,7 +287,7 @@ export class TasksService {
     projectId: string,
     body: CreateTaskRequest,
   ): Promise<Task> {
-    return withDeadlockRetry(() =>
+    const task = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
@@ -451,6 +356,8 @@ export class TasksService {
         return loadFullTask(tx, projectId, inserted.id);
       }),
     );
+    this.projectRooms.emitTaskCreated(projectId, asTaskCard(task));
+    return task;
   }
 
   async update(
@@ -460,7 +367,7 @@ export class TasksService {
     taskId: string,
     body: UpdateTaskRequest,
   ): Promise<Task> {
-    return withDeadlockRetry(() =>
+    const result = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
@@ -505,6 +412,17 @@ export class TasksService {
             field: 'dueDate',
             oldValue: current.dueDate,
             newValue: body.dueDate,
+          });
+        }
+        if (
+          body.blockedReason !== undefined &&
+          body.blockedReason !== current.blockedReason
+        ) {
+          changes.blockedReason = body.blockedReason;
+          history.push({
+            field: 'blocked',
+            oldValue: current.blockedReason,
+            newValue: body.blockedReason,
           });
         }
         if (
@@ -556,7 +474,10 @@ export class TasksService {
         }
 
         if (history.length === 0) {
-          return loadFullTask(tx, projectId, taskId);
+          return {
+            task: await loadFullTask(tx, projectId, taskId),
+            changed: false,
+          };
         }
         changes.updatedAt = new Date();
         await tx
@@ -572,9 +493,16 @@ export class TasksService {
             newValue: entry.newValue,
           })),
         );
-        return loadFullTask(tx, projectId, taskId);
+        return {
+          task: await loadFullTask(tx, projectId, taskId),
+          changed: true,
+        };
       }),
     );
+    if (result.changed) {
+      this.projectRooms.emitTaskUpdated(projectId, asTaskCard(result.task));
+    }
+    return result.task;
   }
 
   /**
@@ -589,7 +517,7 @@ export class TasksService {
     projectId: string,
     taskId: string,
   ): Promise<Task> {
-    return withDeadlockRetry(() =>
+    const result = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         const { projectRole } = await findProjectMemberAccess(
@@ -607,7 +535,10 @@ export class TasksService {
           );
         }
         if (current.archivedAt !== null) {
-          return loadFullTask(tx, projectId, taskId);
+          return {
+            task: await loadFullTask(tx, projectId, taskId),
+            changed: false,
+          };
         }
         const now = new Date();
         await tx
@@ -621,15 +552,24 @@ export class TasksService {
           oldValue: false,
           newValue: true,
         });
-        return loadFullTask(tx, projectId, taskId);
+        return {
+          task: await loadFullTask(tx, projectId, taskId),
+          changed: true,
+        };
       }),
     );
+    if (result.changed) {
+      this.projectRooms.emitTaskArchived(projectId, asTaskCard(result.task));
+    }
+    return result.task;
   }
 
   /**
-   * Restores an archived task to active lists (KAN-122). Only a Project
-   * Admin. The status, position and position in the column stay unchanged;
-   * restoring an active task is a no-op without a history row.
+   * Restores an archived task to active lists at the end of its current
+   * column (KAN-121). Only a Project Admin. The status, checklist, history
+   * and source stay; the position becomes `COALESCE(MAX(position), 0) + 1024`
+   * under the project row lock. Restoring an active task is a no-op without
+   * a history row.
    */
   async restore(
     userId: string,
@@ -637,7 +577,7 @@ export class TasksService {
     projectId: string,
     taskId: string,
   ): Promise<Task> {
-    return withDeadlockRetry(() =>
+    const result = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         const { projectRole } = await findProjectMemberAccess(
@@ -655,12 +595,20 @@ export class TasksService {
           );
         }
         if (current.archivedAt === null) {
-          return loadFullTask(tx, projectId, taskId);
+          return {
+            task: await loadFullTask(tx, projectId, taskId),
+            changed: false,
+          };
         }
         const now = new Date();
+        const position = await nextTaskPosition(
+          tx,
+          projectId,
+          current.statusId,
+        );
         await tx
           .update(tasks)
-          .set({ archivedAt: null, updatedAt: now })
+          .set({ archivedAt: null, position, updatedAt: now })
           .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)));
         await tx.insert(taskHistory).values({
           taskId,
@@ -669,9 +617,16 @@ export class TasksService {
           oldValue: true,
           newValue: false,
         });
-        return loadFullTask(tx, projectId, taskId);
+        return {
+          task: await loadFullTask(tx, projectId, taskId),
+          changed: true,
+        };
       }),
     );
+    if (result.changed) {
+      this.projectRooms.emitTaskRestored(projectId, asTaskCard(result.task));
+    }
+    return result.task;
   }
 
   /**
@@ -685,7 +640,7 @@ export class TasksService {
     projectId: string,
     taskId: string,
   ): Promise<void> {
-    return withDeadlockRetry(() =>
+    await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         const { projectRole } = await findProjectMemberAccess(
@@ -705,6 +660,161 @@ export class TasksService {
           .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)));
       }),
     );
+    this.projectRooms.emitTaskDeleted(projectId, { taskId });
+  }
+
+  /**
+   * Moves an active task to the target column before `beforeTaskId` (or to
+   * the end when `null`) under the project row lock (KAN-121). Moving to the
+   * same current position is a no-op with no history entry and no event.
+   * Returns the card and, only when the target column was rebalanced, the new
+   * positions of all its active cards. A move to another column writes a
+   * `status` history entry.
+   */
+  async move(
+    userId: string,
+    workspaceId: string,
+    projectId: string,
+    taskId: string,
+    body: MoveTaskRequest,
+  ): Promise<TaskMoveResult> {
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        await lockMembership(tx, userId, workspaceId);
+        await findProjectMemberAccess(tx, userId, workspaceId, projectId);
+        await lockProject(tx, projectId);
+        const current = await findTaskRow(tx, projectId, taskId);
+        if (!current) throw taskNotFound();
+        if (current.archivedAt !== null) throw taskArchived();
+
+        const [target] = await tx
+          .select({ id: taskStatuses.id, name: taskStatuses.name })
+          .from(taskStatuses)
+          .where(
+            and(
+              eq(taskStatuses.id, body.statusId),
+              eq(taskStatuses.projectId, projectId),
+            ),
+          );
+        if (!target) throw invalidStatus();
+        if (body.beforeTaskId === taskId) {
+          throw new BadRequestException(
+            'beforeTaskId must not be the moved task',
+          );
+        }
+
+        const active = await tx
+          .select({ id: tasks.id, position: tasks.position })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.projectId, projectId),
+              eq(tasks.statusId, target.id),
+              isNull(tasks.archivedAt),
+            ),
+          )
+          .orderBy(asc(tasks.position), asc(tasks.id));
+        const others = active.filter((row) => row.id !== taskId);
+        let insertAt: number;
+        if (body.beforeTaskId === null) {
+          insertAt = others.length;
+        } else {
+          const index = others.findIndex((row) => row.id === body.beforeTaskId);
+          if (index === -1) {
+            throw new BadRequestException(
+              'beforeTaskId must be an active task of the target column',
+            );
+          }
+          insertAt = index;
+        }
+
+        let currentIndex = -1;
+        if (current.statusId === target.id) {
+          currentIndex = active.findIndex((row) => row.id === taskId);
+          if (currentIndex === insertAt) {
+            return {
+              result: { task: toTaskCard(current), positions: [] },
+              changed: false,
+            };
+          }
+        }
+
+        const left = insertAt > 0 ? others[insertAt - 1]! : null;
+        const right = insertAt < others.length ? others[insertAt]! : null;
+        let position: string | null = null;
+        let rebalanced = false;
+        if (left !== null && right !== null) {
+          const leftPos = BigInt(left.position);
+          const rightPos = BigInt(right.position);
+          if (rightPos - leftPos > 1n) {
+            position = (leftPos + (rightPos - leftPos) / 2n).toString();
+          }
+        } else if (left !== null) {
+          position = (BigInt(left.position) + POSITION_STEP).toString();
+        } else if (right !== null) {
+          position = (BigInt(right.position) - POSITION_STEP).toString();
+        } else {
+          position = POSITION_STEP.toString();
+        }
+
+        const now = new Date();
+        let finalPositions: TaskPosition[] = [];
+        if (position === null) {
+          rebalanced = true;
+          const orderedIds = others.map((row) => row.id);
+          orderedIds.splice(insertAt, 0, taskId);
+          const assigned = orderedIds.map((id, index) => ({
+            taskId: id,
+            position: ((BigInt(index) + 1n) * POSITION_STEP).toString(),
+          }));
+          for (const entry of assigned) {
+            if (entry.taskId === taskId) continue;
+            await tx
+              .update(tasks)
+              .set({ position: entry.position })
+              .where(
+                and(eq(tasks.id, entry.taskId), eq(tasks.projectId, projectId)),
+              );
+          }
+          position = assigned.find(
+            (entry) => entry.taskId === taskId,
+          )!.position;
+          finalPositions = assigned;
+        }
+
+        const statusChanged = current.statusId !== target.id;
+        await tx
+          .update(tasks)
+          .set({
+            statusId: target.id,
+            position,
+            updatedAt: now,
+          })
+          .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)));
+        if (statusChanged) {
+          await tx.insert(taskHistory).values({
+            taskId,
+            userId,
+            field: 'status',
+            oldValue: { id: current.statusId, label: current.statusName },
+            newValue: { id: target.id, label: target.name },
+          });
+        }
+        const row = await findTaskRow(tx, projectId, taskId);
+        if (!row) throw taskNotFound();
+        return {
+          result: {
+            task: toTaskCard(row),
+            positions: rebalanced ? finalPositions : [],
+          },
+          changed: true,
+        };
+      }),
+    );
+    if (result.changed) {
+      this.projectRooms.emitTaskMoved(projectId, result.result);
+    }
+    return result.result;
   }
 
   async findHistory(

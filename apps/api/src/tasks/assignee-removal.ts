@@ -1,7 +1,9 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import type { TaskCard } from '@app/shared';
 import type { Transaction } from '../database/database.js';
 import { projects } from '../projects/projects.table.js';
 import { users } from '../users/users.table.js';
+import { taskQuery, toTaskCard } from './task-rows.js';
 import { taskHistory, tasks } from './tasks.table.js';
 
 /**
@@ -24,12 +26,12 @@ export async function clearAssigneeForExcludedMember(
   tx: Transaction,
   scope: { workspaceId: string; projectId?: string },
   userId: string,
-): Promise<void> {
+): Promise<TaskCard[]> {
   const [user] = await tx
     .select({ name: users.name })
     .from(users)
     .where(eq(users.id, userId));
-  if (!user) return;
+  if (!user) return [];
 
   const taskScope =
     scope.projectId !== undefined
@@ -40,7 +42,7 @@ export async function clearAssigneeForExcludedMember(
     .set({ assigneeId: null, updatedAt: new Date() })
     .where(and(eq(tasks.assigneeId, userId), taskScope))
     .returning({ id: tasks.id });
-  if (affected.length === 0) return;
+  if (affected.length === 0) return [];
 
   // PostgreSQL allows at most 65 535 parameters per statement and each history
   // row uses five; insert in batches inside the same transaction (atomicity is
@@ -59,4 +61,13 @@ export async function clearAssigneeForExcludedMember(
       .insert(taskHistory)
       .values(historyRows.slice(i, i + HISTORY_BATCH_SIZE));
   }
+
+  // Cards for the post-commit `task:updated` events (KAN-121).
+  const rows = await taskQuery(tx).where(
+    inArray(
+      tasks.id,
+      affected.map((task) => task.id),
+    ),
+  );
+  return rows.map(toTaskCard);
 }
