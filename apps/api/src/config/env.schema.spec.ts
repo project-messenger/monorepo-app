@@ -17,6 +17,8 @@ describe('envSchema', () => {
       SMTP_PORT: 1025,
       SMTP_SECURE: false,
       MAIL_FROM: 'Messenger <noreply@messenger.test>',
+      RATE_LIMIT_ENABLED: true,
+      TRUST_PROXY: 0,
     });
   });
 
@@ -121,6 +123,37 @@ describe('envSchema', () => {
 
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.path).toEqual(['SMTP_SECURE']);
+  });
+
+  it.each([
+    ['true', true],
+    ['false', false],
+    ['1', true],
+    ['0', false],
+  ])('reads RATE_LIMIT_ENABLED=%s as %s', (value, expected) => {
+    expect(
+      envSchema.parse({ RATE_LIMIT_ENABLED: value }).RATE_LIMIT_ENABLED,
+    ).toBe(expected);
+  });
+
+  it('rejects RATE_LIMIT_ENABLED that is not a boolean word', () => {
+    const result = envSchema.safeParse({ RATE_LIMIT_ENABLED: 'maybe' });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(['RATE_LIMIT_ENABLED']);
+  });
+
+  it.each(['0', '1', '10'])('reads TRUST_PROXY=%s as a number', (value) => {
+    expect(envSchema.parse({ TRUST_PROXY: value }).TRUST_PROXY).toBe(
+      Number(value),
+    );
+  });
+
+  it.each(['abc', '-1', '1.5', '11'])('rejects TRUST_PROXY=%s', (value) => {
+    const result = envSchema.safeParse({ TRUST_PROXY: value });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(['TRUST_PROXY']);
   });
 
   it('accepts an SMTP login with a password', () => {

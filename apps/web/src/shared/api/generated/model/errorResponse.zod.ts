@@ -29,6 +29,7 @@ export const ErrorResponse = zod.object({
       "already_group_member",
       "group_member_limit",
       "invalid_reset_token",
+      "rate_limited",
     ])
     .optional(),
 });

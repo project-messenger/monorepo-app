@@ -15,6 +15,11 @@ export default defineConfig({
       CORS_ORIGIN: 'http://localhost:3000',
       SMTP_HOST: '127.0.0.1',
       MAIL_FROM: 'Messenger <noreply@messenger.test>',
+      // Most e2e suites exercise other rules, not the rate limits: keep the
+      // public auth routes unlimited there. test/rate-limit.e2e-spec.ts
+      // overrides RATE_LIMIT_SETTINGS to turn them on for its own app.
+      RATE_LIMIT_ENABLED: 'false',
+      TRUST_PROXY: '0',
     },
   },
 });

@@ -223,7 +223,10 @@ export type MessageHistoryQuery = z.infer<typeof MessageHistoryQuerySchema>;
  * One page of history, oldest first. `hasMore`: there are older messages; ask
  * again with `beforeSeq` = the first message's `seq`. `lastChangeSeq` is the
  * conversation's counter, read in the same database snapshot as the page:
- * after the first page, `message:sync` from it catches up with the rest.
+ * `message:sync` from it returns only messages changed after the snapshot, so
+ * it catches up with later changes (including replies), but it does not load
+ * older pages or replies that already existed in the snapshot — read a root's
+ * thread with the replies endpoint.
  */
 export const MessagePageSchema = z
   .object({

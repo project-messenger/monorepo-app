@@ -24,6 +24,7 @@ export const ErrorCode = zod.enum([
   "already_group_member",
   "group_member_limit",
   "invalid_reset_token",
+  "rate_limited",
 ]);
 
 export type ErrorCode = zod.input<typeof ErrorCode>;

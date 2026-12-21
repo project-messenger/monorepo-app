@@ -18,7 +18,11 @@ import {
   type User,
 } from "@/shared/api";
 
-import { storeSessionUser, useLogout } from "@/features/auth";
+import {
+  rateLimitedErrorMessage,
+  storeSessionUser,
+  useLogout,
+} from "@/features/auth";
 
 import { ROUTES } from "@/shared/config";
 
@@ -290,6 +294,8 @@ export function useInvitePage(token: string) {
           if (code === "email_taken") {
             setShowLoginForm(true);
             setLoginNotice(REGISTER_ERROR_EMAIL_TAKEN);
+          } else if (code === "rate_limited") {
+            setRegisterError(rateLimitedErrorMessage);
           } else if (is5xx) {
             // Результат неопределён: сохраняем контекст из preview (он может
             // исчезнуть — станет 404), предлагаем войти или попробовать снова.

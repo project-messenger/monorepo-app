@@ -1,4 +1,5 @@
 import {
+  MessageSchema,
   SendMessagePayloadSchema,
   SeqSchema,
   SyncMessagesPayloadSchema,
@@ -109,6 +110,83 @@ describe('SendMessagePayloadSchema', () => {
         clientId,
         text: 'Hi',
         savedFrom,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('takes an optional parentId as a positive bigint string', () => {
+    expect(
+      SendMessagePayloadSchema.parse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        parentId: '42',
+      }).parentId,
+    ).toBe('42');
+  });
+
+  it.each([
+    ['null', null],
+    ['a missing value in another type', 42],
+    ['zero', '0'],
+    ['a negative number', '-1'],
+    ['a non-numeric id', 'm-42'],
+    ['an id above bigint', '9223372036854775808'],
+    ['a huge id', '1'.repeat(100000)],
+  ])('refuses parentId with %s', (_, parentId) => {
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        parentId,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('MessageSchema', () => {
+  const message = {
+    id: '1',
+    conversationId: conversationId.toLowerCase(),
+    seq: '1',
+    changeSeq: '1',
+    clientId,
+    kind: 'user',
+    userId: conversationId.toLowerCase(),
+    text: 'Hi',
+    savedFrom: null,
+    parentId: null,
+    replyCount: 0,
+    lastReplyAt: null,
+    replyParticipantIds: [],
+    createdAt: '2026-12-01T12:00:00.000Z',
+  };
+
+  it('requires the thread fields', () => {
+    expect(MessageSchema.safeParse(message).success).toBe(true);
+    for (const field of [
+      'parentId',
+      'replyCount',
+      'lastReplyAt',
+      'replyParticipantIds',
+    ]) {
+      const copy: Record<string, unknown> = { ...message };
+      delete copy[field];
+      expect(MessageSchema.safeParse(copy).success, field).toBe(false);
+    }
+  });
+
+  it('refuses a negative or fractional replyCount and non-UUID participants', () => {
+    for (const replyCount of [-1, 1.5]) {
+      expect(MessageSchema.safeParse({ ...message, replyCount }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      MessageSchema.safeParse({
+        ...message,
+        replyParticipantIds: ['not-a-uuid'],
       }).success,
     ).toBe(false);
   });
