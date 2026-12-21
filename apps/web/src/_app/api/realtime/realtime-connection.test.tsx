@@ -58,6 +58,10 @@ const incomingMessage: Message = {
   userId: "6f1c1c3e-0000-4000-8000-000000000002",
   text: "Новое сообщение",
   savedFrom: null,
+  parentId: null,
+  replyCount: 0,
+  lastReplyAt: null,
+  replyParticipantIds: [],
   createdAt: "2026-12-19T10:00:00.000Z",
 };
 

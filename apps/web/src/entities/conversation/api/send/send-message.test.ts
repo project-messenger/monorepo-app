@@ -53,6 +53,10 @@ const message: Message = {
   kind: "user",
   userId: "6f1c1c3e-0000-4000-8000-000000000003",
   savedFrom: null,
+  parentId: null,
+  replyCount: 0,
+  lastReplyAt: null,
+  replyParticipantIds: [],
   createdAt: "2026-12-20T10:00:00.000Z",
 };
 

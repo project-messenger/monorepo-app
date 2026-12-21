@@ -29,6 +29,10 @@ function createMessage(seq: string, userId: string | null): Message {
     userId,
     text: `Сообщение ${seq}`,
     savedFrom: null,
+    parentId: null,
+    replyCount: 0,
+    lastReplyAt: null,
+    replyParticipantIds: [],
     createdAt: today.toISOString(),
   };
 }

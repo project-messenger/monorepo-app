@@ -50,6 +50,10 @@ function createMessage(seq: string, id = conversationId): Message {
     userId,
     text: `Сообщение ${seq}`,
     savedFrom: null,
+    parentId: null,
+    replyCount: 0,
+    lastReplyAt: null,
+    replyParticipantIds: [],
     createdAt: "2026-12-19T10:00:00.000Z",
   };
 }
