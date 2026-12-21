@@ -115,6 +115,48 @@
   сессии, в том числе при входе с заменой, сообщает `DrizzleSessionStore`. Сессия проверяется в middleware
   `io.use()`, а не в `handleConnection()`, как в ADR-0011.
 
+### Вход через GitHub (KAN-56)
+
+_Уточнение (KAN-56):_ вход через GitHub сделан на OAuth2 GitHub App — это отдельный поток поверх тех же серверных
+сессий (GitHub отдаёт OAuth2, а не OIDC, поэтому готовый OIDC-модуль пакета не подходит как есть).
+
+- **Один GitHub App** используется и для входа, и для будущей интеграции с GitHub. `GITHUB_CLIENT_ID` и
+  `GITHUB_CLIENT_SECRET` хранятся только в `.env`/секретах стенда. Без них API запускается, но маршруты входа
+  отвечают `oauth_failed`.
+- **Поток:** `GET /api/auth/github?returnTo=/path` → страница согласия GitHub → `GET /api/auth/github/callback`.
+  `state` — случайные 256 бит; `returnTo` проходит проверку (только относительный путь внутри фронтенда, иначе `/`).
+  На время попытки (10 минут) `state` и проверенный `returnTo` лежат в `httpOnly`-cookie
+  `__Host-github_oauth_state` (`Path=/`, HTTPS-фронтенд — чтобы поддомен не мог подложить cookie) или
+  `github_oauth_state` (`Path=/api/auth/github`, `http://localhost`; `SameSite=Lax`, `Secure` на HTTPS-запросах), а
+  `state` — ещё и в Redis под ключом `auth:github:oauth-state:<sha256(state)>` с TTL 10 минут, поэтому сам `state` не
+  попадает в ключи Redis и логи.
+- **Одноразовый `state`:** callback сверяет `state` с cookie и атомарно изымает запись из Redis (`DEL` в одном `EVAL`)
+  до чтения `error` и `code`. Повтор с тем же `state` (даже с той же cookie) отклоняется, отмена
+  `access_denied` тоже расходует `state`. Если Redis недоступен или не отвечает за отведённый таймаут, вход
+  отклоняется (fail-closed): без записи о попытке нельзя доказать, что `state` свежий.
+- **Callback URL:** если браузерный хост запроса (`X-Forwarded-Host` прокси или `Host`) совпадает с хостом
+  `CORS_ORIGIN`, используется `{CORS_ORIGIN}/api/auth/github/callback` — так `pnpm dev:web` через прокси Next.js на
+  стенд или локальный API возвращает `state`-cookie на тот же хост. Иначе берётся `GITHUB_OAUTH_CALLBACK_URL`, а без
+  него — `{protocol}://{host}/api/auth/github/callback`. В GitHub App должны быть зарегистрированы
+  `https://95.182.102.76/api/auth/github/callback` и `http://localhost:3000/api/auth/github/callback` (плюс
+  `http://localhost:3001/api/auth/github/callback`, если используется прямой доступ к локальному API), и включено
+  право `Email addresses: Read-only`.
+- **Email — только подтверждённый основной.** Для привязки и создания аккаунта берётся `primary && verified` адрес из
+  `/user/emails` после нормализации; подтверждённый дополнительный адрес не заменяет неподтверждённый основной. Нет
+  подходящего основного — `oauth_failed`, аккаунт не создаётся и не привязывается.
+- **Привязка аккаунта:** по `github_id` (вход в уже привязанный аккаунт); иначе по совпадению подтверждённого
+  основного email. Подтверждённый аккаунт сохраняет имя и пароль; неподтверждённый забирается с очисткой пароля и
+  кодов (как в ADR-0017); если у пользователя уже привязан другой GitHub-аккаунт — `oauth_failed`
+  (`GithubAccountLinkError`). Нет совпадений — новый пользователь с `password_hash = NULL` и заполненным
+  `email_verified_at`.
+- **Токены GitHub не хранятся:** `code` обменивается на access token только на сервере, токен используется для
+  `/user` и `/user/emails` и никуда не сохраняется, не отдаётся браузеру и не пишется в логи. В БД сохраняются
+  `github_id` и логин GitHub, имя — в `users.name`.
+- **Ошибки и `returnTo`:** редирект на `{CORS_ORIGIN}/login?error=access_denied|oauth_failed`; если попытка уже
+  сохранена в cookie `state` (совпала в callback) или вход не начат на `/api/auth/github` (GitHub не настроен, Redis
+  недоступен), но проверенный `returnTo` не `/`, добавляется `&returnTo=<path>`, чтобы повторный вход вернул на ту же
+  страницу. Лимиты по IP: `GET /api/auth/github` — 20 за 15 минут, callback — 30 за 15 минут.
+
 ### Контракт
 
 Все пути с префиксом `/api`. `User` = `{ id: uuid, email, name }`.
@@ -187,6 +229,8 @@ _Уточнение (KAN-78):_ регистрация и вход изменен
 - Позже, отдельными задачами: ограничение частоты входа и регистрации (`@nestjs/throttler`), подтверждение email и
   сброс пароля (в пакете есть), вход через GitHub (KAN-56: GitHub — OAuth2, а не OIDC, поэтому готовый OIDC-модуль пакета не
   подходит как есть).
+  _Уточнение (KAN-56):_ вход через GitHub реализован по решению выше — OAuth2 GitHub App с одноразовым `state` в Redis
+  и cookie; ограничение частоты OAuth-маршрутов добавлено в KAN-56.
 - **Cookie при разработке.** На `http://localhost` ничего отключать не нужно: Chrome, Firefox и curl считают его
   безопасным и принимают `Secure`- и `__Host-`-cookie. Настройка `cookie.secure: false` нужна для запуска по обычному
   HTTP на другом адресе, например по адресу в локальной сети, чтобы открыть приложение с телефона. Тогда пакет

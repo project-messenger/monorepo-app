@@ -30,7 +30,10 @@
         "SMTP_*",
         "MAIL_FROM",
         "RATE_LIMIT_ENABLED",
-        "TRUST_PROXY"
+        "TRUST_PROXY",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+        "GITHUB_OAUTH_CALLBACK_URL"
       ]
     }
   }

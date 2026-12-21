@@ -43,6 +43,8 @@ export * from "./errorCode.zod.ts";
 export * from "./errorResponse.zod.ts";
 export * from "./fieldError.zod.ts";
 export * from "./forgotPasswordRequest.zod.ts";
+export * from "./githubAuthControllerCallbackParams.zod.ts";
+export * from "./githubAuthControllerStartParams.zod.ts";
 export * from "./group.zod.ts";
 export * from "./groupMember.zod.ts";
 export * from "./groupsControllerAddMemberBody.zod.ts";
