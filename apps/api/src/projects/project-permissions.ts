@@ -95,6 +95,16 @@ export function canCreateChannel(projectRole: ProjectRole | null): boolean {
   return projectRole === 'project_admin';
 }
 
+/** "Удаление задач": only a Project Admin (KAN-122). */
+export function canDeleteTask(projectRole: ProjectRole | null): boolean {
+  return projectRole === 'project_admin';
+}
+
+/** "Архивирование и восстановление задач": only a Project Admin (KAN-122). */
+export function canArchiveTask(projectRole: ProjectRole | null): boolean {
+  return projectRole === 'project_admin';
+}
+
 /**
  * "Управление участниками закрытых каналов" and "Самостоятельное вступление
  * в закрытый канал": only a Project Admin (KAN-106).

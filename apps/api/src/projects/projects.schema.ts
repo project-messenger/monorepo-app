@@ -9,6 +9,18 @@ export const ProjectRoleSchema = z
   .meta({ id: 'ProjectRole' });
 export type ProjectRole = z.infer<typeof ProjectRoleSchema>;
 
+// A project's human-readable key (KAN-122): 2–10 characters A–Z and 0–9,
+// starting with a letter. The input is trimmed and upper-cased, so `abc` and
+// ` ABC ` are the same key. Unique in a workspace case-insensitively.
+export const ProjectKeySchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z][A-Z0-9]{1,9}$/, {
+    message: 'Use 2–10 characters A–Z and 0–9, starting with a letter',
+  });
+export type ProjectKey = z.infer<typeof ProjectKeySchema>;
+
 // A project as the current user sees it. `role` is their own role in the
 // project, so the frontend can show or hide actions without another request.
 // It is `null` when a workspace Owner or Admin sees a project they have not
@@ -17,6 +29,7 @@ export type ProjectRole = z.infer<typeof ProjectRoleSchema>;
 export const ProjectSchema = z
   .object({
     id: z.uuid(),
+    key: z.string(),
     name: z.string(),
     // `''` when the project has no description.
     description: z.string(),
@@ -56,6 +69,8 @@ export type AddProjectMemberRequest = z.infer<
 
 export const CreateProjectRequestSchema = z
   .object({
+    // The project key, e.g. `ABC`; required on create and upper-cased.
+    key: ProjectKeySchema,
     name: ProjectNameSchema,
     description: ProjectDescriptionSchema.optional(),
     // Members to add in the same request, besides the creator: the creator
@@ -77,12 +92,17 @@ export type CreateProjectRequest = z.infer<typeof CreateProjectRequestSchema>;
 
 export const UpdateProjectRequestSchema = z
   .object({
+    key: ProjectKeySchema.optional(),
     name: ProjectNameSchema.optional(),
     description: ProjectDescriptionSchema.optional(),
   })
-  .refine((body) => body.name !== undefined || body.description !== undefined, {
-    message: 'Give name, description or both',
-  })
+  .refine(
+    (body) =>
+      body.key !== undefined ||
+      body.name !== undefined ||
+      body.description !== undefined,
+    { message: 'Give key, name, description or several of them' },
+  )
   .meta({ id: 'UpdateProjectRequest' });
 export type UpdateProjectRequest = z.infer<typeof UpdateProjectRequestSchema>;
 

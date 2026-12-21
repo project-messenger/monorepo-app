@@ -118,6 +118,7 @@ describe('Projects (e2e)', () => {
     const project = await signedIn(owner)
       .post(projectsPath())
       .send({
+        key: 'SITE',
         name: 'Site',
         description: 'The public site',
         members: [
@@ -172,7 +173,7 @@ describe('Projects (e2e)', () => {
   async function adminsProject(): Promise<string> {
     const response = await signedIn(admin)
       .post(projectsPath())
-      .send({ name: 'Internal' })
+      .send({ key: 'INT', name: 'Internal' })
       .expect(201);
     return response.body.id;
   }
@@ -201,11 +202,18 @@ describe('Projects (e2e)', () => {
       expect(response.body).toEqual([
         {
           id: projectId,
+          key: 'SITE',
           name: 'Site',
           description: 'The public site',
           role: 'project_admin',
         },
-        { id: internal, name: 'Internal', description: '', role: null },
+        {
+          id: internal,
+          key: 'INT',
+          name: 'Internal',
+          description: '',
+          role: null,
+        },
       ]);
     });
 
@@ -247,8 +255,73 @@ describe('Projects (e2e)', () => {
   });
 
   describe('POST /api/workspaces/:id/projects', () => {
+    it('answers 400 without a key', async () => {
+      const response = await signedIn()
+        .post(projectsPath())
+        .send({ name: 'Backend' })
+        .expect(400);
+
+      expect(response.body).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'key', code: 'invalid_type' }],
+      });
+    });
+
+    it('answers 400 for an invalid key format', async () => {
+      for (const key of [
+        '',
+        'A',
+        '1ABC',
+        'ABC-1',
+        'ABCDEFGHIJK',
+        'AB\u0000C',
+        'АБВ',
+      ]) {
+        const response = await signedIn()
+          .post(projectsPath())
+          .send({ key, name: 'Backend' })
+          .expect(400);
+
+        expect(response.body).toMatchObject({
+          errorCode: 'validation_failed',
+          errors: [{ path: 'key' }],
+        });
+      }
+    });
+
+    it('answers 409 project_key_taken for a key repeated in any case', async () => {
+      for (const key of ['SITE', ' site ']) {
+        const response = await signedIn()
+          .post(projectsPath())
+          .send({ key, name: 'Another site' })
+          .expect(409);
+
+        expect(response.body).toMatchObject({
+          errorCode: 'project_key_taken',
+        });
+      }
+    });
+
+    it('allows the same key in another workspace', async () => {
+      const other = await signedIn(owner)
+        .post('/api/workspaces')
+        .send({ name: 'Other team' })
+        .expect(201);
+      workspaceIds.push(other.body.id);
+
+      const response = await signedIn(owner)
+        .post(`/api/workspaces/${other.body.id}/projects`)
+        .send({ key: ' site ', name: 'Other site' })
+        .expect(201);
+
+      expect(response.body.key).toBe('SITE');
+    });
+
     it('answers 400 without a name', async () => {
-      const response = await signedIn().post(PROJECTS).send({}).expect(400);
+      const response = await signedIn()
+        .post(PROJECTS)
+        .send({ key: 'BACKEND' })
+        .expect(400);
 
       expect(response.body).toMatchObject({
         errorCode: 'validation_failed',
@@ -259,7 +332,7 @@ describe('Projects (e2e)', () => {
     it('answers 400 for a name with a NUL character, not 500', async () => {
       const response = await signedIn()
         .post(PROJECTS)
-        .send({ name: 'Back\u0000end' })
+        .send({ key: 'BACKEND', name: 'Back\u0000end' })
         .expect(400);
 
       expect(response.body.errors[0]).toMatchObject({ path: 'name' });
@@ -269,6 +342,7 @@ describe('Projects (e2e)', () => {
       const response = await signedIn()
         .post(PROJECTS)
         .send({
+          key: 'BACKEND',
           name: 'Backend',
           members: [
             { userId: USER_ID, role: 'developer' },
@@ -287,6 +361,7 @@ describe('Projects (e2e)', () => {
       const response = await signedIn()
         .post(PROJECTS)
         .send({
+          key: 'BACKEND',
           name: 'Backend',
           members: [{ userId: USER_ID, role: 'admin' }],
         })
@@ -302,6 +377,7 @@ describe('Projects (e2e)', () => {
       const response = await signedIn(admin)
         .post(projectsPath())
         .send({
+          key: '  web1 ',
           name: '  Backend  ',
           members: [{ userId: dev.id, role: 'developer' }],
         })
@@ -309,6 +385,7 @@ describe('Projects (e2e)', () => {
 
       expect(response.body).toEqual({
         id: expect.any(String),
+        key: 'WEB1',
         name: 'Backend',
         description: '',
         role: 'project_admin',
@@ -322,7 +399,7 @@ describe('Projects (e2e)', () => {
     it('answers 403 to a Member', async () => {
       await signedIn(dev)
         .post(projectsPath())
-        .send({ name: 'Backend' })
+        .send({ key: 'BACKEND', name: 'Backend' })
         .expect(403);
     });
 
@@ -330,6 +407,7 @@ describe('Projects (e2e)', () => {
       await signedIn()
         .post(projectsPath())
         .send({
+          key: 'BACKEND',
           name: 'Backend',
           members: [
             { userId: dev.id, role: 'developer' },
@@ -349,6 +427,7 @@ describe('Projects (e2e)', () => {
       const response = await signedIn()
         .post(projectsPath())
         .send({
+          key: 'BACKEND',
           name: 'Backend',
           members: [{ userId: owner.id, role: 'developer' }],
         })
@@ -360,7 +439,7 @@ describe('Projects (e2e)', () => {
     it('answers 404 to a stranger', async () => {
       await signedIn(stranger)
         .post(projectsPath())
-        .send({ name: 'Backend' })
+        .send({ key: 'BACKEND', name: 'Backend' })
         .expect(404);
     });
   });
@@ -375,6 +454,7 @@ describe('Projects (e2e)', () => {
 
       expect(response.body).toEqual({
         id: projectId,
+        key: 'SITE',
         name: 'Site',
         description: 'The public site',
         role: null,
@@ -462,6 +542,7 @@ describe('Projects (e2e)', () => {
 
       expect(response.body).toEqual({
         id: projectId,
+        key: 'SITE',
         name: 'Website',
         description: 'The public site',
         role: 'project_admin',
@@ -473,6 +554,57 @@ describe('Projects (e2e)', () => {
         name: 'Website',
         description: 'The public site',
       });
+    });
+
+    it('changes the key before the first task', async () => {
+      const response = await signedIn(lead)
+        .patch(projectPath())
+        .send({ key: '  newsite ' })
+        .expect(200);
+
+      expect(response.body).toEqual({
+        id: projectId,
+        key: 'NEWSITE',
+        name: 'Site',
+        description: 'The public site',
+        role: 'project_admin',
+      });
+      const card = await signedIn(lead).get(projectPath()).expect(200);
+      expect(card.body.key).toBe('NEWSITE');
+    });
+
+    it('treats the same normalized key as a no-op', async () => {
+      const response = await signedIn(lead)
+        .patch(projectPath())
+        .send({ key: ' site ' })
+        .expect(200);
+
+      expect(response.body).toMatchObject({
+        id: projectId,
+        key: 'SITE',
+        name: 'Site',
+      });
+    });
+
+    it('answers 400 for an invalid key format', async () => {
+      await signedIn(lead)
+        .patch(projectPath())
+        .send({ key: '1SITE' })
+        .expect(400);
+    });
+
+    it('answers 409 project_key_taken when another project already has the key', async () => {
+      await signedIn(owner)
+        .post(projectsPath())
+        .send({ key: 'BLOG', name: 'Blog' })
+        .expect(201);
+
+      const response = await signedIn(lead)
+        .patch(projectPath())
+        .send({ key: ' blog ' })
+        .expect(409);
+
+      expect(response.body).toMatchObject({ errorCode: 'project_key_taken' });
     });
 
     it('clears the description with an empty string', async () => {

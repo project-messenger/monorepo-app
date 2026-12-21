@@ -8,7 +8,7 @@ import type { ProjectRole } from './projects.schema.js';
 import { projectMembers, projects } from './projects.table.js';
 
 export interface ProjectAccess {
-  project: { id: string; name: string; description: string };
+  project: { id: string; key: string; name: string; description: string };
   /** The caller's role in the project's workspace. */
   workspaceRole: WorkspaceRole;
   /** The caller's role in the project, `null` when they are not in it. */
@@ -36,6 +36,7 @@ export async function findProjectAccess(
   const [row] = await db
     .select({
       id: projects.id,
+      key: projects.key,
       name: projects.name,
       description: projects.description,
       workspaceRole: workspaceMembers.role,
@@ -64,6 +65,26 @@ export async function findProjectAccess(
   }
   const { workspaceRole, projectRole, ...project } = row;
   return { project, workspaceRole, projectRole };
+}
+
+export interface ProjectMemberAccess extends ProjectAccess {
+  projectRole: ProjectRole;
+}
+
+/**
+ * Like findProjectAccess(), but only a member of the project: a workspace
+ * Owner or Admin who has not joined gets the same 404 as a stranger. Tasks
+ * are visible and editable only to project members (KAN-122).
+ */
+export async function findProjectMemberAccess(
+  db: Database | Transaction,
+  userId: string,
+  workspaceId: string,
+  projectId: string,
+): Promise<ProjectMemberAccess> {
+  const access = await findProjectAccess(db, userId, workspaceId, projectId);
+  if (access.projectRole === null) throw projectNotFound();
+  return { ...access, projectRole: access.projectRole };
 }
 
 export function projectNotFound() {
