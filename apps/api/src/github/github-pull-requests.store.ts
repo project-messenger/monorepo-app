@@ -45,6 +45,7 @@ export const PR_COLUMNS = {
   checksFailed: githubPullRequests.checksFailed,
   checksPending: githubPullRequests.checksPending,
   checksUpdatedAt: githubPullRequests.checksUpdatedAt,
+  checksNotifiedSha: githubPullRequests.checksNotifiedSha,
   createdAt: githubPullRequests.createdAt,
   updatedAt: githubPullRequests.updatedAt,
   mergedAt: githubPullRequests.mergedAt,
@@ -69,6 +70,7 @@ export interface GithubPullRequestRow {
   checksFailed: number | null;
   checksPending: number | null;
   checksUpdatedAt: Date | null;
+  checksNotifiedSha: string | null;
   createdAt: Date;
   updatedAt: Date;
   mergedAt: Date | null;
@@ -248,7 +250,9 @@ export async function upsertPullRequest(
       .update(githubPullRequests)
       .set({
         ...values,
-        ...(headChanged ? checksColumns(summary) : {}),
+        ...(headChanged
+          ? { ...checksColumns(summary), checksNotifiedSha: null }
+          : {}),
       })
       .where(eq(githubPullRequests.id, existing.id))
       .returning(PR_COLUMNS);

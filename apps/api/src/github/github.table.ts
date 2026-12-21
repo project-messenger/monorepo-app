@@ -13,7 +13,10 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { conversations } from '../conversations/conversations.table.js';
+import {
+  conversations,
+  messages,
+} from '../conversations/conversations.table.js';
 import { projects } from '../projects/projects.table.js';
 import { taskStatuses, tasks } from '../tasks/tasks.table.js';
 import { users } from '../users/users.table.js';
@@ -145,6 +148,8 @@ export const githubPullRequests = pgTable(
     checksFailed: integer('checks_failed'),
     checksPending: integer('checks_pending'),
     checksUpdatedAt: timestamp('checks_updated_at', { withTimezone: true }),
+    // Head commit whose final CI result was already posted to the channel.
+    checksNotifiedSha: text('checks_notified_sha'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
     mergedAt: timestamp('merged_at', { withTimezone: true }),
@@ -265,6 +270,45 @@ export const taskPullRequests = pgTable(
     ),
     // "Linked tasks of a PR" for webhook updates and events.
     index('task_pull_requests_pull_request_idx').on(t.pullRequestId),
+  ],
+);
+
+/**
+ * Thread root message of a PR in a notification channel (KAN-136): reply
+ * events go under this message. A channel change creates a new root in the
+ * new channel while old messages stay as history.
+ */
+export const githubPullRequestMessages = pgTable(
+  'github_pull_request_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pullRequestId: uuid('pull_request_id').notNull(),
+    conversationId: uuid('conversation_id').notNull(),
+    rootMessageId: bigint('root_message_id', { mode: 'string' }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'github_pull_request_messages_pr_fk',
+      columns: [t.pullRequestId],
+      foreignColumns: [githubPullRequests.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'github_pull_request_messages_conversation_fk',
+      columns: [t.conversationId],
+      foreignColumns: [conversations.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'github_pull_request_messages_root_fk',
+      columns: [t.conversationId, t.rootMessageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    unique('github_pull_request_messages_pr_channel_unique').on(
+      t.pullRequestId,
+      t.conversationId,
+    ),
   ],
 );
 

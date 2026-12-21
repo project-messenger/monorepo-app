@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   Message,
   MessageError,
+  MessageKind,
   SendMessageAck,
   SendMessagePayload,
   SyncMessagesAck,
@@ -66,7 +67,7 @@ type MessageRow = {
   seq: string;
   changeSeq: string;
   clientId: string;
-  kind: 'user' | 'system';
+  kind: MessageKind;
   userId: string | null;
   text: string;
   savedFromConversationId: string | null;
@@ -247,6 +248,61 @@ export class MessagesService {
     return toMessage(row);
   }
 
+  /**
+   * Writes a GitHub integration message inside the caller's transaction
+   * (KAN-136, ADR-0027): no author, optional thread root. Returns the saved
+   * message; the caller broadcasts it as `message:new` after commit.
+   */
+  async addIntegrationMessage(
+    tx: Transaction,
+    conversationId: string,
+    text: string,
+    parentId?: string,
+  ): Promise<Message> {
+    if (parentId !== undefined) {
+      const [parent] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, parentId),
+            eq(messages.conversationId, conversationId),
+            isNull(messages.parentId),
+            inArray(messages.kind, ['user', 'integration']),
+          ),
+        )
+        .limit(1);
+      if (!parent) throw messageNotFound();
+    }
+    const [updated] = await tx
+      .update(conversations)
+      .set({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+        lastMessageAt: sql`clock_timestamp()`,
+      })
+      .where(eq(conversations.id, conversationId))
+      .returning({
+        lastSeq: conversations.lastSeq,
+        lastMessageAt: conversations.lastMessageAt,
+      });
+    if (!updated) throw conversationNotFound();
+    const [row] = await tx
+      .insert(messages)
+      .values({
+        conversationId,
+        kind: 'integration',
+        userId: null,
+        clientId: randomUUID(),
+        seq: updated.lastSeq,
+        changeSeq: updated.lastSeq,
+        text,
+        parentId: parentId ?? null,
+        createdAt: updated.lastMessageAt ?? undefined,
+      })
+      .returning(messageColumns);
+    return toMessage(row);
+  }
+
   /** A page of history, oldest first. 404 without access. */
   async findPage(
     userId: string,
@@ -284,10 +340,10 @@ export class MessagesService {
   }
 
   /**
-   * A page of the replies in a root user message's thread, oldest first
-   * (KAN-123). 404 without access to the conversation, or when `messageId` is
-   * not a root user message of it (a reply, a system message, a message of
-   * another conversation or a missing one).
+   * A page of the replies in a root user or integration message's thread, oldest
+   * first (KAN-123, KAN-136). 404 without access to the conversation, or when
+   * `messageId` is not such a root of it (a reply, a system message, a message
+   * of another conversation or a missing one).
    */
   async findReplies(
     userId: string,
@@ -309,7 +365,7 @@ export class MessagesService {
           and(
             eq(messages.id, messageId),
             eq(messages.conversationId, conversationId),
-            eq(messages.kind, 'user'),
+            inArray(messages.kind, ['user', 'integration']),
             isNull(messages.parentId),
           ),
         );
@@ -406,9 +462,9 @@ export class MessagesService {
       return this.retryAnswer(tx, existing, conversationId, conversation.kind);
     }
 
-    // One-level threads (KAN-123): the parent is a root user message of this
-    // same conversation. Checked before taking the next seq; a rejected
-    // parent leaves the conversation counter untouched.
+    // One-level threads (KAN-123, KAN-136): the parent is a root user or
+    // integration message of this same conversation. Checked before taking the
+    // next seq; a rejected parent leaves the conversation counter untouched.
     if (parentId !== undefined) {
       const [parent] = await tx
         .select({ id: messages.id })
@@ -418,7 +474,7 @@ export class MessagesService {
             eq(messages.id, parentId),
             eq(messages.conversationId, conversationId),
             isNull(messages.parentId),
-            eq(messages.kind, 'user'),
+            inArray(messages.kind, ['user', 'integration']),
           ),
         );
       if (!parent) return { ok: false, error: 'invalid_payload' };
@@ -561,9 +617,10 @@ export class MessagesService {
   }
 
   /**
-   * Adds the thread summary to root user messages (KAN-123): two batched
-   * queries for the whole page, in the caller's snapshot. A reply has the
-   * empty summary; a system root cannot have replies.
+   * Adds the thread summary to root user and integration messages (KAN-123,
+   * KAN-136): two batched queries for the whole page, in the caller's
+   * snapshot. A reply has the empty summary; a system root cannot have
+   * replies.
    */
   private async withThreadSummaries(
     db: Database | Transaction,
@@ -573,7 +630,11 @@ export class MessagesService {
     const rootIds = [
       ...new Set(
         rows
-          .filter((row) => row.kind === 'user' && row.parentId === null)
+          .filter(
+            (row) =>
+              (row.kind === 'user' || row.kind === 'integration') &&
+              row.parentId === null,
+          )
           .map((row) => row.id),
       ),
     ];
@@ -658,7 +719,8 @@ export class MessagesService {
     }
 
     return rows.map((row) =>
-      row.kind === 'user' && row.parentId === null
+      (row.kind === 'user' || row.kind === 'integration') &&
+      row.parentId === null
         ? toMessage(row, summaries.get(row.id) ?? EMPTY_THREAD_SUMMARY)
         : toMessage(row),
     );

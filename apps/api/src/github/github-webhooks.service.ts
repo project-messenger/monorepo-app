@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   HttpException,
+  Inject,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -10,7 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import type { TaskCard } from '@app/shared';
+import type { Message, TaskCard } from '@app/shared';
 import type { GithubPullRequestSnapshot } from '../auth/github.client.js';
 import { userGithubAccounts } from '../auth/user-github-accounts.table.js';
 import type { Env } from '../config/env.schema.js';
@@ -19,6 +20,7 @@ import type { Database, Transaction } from '../database/database.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import { projects } from '../projects/projects.table.js';
 import { ProjectRoomsService } from '../realtime/project-rooms.js';
+import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import {
   findTaskCardRow,
   findTaskRow,
@@ -31,11 +33,13 @@ import {
   activeLinkedTaskIds,
   checksColumns,
   CONNECTION_REPOSITORY_COLUMNS,
+  PR_COLUMNS,
   recomputeChecksSummary,
   upsertPullRequest,
   type GithubPullRequestRow,
   type GithubRepositorySource,
 } from './github-pull-requests.store.js';
+import { GithubNotificationsService } from './github-notifications.service.js';
 import { verifyGithubWebhookSignature } from './github-webhook-signature.js';
 import {
   githubChecks,
@@ -69,6 +73,7 @@ const CONNECTION_COLUMNS = {
   id: githubConnections.id,
   projectId: githubConnections.projectId,
   installationId: githubConnections.installationId,
+  channelId: githubConnections.channelId,
   ...CONNECTION_REPOSITORY_COLUMNS,
   openedStatusId: githubConnections.openedStatusId,
   mergedStatusId: githubConnections.mergedStatusId,
@@ -79,6 +84,7 @@ type ConnectionRecord = GithubRepositorySource & {
   id: string;
   projectId: string;
   installationId: string;
+  channelId: string;
   openedStatusId: string | null;
   mergedStatusId: string | null;
   closedStatusId: string | null;
@@ -89,10 +95,11 @@ type ProjectRecord = { id: string; key: string };
 interface WebhookEffects {
   taskUpdates: Array<{ projectId: string; task: TaskCard }>;
   pullRequestUpdates: Array<{ projectId: string; taskIds: string[] }>;
+  messages: Message[];
 }
 
 function emptyEffects(): WebhookEffects {
-  return { taskUpdates: [], pullRequestUpdates: [] };
+  return { taskUpdates: [], pullRequestUpdates: [], messages: [] };
 }
 
 function invalidPayload(): BadRequestException {
@@ -203,6 +210,24 @@ interface RepositoryMetadata {
   htmlUrl: string;
 }
 
+/**
+ * Some legacy/minimal test payloads carry only the repository id; a real
+ * GitHub webhook always includes the full repository object. When metadata is
+ * present, parse it strictly and sync it before making privacy-dependent
+ * notification decisions.
+ */
+function parseOptionalRepositoryMetadata(
+  repository: unknown,
+): RepositoryMetadata | null {
+  if (!isJsonObject(repository)) return null;
+  const hasMetadata =
+    repository.full_name !== undefined ||
+    repository.private !== undefined ||
+    repository.default_branch !== undefined ||
+    repository.html_url !== undefined;
+  return hasMetadata ? parseRepositoryMetadata(repository) : null;
+}
+
 function parseRepositoryMetadata(repository: JsonObject): RepositoryMetadata {
   const fullName =
     typeof repository.full_name === 'string' ? repository.full_name.trim() : '';
@@ -285,6 +310,15 @@ export class GithubWebhooksService {
     @InjectDrizzle() private readonly db: Database,
     private readonly config: ConfigService<Env, true>,
     private readonly projectRooms: ProjectRoomsService,
+    @Inject(GithubNotificationsService)
+    private readonly notifications: Pick<
+      GithubNotificationsService,
+      | 'notifyOpened'
+      | 'notifyMerged'
+      | 'notifyEvent'
+      | 'notifyFinalChecksIfNeeded'
+    >,
+    @Inject(RealtimeRooms) private readonly realtimeRooms: RealtimeRooms,
   ) {}
 
   async handle(input: {
@@ -347,6 +381,9 @@ export class GithubWebhooksService {
         update.projectId,
         update.taskIds,
       );
+    }
+    for (const message of effects.messages) {
+      this.realtimeRooms.emitNewMessage(message.conversationId, message);
     }
   }
 
@@ -411,9 +448,7 @@ export class GithubWebhooksService {
     const context = await this.lockConnectionForRepository(tx, repositoryId);
     if (!context) return emptyEffects();
     const { project, connection: initialConnection } = context;
-    const metadata = isJsonObject(payload.repository)
-      ? parseRepositoryMetadata(payload.repository)
-      : null;
+    const metadata = parseOptionalRepositoryMetadata(payload.repository);
     const connection = metadata
       ? await this.syncConnectionRepository(tx, initialConnection, metadata)
       : initialConnection;
@@ -437,6 +472,57 @@ export class GithubWebhooksService {
     await this.autoLinkTasks(tx, project, pullRequest);
 
     const effects = emptyEffects();
+    const notificationContext = {
+      id: connection.id,
+      channelId: connection.channelId,
+      repositoryPrivate: connection.repositoryPrivate,
+    };
+    if (action === 'opened') {
+      effects.messages.push(
+        ...(await this.notifications.notifyOpened(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+        )),
+      );
+    } else if (action === 'closed' && snapshot.merged) {
+      effects.messages.push(
+        ...(await this.notifications.notifyMerged(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+        )),
+      );
+    } else if (
+      action === 'closed' ||
+      action === 'reopened' ||
+      action === 'review_requested'
+    ) {
+      effects.messages.push(
+        ...(await this.notifications.notifyEvent(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+          action === 'closed'
+            ? 'closed'
+            : action === 'reopened'
+              ? 'reopened'
+              : 'review_requested',
+        )),
+      );
+    }
+    effects.messages.push(
+      ...(await this.notifications.notifyFinalChecksIfNeeded(
+        tx,
+        project,
+        notificationContext,
+        pullRequest,
+      )),
+    );
+
     const targetStatusId =
       action === 'opened' || action === 'reopened'
         ? connection.openedStatusId
@@ -482,10 +568,14 @@ export class GithubWebhooksService {
     const state = checkStateFromSuite(suite.status, suite.conclusion);
     const context = await this.lockConnectionForRepository(tx, repositoryId);
     if (!context) return emptyEffects();
+    const metadata = parseOptionalRepositoryMetadata(payload.repository);
+    const connection = metadata
+      ? await this.syncConnectionRepository(tx, context.connection, metadata)
+      : context.connection;
     return this.upsertCheckAndSummarize(
       tx,
       context.project,
-      context.connection,
+      connection,
       headSha,
       'check_suite',
       id,
@@ -515,10 +605,14 @@ export class GithubWebhooksService {
     if (!eventAt) throw invalidPayload();
     const context = await this.lockConnectionForRepository(tx, repositoryId);
     if (!context) return emptyEffects();
+    const metadata = parseOptionalRepositoryMetadata(payload.repository);
+    const connection = metadata
+      ? await this.syncConnectionRepository(tx, context.connection, metadata)
+      : context.connection;
     return this.upsertCheckAndSummarize(
       tx,
       context.project,
-      context.connection,
+      connection,
       headSha,
       'status',
       externalKey,
@@ -568,6 +662,7 @@ export class GithubWebhooksService {
       taskUpdates: [],
       pullRequestUpdates:
         taskIds.length > 0 ? [{ projectId: context.project.id, taskIds }] : [],
+      messages: [],
     };
   }
 
@@ -807,8 +902,24 @@ export class GithubWebhooksService {
           eq(githubPullRequests.headSha, headSha),
         ),
       )
-      .returning({ id: githubPullRequests.id });
+      .returning(PR_COLUMNS);
     if (updatedPullRequests.length === 0) return emptyEffects();
+    const effects = emptyEffects();
+    const notificationContext = {
+      id: connection.id,
+      channelId: connection.channelId,
+      repositoryPrivate: connection.repositoryPrivate,
+    };
+    for (const pullRequest of updatedPullRequests) {
+      effects.messages.push(
+        ...(await this.notifications.notifyFinalChecksIfNeeded(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+        )),
+      );
+    }
     const linked = await tx
       .selectDistinct({ taskId: taskPullRequests.taskId })
       .from(taskPullRequests)
@@ -826,11 +937,10 @@ export class GithubWebhooksService {
         ),
       );
     const taskIds = linked.map((row) => row.taskId);
-    return {
-      taskUpdates: [],
-      pullRequestUpdates:
-        taskIds.length > 0 ? [{ projectId: project.id, taskIds }] : [],
-    };
+    if (taskIds.length > 0) {
+      effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
+    }
+    return effects;
   }
 }
 

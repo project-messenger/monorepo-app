@@ -26,6 +26,7 @@ import {
   workspaces,
 } from './../src/workspaces/workspaces.table.js';
 import { ConfigService } from '@nestjs/config';
+import { RealtimeRooms } from './../src/realtime/realtime-rooms.js';
 
 // KAN-133: connecting a GitHub repository to a project (ADR-0027) against
 // real PostgreSQL, with GitHub mocked through global fetch. Every request to
@@ -1477,6 +1478,327 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
         .send({ url: 'https://github.com/octo/messenger/pull/55' })
         .expect(409);
       expect(response.body.errorCode).toBe('task_archived');
+    });
+
+    it('posts private PR notifications as integration roots and thread replies', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const task = await createTask(project, 'Notifications task');
+      const channelMessages = `/api/conversations/${project.channelId}/messages`;
+      const history = () =>
+        signedIn().get(channelMessages).query({ limit: 50 }).expect(200);
+      const secretTitle = `Secret title ${task.key}`;
+      const realtimeRooms = app.get(RealtimeRooms);
+      const emitNewMessage = vi.spyOn(realtimeRooms, 'emitNewMessage');
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          title: secretTitle,
+          body: `Closes ${task.key}`,
+          updatedAt: '2026-12-22T11:00:01Z',
+        }),
+      ).expect(200);
+      let page = await history();
+      expect(page.body.messages).toHaveLength(1);
+      const root = page.body.messages[0];
+      expect(emitNewMessage).toHaveBeenCalledWith(project.channelId, root);
+      expect(root).toMatchObject({
+        kind: 'integration',
+        userId: null,
+        parentId: null,
+        text: `PR по задаче ${task.key} открыт.`,
+        replyCount: 0,
+      });
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('review_requested', {
+          title: secretTitle,
+          body: `Closes ${task.key}`,
+          updatedAt: '2026-12-22T11:00:02Z',
+        }),
+      ).expect(200);
+      const reviewThread = await signedIn()
+        .get(`${channelMessages}/${root.id}/replies`)
+        .expect(200);
+      expect(
+        reviewThread.body.messages.map((m: { text: string }) => m.text),
+      ).toEqual([`PR по задаче ${task.key}: запрошено ревью.`]);
+
+      await sendWebhook('check_suite', {
+        action: 'completed',
+        repository: { id: Number(REPOSITORY_ID) },
+        check_suite: {
+          id: 8100,
+          head_sha: HEAD_SHA,
+          status: 'in_progress',
+          conclusion: null,
+          updated_at: '2026-12-22T12:00:00Z',
+        },
+      }).expect(200);
+      expect(
+        (
+          await signedIn()
+            .get(`${channelMessages}/${root.id}/replies`)
+            .expect(200)
+        ).body.messages,
+      ).toHaveLength(1);
+
+      const completedSuite = {
+        action: 'completed',
+        repository: { id: Number(REPOSITORY_ID) },
+        check_suite: {
+          id: 8100,
+          head_sha: HEAD_SHA,
+          status: 'completed',
+          conclusion: 'success',
+          updated_at: '2026-12-22T12:00:01Z',
+        },
+      };
+      await sendWebhook('check_suite', completedSuite).expect(200);
+      // A redelivery of the same final result does not create another message.
+      await sendWebhook('check_suite', completedSuite).expect(200);
+      let thread = await signedIn()
+        .get(`${channelMessages}/${root.id}/replies`)
+        .expect(200);
+      expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual(
+        [
+          `PR по задаче ${task.key}: запрошено ревью.`,
+          `Проверки PR по задаче ${task.key} завершены.`,
+        ],
+      );
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          title: secretTitle,
+          body: `Closes ${task.key}`,
+          state: 'closed',
+          merged: false,
+          updatedAt: '2026-12-22T11:00:03Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          title: secretTitle,
+          body: `Closes ${task.key}`,
+          state: 'closed',
+          merged: true,
+          updatedAt: '2026-12-22T11:00:04Z',
+        }),
+      ).expect(200);
+
+      page = await history();
+      expect(
+        page.body.messages.map(
+          (m: {
+            kind: string;
+            userId: string | null;
+            parentId: string | null;
+            text: string;
+          }) => ({
+            kind: m.kind,
+            userId: m.userId,
+            parentId: m.parentId,
+            text: m.text,
+          }),
+        ),
+      ).toEqual([
+        {
+          kind: 'integration',
+          userId: null,
+          parentId: null,
+          text: `PR по задаче ${task.key} открыт.`,
+        },
+        {
+          kind: 'integration',
+          userId: null,
+          parentId: null,
+          text: `PR по задаче ${task.key} влит.`,
+        },
+      ]);
+      thread = await signedIn()
+        .get(`${channelMessages}/${root.id}/replies`)
+        .expect(200);
+      expect(thread.body.messages).toHaveLength(3);
+      expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual(
+        [
+          `PR по задаче ${task.key}: запрошено ревью.`,
+          `Проверки PR по задаче ${task.key} завершены.`,
+          `PR по задаче ${task.key}: закрыт без merge.`,
+        ],
+      );
+      const allTexts = [
+        ...page.body.messages.map((m: { text: string }) => m.text),
+        ...thread.body.messages.map((m: { text: string }) => m.text),
+      ].join('\n');
+      expect(allTexts).not.toContain(secretTitle);
+      expect(allTexts).not.toContain('octocat');
+      expect(allTexts).not.toContain('github.com');
+      expect(allTexts).not.toContain('messenger');
+      expect(page.body.messages[0]).toMatchObject({
+        replyCount: 3,
+        replyParticipantIds: [],
+      });
+
+      // A channel change keeps old messages and starts a new thread for the next event.
+      const channel = await signedIn()
+        .post(
+          `/api/workspaces/${project.workspaceId}/projects/${project.projectId}/channels`,
+        )
+        .send({ name: 'GitHub notifications', isPrivate: false })
+        .expect(201);
+      await signedIn()
+        .patch(`${project.github}/connection`)
+        .send({ channelId: channel.body.id })
+        .expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('reopened', {
+          title: secretTitle,
+          body: `Closes ${task.key}`,
+          state: 'open',
+          merged: false,
+          updatedAt: '2026-12-22T11:00:05Z',
+        }),
+      ).expect(200);
+      const oldPage = await history();
+      expect(oldPage.body.messages).toHaveLength(2);
+      const newPage = await signedIn()
+        .get(`/api/conversations/${channel.body.id}/messages`)
+        .query({ limit: 50 })
+        .expect(200);
+      expect(newPage.body.messages).toHaveLength(1);
+      const newRoot = newPage.body.messages[0];
+      expect(newRoot).toMatchObject({
+        kind: 'integration',
+        userId: null,
+        parentId: null,
+        text: `PR по задаче ${task.key}.`,
+        replyCount: 1,
+      });
+      const newThread = await signedIn()
+        .get(
+          `/api/conversations/${channel.body.id}/messages/${newRoot.id}/replies`,
+        )
+        .expect(200);
+      expect(
+        newThread.body.messages.map((m: { text: string }) => m.text),
+      ).toEqual([`PR по задаче ${task.key}: переоткрыт.`]);
+    });
+
+    it('syncs repository visibility from check payloads before posting CI text', async () => {
+      const project = await createProject();
+      await linkGithub(
+        adminCookie,
+        defaultHandlerWithRepos([
+          repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+        ]),
+      );
+      mockGithub(
+        defaultHandlerWithRepos([
+          repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+        ]),
+      );
+      await signedIn()
+        .post(`${project.github}/connection`)
+        .send({
+          installationId: INSTALLATION_ID,
+          repositoryId: REPOSITORY_ID,
+          channelId: project.channelId,
+        })
+        .expect(201);
+      const task = await createTask(project, 'Visibility CI');
+      const title = `Public CI ${task.key}`;
+      await sendWebhook('pull_request', {
+        ...pullRequestPayload('opened', {
+          title,
+          body: '',
+          updatedAt: '2026-12-22T11:00:01Z',
+        }),
+        repository: repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+      }).expect(200);
+      await sendWebhook('check_suite', {
+        action: 'completed',
+        // GitHub says the repository is private now; the repository event has
+        // not arrived yet. The CI notification must already be safe.
+        repository: repositoryBody(REPOSITORY_ID, 'octo/messenger', true),
+        check_suite: {
+          id: 8200,
+          head_sha: HEAD_SHA,
+          status: 'completed',
+          conclusion: 'success',
+          updated_at: '2026-12-22T12:00:00Z',
+        },
+      }).expect(200);
+      const page = await signedIn()
+        .get(`/api/conversations/${project.channelId}/messages`)
+        .query({ limit: 50 })
+        .expect(200);
+      expect(page.body.messages).toHaveLength(1);
+      const root = page.body.messages[0];
+      expect(root.text).toContain(`PR #55 «${title}» открыт`);
+      const thread = await signedIn()
+        .get(
+          `/api/conversations/${project.channelId}/messages/${root.id}/replies`,
+        )
+        .expect(200);
+      expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual(
+        [`Проверки PR по задаче ${task.key} завершены.`],
+      );
+      const settings = await signedIn().get(project.github).expect(200);
+      expect(settings.body.connection.repository).toMatchObject({
+        fullName: 'octo/messenger',
+        isPrivate: true,
+      });
+    });
+
+    it('shows public PR details in integration messages', async () => {
+      const project = await createProject();
+      await linkGithub(
+        adminCookie,
+        defaultHandlerWithRepos([
+          repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+        ]),
+      );
+      mockGithub(
+        defaultHandlerWithRepos([
+          repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+        ]),
+      );
+      await signedIn()
+        .post(`${project.github}/connection`)
+        .send({
+          installationId: INSTALLATION_ID,
+          repositoryId: REPOSITORY_ID,
+          channelId: project.channelId,
+        })
+        .expect(201);
+      const task = await createTask(project, 'Public notifications');
+      const opened = {
+        ...pullRequestPayload('opened', {
+          title: `Public title ${task.key}`,
+          body: `Closes ${task.key}`,
+          updatedAt: '2026-12-22T11:00:01Z',
+        }),
+        repository: repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+      };
+      await sendWebhook('pull_request', opened).expect(200);
+      const page = await signedIn()
+        .get(`/api/conversations/${project.channelId}/messages`)
+        .query({ limit: 50 })
+        .expect(200);
+      expect(page.body.messages).toHaveLength(1);
+      expect(page.body.messages[0].text).toBe(
+        [
+          `PR #55 «Public title ${task.key}» открыт`,
+          'Автор: @octocat',
+          'https://github.com/octo/messenger/pull/55',
+          'Проверки: нет данных',
+        ].join('\n'),
+      );
     });
   });
 

@@ -310,11 +310,11 @@ export const messages = pgTable(
       'messages_saved_from_pair',
       sql`(${t.savedFromConversationId} IS NULL) = (${t.savedFromMessageId} IS NULL)`,
     ),
-    // A user message has an author; a system message has none.
+    // A user message has an author; system and integration messages have none.
     check(
       'messages_author_by_kind',
       sql`(${t.kind} = 'user' AND ${t.userId} IS NOT NULL)
-        OR (${t.kind} = 'system' AND ${t.userId} IS NULL)`,
+        OR (${t.kind} IN ('system', 'integration') AND ${t.userId} IS NULL)`,
     ),
     // History pages by `seq`; unique also catches a counter bug.
     uniqueIndex('messages_conversation_seq_unique').on(t.conversationId, t.seq),

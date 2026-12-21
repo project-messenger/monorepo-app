@@ -20,12 +20,21 @@ function setup(secret: string | null = SECRET) {
     emitTaskUpdated: vi.fn(),
     emitGithubPullRequestsUpdated: vi.fn(),
   };
+  const notifications = {
+    notifyOpened: vi.fn(),
+    notifyMerged: vi.fn(),
+    notifyEvent: vi.fn(),
+    notifyFinalChecksIfNeeded: vi.fn(),
+  };
+  const realtimeRooms = { emitNewMessage: vi.fn() };
   const service = new GithubWebhooksService(
     db,
     config,
     rooms as unknown as ProjectRoomsService,
+    notifications as never,
+    realtimeRooms as never,
   );
-  return { service, queries, rooms };
+  return { service, queries, rooms, realtimeRooms };
 }
 
 describe('extractTaskNumbers', () => {

@@ -41,7 +41,9 @@ describe('GithubTokenCipher', () => {
     const cipher = new GithubTokenCipher(config(KEY));
     const encrypted = cipher.encrypt('ghu_secret');
     const parts = encrypted.split('.');
-    parts[3] = `${parts[3].slice(0, -1)}${parts[3].endsWith('A') ? 'B' : 'A'}`;
+    // Flip a significant base64url digit (the last digit of a 10-byte value
+    // can carry only ignored padding bits, so changing it decoded the same).
+    parts[3] = `${parts[3][0] === 'A' ? 'B' : 'A'}${parts[3].slice(1)}`;
 
     expect(() => cipher.decrypt(parts.join('.'))).toThrow(
       GithubTokenCipherError,

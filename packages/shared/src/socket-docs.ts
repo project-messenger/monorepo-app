@@ -171,8 +171,9 @@ export const serverToClientEventDocs = {
         changeSeq: "Номер последнего изменения в переписке.",
         clientId:
           "UUID, который создал отправитель; по нему сопоставить с ожидающим сообщением.",
-        kind: "`user` — написал человек, `system` — создал сервер.",
-        userId: "Автор сообщения; `null` для системного.",
+        kind: "`user` — написал человек, `system` — создал сервер, `integration` — событие GitHub без автора.",
+        userId:
+          "Автор сообщения; `null` для системного или integration-сообщения.",
         text: "Текст сообщения.",
         savedFrom:
           "Источник сохранённой копии `{ conversationId, messageId }` или `null`. Ссылка не даёт доступа к оригиналу; если оригинал недоступен или удалён, копия текста остаётся (при удалении `savedFrom` становится `null`, и копия приходит в `message:sync` с новым `changeSeq`).",
@@ -211,8 +212,7 @@ export const serverToClientEventDocs = {
           "Позиция в колонке, десятичная строка `bigint`; сортировка колонки — по `(position, id)`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
-        source:
-          "Источник `{ conversationId, messageId }` или `null`.",
+        source: "Источник `{ conversationId, messageId }` или `null`.",
         blockedReason:
           "Причина блокировки (1–200 символов) или `null`, если задача не заблокирована.",
         archivedAt:
@@ -246,8 +246,7 @@ export const serverToClientEventDocs = {
           "Позиция в колонке, десятичная строка `bigint`; сортировка колонки — по `(position, id)`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
-        source:
-          "Источник `{ conversationId, messageId }` или `null`.",
+        source: "Источник `{ conversationId, messageId }` или `null`.",
         blockedReason:
           "Причина блокировки (1–200 символов) или `null`, если задача не заблокирована.",
         archivedAt:
@@ -306,8 +305,7 @@ export const serverToClientEventDocs = {
         status: "Статус (колонка) задачи `{ id, name }`.",
         priority: "Приоритет: `low`, `medium`, `high` или `urgent`.",
         dueDate: "Срок `YYYY-MM-DD` или `null`.",
-        position:
-          "Новая позиция в конце колонки, десятичная строка `bigint`.",
+        position: "Новая позиция в конце колонки, десятичная строка `bigint`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
         source: "Источник `{ conversationId, messageId }` или `null`.",
@@ -363,7 +361,8 @@ export const serverToClientEventDocs = {
       fields: {
         id: "Id колонки (статуса).",
         name: "Название колонки.",
-        position: "Позиция колонки в порядке доски, десятичная строка `bigint`.",
+        position:
+          "Позиция колонки в порядке доски, десятичная строка `bigint`.",
       },
     },
   },

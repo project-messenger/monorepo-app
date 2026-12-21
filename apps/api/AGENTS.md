@@ -52,8 +52,9 @@ renamed/transferred), clears tokens by GitHub user id on authorization revocatio
 arrives (including checks that came before `synchronize`), ignores stale snapshots/checks by payload timestamps, auto-links non-archived tasks by `<project.key>-<number>` in title/body and removes non-matching auto links on edits
 (`task_pull_requests`; manual and dismissed links stay untouched), moves linked active tasks by the connection's status ids recording status history with
 `userId = null` after `lockProject()`, recomputes the PR check summary for the head commit (a changed head resets it),
-and emits `task:updated` / `github:pull_requests_updated { taskIds }` after commit. Never log payloads or headers with
-tokens. Task PR endpoints (`GithubTaskPullRequestsService`): GET allows archived tasks, reads private PR data only
+posts integration messages (`GithubNotificationsService`, KAN-136) and emits
+`task:updated` / `github:pull_requests_updated { taskIds }` / `message:new` after commit. Never log payloads or
+headers with tokens. Task PR endpoints (`GithubTaskPullRequestsService`): GET allows archived tasks, reads private PR data only
 after `GithubRepositoryAccessService.check` (other access states return an empty list with `access`), manual
 POST/DELETE require an active task and, for a private repository, the same access check; link mutations lock
 workspace membership → project access → project row. Board column deletion clears matching auto-transition status ids
@@ -242,8 +243,8 @@ only to `chat:<id>`. Account deletion is not implemented yet
 (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
 `owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
-Threads (`MessagesService`, KAN-123): one-level replies. `messages.parent_id` points at a root user message
-(`parent_id IS NULL`, `kind = 'user'`) of the same conversation. A composite FK
+Threads (`MessagesService`, KAN-123, KAN-136): one-level replies. `messages.parent_id` points at a root user or
+`integration` message (`parent_id IS NULL`, `kind IN ('user', 'integration')`) of the same conversation. A composite FK
 `(conversation_id, parent_id) → messages(conversation_id, id)` and the check `parent_id <> id` keep it in the
 same conversation and not to itself, with no `ON DELETE` action; partial indexes `messages_thread_replies_idx`
 and `messages_root_history_idx` serve thread pages and root-only history. A reply is an ordinary message with
@@ -254,9 +255,15 @@ conversation transaction after the retry lookup by `clientId` and before taking 
 missing/non-root/system/foreign message returns `invalid_payload` (a retry returns the saved message with its own
 `parentId` and current summary). The root summary (`replyCount`, `lastReplyAt`, `replyParticipantIds` ordered by
 each author's latest reply, latest first) is computed in the same snapshot for a page, `message:sync` or retry,
-never stored, and does not change the root's `changeSeq`; replies always carry the empty summary.
+never stored, and does not change the root's `changeSeq`; replies always carry the empty summary, and
+`replyParticipantIds` includes only `user` authors while `replyCount` counts all replies. `MessagesService.addIntegrationMessage()`
+writes an `integration` message (no author) inside the caller's transaction and validates an optional root parent;
+`GithubNotificationsService` posts PR opened/merged as roots and review requests, final CI once per head commit,
+closed without merge and other PR events as replies in the PR thread. Private repository messages contain only a
+safe fact and linked task keys, while public ones include author, title, link and checks. Users may reply in a PR
+thread; system roots still accept no replies.
 `GET /api/conversations/:id/messages` returns only roots; `GET /api/conversations/:id/messages/:messageId/replies`
-pages one root's replies (404 without access or for a message that is not a root user message of the
+pages one root's replies (404 without access or for a message that is not a root user or integration message of the
 conversation); `message:sync` returns changed roots and replies. A `MessagePage.lastChangeSeq` cursor only catches
 changes after its snapshot — it is not confirmation that existing replies were loaded, so read a root's thread via
 `/replies`. System messages are never replies.

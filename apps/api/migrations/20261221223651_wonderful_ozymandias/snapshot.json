@@ -1,0 +1,369 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "d85d33b4-27ff-4c31-9d1d-09d5d40e475f",
+  "prevIds": [
+    "4be75213-5bb5-47f0-84f7-040e8ff5a8c9"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "message_kind"
+      ],
+      "writes": [
+        "s|enum|public.message_kind"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_request_messages"
+      ],
+      "writes": [
+        "s|tbl|public.github_pull_request_messages",
+        "n|tbl|public.github_pull_request_messages",
+        "e|tbl|public.github_pull_request_messages",
+        "n|rel|public.github_pull_request_messages",
+        "n|type|public.github_pull_request_messages",
+        "n|rel|public.github_pull_request_messages_pkey",
+        "n|rel|public.github_pull_request_messages_pr_channel_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_pull_requests",
+        "checks_notified_sha"
+      ],
+      "writes": [
+        "s|col|public.github_pull_requests.checks_notified_sha",
+        "n|col|public.github_pull_requests.checks_notified_sha",
+        "e|col|public.github_pull_requests.checks_notified_sha"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_request_messages"
+      ],
+      "writes": [
+        "s|fk|public.github_pull_request_messages.github_pull_request_messages_pr_fk",
+        "n|fk|public.github_pull_request_messages.github_pull_request_messages_pr_fk",
+        "e|fk|public.github_pull_request_messages.github_pull_request_messages_pr_fk",
+        "n|con|public.github_pull_request_messages.github_pull_request_messages_pr_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_request_messages",
+        "n|sch|public",
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public",
+        "n|col|public.github_pull_request_messages.pull_request_id",
+        "n|col|public.github_pull_requests.id",
+        "e|uniqueness|public.github_pull_requests.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_request_messages"
+      ],
+      "writes": [
+        "s|fk|public.github_pull_request_messages.github_pull_request_messages_conversation_fk",
+        "n|fk|public.github_pull_request_messages.github_pull_request_messages_conversation_fk",
+        "e|fk|public.github_pull_request_messages.github_pull_request_messages_conversation_fk",
+        "n|con|public.github_pull_request_messages.github_pull_request_messages_conversation_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_request_messages",
+        "n|sch|public",
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.github_pull_request_messages.conversation_id",
+        "n|col|public.conversations.id",
+        "e|uniqueness|public.conversations.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_request_messages"
+      ],
+      "writes": [
+        "s|fk|public.github_pull_request_messages.github_pull_request_messages_root_fk",
+        "n|fk|public.github_pull_request_messages.github_pull_request_messages_root_fk",
+        "e|fk|public.github_pull_request_messages.github_pull_request_messages_root_fk",
+        "n|con|public.github_pull_request_messages.github_pull_request_messages_root_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_request_messages",
+        "n|sch|public",
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.github_pull_request_messages.conversation_id",
+        "n|col|public.github_pull_request_messages.root_message_id",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id",
+        "e|uniqueness|public.messages.conversation_id.id"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "messages"
+      ],
+      "writes": [
+        "s|ck|public.messages.messages_author_by_kind"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.messages.kind",
+        "n|col|public.messages.user_id",
+        "e|col|public.messages.kind",
+        "e|col|public.messages.user_id"
+      ],
+      "sqlHash": "279c1b62a0b83292"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "github_pull_request_messages",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "pull_request_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "conversation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "root_message_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_requests",
+        "name": "checks_notified_sha",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "github_pull_request_messages_pr_fk",
+        "nameExplicit": true,
+        "columns": [
+          "pull_request_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "github_pull_requests",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "github_pull_request_messages_conversation_fk",
+        "nameExplicit": true,
+        "columns": [
+          "conversation_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "conversations",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "github_pull_request_messages_root_fk",
+        "nameExplicit": true,
+        "columns": [
+          "conversation_id",
+          "root_message_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "messages",
+        "columnsTo": [
+          "conversation_id",
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "github_pull_request_messages_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_messages",
+        "name": "github_pull_request_messages_pr_channel_unique",
+        "nameExplicit": true,
+        "columns": [
+          "pull_request_id",
+          "conversation_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"message_kind\"]",
+      "set": {
+        "values": [
+          "user",
+          "system",
+          "integration"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"messages\",\"messages_author_by_kind\"]",
+      "set": {
+        "value": "(\"kind\" = 'user' AND \"user_id\" IS NOT NULL)\n        OR (\"kind\" IN ('system', 'integration') AND \"user_id\" IS NULL)"
+      }
+    }
+  ]
+}
