@@ -13,6 +13,7 @@ export const TaskHistoryField = zod.enum([
   "priority",
   "dueDate",
   "assignee",
+  "blocked",
   "archived",
 ]);
 

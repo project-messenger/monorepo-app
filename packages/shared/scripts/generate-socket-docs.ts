@@ -119,6 +119,15 @@ function renderConstraints(schema: JsonSchema): string {
   return parts.join(', ');
 }
 
+function resolveRef(
+  schema: JsonSchema | undefined,
+  defs: Readonly<Record<string, JsonSchema>> | undefined,
+): JsonSchema | undefined {
+  const prefix = '#/$defs/';
+  if (!schema?.$ref?.startsWith(prefix) || !defs) return schema;
+  return defs[schema.$ref.slice(prefix.length)] ?? schema;
+}
+
 function renderFieldTable(
   schema: JsonSchema,
   descriptions: Readonly<Record<string, string>>,
@@ -205,11 +214,16 @@ function renderServerEvent(name: string, doc: EventDoc): string {
     lines.push('', ...doc.notes.map((note) => `- ${note}`));
   }
 
+  const fields = resolveRef(
+    payload.type === 'array' && payload.items ? payload.items : payload,
+    payload.$defs,
+  );
+  if (!fields) throw new Error(`No schema for the payload of ${name}`);
   lines.push(
     '',
     `**Payload — \`${doc.payload.typeName}\`**`,
     '',
-    renderFieldTable(payload, doc.payload.fields),
+    renderFieldTable(fields, doc.payload.fields),
   );
 
   return lines.join('\n');
