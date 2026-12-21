@@ -15,6 +15,9 @@ export class GithubAccountLinkError extends Error {
   }
 }
 
+/** Internal signal for rolling back a transaction that lost a concurrent link race. */
+class GithubLinkRaceRollback extends Error {}
+
 /**
  * Links a verified GitHub identity to a user (KAN-56):
  * 1. already linked by `github_id` → that user signs in;
@@ -32,55 +35,69 @@ export class GithubAccountsService {
     const linked = await this.findByGithubId(this.db, identity.githubId);
     if (linked) return linked;
 
-    return this.db.transaction(async (tx) => {
-      const [user] = await tx
-        .insert(users)
-        .values({
-          email: identity.email,
-          name: identity.name,
-          passwordHash: null,
-          emailVerifiedAt: sql`now()`,
-        })
-        .onConflictDoUpdate({
-          target: users.email,
-          set: {
-            // Only an unverified account may be taken over; a verified one
-            // keeps its name and password and just gets the GitHub link.
-            name: sql`CASE WHEN ${users.emailVerifiedAt} IS NULL THEN excluded.name ELSE ${users.name} END`,
-            passwordHash: sql`CASE WHEN ${users.emailVerifiedAt} IS NULL THEN NULL ELSE ${users.passwordHash} END`,
-            emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, excluded.email_verified_at)`,
-          },
-        })
-        .returning({ id: users.id });
-      if (!user) {
-        throw new GithubAccountLinkError('GitHub account could not be linked');
-      }
+    try {
+      return await this.db.transaction(async (tx) => {
+        const [user] = await tx
+          .insert(users)
+          .values({
+            email: identity.email,
+            name: identity.name,
+            passwordHash: null,
+            emailVerifiedAt: sql`now()`,
+          })
+          .onConflictDoUpdate({
+            target: users.email,
+            set: {
+              // Only an unverified account may be taken over; a verified one
+              // keeps its name and password and just gets the GitHub link.
+              name: sql`CASE WHEN ${users.emailVerifiedAt} IS NULL THEN excluded.name ELSE ${users.name} END`,
+              passwordHash: sql`CASE WHEN ${users.emailVerifiedAt} IS NULL THEN NULL ELSE ${users.passwordHash} END`,
+              emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, excluded.email_verified_at)`,
+            },
+          })
+          .returning({ id: users.id });
+        if (!user) {
+          throw new GithubAccountLinkError(
+            'GitHub account could not be linked',
+          );
+        }
 
-      // A verified account cannot keep a live email code (ADR-0017).
-      await tx
-        .delete(emailVerificationCodes)
-        .where(eq(emailVerificationCodes.userId, user.id));
+        // A verified account cannot keep a live email code (ADR-0017).
+        await tx
+          .delete(emailVerificationCodes)
+          .where(eq(emailVerificationCodes.userId, user.id));
 
-      const [link] = await tx
-        .insert(userGithubAccounts)
-        .values({
-          userId: user.id,
-          githubId: identity.githubId,
-          login: identity.login,
-        })
-        .onConflictDoNothing()
-        .returning({ userId: userGithubAccounts.userId });
-      if (link) return { id: link.userId };
+        const [link] = await tx
+          .insert(userGithubAccounts)
+          .values({
+            userId: user.id,
+            githubId: identity.githubId,
+            login: identity.login,
+          })
+          .onConflictDoNothing()
+          .returning({ userId: userGithubAccounts.userId });
+        if (link) return { id: link.userId };
 
-      // A concurrent callback for the same GitHub account won the insert:
-      // sign in as its user. A conflict on user_id means this user already
-      // has another GitHub account, which is refused.
-      const existing = await this.findByGithubId(tx, identity.githubId);
-      if (existing) return existing;
-      throw new GithubAccountLinkError(
-        'This user already has another GitHub account linked',
-      );
-    });
+        // A concurrent callback for the same GitHub account won the insert:
+        // sign in as its user. A conflict on user_id means this user already
+        // has another GitHub account, which is refused.
+        const existing = await this.findByGithubId(tx, identity.githubId);
+        if (existing) {
+          if (existing.id === user.id) return existing;
+          // The transaction also updated or created `user` and deleted its
+          // codes; roll all of that back before returning the winner.
+          throw new GithubLinkRaceRollback();
+        }
+        throw new GithubAccountLinkError(
+          'This user already has another GitHub account linked',
+        );
+      });
+    } catch (error) {
+      if (!(error instanceof GithubLinkRaceRollback)) throw error;
+      const winner = await this.findByGithubId(this.db, identity.githubId);
+      if (winner) return winner;
+      throw new GithubAccountLinkError('GitHub account could not be linked');
+    }
   }
 
   private async findByGithubId(

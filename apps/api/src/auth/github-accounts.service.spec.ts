@@ -93,6 +93,30 @@ describe('GithubAccountsService', () => {
     ]);
   });
 
+  it('rolls back the losing user changes and signs in the concurrent winner', async () => {
+    const { db, queries } = fakeDatabase([
+      [],
+      [{ id: 'user-b' }],
+      [],
+      [],
+      [{ id: 'user-a' }],
+      [{ id: 'user-a' }],
+    ]);
+    const service = new GithubAccountsService(db);
+
+    await expect(service.findOrCreateLinked(identity)).resolves.toEqual({
+      id: 'user-a',
+    });
+    expect(queries.map((query) => query.kind)).toEqual([
+      'select',
+      'insert',
+      'delete',
+      'insert',
+      'select',
+      'select',
+    ]);
+  });
+
   it('refuses when the matched user already has another GitHub account', async () => {
     const { db } = fakeDatabase([[], [{ id: 'user-a' }], [], [], []]);
     const service = new GithubAccountsService(db);

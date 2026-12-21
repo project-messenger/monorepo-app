@@ -361,8 +361,9 @@ Loki: хранение `168h` с Compactor, ограничение поиска 
 (по умолчанию дополнительная задержка 2 часа). Семь дней не ограничивают объём диска.
 Для проверки коллегой запросите уникальный путь `/KAN50-probe-<дата-время>` и найдите 404:
 `{service="nginx"} |= "KAN50-probe-<дата-время>"`. Не используйте в нём секреты.
-В целевой конфигурации Nginx маскирует токены приглашений и исключает query string из access log;
-error log для маршрутов приглашений выключен. Другие error logs могут содержать исходный URI.
+В целевой конфигурации Nginx маскирует токены приглашений и исключает query string из access log.
+Error log выключен для маршрутов приглашений и входа через GitHub (OAuth callback с `code` и `state`);
+другие error logs могут содержать исходный URI.
 Статус доставки этой конфигурации — в [README](./README.md#текущий-статус).
 
 [Grafana Cloud check](https://lavendermantel2130.grafana.net/a/grafana-synthetic-monitoring-app/checks/102922/dashboard):
