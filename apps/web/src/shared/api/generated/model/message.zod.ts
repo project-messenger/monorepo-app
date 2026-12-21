@@ -51,7 +51,7 @@ export const Message = zod.object({
       conversationId: zod.uuid().regex(messageSavedFromOneConversationIdRegExp),
       messageId: zod.string().regex(messageSavedFromOneMessageIdRegExp),
     }),
-    zod.null(),
+    zod.literal(null),
   ]),
   parentId: zod.string().regex(messageParentIdRegExp).nullable(),
   replyCount: zod.int().min(messageReplyCountMin).max(messageReplyCountMax),

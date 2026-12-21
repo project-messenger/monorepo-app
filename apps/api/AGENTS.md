@@ -31,11 +31,48 @@ role change, removal, leave, ownership transfer (KAN-79) — are implemented. Wh
 (`workspace-locks.ts`, the lock order is explained there), or with `lockWorkspace()` when the user is not a member yet
 (accepting an invitation). Invitations (KAN-79, `InvitationsService`): the table keeps only pending ones (accept,
 decline and cancel delete the row) and only the SHA-256 of the link token; the email goes after the commit (ADR-0015).
-Projects (`src/projects/`): projects and their members (contract KAN-71, implementation KAN-93). Who may do what is in
-`project-permissions.ts`; `findProjectAccess()` (`project-access.ts`) reads the project with the caller's roles and
-answers 404 to whoever may not see it; changes start with `lockMembership()` like the workspace ones.
-`project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or leaving a workspace
-takes the user out of its projects without code in `MembersService`.
+Projects (`src/projects/`): projects and their members (contract KAN-71, implementation KAN-93; project key and
+default task statuses KAN-122). Who may do what is in `project-permissions.ts`; `findProjectAccess()`
+(`project-access.ts`) reads the project with the caller's roles and answers 404 to whoever may not see it;
+`findProjectMemberAccess()` additionally refuses workspace Owners/Admins who are not project members (404). Changes
+start with `lockMembership()` like the workspace ones. A project's `key` is 2–10 characters A–Z/0–9 starting with a
+letter, normalized to upper case by `ProjectKeySchema` and unique per workspace (`projects_workspace_id_key_unique`
+plus a format `CHECK`); it is required on create (`POST`), editable through `PATCH` only while the project has no
+tasks at all, active or archived (`409 project_key_locked` otherwise; the same normalized key is a true no-op
+without a task lookup or `updatedAt` bump), and a conflict answers `409 project_key_taken`. `PATCH` takes the project
+row `FOR UPDATE` before checking for tasks; a key change resets `projects.next_task_number` to 1 so the first task
+under the new key gets number 1. `POST` inserts the four `DEFAULT_TASK_STATUSES` (`src/tasks/task-statuses.ts`) in the
+same transaction. `project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or
+leaving a workspace takes the user out of its projects without code in `MembersService`.
+Tasks (`src/tasks/`, KAN-122; contract in `tasks.schema.ts`/`tasks.controller.ts`): `/api/workspaces/:id/projects/:projectId/tasks`
+supports list (short `TaskCard`s with filters, no description/checklist), create, full read, edit, archive, restore,
+permanent delete, history and checklist CRUD. Only project members see or change tasks (`findProjectMemberAccess()`);
+workspace Owner/Admin outside the project gets 404. Every task/checklist mutation locks in the order `lockMembership()` →
+`findProjectMemberAccess()` → project row `FOR UPDATE` → statuses/tasks/checklist, wrapped in
+`withDeadlockRetry()`. Task numbers are allocated atomically by incrementing `projects.next_task_number` inside that
+transaction (a rollback returns the number); deleting a task never reuses its number while the key stays the same
+(a key change is allowed only with no tasks and resets the counter). Task/checklist `position` values
+are bigint decimal strings with step 1024, appended at the maximum of the target status/task. A task key is
+`<project.key>-<number>`. `statusId` must be a status of the same project and `assigneeId` a member of the same
+project, both checked in the transaction and answered 400; otherwise 404. A `source` is `{ conversationId, messageId }`
+of a channel in the same project that the caller may currently read (`requireAccessibleChannelMessage()` follows
+closed-channel membership), otherwise the same 404; messages deleted later clear both source columns
+(`ON DELETE SET NULL`) leaving the task, and project members see the source only as ids even without access to the
+closed channel. `PATCH` records one `task_history` row per field whose value really changes (no row on no-op;
+checklist changes are not in history; author is null for automatic changes), storing status/user `{ id, label }`
+labels at the time of change; an actual status change moves the task to the end of the target status. Archiving,
+restoring and deleting are Project Admin only (`canArchiveTask()`, `canDeleteTask()`; Developer gets 403 on an
+existing task, non-members and a missing task get 404). `tasks.archived_at` is null while active; `POST .../archive`
+sets it and records an `archived` history entry (false → true), `POST .../restore` clears it (true → false); both
+are idempotent no-ops without history when repeated.
+`GET /tasks` returns active tasks only by default and archived tasks with `?archived=true`; `GET` by id and history
+work for archived tasks, while `PATCH` and checklist mutations answer `409 task_archived` until restored. `DELETE`
+hard-deletes the task; checklist and history go by `ON DELETE CASCADE`, and the task number is not reused while the
+key stays the same. Removing a member from a project or workspace, or leaving a workspace, calls
+`clearAssigneeForExcludedMember()` (`assignee-removal.ts`) in the same transaction, which clears `assignee_id` on
+their tasks and inserts an automatic history row. Migration `20261219213844_steady_anthem` adds the tables, backfills
+deterministic keys for existing projects and inserts the four default statuses for each; migration
+`20261221081806_task_archive` adds `tasks.archived_at` and the `archived` task history field.
 Conversations (KAN-96, KAN-106, KAN-107, KAN-108, `src/conversations/`, [ADR-0019](../../docs/adr/0019-direct-messages.md),
 [ADR-0025](../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
 (`dm`, `channel`, `group`, `self`), `conversation_members`, `messages` (`kind` user/system, nullable author for system

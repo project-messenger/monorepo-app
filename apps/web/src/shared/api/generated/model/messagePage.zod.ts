@@ -69,7 +69,7 @@ export const MessagePage = zod.object({
             .string()
             .regex(messagePageMessagesItemSavedFromOneMessageIdRegExp),
         }),
-        zod.null(),
+        zod.literal(null),
       ]),
       parentId: zod
         .string()

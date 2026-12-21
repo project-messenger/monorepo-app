@@ -8,5 +8,6 @@ export * from "./members/members.ts";
 export * from "./project-members/project-members.ts";
 export * from "./projects/projects.ts";
 export * from "./readiness/readiness.ts";
+export * from "./tasks/tasks.ts";
 export * from "./workspace-invitations/workspace-invitations.ts";
 export * from "./workspaces/workspaces.ts";

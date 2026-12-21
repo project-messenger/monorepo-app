@@ -130,11 +130,17 @@ describe('MembersService', () => {
     });
 
     it('takes the removed member out of the conversation rooms', async () => {
-      const members = service([...signedInAs('owner'), target('member'), []]);
+      const members = service([
+        ...signedInAs('owner'),
+        target('member'),
+        [{ name: 'Target member' }],
+        [],
+        [],
+      ]);
 
       await members.remove(me, workspace.id, other);
 
-      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'delete']);
       expect(leaveWorkspaceRooms).toHaveBeenCalledWith(other, workspace.id, []);
       expect(removeFromWorkspaceChannels).toHaveBeenCalledWith(
         expect.anything(),
@@ -146,7 +152,13 @@ describe('MembersService', () => {
 
     it('takes the removed member out of every channel room of the workspace', async () => {
       removeFromWorkspaceChannels.mockResolvedValueOnce(['ch-1', 'ch-2']);
-      const members = service([...signedInAs('owner'), target('member'), []]);
+      const members = service([
+        ...signedInAs('owner'),
+        target('member'),
+        [{ name: 'Target member' }],
+        [],
+        [],
+      ]);
 
       await members.remove(me, workspace.id, other);
 
@@ -160,11 +172,46 @@ describe('MembersService', () => {
 
     it('removes the member from workspace groups and their rooms too', async () => {
       removeFromWorkspaceGroups.mockResolvedValueOnce(['g-1']);
-      const members = service([...signedInAs('owner'), target('member'), []]);
+      const members = service([
+        ...signedInAs('owner'),
+        target('member'),
+        [{ name: 'Target member' }],
+        [],
+        [],
+      ]);
 
       await members.remove(me, workspace.id, other);
 
       expect(leaveChannelRooms).toHaveBeenCalledWith(other, ['g-1']);
+    });
+
+    it('clears the removed member as assignee in every project and writes automatic history', async () => {
+      const members = service([
+        ...signedInAs('owner'),
+        target('member'),
+        [{ name: 'Target member' }],
+        [{ id: 'task-1' }],
+        [],
+        [],
+      ]);
+
+      await members.remove(me, workspace.id, other);
+
+      const [update, history, deletion] = writes();
+      expect(update.args.set).toEqual({
+        assigneeId: null,
+        updatedAt: expect.any(Date),
+      });
+      expect(history.args.values).toEqual([
+        {
+          taskId: 'task-1',
+          userId: null,
+          field: 'assignee',
+          oldValue: { id: other, label: 'Target member' },
+          newValue: null,
+        },
+      ]);
+      expect(deletion.kind).toBe('delete');
     });
 
     it('passes the personal rooms read before the deletion and starts channel removal without waiting for the personal reconciliation', async () => {
@@ -177,7 +224,13 @@ describe('MembersService', () => {
             finishPersonal = resolve;
           }),
       );
-      const members = service([...signedInAs('owner'), target('member'), []]);
+      const members = service([
+        ...signedInAs('owner'),
+        target('member'),
+        [{ name: 'Target member' }],
+        [],
+        [],
+      ]);
 
       const removing = members.remove(me, workspace.id, other);
       await vi.waitFor(() => expect(leaveWorkspaceRooms).toHaveBeenCalled());
@@ -211,7 +264,12 @@ describe('MembersService', () => {
     });
 
     it('takes the member who left out of the conversation rooms', async () => {
-      const members = service([...signedInAs('member'), []]);
+      const members = service([
+        ...signedInAs('member'),
+        [{ name: 'Lena Member' }],
+        [],
+        [],
+      ]);
 
       await members.leave(me, workspace.id);
 
@@ -225,7 +283,12 @@ describe('MembersService', () => {
 
     it('takes a member who left out of every channel room of the workspace', async () => {
       removeFromWorkspaceChannels.mockResolvedValueOnce(['ch-1']);
-      const members = service([...signedInAs('member'), []]);
+      const members = service([
+        ...signedInAs('member'),
+        [{ name: 'Lena Member' }],
+        [],
+        [],
+      ]);
 
       await members.leave(me, workspace.id);
 
@@ -239,11 +302,44 @@ describe('MembersService', () => {
 
     it('takes a member who left out of their group rooms too', async () => {
       removeFromWorkspaceGroups.mockResolvedValueOnce(['g-1']);
-      const members = service([...signedInAs('member'), []]);
+      const members = service([
+        ...signedInAs('member'),
+        [{ name: 'Lena Member' }],
+        [],
+        [],
+      ]);
 
       await members.leave(me, workspace.id);
 
       expect(leaveChannelRooms).toHaveBeenCalledWith(me, ['g-1']);
+    });
+
+    it('clears the leaving member as assignee in every project and writes automatic history', async () => {
+      const members = service([
+        ...signedInAs('member'),
+        [{ name: 'Lena Member' }],
+        [{ id: 'task-1' }],
+        [],
+        [],
+      ]);
+
+      await members.leave(me, workspace.id);
+
+      const [update, history, deletion] = writes();
+      expect(update.args.set).toEqual({
+        assigneeId: null,
+        updatedAt: expect.any(Date),
+      });
+      expect(history.args.values).toEqual([
+        {
+          taskId: 'task-1',
+          userId: null,
+          field: 'assignee',
+          oldValue: { id: me, label: 'Lena Member' },
+          newValue: null,
+        },
+      ]);
+      expect(deletion.kind).toBe('delete');
     });
 
     it('passes the personal rooms read before the deletion and starts channel removal without waiting for the personal reconciliation', async () => {
@@ -256,7 +352,12 @@ describe('MembersService', () => {
             finishPersonal = resolve;
           }),
       );
-      const members = service([...signedInAs('member'), []]);
+      const members = service([
+        ...signedInAs('member'),
+        [{ name: 'Lena Member' }],
+        [],
+        [],
+      ]);
 
       const leaving = members.leave(me, workspace.id);
       await vi.waitFor(() => expect(leaveWorkspaceRooms).toHaveBeenCalled());

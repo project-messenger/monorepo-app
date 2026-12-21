@@ -7,6 +7,7 @@ import {
 } from '@nestjs/swagger';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createValidationPipe } from './common/validation.js';
+import { standardSchemaConverter } from './common/openapi-standard-schema.js';
 import type { Env } from './config/env.schema.js';
 import { RATE_LIMIT_EXPOSED_HEADERS } from './rate-limit/rate-limit.headers.js';
 import {
@@ -84,7 +85,9 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
     .setTitle('Messenger API')
     .setVersion('1.0')
     .build();
-  return SwaggerModule.createDocument(app, config);
+  return SwaggerModule.createDocument(app, config, {
+    standardSchemaConverter,
+  });
 }
 
 /**
