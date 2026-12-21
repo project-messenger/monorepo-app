@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useEffectEvent, useRef } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import { io, type Socket } from "socket.io-client";
 import { toast } from "sonner";
@@ -27,6 +27,15 @@ export function InviteNotificationListener() {
   const userId = user?.id;
   const queryClient = useQueryClient();
   const router = useRouter();
+  const pathname = usePathname();
+  const isOverview =
+    pathname === ROUTES.OVERVIEW || pathname === `${ROUTES.OVERVIEW}/`;
+  const canShowToast = useEffectEvent(() => !isOverview && document.hasFocus());
+  const resetToastsRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (isOverview) resetToastsRef.current?.();
+  }, [isOverview]);
 
   useEffect(() => {
     if (!userId) return;
@@ -63,10 +72,11 @@ export function InviteNotificationListener() {
       for (const id of pending.keys()) dismiss(id);
       for (const id of displayed) dismiss(id);
     }
+    resetToastsRef.current = resetToasts;
 
     async function showInvitation(invitationId: string) {
       if (
-        !document.hasFocus() ||
+        !canShowToast() ||
         pending.has(invitationId) ||
         displayed.has(invitationId)
       )
@@ -81,8 +91,7 @@ export function InviteNotificationListener() {
         const notification = notifications.find(
           (item) => item.data.invitationId === invitationId && !item.readAt,
         );
-        if (!notification || request.signal.aborted || !document.hasFocus())
-          return;
+        if (!notification || request.signal.aborted || !canShowToast()) return;
 
         displayed.add(invitationId);
         toast(`Вас пригласили в «${notification.data.workspace.name}»`, {
@@ -155,6 +164,7 @@ export function InviteNotificationListener() {
 
     return () => {
       stopped = true;
+      resetToastsRef.current = null;
       clearTimeout(retryTimer);
       socket.removeAllListeners();
       socket.disconnect();

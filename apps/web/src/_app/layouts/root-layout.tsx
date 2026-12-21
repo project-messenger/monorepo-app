@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
+import { Suspense } from "react";
 import "../styles/globals.css";
 import { cn } from "@/shared/lib/utils";
 import { ThemeProvider } from "next-themes";
@@ -55,7 +56,9 @@ export function RootLayout({ children }: LayoutProps<"/">) {
           <NuqsAdapter>
             <QueryProvider>
               <AuthProvider>
-                <InviteNotificationListener />
+                <Suspense fallback={null}>
+                  <InviteNotificationListener />
+                </Suspense>
                 {children}
               </AuthProvider>
             </QueryProvider>

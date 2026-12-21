@@ -14,12 +14,16 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   markRead: vi.fn(),
   push: vi.fn(),
+  usePathname: vi.fn(),
   showToast: vi.fn<(message: string, options: ExternalToast) => void>(),
   dismiss: vi.fn(),
 }));
 
 vi.mock("socket.io-client", () => ({ io: () => mocks }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
+vi.mock("next/navigation", () => {
+  const router = { push: mocks.push };
+  return { useRouter: () => router, usePathname: mocks.usePathname };
+});
 vi.mock("@/features/auth", () => ({
   useAuth: () => ({ data: { id: "user" } }),
 }));
@@ -41,20 +45,22 @@ const notificationId = "notification";
 function renderListener() {
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  render(
+  const listener = () => (
     <QueryClientProvider client={client}>
       <InviteNotificationListener />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(listener());
   const onChange = mocks.on.mock.calls.find(
     ([event]) => event === "notification:changed",
   )?.[1] as (event: NotificationChanged) => void;
-  return { onChange, invalidate };
+  return { onChange, invalidate, rerender: () => rerender(listener()) };
 }
 
 describe("InviteNotificationListener", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.usePathname.mockReturnValue("/studio/members");
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     mocks.list.mockResolvedValue([
       {
@@ -67,6 +73,36 @@ describe("InviteNotificationListener", () => {
   });
 
   afterEach(() => vi.restoreAllMocks());
+
+  it.each(["/overview", "/overview/"])(
+    "refreshes the invitations on %s without showing a toast",
+    async (pathname) => {
+      mocks.usePathname.mockReturnValue(pathname);
+      const { onChange, invalidate } = renderListener();
+      onChange({ kind: "created", invitationId });
+
+      await waitFor(() =>
+        expect(invalidate).toHaveBeenCalledWith({
+          queryKey: ["/api/invitations"],
+        }),
+      );
+      expect(mocks.list).not.toHaveBeenCalled();
+      expect(mocks.showToast).not.toHaveBeenCalled();
+    },
+  );
+
+  it("dismisses an existing toast on entering the overview without reconnecting", async () => {
+    const { onChange, rerender } = renderListener();
+    onChange({ kind: "created", invitationId });
+    await waitFor(() => expect(mocks.showToast).toHaveBeenCalledOnce());
+
+    mocks.usePathname.mockReturnValue("/overview");
+    rerender();
+
+    expect(mocks.dismiss).toHaveBeenCalledWith(invitationId);
+    expect(mocks.markRead).not.toHaveBeenCalled();
+    expect(mocks.connect).toHaveBeenCalledOnce();
+  });
 
   it("opens /overview and marks the notification read through the toast action", async () => {
     const { onChange, invalidate } = renderListener();

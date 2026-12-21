@@ -2,13 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 
 const first = "b1addc92-836d-4016-95d2-79692a9bfc4d";
 const second = "14bc6dd1-346b-4c93-a600-e2b231a6e289";
+const user = { id: "user", name: "Анна Смирнова", email: "anna@example.com" };
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/auth/me", (route) =>
-    route.fulfill({
-      json: { id: "user", name: "Анна", email: "anna@example.com" },
-    }),
-  );
+  await page.route("**/api/auth/me", (route) => route.fulfill({ json: user }));
   await page.route("**/api/workspaces", (route) => route.fulfill({ json: [] }));
 });
 
@@ -31,9 +28,9 @@ async function mockInvitationSocket(page: Page) {
   return { ready: ready.promise };
 }
 
-test("the invitation toast can be deferred or opened from the overview", async ({
+test("the invitation toast can be deferred or opened from a workspace", async ({
   page,
-}) => {
+}, testInfo) => {
   const invitations: {
     id: string;
     workspace: { id: string; name: string };
@@ -41,7 +38,33 @@ test("the invitation toast can be deferred or opened from the overview", async (
     createdAt: string;
   }[] = [];
   let readId: string | undefined;
+  const workspace = { id: "vector", name: "Vector", role: "member" };
 
+  await page.route("**/api/workspaces", (route) =>
+    route.fulfill({ json: [workspace] }),
+  );
+  await page.route("**/api/workspaces/vector", (route) =>
+    route.fulfill({ json: workspace }),
+  );
+  await page.route("**/api/workspaces/vector/projects", (route) =>
+    route.fulfill({ json: [{ id: "design", name: "Дизайн" }] }),
+  );
+  await page.route("**/api/workspaces/vector/direct-messages", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/workspaces/vector/members", (route) =>
+    route.fulfill({
+      json: [
+        {
+          userId: user.id,
+          name: user.name,
+          email: user.email,
+          role: "member",
+          joinedAt: "2026-12-01T10:00:00Z",
+        },
+      ],
+    }),
+  );
   await page.route("**/api/invitations", (route) =>
     route.fulfill({ json: invitations }),
   );
@@ -64,9 +87,14 @@ test("the invitation toast can be deferred or opened from the overview", async (
   });
   const socket = await mockInvitationSocket(page);
 
-  await page.goto("/overview");
+  await page.goto("/vector/members");
   await page.bringToFront();
   await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
+  await expect(
+    page.getByRole("heading", { name: "Команда и доступ" }),
+  ).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Участники\s*1/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Дизайн" })).toBeVisible();
   const notify = await socket.ready;
 
   function invite(id: string, name: string) {
@@ -81,11 +109,13 @@ test("the invitation toast can be deferred or opened from the overview", async (
 
   invite(first, "Studio");
   await expect(page.getByText("Вас пригласили в «Studio»")).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-invitation-toast.png"),
+    animations: "disabled",
+  });
   await page.getByRole("button", { name: "Позже" }).click();
   await expect(page.getByText("Вас пригласили в «Studio»")).toBeHidden();
-  await expect(
-    page.getByRole("button", { name: "Принять приглашение в Studio" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/vector\/members$/);
   expect(readId).toBeUndefined();
 
   invite(second, "Orbital");
@@ -97,9 +127,9 @@ test("the invitation toast can be deferred or opened from the overview", async (
   ).toBeVisible();
 });
 
-test("an invitation received during the first overview request appears in the list", async ({
+test("an invitation received during the first overview request appears without a toast", async ({
   page,
-}) => {
+}, testInfo) => {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const invitation = {
@@ -135,16 +165,21 @@ test("an invitation received during the first overview request appears in the li
 
   await page.goto("/overview");
   await page.bringToFront();
+  await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
   try {
     await started.promise;
     const notify = await socket.ready;
     created = true;
     notify(first);
-    await expect(page.getByText("Вас пригласили в «Studio»")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Принять приглашение в Studio" }),
+    ).toBeVisible();
+    await expect(page.getByText("Вас пригласили в «Studio»")).toHaveCount(0);
+    await page.screenshot({
+      path: testInfo.outputPath("overview-invitations.png"),
+      animations: "disabled",
+    });
   } finally {
     release.resolve();
   }
-  await expect(
-    page.getByRole("button", { name: "Принять приглашение в Studio" }),
-  ).toBeVisible();
 });
