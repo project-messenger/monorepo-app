@@ -96,7 +96,10 @@ function setupRealtimeConnection(
   function finishRecovery() {
     clearDisconnectTimer();
     isRecovering = false;
-    scheduleReconnect();
+
+    if (isCurrentSession() && !socket.active && !socket.connected) {
+      socket.connect();
+    }
   }
 
   async function checkSession() {

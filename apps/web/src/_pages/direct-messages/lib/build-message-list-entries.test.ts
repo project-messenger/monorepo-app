@@ -117,4 +117,45 @@ describe("buildMessageListEntries", () => {
 
     expect(pages[0].messages[0].id).toBe("message-3");
   });
+
+  it("исключает ответы веток и их разделители дат из основной ленты", () => {
+    const rootMessage = createMessage(
+      "1",
+      otherUser.id,
+      new Date(2026, 11, 16, 12),
+    );
+
+    const replyMessage: Message = {
+      ...createMessage("2", currentUser.id, new Date(2026, 11, 17, 12)),
+      parentId: rootMessage.id,
+    };
+
+    const pages: MessagePage[] = [
+      {
+        messages: [
+          rootMessage,
+          replyMessage,
+          createMessage("3", currentUser.id, today),
+        ],
+        hasMore: false,
+        lastChangeSeq: "3",
+      },
+    ];
+
+    const entries = buildMessageListEntries(
+      pages,
+      currentUser,
+      otherUser,
+      today,
+    );
+
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "date-2026-12-16",
+      "message-1",
+      "date-2026-12-18",
+      "message-3",
+    ]);
+
+    expect(pages[0].messages).toHaveLength(3);
+  });
 });

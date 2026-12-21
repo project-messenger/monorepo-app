@@ -94,6 +94,7 @@ function MessageList(props: MessageListProps) {
           ? { index: entries.length - 1, align: "end" }
           : 0
       }
+      followOutput
       startReached={onStartReached}
       components={{ Header: MessageListHeader }}
       context={header}

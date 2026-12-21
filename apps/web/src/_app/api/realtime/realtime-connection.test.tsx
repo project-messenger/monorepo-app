@@ -275,36 +275,55 @@ describe("RealtimeConnection", () => {
     expect(useConnectionStore.getState().status).toBe("reconnecting");
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(0);
     });
 
     expect(socket.connect).toHaveBeenCalledTimes(2);
   });
 
-  it("не дублирует проверку сессии при exception и disconnect", async () => {
-    vi.useFakeTimers();
-    recoverSessionMock.mockResolvedValue("valid");
+  it.each([
+    { name: "до завершения проверки", disconnectAfterRecovery: false },
+    { name: "после завершения проверки", disconnectAfterRecovery: true },
+  ])(
+    "не дублирует проверку сессии при exception и disconnect $name",
+    async ({ disconnectAfterRecovery }) => {
+      vi.useFakeTimers();
+      recoverSessionMock.mockResolvedValue("valid");
 
-    renderConnection(user);
+      renderConnection(user);
 
-    emitSocketEvent("connect");
+      emitSocketEvent("connect");
 
-    emitSocketEvent("exception", {
-      status: "error",
-      message: "Unauthorized",
-      statusCode: 401,
-    });
+      emitSocketEvent("exception", {
+        status: "error",
+        message: "Unauthorized",
+        statusCode: 401,
+      });
 
-    emitSocketEvent("disconnect", "io server disconnect");
+      if (disconnectAfterRecovery) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
 
-    expect(recoverSessionMock).toHaveBeenCalledOnce();
+        expect(socket.connect).toHaveBeenCalledOnce();
+      }
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
-    });
+      emitSocketEvent("disconnect", "io server disconnect");
 
-    expect(socket.connect).toHaveBeenCalledTimes(2);
-  });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(recoverSessionMock).toHaveBeenCalledOnce();
+      expect(socket.connect).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+
+      expect(socket.connect).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("принудительно отключает старое соединение по таймауту", async () => {
     vi.useFakeTimers();
@@ -321,16 +340,21 @@ describe("RealtimeConnection", () => {
     });
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(0);
     });
 
-    expect(socket.disconnect).toHaveBeenCalledOnce();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_999);
+    });
+
+    expect(socket.disconnect).not.toHaveBeenCalled();
     expect(socket.connect).toHaveBeenCalledOnce();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(1);
     });
 
+    expect(socket.disconnect).toHaveBeenCalledOnce();
     expect(socket.connect).toHaveBeenCalledTimes(2);
   });
 
@@ -348,16 +372,21 @@ describe("RealtimeConnection", () => {
     expect(recoverSessionMock).toHaveBeenCalledOnce();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(0);
     });
 
-    expect(recoverSessionMock).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_999);
+    });
+
+    expect(recoverSessionMock).toHaveBeenCalledOnce();
     expect(socket.connect).toHaveBeenCalledOnce();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(1);
     });
 
+    expect(recoverSessionMock).toHaveBeenCalledTimes(2);
     expect(socket.connect).toHaveBeenCalledTimes(2);
   });
 

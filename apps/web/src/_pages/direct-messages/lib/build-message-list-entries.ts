@@ -30,7 +30,10 @@ function buildMessageListEntries(
   otherUser: DirectMessageUser,
   today = new Date(),
 ): MessageListEntry[] {
-  const messages = [...pages].reverse().flatMap((page) => page.messages);
+  const messages = [...pages]
+    .reverse()
+    .flatMap((page) => page.messages)
+    .filter((message) => message.parentId === null);
 
   const entries: MessageListEntry[] = [];
   let previousDateKey: string | undefined;
@@ -49,6 +52,11 @@ function buildMessageListEntries(
       previousDateKey = dateKey;
     }
 
+    const userMessageVariant =
+      message.userId === currentUser?.id
+        ? "outgoing-message"
+        : "incoming-message";
+
     entries.push({
       type: "message",
       id: message.id,
@@ -56,9 +64,7 @@ function buildMessageListEntries(
         variant:
           message.kind === "system" || !currentUser
             ? "message"
-            : message.userId === currentUser.id
-              ? "outgoing-message"
-              : "incoming-message",
+            : userMessageVariant,
         authorName: getMessageAuthorName(
           message.userId,
           currentUser,
