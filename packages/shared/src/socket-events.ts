@@ -6,6 +6,7 @@ import type {
   SyncMessagesAck,
   SyncMessagesPayload,
 } from './schemas/message.ts';
+import type { NotificationChanged } from './schemas/notification.ts';
 import type {
   BoardColumn,
   TaskCard,
@@ -63,12 +64,6 @@ export interface ClientToServerEvents {
     ack: (answer: SyncMessagesAck) => void,
   ) => void;
 }
-
-export const NotificationChangedSchema = z.object({
-  kind: z.enum(['created', 'read', 'removed']),
-  invitationId: z.uuid(),
-});
-export type NotificationChanged = z.infer<typeof NotificationChangedSchema>;
 
 /**
  * Events the server sends. Board and task events go to the project room

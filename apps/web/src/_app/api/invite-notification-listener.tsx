@@ -16,11 +16,14 @@ import {
   ApiError,
   getInvitationsControllerFindMineQueryKey,
   getNotificationsControllerFindMineQueryKey,
+  getNotificationsControllerFindMineQueryOptions,
   notificationsControllerFindMine,
   notificationsControllerMarkRead,
   sessionQueryKey,
+  type Notification,
+  type NotificationRead,
 } from "@/shared/api";
-import { ROUTES } from "@/shared/config";
+import { API_URL, ROUTES } from "@/shared/config";
 
 export function InviteNotificationListener() {
   const { data: user } = useAuth();
@@ -40,25 +43,52 @@ export function InviteNotificationListener() {
   useEffect(() => {
     if (!userId) return;
 
-    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io({
-      transports: ["websocket"],
-      autoConnect: false,
-    });
+    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(
+      API_URL,
+      { transports: ["websocket"], autoConnect: false },
+    );
+    const invitations = {
+      queryKey: getInvitationsControllerFindMineQueryKey(),
+    };
+    const notificationList = {
+      queryKey: getNotificationsControllerFindMineQueryKey(),
+    };
     const pending = new Map<string, AbortController>();
     const displayed = new Set<string>();
     let stopped = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    async function refreshLists() {
-      const lists: QueryFilters[] = [
-        { queryKey: getInvitationsControllerFindMineQueryKey() },
-        { queryKey: getNotificationsControllerFindMineQueryKey() },
-      ];
+    async function refreshLists(
+      lists: QueryFilters[] = [invitations, notificationList],
+    ) {
       // Invalidation can reuse the first in-flight request if the cache is empty.
       await Promise.all(lists.map((list) => queryClient.cancelQueries(list)));
       if (stopped) return;
       await Promise.all(
         lists.map((list) => queryClient.invalidateQueries(list)),
+      );
+    }
+
+    async function applyReadResult({ id, readAt }: NotificationRead) {
+      if (stopped) return;
+      // Reuse an in-flight GET so a response started before the PATCH cannot
+      // write the old read state back over the confirmed timestamp.
+      if (queryClient.isFetching(notificationList)) {
+        await queryClient
+          .fetchQuery(
+            getNotificationsControllerFindMineQueryOptions({
+              query: { staleTime: 0 },
+            }),
+          )
+          .catch(() => undefined);
+      }
+      const state = queryClient.getQueryState(notificationList.queryKey);
+      if (stopped || !state || state.isInvalidated) return;
+      queryClient.setQueryData<Notification[]>(
+        notificationList.queryKey,
+        (list) =>
+          list?.map((item) => (item.id === id ? { ...item, readAt } : item)),
+        { updatedAt: state.dataUpdatedAt },
       );
     }
 
@@ -102,9 +132,7 @@ export function InviteNotificationListener() {
               dismiss(invitationId);
               router.push(ROUTES.OVERVIEW);
               void notificationsControllerMarkRead(notification.id)
-                .then(() => {
-                  if (!stopped) return refreshLists();
-                })
+                .then(applyReadResult)
                 .catch((error: unknown) => {
                   if (
                     !stopped &&
@@ -127,7 +155,7 @@ export function InviteNotificationListener() {
     }
 
     function onChange({ kind, invitationId }: NotificationChanged) {
-      void refreshLists();
+      void refreshLists(kind === "read" ? [notificationList] : undefined);
       if (kind === "created") {
         void showInvitation(invitationId);
       } else {

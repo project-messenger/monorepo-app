@@ -7,6 +7,7 @@ import {
   SyncMessagesPayloadSchema,
   type MessageError,
 } from "./schemas/message.ts";
+import { NotificationChangedSchema } from "./schemas/notification.ts";
 import {
   BoardColumnSchema,
   TaskCardSchema,
@@ -14,7 +15,6 @@ import {
   TaskMoveResultSchema,
 } from "./schemas/task.ts";
 import {
-  NotificationChangedSchema,
   SocketExceptionSchema,
   type ClientToServerEvents,
   type ServerToClientEvents,
@@ -25,7 +25,7 @@ import {
  * `docs/websocket.md` by `pnpm --filter @app/shared docs:generate`.
  *
  * This is the only place where event descriptions live; names and schemas
- * still belong to `socket-events.ts` and `schemas/message.ts`. The mapped
+ * still belong to `socket-events.ts` and `schemas/`. The mapped
  * `satisfies` types below make a missing or extra event a type error, and
  * the schema types must match the event's payload and ack.
  */
