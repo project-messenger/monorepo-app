@@ -38,6 +38,7 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0024](./0024-shared-dev-environment.md) | Общий dev-стенд: отдельный Compose и Nginx | весь проект | принято |
 | [0025](./0025-project-channels-and-conversation-kinds.md) | Каналы проектов, группы и «Избранное»: общая таблица, доступ, системные сообщения | api, web, shared | принято |
 | [0026](./0026-self-chat.md)                               | Личное «Избранное»: контракт, savedFrom и надёжность комнат                       | api, web, shared | принято |
+| [0027](./0027-github-integration.md)                      | GitHub-интеграция: репозиторий проекта, PR в задачах, доступ и уведомления         | api, web, shared | принято |
 
 ## Когда писать ADR
 

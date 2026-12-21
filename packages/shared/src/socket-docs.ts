@@ -1,4 +1,5 @@
 import { z, type ZodType } from "zod";
+import { GithubPullRequestsUpdatedPayloadSchema } from "./schemas/github.ts";
 import {
   MessageSchema,
   SendMessageAckSchema,
@@ -363,6 +364,22 @@ export const serverToClientEventDocs = {
         id: "Id колонки (статуса).",
         name: "Название колонки.",
         position: "Позиция колонки в порядке доски, десятичная строка `bigint`.",
+      },
+    },
+  },
+  "github:pull_requests_updated": {
+    summary:
+      "Связи задач с PR или данные связанных PR изменились. Отправляется в `project:<projectId>` после коммита.",
+    notes: [
+      "Событие не содержит деталей PR: ни названия, ни автора, ни проверок, ни ссылки. По нему фронтенд перезапрашивает `GET /api/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-requests`, где доступ к приватному репозиторию проверяется для текущего пользователя.",
+      "Автоматические переходы статуса задачи приходят отдельным существующим событием `task:updated`.",
+    ],
+    payload: {
+      schema: GithubPullRequestsUpdatedPayloadSchema,
+      typeName: "GithubPullRequestsUpdatedPayload",
+      fields: {
+        taskIds:
+          "Id задач, у которых изменились связанные PR; непустой массив. Порядок не задан.",
       },
     },
   },
