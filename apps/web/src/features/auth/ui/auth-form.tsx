@@ -9,6 +9,7 @@ import { ROUTES } from "@/shared/config";
 import { Button } from "@/shared/ui/button";
 import { Field, FieldGroup } from "@/shared/ui/field";
 import { Link } from "@/shared/ui/link";
+import { Spinner } from "@/shared/ui/spinner";
 import { Typography } from "@/shared/ui/typography";
 
 import type {
@@ -61,6 +62,8 @@ function AuthForm(props: AuthFormComponentProps) {
     const message = fieldErrors?.[field];
     return message ? { type: "server", message } : undefined;
   }
+
+  const showSubmitIcon = !isPending;
 
   return (
     <form noValidate onSubmit={handleSubmit(submit)}>
@@ -135,8 +138,13 @@ function AuthForm(props: AuthFormComponentProps) {
             className="justify-start"
             disabled={isPending}
           >
+            {isPending && (
+              <Spinner data-icon="inline-start" aria-hidden="true" />
+            )}
             {isRegister ? "Создать аккаунт" : "Войти"}
-            <ArrowRight data-icon="inline-end" aria-hidden="true" />
+            {showSubmitIcon && (
+              <ArrowRight data-icon="inline-end" aria-hidden="true" />
+            )}
           </Button>
           {statusError && (
             <Typography

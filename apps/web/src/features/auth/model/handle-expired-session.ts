@@ -1,0 +1,56 @@
+import type { Query, QueryClient } from "@tanstack/react-query";
+import type { useRouter } from "next/navigation";
+
+import { sessionQueryKey } from "@/shared/api";
+import { ROUTES } from "@/shared/config";
+
+import { markLogoutRedirect } from "./logout-redirect";
+
+type SessionRouter = Pick<ReturnType<typeof useRouter>, "replace">;
+
+function isPrivateQuery(query: Query): boolean {
+  return (
+    query.queryKey[0] !== sessionQueryKey[0] &&
+    query.meta?.visibility !== "public"
+  );
+}
+
+/**
+ * Удаляет только приватные query. Публичные данные (например, предпросмотр
+ * приглашения) остаются активными и не запрашиваются повторно при смене сессии.
+ */
+export async function clearPrivateQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await queryClient.cancelQueries({ predicate: isPrivateQuery });
+  queryClient.removeQueries({ predicate: isPrivateQuery });
+}
+
+/** Сбрасывает сессию и приватный кэш, не затрагивая публичные query. */
+export async function clearSession(
+  queryClient: QueryClient,
+  options?: { explicitLogout?: boolean },
+): Promise<void> {
+  // Поздний ответ /api/auth/me не должен перезаписать null и воскресить сессию.
+  await Promise.all([
+    queryClient.cancelQueries({ queryKey: sessionQueryKey }),
+    clearPrivateQueries(queryClient),
+  ]);
+  // Ставим признак после очистки: она же удаляет устаревший признак прошлого
+  // выхода перед истечением следующей сессии.
+  if (options?.explicitLogout === true) markLogoutRedirect(queryClient);
+  queryClient.setQueryData(sessionQueryKey, null);
+}
+
+/**
+ * Истёкшая сессия или выход с явным адресом: чистим приватный кэш, сбрасываем
+ * сессию и делаем переданный переход.
+ */
+export async function handleExpiredSession(
+  queryClient: QueryClient,
+  router: SessionRouter,
+  redirectTo: string = ROUTES.LOGIN,
+): Promise<void> {
+  await clearSession(queryClient);
+  router.replace(redirectTo);
+}

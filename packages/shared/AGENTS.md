@@ -23,6 +23,11 @@ constants. Everything is exported from `src/index.ts`; both apps import `@app/sh
   `<entity>:<action>` (`message:send`). Both apps pass these interfaces to socket.io as generics, so an unknown event
   or a wrong payload type is a type error on both sides ([ADR-0018](../../docs/adr/0018-websocket-gateway.md)).
 - New schemas go in `src/schemas/<entity>.ts` and are re-exported from `src/index.ts`.
+- Socket events have a generated reference for the frontend — `docs/websocket.md`. Event descriptions, field notes and
+  error notes live in `src/socket-docs.ts`, tied to `ClientToServerEvents` / `ServerToClientEvents` with `satisfies`.
+  When you add or change an event or its schema, update the registry and run `pnpm --filter @app/shared docs:generate`;
+  don't edit `docs/websocket.md` by hand. `pnpm --filter @app/shared docs:check` (also part of `test`) fails when the
+  file is stale.
 - Relative imports end in `.ts` (`./schemas/user.ts`): the built backend loads these sources with Node.js type
   stripping, which doesn't map `.js` to `.ts`. So only erasable TypeScript (`erasableSyntaxOnly`): no `enum`,
   no `namespace`, no constructor parameter properties — see [`docs/architecture.md`](../../docs/architecture.md).

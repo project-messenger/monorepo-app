@@ -185,6 +185,33 @@ describe("useEmailVerification", () => {
     expect(onVerified).not.toHaveBeenCalled();
   });
 
+  it("при rate_limited на подтверждении показывает сообщение о лимите", async () => {
+    server.use(
+      http.post(verifyUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 429,
+            errorCode: "rate_limited",
+            message: "Too many requests. Please wait before trying again.",
+          },
+          { status: 429 },
+        ),
+      ),
+    );
+    const { onVerified, result } = setup();
+
+    submitCode(result.current);
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Слишком много попыток, попробуйте позже",
+        { duration: 5000, closeButton: true },
+      ),
+    );
+    expect(result.current.code).toBe("123456");
+    expect(onVerified).not.toHaveBeenCalled();
+  });
+
   it("при сетевой ошибке показывает общий текст подтверждения", async () => {
     server.use(http.post(verifyUrl, () => HttpResponse.error()));
     const { onVerified, result } = setup();
@@ -282,6 +309,34 @@ describe("useEmailVerification", () => {
       duration: 5000,
       closeButton: true,
     });
+  });
+
+  it("при rate_limited на повторной отправке показывает сообщение о лимите", async () => {
+    vi.useFakeTimers();
+    server.use(
+      http.post(resendUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 429,
+            errorCode: "rate_limited",
+            message: "Too many requests. Please wait before trying again.",
+          },
+          { status: 429 },
+        ),
+      ),
+    );
+    const { result } = setup();
+    await reachResendReady();
+
+    await act(async () => {
+      await result.current.handleResend();
+      await new Promise((resolve) => realSetTimeout(resolve, 0));
+    });
+
+    expect(toastError).toHaveBeenCalledWith(
+      "Слишком много попыток, попробуйте позже",
+      { duration: 5000, closeButton: true },
+    );
   });
 
   it("пока идёт проверка кода, повторная отправка заблокирована, а после её завершения снова доступна", async () => {

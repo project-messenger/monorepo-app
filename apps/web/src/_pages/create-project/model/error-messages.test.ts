@@ -56,7 +56,15 @@ describe("createProjectErrorMessage", () => {
     );
   });
 
-  it("дляerrorCode validation_failed предлагает проверить данные формы", () => {
+  it("для errorCode project_key_taken сообщает, что ключ уже занят", () => {
+    const error = new ApiError(409, { errorCode: "project_key_taken" });
+
+    expect(createProjectErrorMessage(error)).toBe(
+      "Проект с таким ключом уже есть",
+    );
+  });
+
+  it("для errorCode validation_failed предлагает проверить данные формы", () => {
     const error = new ApiError(500, { errorCode: "validation_failed" });
 
     expect(createProjectErrorMessage(error)).toBe("Проверьте данные формы");
@@ -103,5 +111,17 @@ describe("createProjectFieldErrorMessage", () => {
     });
 
     expect(createProjectFieldErrorMessage(unknownIssue)).toBeUndefined();
+  });
+
+  it("для неверного формата ключа возвращает подсказку формата", () => {
+    const issue = issueFrom(
+      z.object({ key: z.string().regex(/^[A-Z][A-Z0-9]{1,9}$/) }),
+      { key: "1site" },
+    );
+
+    expect(issue.code).toBe("invalid_format");
+    expect(createProjectFieldErrorMessage(issue)).toBe(
+      "Ключ проекта: 2–10 символов A–Z и 0–9, начиная с буквы",
+    );
   });
 });

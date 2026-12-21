@@ -64,6 +64,7 @@ export const InvitationPreviewSchema = z
   .object({
     email: z.email(),
     role: AssignableWorkspaceRoleSchema,
+    workspaceId: z.uuid(),
     workspaceName: z.string(),
     hasAccount: z.boolean(),
   })

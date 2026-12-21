@@ -1,6 +1,9 @@
+import { sql } from 'drizzle-orm';
 import {
+  check,
   foreignKey,
   index,
+  integer,
   pgEnum,
   pgTable,
   primaryKey,
@@ -27,10 +30,17 @@ export const projects = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     workspaceId: uuid('workspace_id').notNull(),
+    // 2–10 characters, A–Z and 0–9, begins with a letter, upper case; unique
+    // in the workspace (KAN-122). The schema normalizes the input before it
+    // reaches the database.
+    key: text('key').notNull(),
     // Not unique, like a workspace name.
     name: text('name').notNull(),
     // `''` when there is none: the contract has no `null` here.
     description: text('description').notNull().default(''),
+    // The number of the next task (KAN-122). Not in the API: tasks take a
+    // number atomically through an UPDATE of this row.
+    nextTaskNumber: integer('next_task_number').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -50,6 +60,10 @@ export const projects = pgTable(
     // `id` alone is unique already; PostgreSQL needs this pair to be unique
     // for the foreign key of project_members to point at it.
     unique('projects_id_workspace_id_unique').on(t.id, t.workspaceId),
+    // A project key is unique in its workspace, case-insensitively: the API
+    // stores it upper case, so the plain unique constraint is enough.
+    unique('projects_workspace_id_key_unique').on(t.workspaceId, t.key),
+    check('projects_key_format', sql`${t.key} ~ '^[A-Z][A-Z0-9]{1,9}$'`),
   ],
 );
 

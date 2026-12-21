@@ -8,6 +8,10 @@ export const PAGE_TITLE = "Новый проект";
 // Большой заголовок над карточкой формы, как в макете.
 export const PAGE_HEADING = "Дайте команде общий фокус";
 
+// Ключ проекта: подпись поля и его плейсхолдер.
+export const PROJECT_KEY_LABEL = "Ключ проекта";
+export const PROJECT_KEY_PLACEHOLDER = "Например, SITE";
+
 // Название проекта: подпись поля и его плейсхолдер.
 export const PROJECT_NAME_LABEL = "Название проекта";
 export const PROJECT_NAME_PLACEHOLDER = "Введите название проекта";
@@ -50,6 +54,7 @@ const MEMBERS_RETRY_LABEL = "Повторить";
 
 // Пустые значения формы: описание и участники необязательны.
 const defaultProjectValues: CreateProjectFormValues = {
+  key: "",
   name: "",
   description: "",
   members: [],

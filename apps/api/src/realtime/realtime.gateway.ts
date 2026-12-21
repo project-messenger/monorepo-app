@@ -19,11 +19,19 @@ import type { Subscription } from 'rxjs';
 import { SessionEndings } from '../auth/session-endings.js';
 import { sessionDeadline } from '../auth/session-lifetime.js';
 import { DrizzleSessionStore } from '../auth/session.store.js';
+import { ChannelsService } from '../conversations/channels.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
-import { MessagesService } from '../conversations/messages.service.js';
+import {
+  MessagesService,
+  type SendMessageResult,
+} from '../conversations/messages.service.js';
 import { describeDatabaseError } from '../database/database-error.js';
+import {
+  PROJECT_ROOM_RECONCILE_RETRY_MS,
+  ProjectRoomsService,
+} from './project-rooms.js';
 import { RealtimeRooms } from './realtime-rooms.js';
-import { chatRoom, sessionRoom, userRoom } from './rooms.js';
+import { chatRoom, projectRoom, sessionRoom, userRoom } from './rooms.js';
 import { authenticateHandshake } from './socket-auth.js';
 import type { AppServer, AppSocket } from './socket.types.js';
 
@@ -56,6 +64,8 @@ export class RealtimeGateway
   private readonly logger = new Logger(RealtimeGateway.name);
   /** The next session check of each socket on this instance, by socket id. */
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  /** Sockets waiting to retry their project rooms after a database error. */
+  private readonly projectRoomTimers = new Map<string, NodeJS.Timeout>();
   private subscription?: Subscription;
   /**
    * Resolves when the socket is in the rooms of its conversations, by socket
@@ -72,7 +82,9 @@ export class RealtimeGateway
     private readonly sessions: DrizzleSessionStore,
     private readonly endings: SessionEndings,
     private readonly rooms: RealtimeRooms,
+    private readonly projectRooms: ProjectRoomsService,
     private readonly conversations: ConversationsService,
+    private readonly channels: ChannelsService,
     private readonly messages: MessagesService,
   ) {}
 
@@ -115,6 +127,10 @@ export class RealtimeGateway
     const ready = this.joinRooms(socket);
     this.ready.set(socket.id, ready);
     await ready;
+    // Project rooms are not part of chat readiness: a slow membership read
+    // must not hold up message handlers or the session check. The join
+    // schedules its own retry when the database is unavailable.
+    void this.joinProjectRooms(socket);
     // Checked again after joining: a sign-out between the handshake and the
     // join called `disconnectSockets()` before this socket was in the room
     // (ADR-0013, "WebSocket после выхода").
@@ -123,6 +139,7 @@ export class RealtimeGateway
 
   handleDisconnect(socket: AppSocket): void {
     this.clearTimer(socket.id);
+    this.clearProjectRoomTimer(socket.id);
     this.ready.delete(socket.id);
   }
 
@@ -141,19 +158,31 @@ export class RealtimeGateway
     await this.ready.get(socket.id);
     const payload = SendMessagePayloadSchema.safeParse(body);
     if (!payload.success) return { ok: false, error: 'invalid_payload' };
-    let ack: SendMessageAck;
+    let result: SendMessageResult;
     try {
-      ack = await this.messages.send(socket.data.userId, payload.data);
+      result = await this.messages.sendWithKind(
+        socket.data.userId,
+        payload.data,
+      );
     } catch (err) {
       this.logger.warn(`message:send failed: ${describeDatabaseError(err)}`);
       return { ok: false, error: 'unavailable' };
     }
-    if (ack.ok) {
-      socket
-        .to(chatRoom(ack.message.conversationId))
-        .emit('message:new', ack.message);
+    if (!result.ok) return result;
+    // In a self chat (“Избранное”, KAN-108) the sender is the only recipient,
+    // so the sender’s own room covers their other tabs even if the chat room
+    // subscription was lost or a delayed leave arrived. Only the conversation
+    // room is used for other kinds: a socket removed from the room meanwhile
+    // must not get the event through its user room. The kind comes from the
+    // save itself, so delivery never waits for another database read.
+    const rooms = [chatRoom(result.message.conversationId)];
+    if (result.conversationKind === 'self') {
+      rooms.push(userRoom(socket.data.userId));
     }
-    return ack;
+    // Socket.IO sends to the union of the rooms, so a socket in both gets
+    // one copy.
+    socket.to(rooms).emit('message:new', result.message);
+    return { ok: true, message: result.message };
   }
 
   /** What changed in a conversation since the client's number (ADR-0011). */
@@ -180,12 +209,19 @@ export class RealtimeGateway
       clearTimeout(timer);
     }
     this.timers.clear();
+    for (const timer of this.projectRoomTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.projectRoomTimers.clear();
   }
 
   /**
    * Joins the user's rooms and the rooms of their conversations. Never
-   * rejects; closes the socket when the database fails, so the client
-   * reconnects instead of missing messages.
+   * rejects; closes the socket when the conversations cannot be read, so the
+   * client reconnects instead of missing messages. Project rooms are joined
+   * separately in `handleConnection()`: a database problem there leaves the
+   * chat connected and retries the project rooms after a pause, without
+   * holding up chat readiness or the session check.
    *
    * The conversations are read after joining `user:<id>`, and read again
    * after joining their rooms, because services move sockets through that
@@ -200,14 +236,73 @@ export class RealtimeGateway
       const ids = await this.conversations.accessibleIds(userId);
       await socket.join(ids.map(chatRoom));
       const still = new Set(await this.conversations.accessibleIds(userId));
-      const lost = ids.filter((id) => !still.has(id)).map(chatRoom);
-      for (const room of lost) await socket.leave(room);
+      const lost = ids.filter((id) => !still.has(id));
+      // Reconciled through the channel service: it leaves the rooms and
+      // re-checks access again, so a membership restored meanwhile does not
+      // lose its room to this stale leave (ADR-0020).
+      if (lost.length > 0) {
+        await this.channels.leaveChannelRooms(userId, lost);
+      }
     } catch (err) {
       this.logger.warn(
         `Could not read the conversations of a new socket, closing it: ${describeDatabaseError(err)}`,
       );
       socket.disconnect(true);
     }
+  }
+
+  /**
+   * Joins the project rooms the user belongs to, re-checking membership
+   * after the join (ADR-0020). A failed read leaves this socket out of the
+   * project rooms and schedules another check instead of closing the socket,
+   * so chat keeps working while the project rooms wait for the database.
+   */
+  private async joinProjectRooms(socket: AppSocket): Promise<void> {
+    if (!socket.connected || this.destroyed) return;
+    const { userId } = socket.data;
+    let joined: string[] = [];
+    try {
+      const projectIds = await this.projectRooms.accessibleIds(userId);
+      if (!socket.connected || this.destroyed) return;
+      joined = projectIds;
+      if (projectIds.length > 0) {
+        await socket.join(projectIds.map(projectRoom));
+      }
+      const stillProjects = new Set(
+        await this.projectRooms.accessibleIds(userId),
+      );
+      const lostProjects = projectIds.filter((id) => !stillProjects.has(id));
+      if (lostProjects.length > 0) {
+        await this.projectRooms.leaveProjectRooms(userId, lostProjects);
+      }
+    } catch (err) {
+      await Promise.allSettled(
+        joined.map(async (projectId) => {
+          await Promise.resolve(socket.leave(projectRoom(projectId)));
+        }),
+      );
+      this.logger.warn(
+        `Could not read the projects of a new socket, retrying in ${PROJECT_ROOM_RECONCILE_RETRY_MS / 1000} s: ${describeDatabaseError(err)}`,
+      );
+      this.scheduleProjectRoomRetry(socket);
+    }
+  }
+
+  private scheduleProjectRoomRetry(socket: AppSocket): void {
+    if (
+      !socket.connected ||
+      this.destroyed ||
+      this.projectRoomTimers.has(socket.id)
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.projectRoomTimers.delete(socket.id);
+      if (!socket.connected || this.destroyed) return;
+      void this.joinProjectRooms(socket);
+    }, PROJECT_ROOM_RECONCILE_RETRY_MS);
+    timer.unref();
+    this.projectRoomTimers.set(socket.id, timer);
   }
 
   /**
@@ -250,5 +345,10 @@ export class RealtimeGateway
   private clearTimer(socketId: string): void {
     clearTimeout(this.timers.get(socketId));
     this.timers.delete(socketId);
+  }
+
+  private clearProjectRoomTimer(socketId: string): void {
+    clearTimeout(this.projectRoomTimers.get(socketId));
+    this.projectRoomTimers.delete(socketId);
   }
 }

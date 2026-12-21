@@ -10,7 +10,7 @@ import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
 import { sessions } from './../src/auth/sessions.table.js';
 import type { Database } from './../src/database/database.js';
-import { isUniqueViolation } from './../src/database/unique-violation.js';
+import { isUniqueViolation } from './../src/database/constraint-violation.js';
 import { users } from './../src/users/users.table.js';
 import type {
   Workspace,

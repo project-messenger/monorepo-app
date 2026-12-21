@@ -1,8 +1,8 @@
-import type { FormEvent } from "react";
+import { Activity, type FormEvent } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey, type User } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
@@ -11,7 +11,6 @@ import { API_URL } from "@/shared/config";
 import { EMAIL_VERIFICATION_RESEND_DELAY_SECONDS } from "../config/email-verification";
 import { useAuthFlow } from "./use-auth-flow";
 
-const workspacesUrl = `${API_URL}/api/workspaces`;
 const verifyEmailUrl = `${API_URL}/api/auth/verify-email`;
 const resendEmailUrl = `${API_URL}/api/auth/verify-email/resend`;
 
@@ -21,15 +20,10 @@ const user: User = {
   name: "Иван",
 };
 
-const push = vi.fn();
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 
 vi.mock("sonner", () => ({
   toast: { error: toastError, success: vi.fn() },
-}));
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
 }));
 
 function setup() {
@@ -77,10 +71,6 @@ async function reachResendReady() {
   }
 }
 
-beforeEach(() => {
-  push.mockClear();
-});
-
 afterEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
@@ -107,6 +97,37 @@ describe("useAuthFlow", () => {
       email: "new@company.ru",
       password: "password123",
     });
+  });
+
+  it("при скрытии страницы сбрасывает шаг и введённые данные", () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    let flow!: ReturnType<typeof useAuthFlow>;
+
+    function Probe() {
+      flow = useAuthFlow();
+      return null;
+    }
+
+    const tree = (mode: "visible" | "hidden") => (
+      <QueryClientProvider client={queryClient}>
+        <Activity mode={mode}>
+          <Probe />
+        </Activity>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(tree("visible"));
+
+    act(() => flow.handleAccepted("new@company.ru", "password123"));
+    expect(flow.step).toBe("verification");
+
+    rerender(tree("hidden"));
+
+    expect(flow.step).toBe("form");
+    expect(flow.email).toBe("");
+    expect(flow.password).toBe("");
   });
 
   it("после handleBack возвращается к форме с сохранёнными значениями", () => {
@@ -252,14 +273,12 @@ describe("useAuthFlow", () => {
     await waitFor(() => expect(result.current.step).toBe("form"));
   });
 
-  it("после handleVerified завершает вход: сессия в кэше и переход на главную", async () => {
-    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
+  it("после handleVerified записывает сессию, оставляя переход guest guard", async () => {
     const { queryClient, result } = setup();
 
     await act(() => result.current.handleVerified(user));
 
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
   });
 
   it("после onEmailNotVerified переходит к подтверждению", () => {
@@ -275,13 +294,11 @@ describe("useAuthFlow", () => {
   });
 
   it("после handleAuthenticated завершает вход без экрана подтверждения", async () => {
-    server.use(http.get(workspacesUrl, () => HttpResponse.json([])));
     const { queryClient, result } = setup();
 
     await act(() => result.current.handleAuthenticated(user));
 
     expect(result.current.step).toBe("form");
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
   });
 });

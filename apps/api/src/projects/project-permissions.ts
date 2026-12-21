@@ -89,3 +89,35 @@ export function canRemoveProjectMember(
 ): boolean {
   return projectRole === 'project_admin';
 }
+
+/** "Создание открытых и закрытых каналов": only a Project Admin (KAN-106). */
+export function canCreateChannel(projectRole: ProjectRole | null): boolean {
+  return projectRole === 'project_admin';
+}
+
+/** "Удаление задач": only a Project Admin (KAN-122). */
+export function canDeleteTask(projectRole: ProjectRole | null): boolean {
+  return projectRole === 'project_admin';
+}
+
+/** "Архивирование и восстановление задач": only a Project Admin (KAN-122). */
+export function canArchiveTask(projectRole: ProjectRole | null): boolean {
+  return projectRole === 'project_admin';
+}
+
+/** "Настройка колонок канбан-доски": only a Project Admin (KAN-121). */
+export function canManageBoardColumns(
+  projectRole: ProjectRole | null,
+): boolean {
+  return projectRole === 'project_admin';
+}
+
+/**
+ * "Управление участниками закрытых каналов" and "Самостоятельное вступление
+ * в закрытый канал": only a Project Admin (KAN-106).
+ */
+export function canManageClosedChannel(
+  projectRole: ProjectRole | null,
+): boolean {
+  return projectRole === 'project_admin';
+}
