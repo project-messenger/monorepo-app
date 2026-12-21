@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
@@ -64,6 +65,10 @@ import {
 const TASK_NOT_FOUND = `${PROJECT_NOT_FOUND} Also: no such task in this project.`;
 const TASK_BAD_REFERENCE = `${BAD_REQUEST} Also: \`statusId\` is not a status of this project, or \`assigneeId\` is not a member of this project, or a task source message is not accessible: the latter answers 404.`;
 const TASK_UPDATE_BAD_REFERENCE = `${BAD_REQUEST} Also: \`statusId\` is not a status of this project, or \`assigneeId\` is not a member of this project. Or: no field is given.`;
+const NOT_PROJECT_ADMIN =
+  'The current user is not a Project Admin of this project (a Developer). A workspace Owner or Admin who has not joined the project gets 404.';
+const TASK_ARCHIVED =
+  'The task is archived: restore it before changing the task or its checklist (`errorCode: task_archived`).';
 
 // Contract KAN-122 (TasksService). Tasks are visible and editable only to
 // project members: a workspace Owner or Admin outside the project gets 404.
@@ -75,7 +80,7 @@ export class TasksController {
   @ApiOkResponse({
     standardSchema: z.array(TaskCardSchema),
     description:
-      'Short task cards of the project, ordered by status position, task position and id. Filters are combined with AND. Only project members see tasks.',
+      'Short task cards of the project, ordered by status position, task position and id. Active tasks only by default; pass `archived=true` for archived tasks. Filters are combined with AND. Only project members see tasks.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -186,7 +191,7 @@ export class TasksController {
   @ApiOkResponse({
     standardSchema: TaskSchema,
     description:
-      'The given fields are changed. Only fields whose value really changes get a task history entry; changing the status moves the task to the end of the target status. `assigneeId: null` and `dueDate: null` clear the field.',
+      'The given fields are changed. Only fields whose value really changes get a task history entry; changing the status moves the task to the end of the target status. `assigneeId: null` and `dueDate: null` clear the field. An archived task answers 409 `task_archived` until restored.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -204,6 +209,10 @@ export class TasksController {
     standardSchema: ErrorResponseSchema,
     description: TASK_NOT_FOUND,
   })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_ARCHIVED,
+  })
   update(
     @CurrentUser() user: PublicUser,
     @Param('id', { schema: WorkspaceIdSchema }) id: string,
@@ -212,6 +221,101 @@ export class TasksController {
     @Body({ schema: UpdateTaskRequestSchema }) body: UpdateTaskRequest,
   ): Promise<Task> {
     return this.tasks.update(user.id, id, projectId, taskId, body);
+  }
+
+  @Post(':taskId/archive')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: TaskSchema,
+    description:
+      'The task is archived: hidden from active lists (`GET /tasks` without `archived=true`), keeping its status, position, checklist, history and source. Only a Project Admin. Archiving an archived task is a no-op without a history entry.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${NOT_PROJECT_ADMIN} Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_NOT_FOUND,
+  })
+  archive(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('taskId', { schema: TaskIdSchema }) taskId: string,
+  ): Promise<Task> {
+    return this.tasks.archive(user.id, id, projectId, taskId);
+  }
+
+  @Post(':taskId/restore')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: TaskSchema,
+    description:
+      'The archived task is restored to active lists with its previous status, position, checklist, history and source. Only a Project Admin. Restoring an active task is a no-op without a history entry.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${NOT_PROJECT_ADMIN} Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_NOT_FOUND,
+  })
+  restore(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('taskId', { schema: TaskIdSchema }) taskId: string,
+  ): Promise<Task> {
+    return this.tasks.restore(user.id, id, projectId, taskId);
+  }
+
+  @Delete(':taskId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description:
+      'The task is permanently deleted with its checklist and history. Only a Project Admin. Irreversible; the task number is not reused and the project key stays locked.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${NOT_PROJECT_ADMIN} Or: ${CROSS_ORIGIN_REFUSED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_NOT_FOUND,
+  })
+  remove(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('taskId', { schema: TaskIdSchema }) taskId: string,
+  ): Promise<void> {
+    return this.tasks.remove(user.id, id, projectId, taskId);
   }
 
   @Get(':taskId/history')
@@ -263,6 +367,10 @@ export class TasksController {
     standardSchema: ErrorResponseSchema,
     description: TASK_NOT_FOUND,
   })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_ARCHIVED,
+  })
   addChecklistItem(
     @CurrentUser() user: PublicUser,
     @Param('id', { schema: WorkspaceIdSchema }) id: string,
@@ -294,6 +402,10 @@ export class TasksController {
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
     description: `${TASK_NOT_FOUND} Also: the item is not in this task.`,
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_ARCHIVED,
   })
   updateChecklistItem(
     @CurrentUser() user: PublicUser,
@@ -332,6 +444,10 @@ export class TasksController {
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
     description: `${TASK_NOT_FOUND} Also: the item is not in this task.`,
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_ARCHIVED,
   })
   removeChecklistItem(
     @CurrentUser() user: PublicUser,

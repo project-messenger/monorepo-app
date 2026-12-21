@@ -251,7 +251,7 @@ describe('ProjectsService', () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
-        [{ id: project.id, key: project.key }],
+        [{ id: project.id, key: project.key, nextTaskNumber: 1 }],
         [{ ...project, description: 'New' }],
       ]);
 
@@ -275,8 +275,15 @@ describe('ProjectsService', () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
-        [{ id: project.id, key: project.key }],
-        [],
+        [
+          {
+            id: project.id,
+            key: project.key,
+            name: project.name,
+            description: project.description,
+            nextTaskNumber: 1,
+          },
+        ],
         [{ ...project, key: 'NEW' }],
       ]);
 
@@ -295,8 +302,7 @@ describe('ProjectsService', () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
-        [{ id: project.id, key: project.key }],
-        [{ id: 'task-1' }],
+        [{ id: project.id, key: project.key, nextTaskNumber: 2 }],
       ]);
 
       expect(
@@ -320,6 +326,7 @@ describe('ProjectsService', () => {
             key: project.key,
             name: project.name,
             description: project.description,
+            nextTaskNumber: 2,
           },
         ],
       ]);

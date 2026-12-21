@@ -4284,11 +4284,25 @@
               "pattern": "^[1-9][0-9]{0,18}$",
               "description": "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)"
             }
+          },
+          {
+            "name": "archived",
+            "required": false,
+            "in": "query",
+            "description": "Only archived tasks when `true`; active tasks when `false` or omitted.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Only archived tasks when `true`; active tasks when `false` or omitted."
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Short task cards of the project, ordered by status position, task position and id. Filters are combined with AND. Only project members see tasks.",
+            "description": "Short task cards of the project, ordered by status position, task position and id. Active tasks only by default; pass `archived=true` for archived tasks. Filters are combined with AND. Only project members see tasks.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4628,7 +4642,7 @@
         },
         "responses": {
           "200": {
-            "description": "The given fields are changed. Only fields whose value really changes get a task history entry; changing the status moves the task to the end of the target status. `assigneeId: null` and `dueDate: null` clear the field.",
+            "description": "The given fields are changed. Only fields whose value really changes get a task history entry; changing the status moves the task to the end of the target status. `assigneeId: null` and `dueDate: null` clear the field. An archived task answers 409 `task_archived` until restored.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4659,6 +4673,283 @@
           },
           "403": {
             "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: no such task in this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The task is archived: restore it before changing the task or its checklist (`errorCode: task_archived`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tasks"
+        ]
+      },
+      "delete": {
+        "operationId": "TasksController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The task is permanently deleted with its checklist and history. Only a Project Admin. Irreversible; the task number is not reused and the project key stays locked."
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project (a Developer). A workspace Owner or Admin who has not joined the project gets 404. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: no such task in this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/workspaces/{id}/projects/{projectId}/tasks/{taskId}/archive": {
+      "post": {
+        "operationId": "TasksController_archive",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task is archived: hidden from active lists (`GET /tasks` without `archived=true`), keeping its status, position, checklist, history and source. Only a Project Admin. Archiving an archived task is a no-op without a history entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project (a Developer). A workspace Owner or Admin who has not joined the project gets 404. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: no such task in this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/workspaces/{id}/projects/{projectId}/tasks/{taskId}/restore": {
+      "post": {
+        "operationId": "TasksController_restore",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The archived task is restored to active lists with its previous status, position, checklist, history and source. Only a Project Admin. Restoring an active task is a no-op without a history entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project (a Developer). A workspace Owner or Admin who has not joined the project gets 404. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4863,6 +5154,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The task is archived: restore it before changing the task or its checklist (`errorCode: task_archived`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -4975,6 +5276,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The task is archived: restore it before changing the task or its checklist (`errorCode: task_archived`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -5061,6 +5372,16 @@
           },
           "404": {
             "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: no such task in this project. Also: the item is not in this task.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The task is archived: restore it before changing the task or its checklist (`errorCode: task_archived`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -5266,6 +5587,7 @@
           "already_project_member",
           "project_key_taken",
           "project_key_locked",
+          "task_archived",
           "channel_name_taken",
           "already_channel_member",
           "already_group_member",
@@ -6398,6 +6720,12 @@
               }
             ]
           },
+          "archivedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -6422,6 +6750,7 @@
           "assignee",
           "author",
           "source",
+          "archivedAt",
           "createdAt",
           "updatedAt"
         ],
@@ -6630,6 +6959,12 @@
               }
             ]
           },
+          "archivedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -6663,6 +6998,7 @@
           "assignee",
           "author",
           "source",
+          "archivedAt",
           "createdAt",
           "updatedAt",
           "description",
@@ -6802,7 +7138,8 @@
           "status",
           "priority",
           "dueDate",
-          "assignee"
+          "assignee",
+          "archived"
         ]
       },
       "HistoryValue": {
@@ -6827,6 +7164,9 @@
               "label"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "boolean"
           },
           {
             "type": "string",

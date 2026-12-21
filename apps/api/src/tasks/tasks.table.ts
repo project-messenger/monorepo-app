@@ -106,6 +106,9 @@ export const tasks = pgTable(
       .default('channel'),
     sourceConversationId: uuid('source_conversation_id'),
     sourceMessageId: bigint('source_message_id', { mode: 'string' }),
+    // Null while active; set when archived. Archived tasks are hidden from
+    // active lists and restored by clearing the timestamp (KAN-122).
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

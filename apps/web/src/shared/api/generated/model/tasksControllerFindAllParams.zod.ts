@@ -61,6 +61,12 @@ export const TasksControllerFindAllParams = zod.object({
     .describe(
       "A positive message id as a decimal string, at most 9223372036854775807 (bigint max)",
     ),
+  archived: zod
+    .enum(["true", "false"])
+    .optional()
+    .describe(
+      "Only archived tasks when `true`; active tasks when `false` or omitted.",
+    ),
 });
 
 export type TasksControllerFindAllParams = zod.input<

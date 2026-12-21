@@ -915,6 +915,303 @@ export const useTasksControllerUpdate = <
     queryClient,
   );
 };
+export const getTasksControllerRemoveUrl = (
+  id: string,
+  projectId: string,
+  taskId: string,
+) => {
+  return `/api/workspaces/${id}/projects/${projectId}/tasks/${taskId}`;
+};
+
+export const tasksControllerRemove = async (
+  id: string,
+  projectId: string,
+  taskId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getTasksControllerRemoveUrl(id, projectId, taskId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getTasksControllerRemoveMutationKey = () =>
+  ["tasksControllerRemove"] as const;
+
+export const getTasksControllerRemoveMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof tasksControllerRemove>>,
+    TError,
+    TasksControllerRemoveMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof tasksControllerRemove>>,
+  TError,
+  TasksControllerRemoveMutationVariables,
+  TContext
+> => {
+  const mutationKey = getTasksControllerRemoveMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof tasksControllerRemove>>,
+    TasksControllerRemoveMutationVariables
+  > = (props) => {
+    const { id, projectId, taskId } = props ?? {};
+
+    return tasksControllerRemove(id, projectId, taskId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type TasksControllerRemoveMutationResult = NonNullable<
+  Awaited<ReturnType<typeof tasksControllerRemove>>
+>;
+
+export type TasksControllerRemoveMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type TasksControllerRemoveMutationVariables = {
+  id: string;
+  projectId: string;
+  taskId: string;
+};
+
+export const useTasksControllerRemove = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof tasksControllerRemove>>,
+      TError,
+      TasksControllerRemoveMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof tasksControllerRemove>>,
+  TError,
+  TasksControllerRemoveMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getTasksControllerRemoveMutationOptions(options),
+    queryClient,
+  );
+};
+export const getTasksControllerArchiveUrl = (
+  id: string,
+  projectId: string,
+  taskId: string,
+) => {
+  return `/api/workspaces/${id}/projects/${projectId}/tasks/${taskId}/archive`;
+};
+
+export const tasksControllerArchive = async (
+  id: string,
+  projectId: string,
+  taskId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Task> => {
+  return apiFetch<Task>(getTasksControllerArchiveUrl(id, projectId, taskId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getTasksControllerArchiveMutationKey = () =>
+  ["tasksControllerArchive"] as const;
+
+export const getTasksControllerArchiveMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof tasksControllerArchive>>,
+    TError,
+    TasksControllerArchiveMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof tasksControllerArchive>>,
+  TError,
+  TasksControllerArchiveMutationVariables,
+  TContext
+> => {
+  const mutationKey = getTasksControllerArchiveMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof tasksControllerArchive>>,
+    TasksControllerArchiveMutationVariables
+  > = (props) => {
+    const { id, projectId, taskId } = props ?? {};
+
+    return tasksControllerArchive(id, projectId, taskId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type TasksControllerArchiveMutationResult = NonNullable<
+  Awaited<ReturnType<typeof tasksControllerArchive>>
+>;
+
+export type TasksControllerArchiveMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type TasksControllerArchiveMutationVariables = {
+  id: string;
+  projectId: string;
+  taskId: string;
+};
+
+export const useTasksControllerArchive = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof tasksControllerArchive>>,
+      TError,
+      TasksControllerArchiveMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof tasksControllerArchive>>,
+  TError,
+  TasksControllerArchiveMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getTasksControllerArchiveMutationOptions(options),
+    queryClient,
+  );
+};
+export const getTasksControllerRestoreUrl = (
+  id: string,
+  projectId: string,
+  taskId: string,
+) => {
+  return `/api/workspaces/${id}/projects/${projectId}/tasks/${taskId}/restore`;
+};
+
+export const tasksControllerRestore = async (
+  id: string,
+  projectId: string,
+  taskId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Task> => {
+  return apiFetch<Task>(getTasksControllerRestoreUrl(id, projectId, taskId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getTasksControllerRestoreMutationKey = () =>
+  ["tasksControllerRestore"] as const;
+
+export const getTasksControllerRestoreMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof tasksControllerRestore>>,
+    TError,
+    TasksControllerRestoreMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof tasksControllerRestore>>,
+  TError,
+  TasksControllerRestoreMutationVariables,
+  TContext
+> => {
+  const mutationKey = getTasksControllerRestoreMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof tasksControllerRestore>>,
+    TasksControllerRestoreMutationVariables
+  > = (props) => {
+    const { id, projectId, taskId } = props ?? {};
+
+    return tasksControllerRestore(id, projectId, taskId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type TasksControllerRestoreMutationResult = NonNullable<
+  Awaited<ReturnType<typeof tasksControllerRestore>>
+>;
+
+export type TasksControllerRestoreMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type TasksControllerRestoreMutationVariables = {
+  id: string;
+  projectId: string;
+  taskId: string;
+};
+
+export const useTasksControllerRestore = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof tasksControllerRestore>>,
+      TError,
+      TasksControllerRestoreMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof tasksControllerRestore>>,
+  TError,
+  TasksControllerRestoreMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getTasksControllerRestoreMutationOptions(options),
+    queryClient,
+  );
+};
 export const getTasksControllerFindHistoryUrl = (
   id: string,
   projectId: string,

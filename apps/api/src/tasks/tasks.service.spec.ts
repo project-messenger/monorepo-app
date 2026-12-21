@@ -40,6 +40,7 @@ describe('TasksService', () => {
       position: '1024',
       sourceConversationId: null as string | null,
       sourceMessageId: null as string | null,
+      archivedAt: null as Date | null,
       createdAt: new Date('2026-12-20T10:00:00.000Z'),
       updatedAt: new Date('2026-12-20T10:00:00.000Z'),
       ...overrides,
@@ -137,6 +138,7 @@ describe('TasksService', () => {
           assignee: { id: other, name: 'Denis Dev' },
           author: { id: me, name: 'Olga Owner' },
           source: { conversationId, messageId: '9001' },
+          archivedAt: null,
           createdAt: '2026-12-20T10:00:00.000Z',
           updatedAt: '2026-12-20T10:00:00.000Z',
         },
@@ -555,6 +557,156 @@ describe('TasksService', () => {
       ).toMatchObject({ status: 404 });
       expect(writes()).toEqual([]);
     });
+
+    it('answers 409 task_archived for an archived task and changes nothing', async () => {
+      const archived = taskRow({
+        archivedAt: new Date('2026-12-21T09:00:00Z'),
+      });
+      const tasks = service([...locked, [archived]]);
+
+      expect(
+        await errorOf(
+          tasks.update(me, workspace.id, project.id, 'task-1', {
+            title: 'New',
+          }),
+        ),
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: 'task_archived' },
+      });
+      expect(writes()).toEqual([]);
+    });
+  });
+
+  describe('archive, restore and delete', () => {
+    it('archives a task and records history', async () => {
+      const archived = taskRow({
+        archivedAt: new Date('2026-12-21T09:00:00.000Z'),
+      });
+      const tasks = service([...locked, [taskRow()], [], [], [archived], []]);
+
+      const result = await tasks.archive(
+        me,
+        workspace.id,
+        project.id,
+        'task-1',
+      );
+
+      expect(result.archivedAt).toBe('2026-12-21T09:00:00.000Z');
+      expect(writes()[0].args.set).toMatchObject({
+        archivedAt: expect.any(Date),
+        updatedAt: expect.any(Date),
+      });
+      expect(writes()[1].args.values).toEqual({
+        taskId: 'task-1',
+        userId: me,
+        field: 'archived',
+        oldValue: false,
+        newValue: true,
+      });
+    });
+
+    it('does not write history when archiving an archived task', async () => {
+      const archived = taskRow({
+        archivedAt: new Date('2026-12-21T09:00:00.000Z'),
+      });
+      const tasks = service([...locked, [archived], [archived], []]);
+
+      const result = await tasks.archive(
+        me,
+        workspace.id,
+        project.id,
+        'task-1',
+      );
+
+      expect(result.archivedAt).toBe('2026-12-21T09:00:00.000Z');
+      expect(writes()).toEqual([]);
+    });
+
+    it('restores an archived task and records history', async () => {
+      const archived = taskRow({
+        archivedAt: new Date('2026-12-21T09:00:00.000Z'),
+      });
+      const tasks = service([...locked, [archived], [], [], [taskRow()], []]);
+
+      const result = await tasks.restore(
+        me,
+        workspace.id,
+        project.id,
+        'task-1',
+      );
+
+      expect(result.archivedAt).toBeNull();
+      expect(writes()[0].args.set).toMatchObject({
+        archivedAt: null,
+        updatedAt: expect.any(Date),
+      });
+      expect(writes()[1].args.values).toEqual({
+        taskId: 'task-1',
+        userId: me,
+        field: 'archived',
+        oldValue: true,
+        newValue: false,
+      });
+    });
+
+    it('does not write history when restoring an active task', async () => {
+      const tasks = service([...locked, [taskRow()], [taskRow()], []]);
+
+      const result = await tasks.restore(
+        me,
+        workspace.id,
+        project.id,
+        'task-1',
+      );
+
+      expect(result.archivedAt).toBeNull();
+      expect(writes()).toEqual([]);
+    });
+
+    it.each([
+      ['archive', 'archive'],
+      ['restore', 'restore'],
+      ['delete', 'remove'],
+    ] as const)(
+      'lets only a Project Admin %s and answers 404 to a non-member',
+      async (_, method) => {
+        const developer = service([
+          [workspace],
+          [{ role: 'member' }],
+          access('member', 'developer'),
+        ]);
+        expect(
+          await errorOf(
+            developer[method](me, workspace.id, project.id, 'task-1'),
+          ),
+        ).toMatchObject({ status: 403 });
+        expect(writes()).toEqual([]);
+
+        const outsider = service([
+          [workspace],
+          [{ role: 'admin' }],
+          access('admin', null),
+        ]);
+        expect(
+          await errorOf(
+            outsider[method](me, workspace.id, project.id, 'task-1'),
+          ),
+        ).toMatchObject({ status: 404 });
+      },
+    );
+
+    it('permanently deletes a task and answers 404 when it is already gone', async () => {
+      const tasks = service([...locked, [{ id: 'task-1' }]]);
+
+      await tasks.remove(me, workspace.id, project.id, 'task-1');
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+
+      const missing = service([...locked, []]);
+      expect(
+        await errorOf(missing.remove(me, workspace.id, project.id, 'missing')),
+      ).toMatchObject({ status: 404 });
+    });
   });
 
   describe('findHistory', () => {
@@ -621,7 +773,7 @@ describe('TasksService', () => {
     it('appends a new checklist item after the last position', async () => {
       const tasks = service([
         ...locked,
-        [{ id: 'task-1' }],
+        [{ id: 'task-1', archivedAt: null }],
         [{ max: '1024' }],
         [checklistRow({ id: 'item-2', text: 'Next', position: '2048' })],
       ]);
@@ -664,7 +816,12 @@ describe('TasksService', () => {
     it('changes only the given checklist fields', async () => {
       const item = checklistRow();
       const updated = checklistRow({ text: 'Edited', isDone: true });
-      const tasks = service([...locked, [{ id: 'task-1' }], [item], [updated]]);
+      const tasks = service([
+        ...locked,
+        [{ id: 'task-1', archivedAt: null }],
+        [item],
+        [updated],
+      ]);
 
       const result = await tasks.updateChecklistItem(
         me,
@@ -689,7 +846,11 @@ describe('TasksService', () => {
 
     it('does not update a checklist item for a no-op', async () => {
       const item = checklistRow();
-      const tasks = service([...locked, [{ id: 'task-1' }], [item]]);
+      const tasks = service([
+        ...locked,
+        [{ id: 'task-1', archivedAt: null }],
+        [item],
+      ]);
 
       const result = await tasks.updateChecklistItem(
         me,
@@ -705,7 +866,11 @@ describe('TasksService', () => {
     });
 
     it('answers 404 when the checklist item is not in the task', async () => {
-      const tasks = service([...locked, [{ id: 'task-1' }], []]);
+      const tasks = service([
+        ...locked,
+        [{ id: 'task-1', archivedAt: null }],
+        [],
+      ]);
 
       expect(
         await errorOf(
@@ -721,10 +886,46 @@ describe('TasksService', () => {
       ).toMatchObject({ status: 404 });
     });
 
+    it.each([
+      'addChecklistItem',
+      'updateChecklistItem',
+      'removeChecklistItem',
+    ] as const)(
+      'answers 409 task_archived when %s is called on an archived task',
+      async (method) => {
+        const archived = {
+          id: 'task-1',
+          archivedAt: new Date('2026-12-21T09:00:00Z'),
+        };
+        const tasks = service([...locked, [archived]]);
+        const args =
+          method === 'addChecklistItem'
+            ? [me, workspace.id, project.id, 'task-1', { text: 'Step' }]
+            : method === 'updateChecklistItem'
+              ? [
+                  me,
+                  workspace.id,
+                  project.id,
+                  'task-1',
+                  'item-1',
+                  { isDone: true },
+                ]
+              : [me, workspace.id, project.id, 'task-1', 'item-1'];
+        const call = (
+          tasks[method] as (...callArgs: unknown[]) => Promise<unknown>
+        ).bind(tasks);
+        expect(await errorOf(call(...args))).toMatchObject({
+          status: 409,
+          body: { errorCode: 'task_archived' },
+        });
+        expect(writes()).toEqual([]);
+      },
+    );
+
     it('deletes a checklist item and answers 404 when it is already gone', async () => {
       const tasks = service([
         ...locked,
-        [{ id: 'task-1' }],
+        [{ id: 'task-1', archivedAt: null }],
         [{ id: 'item-1' }],
       ]);
 
@@ -737,7 +938,11 @@ describe('TasksService', () => {
       );
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
 
-      const missing = service([...locked, [{ id: 'task-1' }], []]);
+      const missing = service([
+        ...locked,
+        [{ id: 'task-1', archivedAt: null }],
+        [],
+      ]);
       expect(
         await errorOf(
           missing.removeChecklistItem(

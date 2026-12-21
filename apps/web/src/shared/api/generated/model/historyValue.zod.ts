@@ -16,6 +16,7 @@ export const HistoryValue = zod.union([
     id: zod.uuid().regex(historyValueTwoIdRegExp),
     label: zod.string(),
   }),
+  zod.boolean(),
   zod.literal(null).nullable(),
 ]);
 

@@ -43,6 +43,8 @@ export const ErrorCodeSchema = z
     // 409 on renaming a project: the project has tasks already, so its key is
     // immutable (KAN-122).
     'project_key_locked',
+    // 409 on editing an archived task or its checklist: restore it first.
+    'task_archived',
     // 409 on creating a channel: a channel with this name (in any case) is
     // already in the project, public or private.
     'channel_name_taken',

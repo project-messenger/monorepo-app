@@ -26,6 +26,7 @@ export const ErrorResponse = zod.object({
       "already_project_member",
       "project_key_taken",
       "project_key_locked",
+      "task_archived",
       "channel_name_taken",
       "already_channel_member",
       "already_group_member",

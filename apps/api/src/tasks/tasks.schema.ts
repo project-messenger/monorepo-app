@@ -10,7 +10,15 @@ export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
 
 /** The fields that task history records. */
 export const TaskHistoryFieldSchema = z
-  .enum(['title', 'description', 'status', 'priority', 'dueDate', 'assignee'])
+  .enum([
+    'title',
+    'description',
+    'status',
+    'priority',
+    'dueDate',
+    'assignee',
+    'archived',
+  ])
   .meta({ id: 'TaskHistoryField' });
 export type TaskHistoryField = z.infer<typeof TaskHistoryFieldSchema>;
 
@@ -26,7 +34,7 @@ const HistoryReferenceSchema = z.object({
  * status and assignee; `null` when the field was absent.
  */
 export const HistoryValueSchema = z
-  .union([z.string(), HistoryReferenceSchema, z.null()])
+  .union([z.string(), HistoryReferenceSchema, z.boolean(), z.null()])
   .meta({ id: 'HistoryValue' });
 export type HistoryValue = z.infer<typeof HistoryValueSchema>;
 
@@ -120,6 +128,7 @@ export const TaskCardSchema = z
     assignee: TaskUserSchema.nullable(),
     author: TaskUserSchema,
     source: TaskSourceSchema.nullable(),
+    archivedAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
   })
@@ -234,6 +243,12 @@ export const TaskListQuerySchema = z.object({
   dueTo: TaskDateSchema.optional(),
   sourceConversationId: idSchema.optional(),
   sourceMessageId: MessageIdSchema.optional(),
+  archived: z
+    .enum(['true', 'false'])
+    .describe(
+      'Only archived tasks when `true`; active tasks when `false` or omitted.',
+    )
+    .optional(),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuerySchema>;
 

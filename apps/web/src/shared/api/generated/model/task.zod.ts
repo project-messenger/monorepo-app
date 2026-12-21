@@ -33,6 +33,9 @@ export const taskSourceOneConversationIdRegExp = new RegExp(
 export const taskSourceOneMessageIdMax = 19;
 
 export const taskSourceOneMessageIdRegExp = new RegExp("^[1-9][0-9]{0,18}$");
+export const taskArchivedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
 export const taskCreatedAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
@@ -86,6 +89,10 @@ export const Task = zod.object({
     }),
     zod.literal(null),
   ]),
+  archivedAt: zod.iso
+    .datetime({ offset: true })
+    .regex(taskArchivedAtRegExp)
+    .nullable(),
   createdAt: zod.iso.datetime({ offset: true }).regex(taskCreatedAtRegExp),
   updatedAt: zod.iso.datetime({ offset: true }).regex(taskUpdatedAtRegExp),
   description: zod.string(),

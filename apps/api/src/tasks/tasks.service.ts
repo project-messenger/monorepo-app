@@ -1,5 +1,7 @@
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +12,7 @@ import {
   eq,
   gte,
   isNotNull,
+  isNull,
   lte,
   or,
   sql,
@@ -27,6 +30,10 @@ import {
   findProjectMemberAccess,
   projectNotFound,
 } from '../projects/project-access.js';
+import {
+  canArchiveTask,
+  canDeleteTask,
+} from '../projects/project-permissions.js';
 import { projectMembers, projects } from '../projects/projects.table.js';
 import { users } from '../users/users.table.js';
 import { lockMembership } from '../workspaces/workspace-locks.js';
@@ -73,6 +80,7 @@ const taskRowColumns = {
   position: tasks.position,
   sourceConversationId: tasks.sourceConversationId,
   sourceMessageId: tasks.sourceMessageId,
+  archivedAt: tasks.archivedAt,
   createdAt: tasks.createdAt,
   updatedAt: tasks.updatedAt,
 };
@@ -104,6 +112,7 @@ type TaskRow = {
   position: string;
   sourceConversationId: string | null;
   sourceMessageId: string | null;
+  archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -119,7 +128,13 @@ type ChecklistRow = {
 
 type PendingHistory = {
   field:
-    'title' | 'description' | 'status' | 'priority' | 'dueDate' | 'assignee';
+    | 'title'
+    | 'description'
+    | 'status'
+    | 'priority'
+    | 'dueDate'
+    | 'assignee'
+    | 'archived';
   oldValue: HistoryValue;
   newValue: HistoryValue;
 };
@@ -201,6 +216,7 @@ function toTaskCard(row: TaskRow): TaskCard {
             messageId: row.sourceMessageId,
           }
         : null,
+    archivedAt: row.archivedAt === null ? null : row.archivedAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -227,6 +243,12 @@ function toChecklistItem(row: ChecklistRow): TaskChecklistItem {
 
 function taskNotFound() {
   return new NotFoundException('Task not found');
+}
+
+function taskArchived() {
+  return new ConflictException('Task is archived', {
+    errorCode: 'task_archived',
+  });
 }
 
 function checklistItemNotFound() {
@@ -287,7 +309,12 @@ export class TasksService {
     query: TaskListQuery,
   ): Promise<TaskCard[]> {
     await findProjectMemberAccess(this.db, userId, workspaceId, projectId);
-    const conditions: SQL[] = [eq(tasks.projectId, projectId)];
+    const conditions: SQL[] = [
+      eq(tasks.projectId, projectId),
+      query.archived === 'true'
+        ? isNotNull(tasks.archivedAt)
+        : isNull(tasks.archivedAt),
+    ];
     if (query.statusId !== undefined) {
       conditions.push(eq(tasks.statusId, query.statusId));
     }
@@ -440,6 +467,7 @@ export class TasksService {
         await lockProject(tx, projectId);
         const current = await findTaskRow(tx, projectId, taskId);
         if (!current) throw taskNotFound();
+        if (current.archivedAt !== null) throw taskArchived();
 
         const changes: Partial<typeof tasks.$inferInsert> = {};
         const history: PendingHistory[] = [];
@@ -549,6 +577,136 @@ export class TasksService {
     );
   }
 
+  /**
+   * Archives a task (KAN-122). Only a Project Admin. The task keeps its
+   * status, position, checklist, history and source but is hidden from active
+   * lists (`GET /tasks` without `archived=true`). Archiving an archived task
+   * is a no-op without a history row.
+   */
+  async archive(
+    userId: string,
+    workspaceId: string,
+    projectId: string,
+    taskId: string,
+  ): Promise<Task> {
+    return withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        await lockMembership(tx, userId, workspaceId);
+        const { projectRole } = await findProjectMemberAccess(
+          tx,
+          userId,
+          workspaceId,
+          projectId,
+        );
+        if (!canArchiveTask(projectRole)) {
+          throw new ForbiddenException(
+            'Only a Project Admin may archive tasks',
+          );
+        }
+        await lockProject(tx, projectId);
+        const current = await findTaskRow(tx, projectId, taskId);
+        if (!current) throw taskNotFound();
+        if (current.archivedAt !== null) {
+          return loadFullTask(tx, projectId, taskId);
+        }
+        const now = new Date();
+        await tx
+          .update(tasks)
+          .set({ archivedAt: now, updatedAt: now })
+          .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)));
+        await tx.insert(taskHistory).values({
+          taskId,
+          userId,
+          field: 'archived',
+          oldValue: false,
+          newValue: true,
+        });
+        return loadFullTask(tx, projectId, taskId);
+      }),
+    );
+  }
+
+  /**
+   * Restores an archived task to active lists (KAN-122). Only a Project
+   * Admin. The status, position and position in the column stay unchanged;
+   * restoring an active task is a no-op without a history row.
+   */
+  async restore(
+    userId: string,
+    workspaceId: string,
+    projectId: string,
+    taskId: string,
+  ): Promise<Task> {
+    return withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        await lockMembership(tx, userId, workspaceId);
+        const { projectRole } = await findProjectMemberAccess(
+          tx,
+          userId,
+          workspaceId,
+          projectId,
+        );
+        if (!canArchiveTask(projectRole)) {
+          throw new ForbiddenException(
+            'Only a Project Admin may restore tasks',
+          );
+        }
+        await lockProject(tx, projectId);
+        const current = await findTaskRow(tx, projectId, taskId);
+        if (!current) throw taskNotFound();
+        if (current.archivedAt === null) {
+          return loadFullTask(tx, projectId, taskId);
+        }
+        const now = new Date();
+        await tx
+          .update(tasks)
+          .set({ archivedAt: null, updatedAt: now })
+          .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)));
+        await tx.insert(taskHistory).values({
+          taskId,
+          userId,
+          field: 'archived',
+          oldValue: true,
+          newValue: false,
+        });
+        return loadFullTask(tx, projectId, taskId);
+      }),
+    );
+  }
+
+  /**
+   * Permanently deletes a task (KAN-122). Only a Project Admin. Checklist
+   * and history go by ON DELETE CASCADE; the task number is never reused and
+   * the project key stays locked because next_task_number keeps growing.
+   */
+  async remove(
+    userId: string,
+    workspaceId: string,
+    projectId: string,
+    taskId: string,
+  ): Promise<void> {
+    return withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        await lockMembership(tx, userId, workspaceId);
+        const { projectRole } = await findProjectMemberAccess(
+          tx,
+          userId,
+          workspaceId,
+          projectId,
+        );
+        if (!canDeleteTask(projectRole)) {
+          throw new ForbiddenException('Only a Project Admin may delete tasks');
+        }
+        await lockProject(tx, projectId);
+        const deleted = await tx
+          .delete(tasks)
+          .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)))
+          .returning({ id: tasks.id });
+        if (deleted.length === 0) throw taskNotFound();
+      }),
+    );
+  }
+
   async findHistory(
     userId: string,
     workspaceId: string,
@@ -600,7 +758,7 @@ export class TasksService {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
         await lockProject(tx, projectId);
-        await requireTask(tx, projectId, taskId);
+        await requireActiveTask(tx, projectId, taskId);
         const position = await nextChecklistPosition(tx, taskId);
         const [inserted] = await tx
           .insert(taskChecklistItems)
@@ -630,7 +788,7 @@ export class TasksService {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
         await lockProject(tx, projectId);
-        await requireTask(tx, projectId, taskId);
+        await requireActiveTask(tx, projectId, taskId);
         const [item] = await tx
           .select(checklistColumns)
           .from(taskChecklistItems)
@@ -680,7 +838,7 @@ export class TasksService {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
         await lockProject(tx, projectId);
-        await requireTask(tx, projectId, taskId);
+        await requireActiveTask(tx, projectId, taskId);
         const deleted = await tx
           .delete(taskChecklistItems)
           .where(
@@ -809,14 +967,15 @@ async function requireAccessibleChannelMessage(
   if (!message) throw deleteSourceMessageNotFound();
 }
 
-async function requireTask(
+async function requireActiveTask(
   tx: Transaction,
   projectId: string,
   taskId: string,
 ): Promise<void> {
   const [task] = await tx
-    .select({ id: tasks.id })
+    .select({ id: tasks.id, archivedAt: tasks.archivedAt })
     .from(tasks)
     .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)));
   if (!task) throw taskNotFound();
+  if (task.archivedAt !== null) throw taskArchived();
 }

@@ -12,7 +12,7 @@ import type { Database } from '../database/database.js';
 import { isUniqueViolation } from '../database/constraint-violation.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import { DEFAULT_TASK_STATUSES } from '../tasks/task-statuses.js';
-import { tasks, taskStatuses } from '../tasks/tasks.table.js';
+import { taskStatuses } from '../tasks/tasks.table.js';
 import {
   lockMembership,
   workspaceNotFound,
@@ -251,12 +251,14 @@ export class ProjectsService {
               key: projects.key,
               name: projects.name,
               description: projects.description,
+              nextTaskNumber: projects.nextTaskNumber,
             })
             .from(projects)
             .where(eq(projects.id, projectId))
             .for('update');
           if (!locked) throw new NotFoundException('Project not found');
-          const keyChanges = body.key !== undefined && body.key !== locked.key;
+          const { nextTaskNumber, ...project } = locked;
+          const keyChanges = body.key !== undefined && body.key !== project.key;
           // The same key after normalization is a true no-op: no task lookup,
           // no key change and no updatedAt bump, even after the first task.
           if (
@@ -265,7 +267,7 @@ export class ProjectsService {
             body.description === undefined &&
             !keyChanges
           ) {
-            return { ...locked, role: projectRole };
+            return { ...project, role: projectRole };
           }
           const changes: Partial<typeof projects.$inferInsert> = {
             updatedAt: new Date(),
@@ -275,12 +277,9 @@ export class ProjectsService {
             changes.description = body.description;
           }
           if (keyChanges) {
-            const [task] = await tx
-              .select({ id: tasks.id })
-              .from(tasks)
-              .where(eq(tasks.projectId, projectId))
-              .limit(1);
-            if (task) {
+            // The counter is incremented when a task is created and never
+            // decremented: deleting every task must not unlock the key.
+            if (nextTaskNumber > 1) {
               throw new ConflictException(
                 'The project has tasks already: its key cannot change',
                 { errorCode: 'project_key_locked' },

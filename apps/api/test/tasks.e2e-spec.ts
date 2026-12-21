@@ -518,6 +518,7 @@ describe('Tasks (e2e)', () => {
         assignee: null,
         author: { id: owner.id, name: 'Olga Owner' },
         source: null,
+        archivedAt: null,
         checklist: [],
         createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
         updatedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
@@ -1219,6 +1220,260 @@ describe('Tasks (e2e)', () => {
     });
   });
 
+  describe('archive, restore and delete', () => {
+    it('archives a task, hides it from active lists, shows it in the archive and restores it', async () => {
+      const [, second] = await statusesOf();
+      const open = await defaultChannelOf();
+      const messageId = await createMessage(open, owner.id, 'Source');
+      const task = await createTask(owner, {
+        title: 'Archive me',
+        description: 'Details',
+        statusId: second.id,
+        assigneeId: dev.id,
+        priority: 'high',
+        dueDate: '2026-12-31',
+        checklist: [{ text: 'Step', isDone: true }],
+        source: { conversationId: open, messageId },
+      });
+
+      const archived = await http(lead)
+        .post(`${taskPath(task.id)}/archive`)
+        .expect(200);
+      expect(archived.body).toMatchObject({
+        id: task.id,
+        key: task.key,
+        status: task.status,
+        position: task.position,
+        assignee: task.assignee,
+        source: task.source,
+        checklist: task.checklist,
+        archivedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
+      });
+
+      const active = await http(dev).get(tasksPath()).expect(200);
+      expect(active.body).toEqual([]);
+      const explicitActive = await http(dev)
+        .get(tasksPath())
+        .query({ archived: 'false' })
+        .expect(200);
+      expect(explicitActive.body).toEqual([]);
+      const archiveList = await http(dev)
+        .get(tasksPath())
+        .query({ archived: 'true' })
+        .expect(200);
+      expect(archiveList.body.map((card: { id: string }) => card.id)).toEqual([
+        task.id,
+      ]);
+      expect(archiveList.body[0]).toMatchObject({
+        id: task.id,
+        archivedAt: archived.body.archivedAt,
+      });
+      expect(archiveList.body[0]).not.toHaveProperty('description');
+      expect(archiveList.body[0]).not.toHaveProperty('checklist');
+
+      const fetched = await http(dev).get(taskPath(task.id)).expect(200);
+      expect(fetched.body).toEqual(archived.body);
+      expect(fetched.body).toMatchObject({
+        description: 'Details',
+        checklist: task.checklist,
+      });
+
+      const history = await historyOf(task.id);
+      expect(history).toHaveLength(1);
+      expect(history[0]).toMatchObject({
+        author: { id: lead.id, name: 'Lena Lead' },
+        field: 'archived',
+        oldValue: false,
+        newValue: true,
+      });
+
+      // Archiving an archived task is a no-op without history.
+      const archivedAgain = await http(lead)
+        .post(`${taskPath(task.id)}/archive`)
+        .expect(200);
+      expect(archivedAgain.body.archivedAt).toBe(archived.body.archivedAt);
+      expect(await historyOf(task.id)).toHaveLength(1);
+
+      const restored = await http(lead)
+        .post(`${taskPath(task.id)}/restore`)
+        .expect(200);
+      expect(restored.body).toMatchObject({
+        id: task.id,
+        archivedAt: null,
+        status: task.status,
+        position: task.position,
+        assignee: task.assignee,
+        source: task.source,
+        checklist: task.checklist,
+      });
+      const activeAfter = await http(dev).get(tasksPath()).expect(200);
+      expect(activeAfter.body.map((card: { id: string }) => card.id)).toEqual([
+        task.id,
+      ]);
+      const archiveAfter = await http(dev)
+        .get(tasksPath())
+        .query({ archived: 'true' })
+        .expect(200);
+      expect(archiveAfter.body).toEqual([]);
+
+      const historyAfter = await historyOf(task.id);
+      expect(historyAfter).toHaveLength(2);
+      expect(historyAfter[1]).toMatchObject({
+        author: { id: lead.id, name: 'Lena Lead' },
+        field: 'archived',
+        oldValue: true,
+        newValue: false,
+      });
+
+      // Restoring an active task is a no-op without history.
+      const restoredAgain = await http(lead)
+        .post(`${taskPath(task.id)}/restore`)
+        .expect(200);
+      expect(restoredAgain.body.archivedAt).toBeNull();
+      expect(await historyOf(task.id)).toHaveLength(2);
+
+      await http(dev).get(tasksPath()).query({ archived: 'yes' }).expect(400);
+    });
+
+    it('makes an archived task read-only until restored', async () => {
+      const task = await createTask(owner, { title: 'Read only' });
+      const item = await http(dev)
+        .post(checklistPath(task.id))
+        .send({ text: 'Step' })
+        .expect(201);
+      await http(lead)
+        .post(`${taskPath(task.id)}/archive`)
+        .expect(200);
+
+      const patch = await http(dev)
+        .patch(taskPath(task.id))
+        .send({ title: 'Changed' })
+        .expect(409);
+      expect(patch.body).toMatchObject({ errorCode: 'task_archived' });
+      const add = await http(dev)
+        .post(checklistPath(task.id))
+        .send({ text: 'Another' })
+        .expect(409);
+      expect(add.body).toMatchObject({ errorCode: 'task_archived' });
+      const updateItem = await http(dev)
+        .patch(checklistItemPath(task.id, item.body.id))
+        .send({ isDone: true })
+        .expect(409);
+      expect(updateItem.body).toMatchObject({ errorCode: 'task_archived' });
+      const deleteItem = await http(dev)
+        .delete(checklistItemPath(task.id, item.body.id))
+        .expect(409);
+      expect(deleteItem.body).toMatchObject({ errorCode: 'task_archived' });
+
+      const unchanged = await http(dev).get(taskPath(task.id)).expect(200);
+      expect(unchanged.body).toMatchObject({
+        title: 'Read only',
+        archivedAt: expect.any(String),
+        checklist: [{ id: item.body.id, text: 'Step', isDone: false }],
+      });
+      await http(dev).get(historyPath(task.id)).expect(200);
+
+      await http(lead)
+        .post(`${taskPath(task.id)}/restore`)
+        .expect(200);
+      await http(dev)
+        .patch(taskPath(task.id))
+        .send({ title: 'Changed' })
+        .expect(200);
+      await http(dev)
+        .patch(checklistItemPath(task.id, item.body.id))
+        .send({ isDone: true })
+        .expect(200);
+    });
+
+    it('allows only a Project Admin to archive, restore or delete a task', async () => {
+      const task = await createTask(owner, { title: 'Guarded' });
+
+      for (const who of [outsider, admin, stranger]) {
+        await http(who)
+          .post(`${taskPath(task.id)}/archive`)
+          .expect(404);
+        await http(who)
+          .post(`${taskPath(task.id)}/restore`)
+          .expect(404);
+        await http(who).delete(taskPath(task.id)).expect(404);
+      }
+      await http(dev)
+        .post(`${taskPath(task.id)}/archive`)
+        .expect(403);
+      await http(lead)
+        .post(`${taskPath(task.id)}/archive`)
+        .expect(200);
+      await http(dev)
+        .post(`${taskPath(task.id)}/restore`)
+        .expect(403);
+      await http(dev).delete(taskPath(task.id)).expect(403);
+
+      const stillThere = await http(dev).get(taskPath(task.id)).expect(200);
+      expect(stillThere.body.archivedAt).toEqual(expect.any(String));
+
+      for (const action of ['archive', 'restore']) {
+        await http(lead)
+          .post(`${taskPath('bad')}/${action}`)
+          .expect(400);
+        await http(lead)
+          .post(`${taskPath(randomUUID())}/${action}`)
+          .expect(404);
+      }
+      await http(lead).delete(taskPath('bad')).expect(400);
+      await http(lead).delete(taskPath(randomUUID())).expect(404);
+    });
+
+    it('deletes a task permanently, cascades checklist and history, and never reuses its number', async () => {
+      const task = await createTask(owner, {
+        title: 'Delete me',
+        checklist: [{ text: 'Step' }],
+      });
+      await http(owner)
+        .patch(taskPath(task.id))
+        .send({ priority: 'high' })
+        .expect(200);
+      expect(await historyOf(task.id)).toHaveLength(1);
+
+      await http(lead).delete(taskPath(task.id)).expect(204);
+
+      await http(owner).get(taskPath(task.id)).expect(404);
+      await http(owner).get(historyPath(task.id)).expect(404);
+      await http(owner).delete(taskPath(task.id)).expect(404);
+      expect(
+        await db
+          .select()
+          .from(taskChecklistItems)
+          .where(eq(taskChecklistItems.taskId, task.id)),
+      ).toEqual([]);
+      expect(
+        await db
+          .select()
+          .from(taskHistory)
+          .where(eq(taskHistory.taskId, task.id)),
+      ).toEqual([]);
+      expect((await http(owner).get(tasksPath()).expect(200)).body).toEqual([]);
+
+      const second = await createTask(owner, { title: 'Second' });
+      expect(second).toMatchObject({ key: 'SITE-2', number: 2 });
+
+      // Deleting an archived task works too.
+      await http(lead)
+        .post(`${taskPath(second.id)}/archive`)
+        .expect(200);
+      await http(lead).delete(taskPath(second.id)).expect(204);
+
+      // Deleting every task must not unlock the project key.
+      const locked = await http(lead)
+        .patch(projectPath())
+        .send({ key: 'OTHER' })
+        .expect(409);
+      expect(locked.body).toMatchObject({ errorCode: 'project_key_locked' });
+      const third = await createTask(owner, { title: 'Third' });
+      expect(third).toMatchObject({ key: 'SITE-3', number: 3 });
+    });
+  });
+
   describe('checklist', () => {
     it('adds, updates and deletes checklist items without writing history', async () => {
       const task = await createTask(owner, { title: 'Checklist task' });
@@ -1721,6 +1976,25 @@ describe('Tasks (e2e)', () => {
     expect(json(task.get.responses['200'])).toEqual(ref('Task'));
     expect(json(task.patch.requestBody)).toEqual(ref('UpdateTaskRequest'));
     expect(json(task.patch.responses['200'])).toEqual(ref('Task'));
+    expect(task.delete.responses['204']).toBeDefined();
+    expect(schemas.TaskCard.properties).toHaveProperty('archivedAt');
+    expect(schemas.Task.properties).toHaveProperty('archivedAt');
+    expect(schemas.TaskHistoryField.enum).toContain('archived');
+
+    for (const action of ['archive', 'restore']) {
+      const path =
+        doc.paths[
+          `/api/workspaces/{id}/projects/{projectId}/tasks/{taskId}/${action}`
+        ];
+      expect(json(path.post.responses['200'])).toEqual(ref('Task'));
+    }
+    const archivedParam = tasksOps.get.parameters.find(
+      (parameter: { name: string }) => parameter.name === 'archived',
+    );
+    expect(archivedParam).toMatchObject({
+      in: 'query',
+      schema: { enum: ['true', 'false'] },
+    });
 
     const history =
       doc.paths[

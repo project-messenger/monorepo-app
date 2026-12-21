@@ -38,6 +38,7 @@ export const TaskHistoryEntry = zod.object({
     "priority",
     "dueDate",
     "assignee",
+    "archived",
   ]),
   oldValue: zod.union([
     zod.string(),
@@ -45,6 +46,7 @@ export const TaskHistoryEntry = zod.object({
       id: zod.uuid().regex(taskHistoryEntryOldValueTwoIdRegExp),
       label: zod.string(),
     }),
+    zod.boolean(),
     zod.literal(null).nullable(),
   ]),
   newValue: zod.union([
@@ -53,6 +55,7 @@ export const TaskHistoryEntry = zod.object({
       id: zod.uuid().regex(taskHistoryEntryNewValueTwoIdRegExp),
       label: zod.string(),
     }),
+    zod.boolean(),
     zod.literal(null).nullable(),
   ]),
   createdAt: zod.iso

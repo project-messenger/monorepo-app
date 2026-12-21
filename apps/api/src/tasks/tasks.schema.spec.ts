@@ -199,7 +199,7 @@ describe('TaskSourceSchema', () => {
 });
 
 describe('TaskListQuerySchema', () => {
-  it('normalizes ids and validates priority and dates', () => {
+  it('normalizes ids and validates priority, dates and archived', () => {
     expect(
       TaskListQuerySchema.parse({
         statusId: CONVERSATION.toUpperCase(),
@@ -209,6 +209,7 @@ describe('TaskListQuerySchema', () => {
         dueTo: '2026-12-31',
         sourceConversationId: CONVERSATION,
         sourceMessageId: '7',
+        archived: 'true',
       }),
     ).toEqual({
       statusId: CONVERSATION,
@@ -218,7 +219,14 @@ describe('TaskListQuerySchema', () => {
       dueTo: '2026-12-31',
       sourceConversationId: CONVERSATION,
       sourceMessageId: '7',
+      archived: 'true',
     });
+    expect(TaskListQuerySchema.safeParse({ archived: 'false' }).success).toBe(
+      true,
+    );
+    expect(TaskListQuerySchema.safeParse({ archived: 'yes' }).success).toBe(
+      false,
+    );
     expect(TaskListQuerySchema.safeParse({ statusId: 'bad' }).success).toBe(
       false,
     );
@@ -244,6 +252,8 @@ describe('HistoryValueSchema', () => {
       id: USER,
       label: 'Ann',
     });
+    expect(HistoryValueSchema.parse(true)).toBe(true);
+    expect(HistoryValueSchema.parse(false)).toBe(false);
     expect(HistoryValueSchema.parse(null)).toBeNull();
     expect(HistoryValueSchema.safeParse(42).success).toBe(false);
   });
