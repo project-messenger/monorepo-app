@@ -1,0 +1,215 @@
+import type { ReactNode } from "react";
+import { useEffect } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  ACCESS_DENIED_ACTION,
+  ACCESS_DENIED_DESCRIPTION,
+  ACCESS_DENIED_TITLE,
+  ERROR_TEXT,
+  LOADING_TEXT,
+} from "../config/guard-messages";
+import { PermissionGuard } from "./permission-guard";
+import { getWorkspacesControllerFindOneQueryKey } from "@/shared/api";
+import { server } from "@/shared/api/mocks/node";
+import { API_URL, ROUTES } from "@/shared/config";
+
+const WORKSPACE_A = "6f1c1c3e-0000-4000-8000-000000000001";
+const WORKSPACE_B = "6f1c1c3e-0000-4000-8000-000000000002";
+const PROTECTED_TEXT = "защищённый контент";
+
+let workspaceId = WORKSPACE_A;
+
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ workspaceId }),
+}));
+
+const ALLOWED_ROLES = ["owner", "admin"] as const;
+
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+}
+
+function workspaceUrl(id: string) {
+  return `${API_URL}/api/workspaces/${id}`;
+}
+
+function mockWorkspace(id: string, role: "owner" | "admin" | "member") {
+  server.use(
+    http.get(workspaceUrl(id), () =>
+      HttpResponse.json({ id, name: "Orbital", role }),
+    ),
+  );
+}
+
+function guardTree(queryClient: QueryClient, children: ReactNode) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <PermissionGuard allowedRoles={ALLOWED_ROLES}>{children}</PermissionGuard>
+    </QueryClientProvider>
+  );
+}
+
+function renderGuard(
+  children: ReactNode = <p>{PROTECTED_TEXT}</p>,
+  queryClient: QueryClient = createQueryClient(),
+) {
+  return { queryClient, ...render(guardTree(queryClient, children)) };
+}
+
+function ProtectedContent({ onMount }: { onMount: () => void }) {
+  useEffect(() => {
+    onMount();
+  }, [onMount]);
+
+  return <p>{PROTECTED_TEXT}</p>;
+}
+
+beforeEach(() => {
+  workspaceId = WORKSPACE_A;
+});
+
+describe("PermissionGuard", () => {
+  it("показывает загрузку, пока роль не загружена", () => {
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () => new Promise(() => {})),
+    );
+
+    renderGuard();
+
+    expect(screen.getByRole("status")).toHaveTextContent(LOADING_TEXT);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: ACCESS_DENIED_TITLE }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each(["owner", "admin"] as const)(
+    "разрешает доступ роли %s",
+    async (role) => {
+      mockWorkspace(WORKSPACE_A, role);
+
+      renderGuard();
+
+      expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    },
+  );
+
+  it("запрещает доступ участнику и не монтирует защищённый контент", async () => {
+    const protectedEffect = vi.fn();
+    mockWorkspace(WORKSPACE_A, "member");
+
+    renderGuard(<ProtectedContent onMount={protectedEffect} />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: ACCESS_DENIED_TITLE,
+      }),
+    ).toBeVisible();
+    expect(screen.getByText(ACCESS_DENIED_DESCRIPTION)).toBeVisible();
+    const link = screen.getByRole("link", { name: ACCESS_DENIED_ACTION });
+    expect(link).toHaveAttribute("href", ROUTES.workspaceMembers(workspaceId));
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+  });
+
+  it("показывает ошибку, если роль не загрузилась", async () => {
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    renderGuard();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: ACCESS_DENIED_TITLE }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("переключается на загрузку и запрет при смене пространства", async () => {
+    let releaseWorkspaceB!: () => void;
+    let notifyWorkspaceBStarted!: () => void;
+    const workspaceBResponse = new Promise<void>((resolve) => {
+      releaseWorkspaceB = resolve;
+    });
+    const workspaceBStarted = new Promise<void>((resolve) => {
+      notifyWorkspaceBStarted = resolve;
+    });
+
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json({ id: WORKSPACE_A, name: "Orbital", role: "owner" }),
+      ),
+      http.get(workspaceUrl(WORKSPACE_B), async () => {
+        notifyWorkspaceBStarted();
+        await workspaceBResponse;
+        return HttpResponse.json({
+          id: WORKSPACE_B,
+          name: "Orbital",
+          role: "member",
+        });
+      }),
+    );
+
+    const { queryClient, rerender } = renderGuard();
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+
+    workspaceId = WORKSPACE_B;
+    rerender(guardTree(queryClient, <p>{PROTECTED_TEXT}</p>));
+
+    await workspaceBStarted;
+    expect(screen.getByRole("status")).toHaveTextContent(LOADING_TEXT);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+
+    releaseWorkspaceB();
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: ACCESS_DENIED_TITLE,
+      }),
+    ).toBeVisible();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("сохраняет доступ по кэшированной роли при ошибке фонового обновления", async () => {
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+
+    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+
+    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
+
+    await queryClient.refetchQueries({
+      queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+    });
+
+    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

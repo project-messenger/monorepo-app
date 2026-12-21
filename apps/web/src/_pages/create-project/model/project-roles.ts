@@ -26,15 +26,22 @@ function isProjectRole(value: string | null): value is ProjectRole {
   return PROJECT_ROLE_ITEMS.some((item) => item.value === value);
 }
 
+/** Роли, которым разрешено создавать проект: Owner и Admin; Member — нет («Создание проектов», docs/permissions.md). */
+const PROJECT_CREATE_ALLOWED_ROLES: readonly WorkspaceRole[] = [
+  "owner",
+  "admin",
+];
+
 /** Создать проект вправе Owner и Admin; Member — нет («Создание проектов», docs/permissions.md). */
 function canCreateProject(role: WorkspaceRole | undefined): boolean {
-  return role === "owner" || role === "admin";
+  return role !== undefined && PROJECT_CREATE_ALLOWED_ROLES.includes(role);
 }
 
 export {
   PROJECT_ROLE_LABELS,
   PROJECT_ROLE_ITEMS,
   DEFAULT_PROJECT_ROLE,
+  PROJECT_CREATE_ALLOWED_ROLES,
   isProjectRole,
   canCreateProject,
 };

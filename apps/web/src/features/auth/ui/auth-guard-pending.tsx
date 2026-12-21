@@ -4,7 +4,7 @@ import { cva } from "class-variance-authority";
 
 import { Typography } from "@/shared/ui/typography";
 
-const LOADING_TEXT = "Загрузка…";
+import { LOADING_TEXT } from "../config/guard-messages";
 
 const pendingContainerVariants = cva("grid place-items-center", {
   variants: {
