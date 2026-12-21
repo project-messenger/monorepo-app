@@ -10,6 +10,7 @@ type LandingHeaderAuthLinksProps = {
 
 function LandingHeaderAuthLinks({ mode }: LandingHeaderAuthLinksProps) {
   const isMobile = mode === "mobile";
+  const loginVariant = isMobile ? "outline" : "ghost";
 
   return (
     <div
@@ -20,8 +21,7 @@ function LandingHeaderAuthLinks({ mode }: LandingHeaderAuthLinksProps) {
       }
     >
       {authLinks.map(({ href, label }) => {
-        const variant =
-          href === ROUTES.LOGIN ? (isMobile ? "outline" : "ghost") : "default";
+        const variant = href === ROUTES.LOGIN ? loginVariant : "default";
         const link = <Link href={href} role="link" />;
 
         if (isMobile) {

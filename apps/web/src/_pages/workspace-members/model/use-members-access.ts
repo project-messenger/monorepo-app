@@ -150,11 +150,12 @@ function useMembersAccess(workspaceId: string): UseMembersAccessResult {
     ? canManageInvitations(currentUserRole)
     : false;
 
-  const pendingUserId = changeRole.isPending
-    ? (changeRole.variables?.userId ?? null)
-    : removeMember.isPending
-      ? (removeMember.variables?.userId ?? null)
-      : null;
+  let pendingUserId: string | null = null;
+  if (changeRole.isPending) {
+    pendingUserId = changeRole.variables?.userId ?? null;
+  } else if (removeMember.isPending) {
+    pendingUserId = removeMember.variables?.userId ?? null;
+  }
   const pendingInvitationId = cancelInvitation.isPending
     ? (cancelInvitation.variables?.invitationId ?? null)
     : null;
