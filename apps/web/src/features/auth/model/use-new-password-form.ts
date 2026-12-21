@@ -75,6 +75,7 @@ export function useNewPasswordForm(token: string) {
   return {
     passwordField,
     passwordError: errors.password,
-    handleSubmit: onFormSubmit,
+    isPending: resetPassword.isPending,
+    onFormSubmit,
   };
 }

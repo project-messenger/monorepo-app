@@ -94,6 +94,36 @@ describe("NewPasswordForm", () => {
     );
   });
 
+  it("disables the password field and submit button while the request is pending", async () => {
+    const user = userEvent.setup();
+    let releaseRequest: () => void = () => {};
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    server.use(
+      http.post(resetPasswordUrl, async () => {
+        await requestGate;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderForm();
+
+    const passwordInput = screen.getByLabelText("Новый пароль");
+    await user.type(passwordInput, "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    const pendingButton = await screen.findByRole("button", {
+      name: "Сохраняем…",
+    });
+    expect(passwordInput).toBeDisabled();
+    expect(pendingButton).toBeDisabled();
+
+    releaseRequest();
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+  });
+
   it("replaces an invalid reset link without showing a generic error toast", async () => {
     const user = userEvent.setup();
     server.use(
