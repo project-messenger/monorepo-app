@@ -7,6 +7,7 @@ import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { Toaster } from "@/shared/ui/sonner";
 import { AuthProvider } from "@/features/auth";
+import { InviteNotificationListener } from "../api/invite-notification-listener";
 import { QueryProvider } from "../api/query-provider";
 
 const inter = Inter({
@@ -53,7 +54,10 @@ export function RootLayout({ children }: LayoutProps<"/">) {
         >
           <NuqsAdapter>
             <QueryProvider>
-              <AuthProvider>{children}</AuthProvider>
+              <AuthProvider>
+                <InviteNotificationListener />
+                {children}
+              </AuthProvider>
             </QueryProvider>
           </NuqsAdapter>
           <Toaster />
