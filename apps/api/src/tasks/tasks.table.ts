@@ -39,9 +39,10 @@ export const taskHistoryField = pgEnum(
 );
 
 /**
- * A column of a project's task board (KAN-122). Every project gets the four
- * base statuses on creation; KAN-121 adds their management. The position is
- * a bigint with a 1024 step, sent as a decimal string.
+ * A column of a project's task board (KAN-122, management KAN-121). Every
+ * project gets the four base statuses on creation; a project always keeps at
+ * least one. The position is a bigint with a 1024 step, sent as a decimal
+ * string.
  */
 export const taskStatuses = pgTable(
   'task_statuses',
@@ -71,6 +72,12 @@ export const taskStatuses = pgTable(
     // The pair a task's composite foreign key points at: a task status must
     // belong to the task's own project.
     unique('task_statuses_id_project_id_unique').on(t.id, t.projectId),
+    // Board columns in (position, id) order (KAN-121).
+    index('task_statuses_project_position_idx').on(
+      t.projectId,
+      t.position,
+      t.id,
+    ),
     check(
       'task_statuses_name_length',
       sql`char_length(${t.name}) BETWEEN 1 AND 100`,
@@ -98,6 +105,8 @@ export const tasks = pgTable(
     dueDate: date('due_date', { mode: 'string' }),
     // Position in the status column, bigint sent as a decimal string.
     position: bigint('position', { mode: 'string' }).notNull(),
+    // Null when the task is not blocked; otherwise the reason (KAN-121).
+    blockedReason: text('blocked_reason'),
     // Always `channel` when a source exists: a task comes only from a channel
     // message. The NOT NULL is needed for the composite foreign key to the
     // conversation to be checked (MATCH SIMPLE).
@@ -182,6 +191,10 @@ export const tasks = pgTable(
     check(
       'tasks_source_pair',
       sql`(${t.sourceConversationId} IS NULL) = (${t.sourceMessageId} IS NULL)`,
+    ),
+    check(
+      'tasks_blocked_reason_length',
+      sql`${t.blockedReason} IS NULL OR char_length(${t.blockedReason}) BETWEEN 1 AND 200`,
     ),
   ],
 );

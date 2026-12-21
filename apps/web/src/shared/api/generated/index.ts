@@ -1,4 +1,5 @@
 export * from "./auth/auth.ts";
+export * from "./board/board.ts";
 export * from "./channels/channels.ts";
 export * from "./conversations/conversations.ts";
 export * from "./github-auth/github-auth.ts";
