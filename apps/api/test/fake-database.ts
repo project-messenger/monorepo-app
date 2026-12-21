@@ -23,8 +23,11 @@ export function fakeDatabase(answers: unknown[][]) {
   const queries: FakeQuery[] = [];
   const transactions: Record<string, string>[] = [];
 
-  function statement(kind: string): object {
-    const query: FakeQuery = { kind, args: {} };
+  function statement(
+    kind: string,
+    initialArgs: Record<string, unknown> = {},
+  ): object {
+    const query: FakeQuery = { kind, args: { ...initialArgs } };
     queries.push(query);
     let answer: Promise<unknown[]> | undefined;
     const chain: object = new Proxy(
@@ -56,8 +59,22 @@ export function fakeDatabase(answers: unknown[][]) {
     return Promise.resolve(next);
   }
 
-  const db = {
-    select: () => statement('select'),
+  interface FakeDb {
+    select(fields?: unknown): object;
+    selectDistinctOn(): object;
+    insert(): object;
+    update(): object;
+    delete(): object;
+    execute(query: unknown): Promise<unknown[]>;
+    transaction<T>(
+      run: (tx: FakeDb) => Promise<T>,
+      options?: Record<string, string>,
+    ): Promise<T>;
+  }
+
+  const db: FakeDb = {
+    select: (fields?: unknown) =>
+      statement('select', fields === undefined ? {} : { select: fields }),
     selectDistinctOn: () => statement('select'),
     insert: () => statement('insert'),
     update: () => statement('update'),
@@ -67,7 +84,7 @@ export function fakeDatabase(answers: unknown[][]) {
       return Promise.resolve([]);
     },
     transaction: <T>(
-      run: (tx: typeof db) => Promise<T>,
+      run: (tx: FakeDb) => Promise<T>,
       options?: Record<string, string>,
     ) => {
       transactions.push(options ?? {});

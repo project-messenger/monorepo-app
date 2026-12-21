@@ -82,6 +82,7 @@ export const TaskCard = zod.object({
     }),
     zod.literal(null),
   ]),
+  blockedReason: zod.string().nullable(),
   archivedAt: zod.iso
     .datetime({ offset: true })
     .regex(taskCardArchivedAtRegExp)

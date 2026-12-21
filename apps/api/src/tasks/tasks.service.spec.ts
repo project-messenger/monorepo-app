@@ -2,6 +2,7 @@ import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { ProjectRole } from '../projects/projects.schema.js';
 import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
+import type { ProjectRoomsService } from '../realtime/project-rooms.js';
 import { TasksService } from './tasks.service.js';
 
 // The database is fake (test/fake-database.ts): what the SQL finds, filters,
@@ -38,6 +39,7 @@ describe('TasksService', () => {
       priority: 'medium' as 'low' | 'medium' | 'high' | 'urgent',
       dueDate: null as string | null,
       position: '1024',
+      blockedReason: null as string | null,
       sourceConversationId: null as string | null,
       sourceMessageId: null as string | null,
       archivedAt: null as Date | null,
@@ -67,11 +69,27 @@ describe('TasksService', () => {
     [{ id: project.id }],
   ];
 
+  const projectRooms = {
+    emitTaskCreated: vi.fn(),
+    emitTaskUpdated: vi.fn(),
+    emitTaskArchived: vi.fn(),
+    emitTaskRestored: vi.fn(),
+    emitTaskDeleted: vi.fn(),
+    emitTaskMoved: vi.fn(),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new TasksService(fake.db);
+    return new TasksService(
+      fake.db,
+      projectRooms as unknown as ProjectRoomsService,
+    );
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
 
@@ -124,6 +142,18 @@ describe('TasksService', () => {
 
       const result = await tasks.findAll(me, workspace.id, project.id, {});
 
+      const selectedTaskFields = queries
+        .map((query) => query.args.select)
+        .find(
+          (fields): fields is Record<string, unknown> =>
+            typeof fields === 'object' &&
+            fields !== null &&
+            'title' in fields &&
+            'number' in fields &&
+            'statusName' in fields,
+        );
+      expect(selectedTaskFields).toBeDefined();
+      expect(selectedTaskFields).not.toHaveProperty('description');
       expect(result).toEqual([
         {
           id: 'task-1',
@@ -138,6 +168,7 @@ describe('TasksService', () => {
           assignee: { id: other, name: 'Denis Dev' },
           author: { id: me, name: 'Olga Owner' },
           source: { conversationId, messageId: '9001' },
+          blockedReason: null,
           archivedAt: null,
           createdAt: '2026-12-20T10:00:00.000Z',
           updatedAt: '2026-12-20T10:00:00.000Z',
@@ -189,6 +220,17 @@ describe('TasksService', () => {
           { id: 'item-2', position: '2048' },
         ],
       });
+      const selectedTaskFields = queries
+        .map((query) => query.args.select)
+        .find(
+          (fields): fields is Record<string, unknown> =>
+            typeof fields === 'object' &&
+            fields !== null &&
+            'title' in fields &&
+            'number' in fields &&
+            'statusName' in fields,
+        );
+      expect(selectedTaskFields).toHaveProperty('description');
     });
 
     it('answers 404 for a missing task', async () => {
@@ -623,11 +665,19 @@ describe('TasksService', () => {
       expect(writes()).toEqual([]);
     });
 
-    it('restores an archived task and records history', async () => {
+    it('restores an archived task to the end of its column and records history', async () => {
       const archived = taskRow({
         archivedAt: new Date('2026-12-21T09:00:00.000Z'),
       });
-      const tasks = service([...locked, [archived], [], [], [taskRow()], []]);
+      const tasks = service([
+        ...locked,
+        [archived],
+        [{ max: '4096' }],
+        [],
+        [],
+        [taskRow({ position: '5120' })],
+        [],
+      ]);
 
       const result = await tasks.restore(
         me,
@@ -637,10 +687,13 @@ describe('TasksService', () => {
       );
 
       expect(result.archivedAt).toBeNull();
+      expect(result.position).toBe('5120');
       expect(writes()[0].args.set).toMatchObject({
         archivedAt: null,
+        position: '5120',
         updatedAt: expect.any(Date),
       });
+      expect(projectRooms.emitTaskRestored).toHaveBeenCalledTimes(1);
       expect(writes()[1].args.values).toEqual({
         taskId: 'task-1',
         userId: me,
@@ -722,6 +775,263 @@ describe('TasksService', () => {
       expect(
         await errorOf(missing.remove(me, workspace.id, project.id, 'missing')),
       ).toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('move (KAN-121)', () => {
+    const target = { id: status2.id, name: status2.name };
+
+    it('moves a task to the end of another column and writes status history', async () => {
+      const current = taskRow();
+      const updated = taskRow({
+        statusId: status2.id,
+        statusName: status2.name,
+        position: '3072',
+      });
+      const tasks = service([
+        ...locked,
+        [current],
+        [target],
+        [{ id: 'other', position: '2048' }],
+        [],
+        [],
+        [updated],
+      ]);
+
+      const result = await tasks.move(me, workspace.id, project.id, 'task-1', {
+        statusId: status2.id,
+        beforeTaskId: null,
+      });
+
+      expect(result).toMatchObject({
+        task: {
+          id: 'task-1',
+          status: { id: status2.id, name: status2.name },
+          position: '3072',
+        },
+        positions: [],
+      });
+      expect(writes()[0].args.set).toMatchObject({
+        statusId: status2.id,
+        position: '3072',
+        updatedAt: expect.any(Date),
+      });
+      expect(writes()[1].args.values).toEqual({
+        taskId: 'task-1',
+        userId: me,
+        field: 'status',
+        oldValue: { id: status1.id, label: status1.name },
+        newValue: { id: status2.id, label: status2.name },
+      });
+      expect(projectRooms.emitTaskMoved).toHaveBeenCalledWith(
+        project.id,
+        result,
+      );
+    });
+
+    it('is a no-op at the same position inside the same column', async () => {
+      const tasks = service([
+        ...locked,
+        [taskRow()],
+        [status1],
+        [
+          { id: 'task-1', position: '1024' },
+          { id: 'other', position: '2048' },
+        ],
+      ]);
+
+      const result = await tasks.move(me, workspace.id, project.id, 'task-1', {
+        statusId: status1.id,
+        beforeTaskId: 'other',
+      });
+
+      expect(result).toMatchObject({
+        task: { id: 'task-1', position: '1024' },
+        positions: [],
+      });
+      expect(writes()).toEqual([]);
+      expect(projectRooms.emitTaskMoved).not.toHaveBeenCalled();
+    });
+
+    it('reorders inside the same column without status history', async () => {
+      const updated = taskRow({ position: '3072' });
+      const tasks = service([
+        ...locked,
+        [taskRow()],
+        [status1],
+        [
+          { id: 'task-1', position: '1024' },
+          { id: 'other', position: '2048' },
+        ],
+        [],
+        [updated],
+      ]);
+
+      const result = await tasks.move(me, workspace.id, project.id, 'task-1', {
+        statusId: status1.id,
+        beforeTaskId: null,
+      });
+
+      expect(result.task.position).toBe('3072');
+      expect(writes().map((query) => query.kind)).toEqual(['update']);
+      expect(projectRooms.emitTaskMoved).toHaveBeenCalledTimes(1);
+    });
+
+    it('rebalances the target column when there is no room between neighbors', async () => {
+      const updated = taskRow({
+        statusId: status2.id,
+        statusName: status2.name,
+        position: '2048',
+      });
+      const tasks = service([
+        ...locked,
+        [taskRow()],
+        [target],
+        [
+          { id: 'a', position: '1024' },
+          { id: 'b', position: '1025' },
+        ],
+        [],
+        [],
+        [],
+        [],
+        [updated],
+      ]);
+
+      const result = await tasks.move(me, workspace.id, project.id, 'task-1', {
+        statusId: status2.id,
+        beforeTaskId: 'b',
+      });
+
+      expect(result.positions).toEqual([
+        { taskId: 'a', position: '1024' },
+        { taskId: 'task-1', position: '2048' },
+        { taskId: 'b', position: '3072' },
+      ]);
+      expect(writes()).toHaveLength(4);
+      expect(writes()[0].args.set).toEqual({ position: '1024' });
+      expect(writes()[1].args.set).toEqual({ position: '3072' });
+      expect(writes()[2].args.set).toMatchObject({
+        statusId: status2.id,
+        position: '2048',
+      });
+      expect(writes()[3].args.values).toEqual({
+        taskId: 'task-1',
+        userId: me,
+        field: 'status',
+        oldValue: { id: status1.id, label: status1.name },
+        newValue: { id: status2.id, label: status2.name },
+      });
+    });
+
+    it('answers 409 for an archived task, 404 for a missing one and 400 for bad references', async () => {
+      const archived = taskRow({
+        archivedAt: new Date('2026-12-21T09:00:00Z'),
+      });
+      const archivedTasks = service([...locked, [archived]]);
+      expect(
+        await errorOf(
+          archivedTasks.move(me, workspace.id, project.id, 'task-1', {
+            statusId: status2.id,
+            beforeTaskId: null,
+          }),
+        ),
+      ).toMatchObject({ status: 409, body: { errorCode: 'task_archived' } });
+
+      const missingTasks = service([...locked, []]);
+      expect(
+        await errorOf(
+          missingTasks.move(me, workspace.id, project.id, 'missing', {
+            statusId: status2.id,
+            beforeTaskId: null,
+          }),
+        ),
+      ).toMatchObject({ status: 404 });
+
+      const selfTasks = service([...locked, [taskRow()], [target]]);
+      expect(
+        await errorOf(
+          selfTasks.move(me, workspace.id, project.id, 'task-1', {
+            statusId: status2.id,
+            beforeTaskId: 'task-1',
+          }),
+        ),
+      ).toMatchObject({ status: 400 });
+
+      const foreignTasks = service([
+        ...locked,
+        [taskRow()],
+        [target],
+        [{ id: 'other', position: '1024' }],
+      ]);
+      expect(
+        await errorOf(
+          foreignTasks.move(me, workspace.id, project.id, 'task-1', {
+            statusId: status2.id,
+            beforeTaskId: 'foreign',
+          }),
+        ),
+      ).toMatchObject({ status: 400 });
+
+      const statusTasks = service([...locked, [taskRow()], []]);
+      expect(
+        await errorOf(
+          statusTasks.move(me, workspace.id, project.id, 'task-1', {
+            statusId: 'foreign',
+            beforeTaskId: null,
+          }),
+        ),
+      ).toMatchObject({ status: 400 });
+    });
+  });
+
+  describe('blockedReason (KAN-121)', () => {
+    it('records history for a blocked reason change and emits task:updated', async () => {
+      const updated = taskRow({ blockedReason: 'Waiting for API' });
+      const tasks = service([...locked, [taskRow()], [], [], [updated], []]);
+
+      const result = await tasks.update(
+        me,
+        workspace.id,
+        project.id,
+        'task-1',
+        { blockedReason: 'Waiting for API' },
+      );
+
+      expect(result.blockedReason).toBe('Waiting for API');
+      expect(writes()[0].args.set).toMatchObject({
+        blockedReason: 'Waiting for API',
+        updatedAt: expect.any(Date),
+      });
+      expect(writes()[1].args.values).toEqual([
+        {
+          taskId: 'task-1',
+          userId: me,
+          field: 'blocked',
+          oldValue: null,
+          newValue: 'Waiting for API',
+        },
+      ]);
+      expect(projectRooms.emitTaskUpdated).toHaveBeenCalledWith(
+        project.id,
+        expect.objectContaining({ blockedReason: 'Waiting for API' }),
+      );
+    });
+
+    it('does not write history or emit when the blocked reason is unchanged', async () => {
+      const tasks = service([
+        ...locked,
+        [taskRow({ blockedReason: 'Same' })],
+        [taskRow({ blockedReason: 'Same' })],
+        [],
+      ]);
+
+      await tasks.update(me, workspace.id, project.id, 'task-1', {
+        blockedReason: 'Same',
+      });
+
+      expect(writes()).toEqual([]);
+      expect(projectRooms.emitTaskUpdated).not.toHaveBeenCalled();
     });
   });
 

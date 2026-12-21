@@ -6,6 +6,12 @@ import type {
   SyncMessagesAck,
   SyncMessagesPayload,
 } from './schemas/message.ts';
+import type {
+  BoardColumn,
+  TaskCard,
+  TaskDeletedPayload,
+  TaskMoveResult,
+} from './schemas/task.ts';
 
 /**
  * Why the server refused a connection: the client gets it as
@@ -64,7 +70,11 @@ export const NotificationChangedSchema = z.object({
 });
 export type NotificationChanged = z.infer<typeof NotificationChangedSchema>;
 
-/** Events the server sends. */
+/**
+ * Events the server sends. Board and task events go to the project room
+ * `project:<projectId>` after a committed HTTP mutation (KAN-121). There are
+ * no client-to-server board events.
+ */
 export interface ServerToClientEvents {
   /**
    * A new message in a conversation the user is in. If its `changeSeq` is
@@ -73,6 +83,20 @@ export interface ServerToClientEvents {
    */
   'message:new': (message: Message) => void;
   'notification:changed': (change: NotificationChanged) => void;
+  /** A task was created in the project (KAN-121). */
+  'task:created': (task: TaskCard) => void;
+  /** A task changed: fields, status, assignee, due date, priority or blocking. */
+  'task:updated': (task: TaskCard) => void;
+  /** A task was archived: hidden from the board until restored. */
+  'task:archived': (task: TaskCard) => void;
+  /** An archived task was restored to the end of its column. */
+  'task:restored': (task: TaskCard) => void;
+  /** A task was permanently deleted. */
+  'task:deleted': (payload: TaskDeletedPayload) => void;
+  /** A task moved to another position and/or column. */
+  'task:moved': (payload: TaskMoveResult) => void;
+  /** The project's columns in their new order after a column mutation. */
+  'board:columns_updated': (columns: BoardColumn[]) => void;
   /** See `SocketExceptionSchema`. */
   exception: (error: SocketException) => void;
 }

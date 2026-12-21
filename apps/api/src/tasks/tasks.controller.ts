@@ -41,22 +41,26 @@ import {
   ChecklistItemIdSchema,
   CreateChecklistItemRequestSchema,
   CreateTaskRequestSchema,
+  MoveTaskRequestSchema,
   TaskCardSchema,
   TaskChecklistItemSchema,
   TaskHistoryEntrySchema,
   TaskIdSchema,
   TaskListQuerySchema,
+  TaskMoveResultSchema,
   TaskSchema,
   TaskStatusSchema,
   UpdateChecklistItemRequestSchema,
   UpdateTaskRequestSchema,
   type CreateChecklistItemRequest,
   type CreateTaskRequest,
+  type MoveTaskRequest,
   type Task,
   type TaskCard,
   type TaskChecklistItem,
   type TaskHistoryEntry,
   type TaskListQuery,
+  type TaskMoveResult,
   type TaskStatus,
   type UpdateChecklistItemRequest,
   type UpdateTaskRequest,
@@ -69,6 +73,7 @@ const NOT_PROJECT_ADMIN =
   'The current user is not a Project Admin of this project (a Developer). A workspace Owner or Admin who has not joined the project gets 404.';
 const TASK_ARCHIVED =
   'The task is archived: restore it before changing the task or its checklist (`errorCode: task_archived`).';
+const TASK_MOVE_BAD_REFERENCE = `${BAD_REQUEST} Also: \`statusId\` is not a status of this project, or \`beforeTaskId\` is not an active task of the target column of this project or is the moved task itself.`;
 
 // Contract KAN-122 (TasksService). Tasks are visible and editable only to
 // project members: a workspace Owner or Admin outside the project gets 404.
@@ -191,7 +196,7 @@ export class TasksController {
   @ApiOkResponse({
     standardSchema: TaskSchema,
     description:
-      'The given fields are changed. Only fields whose value really changes get a task history entry; changing the status moves the task to the end of the target status. `assigneeId: null` and `dueDate: null` clear the field. An archived task answers 409 `task_archived` until restored.',
+      'The given fields are changed. Only fields whose value really changes get a task history entry; changing the status moves the task to the end of the target status. `assigneeId: null`, `dueDate: null` and `blockedReason: null` clear the field. Blocking is available to every project member (Project Admin and Developer). An archived task answers 409 `task_archived` until restored.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -221,6 +226,42 @@ export class TasksController {
     @Body({ schema: UpdateTaskRequestSchema }) body: UpdateTaskRequest,
   ): Promise<Task> {
     return this.tasks.update(user.id, id, projectId, taskId, body);
+  }
+
+  @Patch(':taskId/move')
+  @ApiOkResponse({
+    standardSchema: TaskMoveResultSchema,
+    description:
+      'The active task is moved before `beforeTaskId` in the target column, or to its end when `beforeTaskId` is `null`. Moving to the current position is a no-op without history or event. Moving to another column writes a `status` history entry. When the target column had no gap and was rebalanced, `positions` lists all its active cards; otherwise `positions` is empty. Available to every project member.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} ${TASK_MOVE_BAD_REFERENCE}`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_NOT_FOUND,
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description: TASK_ARCHIVED,
+  })
+  move(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('taskId', { schema: TaskIdSchema }) taskId: string,
+    @Body({ schema: MoveTaskRequestSchema }) body: MoveTaskRequest,
+  ): Promise<TaskMoveResult> {
+    return this.tasks.move(user.id, id, projectId, taskId, body);
   }
 
   @Post(':taskId/archive')
@@ -260,7 +301,7 @@ export class TasksController {
   @ApiOkResponse({
     standardSchema: TaskSchema,
     description:
-      'The archived task is restored to active lists with its previous status, position, checklist, history and source. Only a Project Admin. Restoring an active task is a no-op without a history entry.',
+      'The archived task is restored to active lists at the end of its current column (`COALESCE(MAX(position), 0) + 1024` under the project row lock), keeping its status, checklist, history and source. Only a Project Admin. Restoring an active task is a no-op without a history entry.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

@@ -20,6 +20,7 @@ export const tasksControllerUpdateBodyAssigneeIdRegExp = new RegExp(
 export const tasksControllerUpdateBodyDueDateRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
 );
+export const tasksControllerUpdateBodyBlockedReasonMax = 200;
 
 export const TasksControllerUpdateBody = zod.object({
   title: zod.string().min(1).max(tasksControllerUpdateBodyTitleMax).optional(),
@@ -44,6 +45,14 @@ export const TasksControllerUpdateBody = zod.object({
     .date()
     .regex(tasksControllerUpdateBodyDueDateRegExp)
     .nullish(),
+  blockedReason: zod
+    .string()
+    .min(1)
+    .max(tasksControllerUpdateBodyBlockedReasonMax)
+    .nullish()
+    .describe(
+      "Blocked reason: 1–200 characters after trim, or `null` to clear the block.",
+    ),
 });
 
 export type TasksControllerUpdateBody = zod.input<

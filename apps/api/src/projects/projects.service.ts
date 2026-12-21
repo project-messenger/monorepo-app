@@ -13,6 +13,7 @@ import { isUniqueViolation } from '../database/constraint-violation.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import { DEFAULT_TASK_STATUSES } from '../tasks/task-statuses.js';
 import { taskStatuses, tasks } from '../tasks/tasks.table.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
 import {
   lockMembership,
   workspaceNotFound,
@@ -52,6 +53,7 @@ export class ProjectsService {
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly channels: ChannelsService,
+    private readonly projectRooms: ProjectRoomsService,
   ) {}
 
   /**
@@ -202,6 +204,8 @@ export class ProjectsService {
       channelId,
       memberIds,
     );
+    // Their open sockets see board and task events at once (KAN-121).
+    await this.projectRooms.joinProjectRooms(project.id, memberIds);
     return { ...project, role: 'project_admin' };
   }
 
@@ -339,5 +343,7 @@ export class ProjectsService {
         await tx.delete(projects).where(eq(projects.id, projectId));
       }),
     );
+    // No member stays in a deleted project's room (KAN-121).
+    this.projectRooms.clearProjectRoom(projectId);
   }
 }

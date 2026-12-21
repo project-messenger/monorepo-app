@@ -23,6 +23,21 @@ test('lists every client and server event with its description', () => {
   }
 });
 
+test('lists every field of a server event payload', () => {
+  const markdown = renderSocketDocs();
+  for (const [name, doc] of Object.entries(serverToClientEventDocs)) {
+    const start = markdown.indexOf(`### \`${name}\``);
+    const next = markdown.indexOf('\n### `', start + 1);
+    const section = markdown.slice(start, next === -1 ? undefined : next);
+    for (const field of Object.keys(doc.payload.fields)) {
+      assert.ok(
+        section.includes(`| \`${field}\` |`),
+        `missing field ${field} of ${name}`,
+      );
+    }
+  }
+});
+
 test('describes every message error code', () => {
   const markdown = renderSocketDocs();
   for (const [code, description] of Object.entries(messageErrorDescriptions)) {

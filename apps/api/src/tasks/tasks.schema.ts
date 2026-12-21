@@ -1,12 +1,33 @@
+import {
+  TaskCardSchema,
+  TaskPrioritySchema,
+  TaskSourceSchema,
+  TaskUserSchema,
+} from '@app/shared';
 import { z } from 'zod';
 import { idSchema } from '../common/id.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
 
-/** Task priority (KAN-122). */
-export const TaskPrioritySchema = z
-  .enum(['low', 'medium', 'high', 'urgent'])
-  .meta({ id: 'TaskPriority' });
-export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
+export {
+  BoardColumnSchema,
+  TaskCardSchema,
+  TaskMoveResultSchema,
+  TaskPositionSchema,
+  TaskPrioritySchema,
+  TaskSourceSchema,
+  TaskStatusSchema,
+  TaskUserSchema,
+} from '@app/shared';
+export type {
+  BoardColumn,
+  TaskCard,
+  TaskMoveResult,
+  TaskPosition,
+  TaskPriority,
+  TaskSource,
+  TaskStatus,
+  TaskUser,
+} from '@app/shared';
 
 /** The fields that task history records. */
 export const TaskHistoryFieldSchema = z
@@ -17,6 +38,7 @@ export const TaskHistoryFieldSchema = z
     'priority',
     'dueDate',
     'assignee',
+    'blocked',
     'archived',
   ])
   .meta({ id: 'TaskHistoryField' });
@@ -30,31 +52,13 @@ const HistoryReferenceSchema = z.object({
 
 /**
  * A value in a task history entry: a scalar string for title, description,
- * priority and dueDate; an id with the label at the time of the change for
- * status and assignee; `null` when the field was absent.
+ * priority, dueDate and blocked; an id with the label at the time of the
+ * change for status and assignee; `null` when the field was absent.
  */
 export const HistoryValueSchema = z
   .union([z.string(), HistoryReferenceSchema, z.boolean(), z.null()])
   .meta({ id: 'HistoryValue' });
 export type HistoryValue = z.infer<typeof HistoryValueSchema>;
-
-/** A user as shown in a task: its author, assignee or history actor. */
-export const TaskUserSchema = z
-  .object({
-    id: z.uuid(),
-    name: z.string(),
-  })
-  .meta({ id: 'TaskUser' });
-export type TaskUser = z.infer<typeof TaskUserSchema>;
-
-/** A task's status as the API returns it. */
-export const TaskStatusSchema = z
-  .object({
-    id: z.uuid(),
-    name: z.string(),
-  })
-  .meta({ id: 'TaskStatus' });
-export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
 /**
  * A calendar date accepted by PostgreSQL: `YYYY-MM-DD`, years 0001–9999.
@@ -68,13 +72,10 @@ const TaskDateSchema = z.iso
   });
 
 /**
- * A task's source: a message of a channel of the same project. Only ids:
- * access to the message, its thread and attachments is checked by the
- * conversation endpoints (KAN-122).
- *
- * `bigint` does not fit a JSON number, so the id is a decimal string. The
- * refinement caps it at PostgreSQL's bigint maximum; `.describe` makes that
- * bound visible in OpenAPI, because a refinement has no JSON Schema keyword.
+ * A task's source message id: `bigint` does not fit a JSON number, so it is a
+ * decimal string. The refinement caps it at PostgreSQL's bigint maximum;
+ * `.describe` makes that bound visible in OpenAPI, because a refinement has no
+ * JSON Schema keyword.
  */
 const MAX_BIGINT = BigInt('9223372036854775807');
 const MessageIdSchema = z
@@ -92,14 +93,6 @@ const MessageIdSchema = z
     'A positive message id as a decimal string, at most 9223372036854775807 (bigint max)',
   );
 
-export const TaskSourceSchema = z
-  .object({
-    conversationId: idSchema,
-    messageId: MessageIdSchema,
-  })
-  .meta({ id: 'TaskSource' });
-export type TaskSource = z.infer<typeof TaskSourceSchema>;
-
 /** A checklist item as the API returns it. */
 export const TaskChecklistItemSchema = z
   .object({
@@ -113,34 +106,23 @@ export const TaskChecklistItemSchema = z
   .meta({ id: 'TaskChecklistItem' });
 export type TaskChecklistItem = z.infer<typeof TaskChecklistItemSchema>;
 
-/** A catalog task: the short card of the task list (no description/checklist). */
-export const TaskCardSchema = z
-  .object({
-    id: z.uuid(),
-    key: z.string(),
-    number: z.number().int(),
-    projectId: z.uuid(),
-    title: z.string(),
-    status: TaskStatusSchema,
-    priority: TaskPrioritySchema,
-    dueDate: z.iso.date().nullable(),
-    position: z.string(),
-    assignee: TaskUserSchema.nullable(),
-    author: TaskUserSchema,
-    source: TaskSourceSchema.nullable(),
-    archivedAt: z.iso.datetime().nullable(),
-    createdAt: z.iso.datetime(),
-    updatedAt: z.iso.datetime(),
-  })
-  .meta({ id: 'TaskCard' });
-export type TaskCard = z.infer<typeof TaskCardSchema>;
-
 /** The full task returned by GET, POST and PATCH. */
 export const TaskSchema = TaskCardSchema.extend({
   description: z.string(),
   checklist: z.array(TaskChecklistItemSchema),
 }).meta({ id: 'Task' });
 export type Task = z.infer<typeof TaskSchema>;
+
+/** A board column with the active cards matching the board filters (KAN-121). */
+export const BoardColumnWithTasksSchema = z
+  .object({
+    id: z.uuid(),
+    name: z.string(),
+    position: z.string(),
+    tasks: z.array(TaskCardSchema),
+  })
+  .meta({ id: 'BoardColumnWithTasks' });
+export type BoardColumnWithTasks = z.infer<typeof BoardColumnWithTasksSchema>;
 
 /** One change in a task's history. */
 export const TaskHistoryEntrySchema = z
@@ -158,6 +140,8 @@ export type TaskHistoryEntry = z.infer<typeof TaskHistoryEntrySchema>;
 const TaskTitleSchema = userTextSchema({ min: 1, max: 200 });
 const TaskDescriptionSchema = userTextSchema({ min: 0, max: 10000 });
 const ChecklistTextSchema = userTextSchema({ min: 1, max: 200 });
+const BlockedReasonSchema = userTextSchema({ min: 1, max: 200 });
+const BoardColumnNameSchema = userTextSchema({ min: 1, max: 100 });
 
 export const CreateChecklistItemRequestSchema = z
   .object({
@@ -215,6 +199,11 @@ export const UpdateTaskRequestSchema = z
     assigneeId: idSchema.nullable().optional(),
     priority: TaskPrioritySchema.optional(),
     dueDate: TaskDateSchema.nullable().optional(),
+    blockedReason: BlockedReasonSchema.nullable()
+      .describe(
+        'Blocked reason: 1–200 characters after trim, or `null` to clear the block.',
+      )
+      .optional(),
   })
   .refine(
     (body) =>
@@ -223,11 +212,57 @@ export const UpdateTaskRequestSchema = z
       body.statusId !== undefined ||
       body.assigneeId !== undefined ||
       body.priority !== undefined ||
-      body.dueDate !== undefined,
+      body.dueDate !== undefined ||
+      body.blockedReason !== undefined,
     { message: 'Give at least one field' },
   )
   .meta({ id: 'UpdateTaskRequest' });
 export type UpdateTaskRequest = z.infer<typeof UpdateTaskRequestSchema>;
+
+export const CreateBoardColumnRequestSchema = z
+  .object({
+    name: BoardColumnNameSchema,
+  })
+  .meta({ id: 'CreateBoardColumnRequest' });
+export type CreateBoardColumnRequest = z.infer<
+  typeof CreateBoardColumnRequestSchema
+>;
+
+export const UpdateBoardColumnRequestSchema = z
+  .object({
+    name: BoardColumnNameSchema,
+  })
+  .meta({ id: 'UpdateBoardColumnRequest' });
+export type UpdateBoardColumnRequest = z.infer<
+  typeof UpdateBoardColumnRequestSchema
+>;
+
+export const ReorderBoardColumnsRequestSchema = z
+  .object({
+    columnIds: z
+      .array(idSchema)
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: 'Must not repeat a column',
+      })
+      .describe('Every column of the project exactly once, in the new order.'),
+  })
+  .meta({ id: 'ReorderBoardColumnsRequest' });
+export type ReorderBoardColumnsRequest = z.infer<
+  typeof ReorderBoardColumnsRequestSchema
+>;
+
+export const MoveTaskRequestSchema = z
+  .object({
+    statusId: idSchema.describe('The target column of this project.'),
+    beforeTaskId: idSchema
+      .nullable()
+      .describe(
+        'Insert before this active task of the target column, or append to the end when `null`.',
+      ),
+  })
+  .meta({ id: 'MoveTaskRequest' });
+export type MoveTaskRequest = z.infer<typeof MoveTaskRequestSchema>;
 
 // No named schema: Nest's Swagger reads query parameters only from an inline
 // object (same reason as MessageHistoryQuerySchema).
@@ -252,5 +287,19 @@ export const TaskListQuerySchema = z.object({
 });
 export type TaskListQuery = z.infer<typeof TaskListQuerySchema>;
 
+export const BoardQuerySchema = z.object({
+  assigneeId: z
+    .union([idSchema, z.literal('none')])
+    .describe(
+      'Only tasks assigned to this project member, or `none` for unassigned tasks.',
+    )
+    .optional(),
+  priority: TaskPrioritySchema.optional(),
+  dueFrom: TaskDateSchema.optional(),
+  dueTo: TaskDateSchema.optional(),
+});
+export type BoardQuery = z.infer<typeof BoardQuerySchema>;
+
 export const TaskIdSchema = idSchema;
 export const ChecklistItemIdSchema = idSchema;
+export const BoardColumnIdSchema = idSchema;

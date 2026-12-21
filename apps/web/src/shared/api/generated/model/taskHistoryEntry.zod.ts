@@ -38,6 +38,7 @@ export const TaskHistoryEntry = zod.object({
     "priority",
     "dueDate",
     "assignee",
+    "blocked",
     "archived",
   ]),
   oldValue: zod.union([
