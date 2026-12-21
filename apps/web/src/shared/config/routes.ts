@@ -5,6 +5,8 @@ export const ROUTES = {
   OVERVIEW: "/overview",
   LOGIN: "/login",
   REGISTER: "/register",
+  FORGOT_PASSWORD: "/forgot-password",
+  RESET_PASSWORD: "/reset-password",
   /** Экран создания пространства (KAN-61): `/create-workspace`. */
   CREATE_WORKSPACE: "/create-workspace",
   /** Страница участников пространства: `/:workspaceId/members`. */

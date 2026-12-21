@@ -1,17 +1,19 @@
 import { ArrowRight } from "lucide-react";
 
+import { ROUTES } from "@/shared/config";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Link } from "@/shared/ui/link";
+
+import { passwordResetCopy } from "../config/password-reset";
 
 export function InvalidResetLinkContent() {
   return (
     <>
       <Alert variant="warning">
-        <AlertTitle>Ссылка больше не работает</AlertTitle>
+        <AlertTitle>{passwordResetCopy.invalidLink.alertTitle}</AlertTitle>
         <AlertDescription>
-          Срок её действия мог истечь или ссылка уже была использована.
-          Запросите новую, чтобы задать пароль.
+          {passwordResetCopy.invalidLink.description}
         </AlertDescription>
       </Alert>
 
@@ -19,9 +21,9 @@ export function InvalidResetLinkContent() {
         className="mt-4 w-full justify-between"
         size="auth"
         nativeButton={false}
-        render={<Link href="/forgot-password" />}
+        render={<Link href={ROUTES.FORGOT_PASSWORD} />}
       >
-        Запросить новую ссылку
+        {passwordResetCopy.invalidLink.requestNew}
         <ArrowRight data-icon="inline-end" aria-hidden="true" />
       </Button>
     </>

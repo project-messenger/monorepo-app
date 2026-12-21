@@ -4,15 +4,13 @@ import { useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
 import { ROUTES } from "@/shared/config";
 
+import { AUTH_TOAST_OPTIONS } from "../config/auth";
+import { passwordResetCopy } from "../config/password-reset";
 import { newPasswordResolver } from "./schemas";
 import type { NewPasswordData, NewPasswordFormValues } from "./schemas";
 import { toast } from "sonner";
 import { useAuthControllerResetPassword } from "@/shared/api";
 import { authErrorCodeOf, authServerFieldErrors } from "./auth-api-errors";
-
-const TOAST_OPTIONS = { duration: 5000, closeButton: true } as const;
-const SEND_ERROR_MESSAGE = "Не удалось изменить пароль. Попробуйте ещё раз";
-const SEND_SUCCESS_MESSAGE = "Пароль изменён. Войдите с новым паролем.";
 
 export function useNewPasswordForm(token: string) {
   const {
@@ -36,7 +34,7 @@ export function useNewPasswordForm(token: string) {
       await resetPassword.mutateAsync({
         data: { ...data, token },
       });
-      toast.success(SEND_SUCCESS_MESSAGE, TOAST_OPTIONS);
+      toast.success(passwordResetCopy.reset.requestSuccess, AUTH_TOAST_OPTIONS);
       router.replace(ROUTES.LOGIN);
     } catch (caught) {
       if (authErrorCodeOf(caught) === "validation_failed") {
@@ -46,11 +44,11 @@ export function useNewPasswordForm(token: string) {
           return;
         }
       } else if (authErrorCodeOf(caught) === "invalid_reset_token") {
-        router.replace("/reset-password");
+        router.replace(ROUTES.RESET_PASSWORD);
         return;
       }
 
-      toast.error(SEND_ERROR_MESSAGE, TOAST_OPTIONS);
+      toast.error(passwordResetCopy.reset.requestError, AUTH_TOAST_OPTIONS);
     }
   });
 

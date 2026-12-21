@@ -92,6 +92,13 @@ describe("NewPasswordForm", () => {
         password: "newpassword1",
       }),
     );
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Пароль изменён. Войдите с новым паролем.",
+      { duration: 5000, closeButton: true },
+    );
   });
 
   it("disables the password field and submit button while the request is pending", async () => {
@@ -148,5 +155,67 @@ describe("NewPasswordForm", () => {
     );
     expect(toastError).not.toHaveBeenCalled();
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("shows server password validation errors next to the field", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(resetPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            errorCode: "validation_failed",
+            message: "Internal password validation details",
+            errors: [{ path: "password", code: "too_small", minimum: 8 }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderForm();
+
+    const passwordInput = screen.getByLabelText("Новый пароль");
+    await user.type(passwordInput, "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(
+      await screen.findByText("Пароль: минимум 8 симв."),
+    ).toBeInTheDocument();
+    expect(passwordInput).toHaveValue("newpassword1");
+    expect(toastError).not.toHaveBeenCalled();
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+
+  it("uses a generic toast for forbidden-origin and network failures", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(resetPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 403,
+            errorCode: "origin_refused",
+            message: "Trusted origin configuration details",
+          },
+          { status: 403 },
+        ),
+      ),
+    );
+    renderForm();
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Не удалось изменить пароль. Попробуйте ещё раз",
+        { duration: 5000, closeButton: true },
+      ),
+    );
+    expect(routerReplace).not.toHaveBeenCalled();
+
+    server.use(http.post(resetPasswordUrl, () => HttpResponse.error()));
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
   });
 });

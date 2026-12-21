@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { PasswordResetScreen } from "@/features/auth";
+import { resetPasswordRequestTokenMax } from "@/shared/api/generated/model";
 
 export const metadata: Metadata = { title: "Новый пароль" };
 
@@ -14,7 +15,7 @@ export async function ResetPasswordPage({
   const tokenParam = (await searchParams).token;
   const token = Array.isArray(tokenParam) ? tokenParam[0] : tokenParam;
 
-  if (!token) {
+  if (!token || token.length > resetPasswordRequestTokenMax) {
     return <PasswordResetScreen state="invalid-link" />;
   }
 

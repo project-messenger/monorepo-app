@@ -1,8 +1,7 @@
+import { AUTH_TOAST_OPTIONS } from "./auth";
+
 export const EMAIL_VERIFICATION_RESEND_DELAY_SECONDS = 60;
-export const EMAIL_VERIFICATION_TOAST_OPTIONS = {
-  duration: 5000,
-  closeButton: true,
-} as const;
+export const EMAIL_VERIFICATION_TOAST_OPTIONS = AUTH_TOAST_OPTIONS;
 
 export const emailVerificationCopy = {
   eyebrow: "Подтверждение аккаунта",

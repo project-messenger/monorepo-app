@@ -3,6 +3,7 @@ import { ArrowRight, LoaderCircle } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { FieldGroup } from "@/shared/ui/field";
 
+import { passwordResetCopy } from "../config/password-reset";
 import { useNewPasswordForm } from "../model/use-new-password-form";
 import { PasswordField } from "./password-field";
 
@@ -15,9 +16,9 @@ export function NewPasswordForm({ token }: { token: string }) {
       <FieldGroup>
         <PasswordField
           id="reset-password"
-          label="Новый пароль"
+          label={passwordResetCopy.reset.passwordLabel}
           autoComplete="new-password"
-          placeholder="Введите новый пароль"
+          placeholder={passwordResetCopy.reset.passwordPlaceholder}
           disabled={isPending}
           error={passwordError}
           {...passwordField}
@@ -29,7 +30,9 @@ export function NewPasswordForm({ token }: { token: string }) {
           className="w-full justify-between"
           disabled={isPending}
         >
-          {isPending ? "Сохраняем…" : "Сохранить пароль"}
+          {isPending
+            ? passwordResetCopy.reset.submitting
+            : passwordResetCopy.reset.submit}
           {isPending ? (
             <LoaderCircle
               data-icon="inline-end"

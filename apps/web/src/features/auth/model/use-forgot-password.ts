@@ -6,17 +6,24 @@ import { toast } from "sonner";
 
 import { useAuthControllerForgotPassword } from "@/shared/api";
 
+import { AUTH_TOAST_OPTIONS } from "../config/auth";
+import {
+  formatPasswordResetCountdown,
+  PASSWORD_RESET_RESEND_DELAY_SECONDS,
+  passwordResetCopy,
+} from "../config/password-reset";
 import { authErrorCodeOf, authServerFieldErrors } from "./auth-api-errors";
 import { forgotPasswordResolver } from "./schemas";
 import type { ForgotPasswordData, ForgotPasswordFormValues } from "./schemas";
 
-const RESEND_DELAY_SECONDS = 60;
-const SEND_ERROR_MESSAGE = "Не удалось отправить письмо. Попробуйте ещё раз";
-const TOAST_OPTIONS = { duration: 5000, closeButton: true } as const;
-
-export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
+export function useForgotPassword(
+  resendDelaySeconds = PASSWORD_RESET_RESEND_DELAY_SECONDS,
+) {
   const [requestAccepted, setRequestAccepted] = useState(false);
-  const [secondsRemaining, setSecondsRemaining] = useState(0);
+  const [resendAvailableAt, setResendAvailableAt] = useState<number | null>(
+    null,
+  );
+  const [now, setNow] = useState(() => Date.now());
   const forgotPassword = useAuthControllerForgotPassword();
   const submitInFlight = useRef(false);
   const {
@@ -31,34 +38,22 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
   });
 
   useEffect(() => {
-    if (!requestAccepted || secondsRemaining === 0) return;
+    if (resendAvailableAt === null || resendAvailableAt <= now) return;
 
-    const timeoutId = window.setTimeout(() => {
-      setSecondsRemaining((seconds) => Math.max(0, seconds - 1));
-    }, 1000);
+    const timeoutId = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(1000, resendAvailableAt - Date.now()),
+    );
+    const updateWhenVisible = () => {
+      if (document.visibilityState === "visible") setNow(Date.now());
+    };
+    document.addEventListener("visibilitychange", updateWhenVisible);
 
-    return () => window.clearTimeout(timeoutId);
-  }, [requestAccepted, secondsRemaining]);
-
-  const submitValidatedForm = validateForm(async (data) => {
-    clearErrors("email");
-
-    try {
-      await forgotPassword.mutateAsync({ data });
-      setRequestAccepted(true);
-      setSecondsRemaining(resendDelaySeconds);
-    } catch (caught) {
-      if (authErrorCodeOf(caught) === "validation_failed") {
-        const fieldErrors = authServerFieldErrors(caught);
-        if (fieldErrors?.email) {
-          setError("email", { type: "server", message: fieldErrors.email });
-          return;
-        }
-      }
-
-      toast.error(SEND_ERROR_MESSAGE, TOAST_OPTIONS);
-    }
-  });
+    return () => {
+      window.clearTimeout(timeoutId);
+      document.removeEventListener("visibilitychange", updateWhenVisible);
+    };
+  }, [now, resendAvailableAt]);
 
   const onFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     if (submitInFlight.current) {
@@ -67,6 +62,29 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
     }
 
     submitInFlight.current = true;
+    const requestStartedAt = Date.now();
+    setNow(requestStartedAt);
+
+    const submitValidatedForm = validateForm(async (data) => {
+      clearErrors("email");
+
+      try {
+        await forgotPassword.mutateAsync({ data });
+        setRequestAccepted(true);
+        setResendAvailableAt(requestStartedAt + resendDelaySeconds * 1000);
+      } catch (caught) {
+        if (authErrorCodeOf(caught) === "validation_failed") {
+          const fieldErrors = authServerFieldErrors(caught);
+          if (fieldErrors?.email) {
+            setError("email", { type: "server", message: fieldErrors.email });
+            return;
+          }
+        }
+
+        toast.error(passwordResetCopy.forgot.requestError, AUTH_TOAST_OPTIONS);
+      }
+    });
+
     void submitValidatedForm(event).finally(() => {
       submitInFlight.current = false;
     });
@@ -75,13 +93,17 @@ export function useForgotPassword(resendDelaySeconds = RESEND_DELAY_SECONDS) {
   const emailField = register("email", {
     onChange: () => {
       setRequestAccepted(false);
-      setSecondsRemaining(0);
+      setResendAvailableAt(null);
       clearErrors("email");
     },
   });
 
+  const secondsRemaining =
+    resendAvailableAt === null
+      ? 0
+      : Math.max(0, Math.ceil((resendAvailableAt - now) / 1000));
   const canRequest = !requestAccepted || secondsRemaining === 0;
-  const timeLabel = `${String(Math.floor(secondsRemaining / 60)).padStart(2, "0")}:${String(secondsRemaining % 60).padStart(2, "0")}`;
+  const timeLabel = formatPasswordResetCountdown(secondsRemaining);
 
   return {
     requestAccepted,

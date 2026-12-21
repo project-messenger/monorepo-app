@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
@@ -14,6 +14,10 @@ const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
 
 const forgotPasswordUrl = `${API_URL}/api/auth/forgot-password`;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function renderForm(props: { resendDelaySeconds?: number } = {}) {
   const queryClient = new QueryClient({
@@ -113,6 +117,37 @@ describe("ForgotPasswordForm", () => {
     expect(
       screen.getByRole("button", { name: "Отправить ссылку" }),
     ).toBeInTheDocument();
+  });
+
+  it("recalculates the cooldown from elapsed time when the tab becomes visible", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(
+        forgotPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    renderForm();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Email" }),
+      "you@company.ru",
+    );
+    await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
+    expect(
+      await screen.findByText("Отправить ещё раз через 01:00"),
+    ).toBeInTheDocument();
+
+    const currentTime = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(currentTime + 61_000);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Отправить ссылку" }),
+    ).toBeEnabled();
   });
 
   it("shows server validation errors next to the email field", async () => {

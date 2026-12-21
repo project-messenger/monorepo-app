@@ -2,12 +2,14 @@
 
 import { ArrowLeft, ArrowRight, LoaderCircle } from "lucide-react";
 
+import { ROUTES } from "@/shared/config";
 import { Button } from "@/shared/ui/button";
 import { FieldGroup } from "@/shared/ui/field";
 import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
 import { useForgotPassword } from "../model/use-forgot-password";
+import { passwordResetCopy } from "../config/password-reset";
 import { AuthHeader } from "./auth-header";
 import { TextField } from "./text-field";
 
@@ -34,15 +36,15 @@ export function ForgotPasswordForm({
         variant="caption"
         className="mb-2 tracking-wide text-primary uppercase"
       >
-        Восстановление доступа
+        {passwordResetCopy.eyebrow}
       </Typography>
 
       <AuthHeader
-        title="Восстановление пароля"
+        title={passwordResetCopy.forgot.title}
         description={
           requestAccepted
-            ? "Если аккаунт с таким email зарегистрирован, мы отправили на него ссылку для сброса пароля."
-            : "Введите email, указанный при регистрации. Мы отправим ссылку для сброса пароля."
+            ? passwordResetCopy.forgot.acceptedDescription
+            : passwordResetCopy.forgot.initialDescription
         }
       />
 
@@ -50,10 +52,10 @@ export function ForgotPasswordForm({
         <FieldGroup>
           <TextField
             id="forgot-password-email"
-            label="Email"
+            label={passwordResetCopy.forgot.emailLabel}
             type="email"
             autoComplete="email"
-            placeholder="name@example.com"
+            placeholder={passwordResetCopy.forgot.emailPlaceholder}
             disabled={isPending}
             error={emailError}
             {...emailField}
@@ -66,7 +68,9 @@ export function ForgotPasswordForm({
               className="w-full justify-between"
               disabled={isPending}
             >
-              {isPending ? "Отправляем…" : "Отправить ссылку"}
+              {isPending
+                ? passwordResetCopy.forgot.submitting
+                : passwordResetCopy.forgot.submit}
               {isPending ? (
                 <LoaderCircle
                   data-icon="inline-end"
@@ -79,19 +83,19 @@ export function ForgotPasswordForm({
             </Button>
           ) : (
             <Typography variant="body-small" className="text-muted-foreground">
-              Отправить ещё раз через {timeLabel}
+              {passwordResetCopy.forgot.resendCountdown(timeLabel)}
             </Typography>
           )}
         </FieldGroup>
       </form>
 
       <Link
-        href="/login"
+        href={ROUTES.LOGIN}
         className="mt-10 inline-flex w-fit items-center gap-2 text-primary hover:text-primary hover:underline"
       >
         <ArrowLeft aria-hidden="true" className="size-4" />
         <Typography as="span" variant="body-small">
-          Вернуться ко входу
+          {passwordResetCopy.returnToLogin}
         </Typography>
       </Link>
     </div>
