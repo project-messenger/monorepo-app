@@ -299,13 +299,25 @@ describe('BoardService', () => {
   });
 
   describe('removeColumn', () => {
-    it('deletes an empty column and broadcasts the remaining columns', async () => {
+    it('deletes an empty column, clears GitHub transition references and broadcasts the remaining columns', async () => {
       const columns = [status1];
-      const tasks = service([...locked, [status1, status2], [], [], columns]);
+      const tasks = service([
+        ...locked,
+        [status1, status2],
+        [],
+        [],
+        [],
+        columns,
+      ]);
 
       await tasks.removeColumn(me, workspace.id, project.id, status2.id);
 
-      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'delete']);
+      expect(writes()[0].args.set).toMatchObject({
+        openedStatusId: expect.anything(),
+        mergedStatusId: expect.anything(),
+        closedStatusId: expect.anything(),
+      });
       expect(projectRooms.emitBoardColumnsUpdated).toHaveBeenCalledWith(
         project.id,
         columns,

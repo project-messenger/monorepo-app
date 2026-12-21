@@ -150,7 +150,7 @@ export class GithubTaskPullRequestsController {
   })
   @ApiForbiddenResponse({
     standardSchema: ErrorResponseSchema,
-    description: CROSS_ORIGIN_REFUSED,
+    description: `${GITHUB_AUTHORIZATION_REQUIRED} Or: ${GITHUB_ACCESS_DENIED} Or: ${CROSS_ORIGIN_REFUSED}`,
   })
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
@@ -159,6 +159,10 @@ export class GithubTaskPullRequestsController {
   @ApiConflictResponse({
     standardSchema: ErrorResponseSchema,
     description: TASK_ARCHIVED,
+  })
+  @ApiServiceUnavailableResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${GITHUB_NOT_CONFIGURED} Or: ${GITHUB_UNAVAILABLE}`,
   })
   unlink(
     @CurrentUser() _user: PublicUser,

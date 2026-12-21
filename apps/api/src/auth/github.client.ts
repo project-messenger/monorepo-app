@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.schema.js';
-import type { GithubEmail, GithubProfile } from './github-oauth.js';
+import type { GithubRepository } from '../github/github.schema.js';
+import type {
+  GithubEmail,
+  GithubProfile,
+  GithubUserTokens,
+} from './github-oauth.js';
 
 const AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const TOKEN_URL = 'https://github.com/login/oauth/access_token';
@@ -9,15 +14,34 @@ const API_URL = 'https://api.github.com';
 const REQUEST_TIMEOUT_MS = 10_000;
 const API_VERSION = '2022-11-28';
 const USER_AGENT = 'messenger-api';
+const REPOSITORIES_PER_PAGE = 100;
+const MAX_REPOSITORY_PAGES = 50;
 
 /**
  * A failed GitHub call. The message is a fixed, safe description: tokens,
  * codes and response bodies never end up in it (and so never in logs).
  */
 export class GithubOAuthError extends Error {
-  constructor(message: string) {
+  /** HTTP status of a failed GitHub API response, when there was one. */
+  readonly status?: number;
+  /** The OAuth `error` code from a token response, e.g. `bad_refresh_token`. */
+  readonly oauthError?: string;
+  /** GitHub answered with a primary or secondary rate limit. */
+  readonly rateLimited: boolean;
+
+  constructor(
+    message: string,
+    details: {
+      status?: number;
+      oauthError?: string;
+      rateLimited?: boolean;
+    } = {},
+  ) {
     super(message);
     this.name = 'GithubOAuthError';
+    this.status = details.status;
+    this.oauthError = details.oauthError;
+    this.rateLimited = details.rateLimited ?? false;
   }
 }
 
@@ -37,14 +61,54 @@ function parseGithubId(value: unknown): string | undefined {
   if (typeof value === 'number') {
     return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
   }
-  return typeof value === 'string' && /^\d+$/.test(value) ? value : undefined;
+  return typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value)
+    ? value
+    : undefined;
+}
+
+function parseExpiry(seconds: unknown): Date | null {
+  return typeof seconds === 'number' &&
+    Number.isFinite(seconds) &&
+    Number.isInteger(seconds) &&
+    seconds > 0
+    ? new Date(Date.now() + seconds * 1000)
+    : null;
+}
+
+function parseRepository(value: unknown): GithubRepository {
+  if (!isJsonObject(value)) {
+    throw new GithubOAuthError('GitHub repository response is invalid');
+  }
+  const id = parseGithubId(value.id);
+  const fullName =
+    typeof value.full_name === 'string' ? value.full_name.trim() : '';
+  const defaultBranch =
+    typeof value.default_branch === 'string' ? value.default_branch.trim() : '';
+  const htmlUrl = typeof value.html_url === 'string' ? value.html_url : '';
+  if (
+    !id ||
+    !fullName ||
+    typeof value.private !== 'boolean' ||
+    !defaultBranch ||
+    !htmlUrl.startsWith('https://github.com/')
+  ) {
+    throw new GithubOAuthError('GitHub repository response is invalid');
+  }
+  return {
+    id,
+    fullName,
+    isPrivate: value.private,
+    defaultBranch,
+    htmlUrl,
+  };
 }
 
 /**
- * Server-side calls of the GitHub App OAuth2 flow (KAN-56): authorize URL,
- * `code` → user access token, `/user` and `/user/emails`. Uses native fetch;
- * tests stub global fetch, so no request ever reaches GitHub. The token is
- * returned to the caller in memory only: it is not stored or logged.
+ * Server-side calls of the GitHub App OAuth2 flow (KAN-56, KAN-133): authorize
+ * URL, `code` → user tokens, refresh, `/user`, `/user/emails`, installation
+ * repositories and one repository checked with the user token. Uses native
+ * fetch; tests stub global fetch, so no request ever reaches GitHub. Tokens
+ * are returned to the caller in memory only: they are never logged.
  */
 @Injectable()
 export class GithubOAuthClient {
@@ -73,63 +137,56 @@ export class GithubOAuthClient {
     url.searchParams.set('client_id', credentials.clientId);
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('state', state);
+    // GitHub Apps ignore other scopes; `offline_access` requests an expiring
+    // user access token together with its refresh token (ADR-0027).
+    url.searchParams.set('scope', 'offline_access');
     return url.toString();
   }
 
-  /** Exchanges the one-time `code` for a GitHub App user access token. */
-  async exchangeCode(code: string, redirectUri: string): Promise<string> {
+  /**
+   * Exchanges the one-time `code` for GitHub App user tokens. A complete setup
+   * includes the expiring access token and the refresh token; missing expiry
+   * or refresh fields are returned as `null`.
+   */
+  async exchangeCode(
+    code: string,
+    redirectUri: string,
+  ): Promise<GithubUserTokens> {
     const credentials = this.credentials();
     if (!credentials) {
       throw new GithubOAuthError('GitHub OAuth is not configured');
     }
-    const response = await this.request(
-      TOKEN_URL,
+    return this.tokenRequest(
       {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': USER_AGENT,
-        },
-        body: new URLSearchParams({
-          client_id: credentials.clientId,
-          client_secret: credentials.clientSecret,
-          code,
-          redirect_uri: redirectUri,
-        }).toString(),
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
+        code,
+        redirect_uri: redirectUri,
       },
       'token exchange',
     );
-    if (!response.ok) {
-      throw new GithubOAuthError(
-        `GitHub token exchange failed with ${response.status}`,
-      );
+  }
+
+  /** Refreshes expired user tokens; GitHub invalidates the old pair. */
+  async refreshUserToken(refreshToken: string): Promise<GithubUserTokens> {
+    const credentials = this.credentials();
+    if (!credentials) {
+      throw new GithubOAuthError('GitHub OAuth is not configured');
     }
-    const body = await this.readJson(response, 'token exchange');
-    if (
-      !isJsonObject(body) ||
-      typeof body.error === 'string' ||
-      typeof body.access_token !== 'string' ||
-      body.access_token.length === 0
-    ) {
-      throw new GithubOAuthError('GitHub token exchange returned no token');
-    }
-    return body.access_token;
+    return this.tokenRequest(
+      {
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      },
+      'token refresh',
+    );
   }
 
   /** `GET /user`: the numeric id, login and display name. */
   async fetchUser(token: string): Promise<GithubProfile> {
-    const response = await this.request(
-      `${API_URL}/user`,
-      { headers: this.apiHeaders(token) },
-      'user request',
-    );
-    if (!response.ok) {
-      throw new GithubOAuthError(
-        `GitHub user request failed with ${response.status}`,
-      );
-    }
-    const body = await this.readJson(response, 'user request');
+    const body = await this.apiRequest(token, '/user', 'user request');
     if (!isJsonObject(body)) {
       throw new GithubOAuthError('GitHub user response is invalid');
     }
@@ -144,17 +201,7 @@ export class GithubOAuthClient {
 
   /** `GET /user/emails`: every address with its verified and primary flags. */
   async fetchEmails(token: string): Promise<GithubEmail[]> {
-    const response = await this.request(
-      `${API_URL}/user/emails`,
-      { headers: this.apiHeaders(token) },
-      'email request',
-    );
-    if (!response.ok) {
-      throw new GithubOAuthError(
-        `GitHub email request failed with ${response.status}`,
-      );
-    }
-    const body = await this.readJson(response, 'email request');
+    const body = await this.apiRequest(token, '/user/emails', 'email request');
     if (!Array.isArray(body)) {
       throw new GithubOAuthError('GitHub email response is invalid');
     }
@@ -177,12 +224,149 @@ export class GithubOAuthClient {
     });
   }
 
+  /**
+   * Repositories of one GitHub App installation that this user can access
+   * through their user token. Checks the setup URL's `installation_id` against
+   * GitHub instead of trusting it (ADR-0027).
+   */
+  async fetchInstallationRepositories(
+    token: string,
+    installationId: string,
+  ): Promise<GithubRepository[]> {
+    if (!/^[1-9][0-9]{0,18}$/.test(installationId)) {
+      throw new GithubOAuthError('Invalid GitHub installation id');
+    }
+    const repositories: GithubRepository[] = [];
+    for (let page = 1; page <= MAX_REPOSITORY_PAGES; page++) {
+      const body = await this.apiRequest(
+        token,
+        `/user/installations/${installationId}/repositories?per_page=${REPOSITORIES_PER_PAGE}&page=${page}`,
+        'installation repositories request',
+      );
+      if (!isJsonObject(body) || !Array.isArray(body.repositories)) {
+        throw new GithubOAuthError(
+          'GitHub installation repositories response is invalid',
+        );
+      }
+      for (const entry of body.repositories) {
+        repositories.push(parseRepository(entry));
+      }
+      if (body.repositories.length < REPOSITORIES_PER_PAGE) break;
+    }
+    return repositories;
+  }
+
+  /** `GET /repos/{owner}/{repo}` with the user token, to check its access. */
+  async fetchRepository(
+    token: string,
+    fullName: string,
+  ): Promise<GithubRepository> {
+    const parts = fullName.split('/');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      throw new GithubOAuthError('Invalid GitHub repository name');
+    }
+    const body = await this.apiRequest(
+      token,
+      `/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`,
+      'repository request',
+    );
+    return parseRepository(body);
+  }
+
   private apiHeaders(token: string): Record<string, string> {
     return {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${token}`,
       'X-GitHub-Api-Version': API_VERSION,
       'User-Agent': USER_AGENT,
+    };
+  }
+
+  private async apiRequest(
+    token: string,
+    path: string,
+    action: string,
+  ): Promise<unknown> {
+    const response = await this.request(
+      `${API_URL}${path}`,
+      { headers: this.apiHeaders(token) },
+      action,
+    );
+    if (!response.ok) {
+      throw await this.errorFromResponse(response, action);
+    }
+    return this.readJson(response, action);
+  }
+
+  private async errorFromResponse(
+    response: Response,
+    action: string,
+  ): Promise<GithubOAuthError> {
+    let oauthError: string | undefined;
+    try {
+      const body: unknown = await response.json();
+      if (isJsonObject(body) && typeof body.error === 'string') {
+        oauthError = body.error;
+      }
+    } catch {
+      // A non-JSON error page still becomes a safe fixed message.
+    }
+    const rateLimited =
+      response.status === 429 ||
+      response.headers.get('x-ratelimit-remaining') === '0' ||
+      response.headers.has('retry-after');
+    return new GithubOAuthError(
+      `GitHub ${action} failed with ${response.status}`,
+      { status: response.status, oauthError, rateLimited },
+    );
+  }
+
+  private async tokenRequest(
+    params: Record<string, string>,
+    action: string,
+  ): Promise<GithubUserTokens> {
+    const response = await this.request(
+      TOKEN_URL,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': USER_AGENT,
+        },
+        body: new URLSearchParams(params).toString(),
+      },
+      action,
+    );
+    if (!response.ok) {
+      throw await this.errorFromResponse(response, action);
+    }
+    const body = await this.readJson(response, action);
+    if (
+      !isJsonObject(body) ||
+      typeof body.access_token !== 'string' ||
+      body.access_token.length === 0
+    ) {
+      throw new GithubOAuthError(`GitHub ${action} returned no token`, {
+        oauthError:
+          isJsonObject(body) && typeof body.error === 'string'
+            ? body.error
+            : undefined,
+      });
+    }
+    if (typeof body.error === 'string') {
+      throw new GithubOAuthError(`GitHub ${action} returned no token`, {
+        oauthError: body.error,
+      });
+    }
+    return {
+      accessToken: body.access_token,
+      refreshToken:
+        typeof body.refresh_token === 'string' && body.refresh_token.length > 0
+          ? body.refresh_token
+          : null,
+      accessTokenExpiresAt: parseExpiry(body.expires_in),
+      refreshTokenExpiresAt: parseExpiry(body.refresh_token_expires_in),
     };
   }
 

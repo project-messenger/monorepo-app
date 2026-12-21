@@ -6870,7 +6870,7 @@
             }
           },
           "403": {
-            "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "description": "The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry. Or: The current user’s GitHub account cannot read the private repository: `errorCode: github_repository_access_denied`. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6898,6 +6898,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The GitHub App is not configured on the server: `errorCode: github_not_configured`. Or: GitHub API is unreachable, timed out or rate-limited: `errorCode: github_unavailable`. Retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -6907,7 +6917,7 @@
     },
     "/api/auth/github/link": {
       "get": {
-        "operationId": "GithubAuthLinkController_startLink",
+        "operationId": "GithubAuthLinkController_start",
         "parameters": [
           {
             "name": "returnTo",
@@ -6921,10 +6931,20 @@
         ],
         "responses": {
           "302": {
-            "description": "Browser redirect to GitHub OAuth with `scope=offline_access`, which makes GitHub issue an expiring user access token and a refresh token. Sets a short-lived httpOnly state cookie bound to the current user and stores the one-time state in Redis; the user must be signed in. When GitHub is not configured or Redis cannot save the state: redirect to `{CORS_ORIGIN}{returnTo}` with `github=oauth_failed` and no cookie."
+            "description": "Browser redirect to GitHub OAuth with `scope=offline_access`, which makes GitHub issue an expiring user access token and a refresh token. Sets a short-lived httpOnly state cookie (`__Host-github_link_oauth_state` (`Path=/`, `Secure`) when `CORS_ORIGIN` is HTTPS, or `github_link_oauth_state` (`Path=/api/auth/github`, `Secure` on HTTPS requests) on plain HTTP localhost, `SameSite=Lax`, 10 minutes) bound to the current user and stores the one-time state in Redis for 10 minutes. When GitHub is not configured or Redis cannot save the state: redirect to `{CORS_ORIGIN}{returnTo}` with `github=oauth_failed` and no cookie."
           },
           "401": {
             "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password, invitation registration and the GitHub sign-in routes count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6973,10 +6993,20 @@
         ],
         "responses": {
           "302": {
-            "description": "Browser redirect. Success: `{CORS_ORIGIN}{returnTo}` with `github=connected`; the current session stays signed in as the same user. Failure: On failure the browser is sent to `{CORS_ORIGIN}{returnTo}` with `github=access_denied` (the person refused) or `github=oauth_failed` (GitHub is not configured, the OAuth state is missing/mismatched/already used, Redis is unavailable, GitHub failed, or this GitHub account is already linked to another user / this user has another GitHub account linked). No session is changed on failure. The state cookie is cleared on every callback answer."
+            "description": "Browser redirect. Success: `{CORS_ORIGIN}{returnTo}` with `github=connected`; the current session stays signed in as the same user. Failure: `{CORS_ORIGIN}{returnTo}` with `github=access_denied` (the person refused) or `github=oauth_failed` (GitHub is not configured, the OAuth state is missing/mismatched/already used, Redis is unavailable, GitHub failed, or this GitHub account is already linked to another user / this user has another GitHub account linked). No session is changed on failure. The state cookie is cleared on every callback answer."
           },
           "401": {
             "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password, invitation registration and the GitHub sign-in routes count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
             "content": {
               "application/json": {
                 "schema": {

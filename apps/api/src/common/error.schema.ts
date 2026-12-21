@@ -78,12 +78,14 @@ export const ErrorCodeSchema = z
     // 503 on GitHub integration endpoints: GitHub API is unreachable, timed
     // out or rate-limited; retry later (ADR-0027).
     'github_unavailable',
-    // 403 on GitHub integration actions and manual PR linking: the current
-    // user has no linked GitHub account or its token cannot be refreshed
+    // 403 on actions that need the user's GitHub account (listing installation
+    // repositories, connecting a repository, manual PR actions on a private
+    // repository): no linked GitHub account or its token cannot be refreshed
     // (ADR-0027). Connect GitHub and retry.
     'github_authorization_required',
-    // 403 on manual PR linking and task PR details: the user's GitHub token
-    // cannot read this private repository (ADR-0027).
+    // 403 on manual PR actions for a private repository: the user's GitHub
+    // token cannot read this repository (ADR-0027). Task PR details answer 200
+    // with `access: repository_access_denied` instead.
     'github_repository_access_denied',
     // 404 on changing/disconnecting the GitHub connection: the project has no
     // connected repository (ADR-0027).

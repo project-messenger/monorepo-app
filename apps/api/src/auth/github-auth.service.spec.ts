@@ -13,6 +13,19 @@ const FRONTEND = 'http://localhost:3000';
 const STATE = 'a'.repeat(43);
 const TOKEN = 'gho_secret_access_token';
 const CODE = 'secret-code';
+const TOKENS = {
+  accessToken: TOKEN,
+  refreshToken: 'ghr_secret_refresh_token',
+  accessTokenExpiresAt: new Date('2027-01-01T00:00:00.000Z'),
+  refreshTokenExpiresAt: new Date('2027-06-01T00:00:00.000Z'),
+};
+const TOKEN_COLUMNS = {
+  accessTokenEncrypted: 'encrypted-access',
+  refreshTokenEncrypted: 'encrypted-refresh',
+  accessTokenExpiresAt: TOKENS.accessTokenExpiresAt,
+  refreshTokenExpiresAt: TOKENS.refreshTokenExpiresAt,
+  tokenUpdatedAt: new Date('2026-12-22T00:00:00.000Z'),
+};
 const STATE_COOKIE = serializeOAuthState(STATE, '/chats/42');
 
 function setup(
@@ -28,7 +41,7 @@ function setup(
       (state: string, redirectUri: string) =>
         `https://github.com/login/oauth/authorize?client_id=id&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`,
     ),
-    exchangeCode: vi.fn(async () => TOKEN),
+    exchangeCode: vi.fn(async () => TOKENS),
     fetchUser: vi.fn(async () => ({
       id: '123456789',
       login: 'ann',
@@ -42,6 +55,9 @@ function setup(
     findOrCreateLinked: vi.fn(async () => ({ id: 'user-1' })),
   };
   const signInService = { signIn: vi.fn(async () => ({})) };
+  const tokenCipher = {
+    encryptTokenSet: vi.fn(() => TOKEN_COLUMNS),
+  };
   const states = {
     save: vi.fn(async () => true),
     consume: vi.fn(async () => true),
@@ -60,8 +76,9 @@ function setup(
     signInService as unknown as SignInService,
     config,
     states,
+    tokenCipher,
   );
-  return { service, github, accounts, signInService, states };
+  return { service, github, accounts, signInService, states, tokenCipher };
 }
 
 const callbackInput = (overrides: Record<string, unknown> = {}) => ({
@@ -189,15 +206,32 @@ describe('GithubAuthService', () => {
       );
       expect(github.fetchUser).toHaveBeenCalledWith(TOKEN);
       expect(github.fetchEmails).toHaveBeenCalledWith(TOKEN);
-      expect(accounts.findOrCreateLinked).toHaveBeenCalledWith({
-        githubId: '123456789',
-        login: 'ann',
-        name: 'Ann',
-        email: 'ann@example.com',
-      });
+      expect(accounts.findOrCreateLinked).toHaveBeenCalledWith(
+        {
+          githubId: '123456789',
+          login: 'ann',
+          name: 'Ann',
+          email: 'ann@example.com',
+        },
+        TOKEN_COLUMNS,
+      );
       expect(signInService.signIn).toHaveBeenCalledWith('user-1', {
         method: 'github',
       });
+    });
+
+    it('still signs in without storing tokens when token encryption is not configured', async () => {
+      const { service, accounts, tokenCipher } = setup();
+      tokenCipher.encryptTokenSet.mockReturnValue(null);
+
+      await expect(service.callback(callbackInput())).resolves.toBe(
+        `${FRONTEND}/chats/42`,
+      );
+
+      expect(accounts.findOrCreateLinked).toHaveBeenCalledWith(
+        expect.objectContaining({ githubId: '123456789' }),
+        undefined,
+      );
     });
 
     it.each([

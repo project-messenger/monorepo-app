@@ -5,6 +5,7 @@ import { GithubOAuthClient, GithubOAuthError } from './github.client.js';
 const CLIENT_ID = 'client-id-test';
 const CLIENT_SECRET = 'client-secret-test';
 const TOKEN = 'gho_secret_access_token';
+const REFRESH = 'ghr_secret_refresh_token';
 
 type ConfigValues = Partial<Record<keyof Env, string | undefined>>;
 
@@ -71,7 +72,7 @@ describe('GithubOAuthClient', () => {
       expect(url.searchParams.get('redirect_uri')).toBe(
         'http://localhost:3001/api/auth/github/callback',
       );
-      expect(url.searchParams.get('scope')).toBeNull();
+      expect(url.searchParams.get('scope')).toBe('offline_access');
     });
 
     it('throws a fixed error without credentials when not configured', () => {
@@ -91,17 +92,34 @@ describe('GithubOAuthClient', () => {
         }),
       );
 
-    it('posts the code on the server and returns the access token', async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse({ access_token: TOKEN, token_type: 'bearer' }),
-        );
+    it('posts the code on the server and returns the expiring tokens', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({
+          access_token: TOKEN,
+          refresh_token: REFRESH,
+          expires_in: 28800,
+          refresh_token_expires_in: 15897600,
+          token_type: 'bearer',
+        }),
+      );
       vi.stubGlobal('fetch', fetchMock);
 
-      await expect(
-        configured().exchangeCode('code-123', 'http://localhost:3001/cb'),
-      ).resolves.toBe(TOKEN);
+      const before = Date.now();
+      const tokens = await configured().exchangeCode(
+        'code-123',
+        'http://localhost:3001/cb',
+      );
+
+      expect(tokens).toMatchObject({
+        accessToken: TOKEN,
+        refreshToken: REFRESH,
+      });
+      expect(tokens.accessTokenExpiresAt?.getTime()).toBeGreaterThanOrEqual(
+        before + 28800 * 1000,
+      );
+      expect(tokens.refreshTokenExpiresAt?.getTime()).toBeGreaterThanOrEqual(
+        before + 15897600 * 1000,
+      );
 
       const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(url).toBe('https://github.com/login/oauth/access_token');
@@ -265,9 +283,10 @@ describe('GithubOAuthClient', () => {
 
     it('fails on non-2xx and invalid responses', async () => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, 403)));
-      await expect(configured().fetchUser(TOKEN)).rejects.toThrow(
-        'GitHub user request failed with 403',
-      );
+      await expect(configured().fetchUser(TOKEN)).rejects.toMatchObject({
+        message: 'GitHub user request failed with 403',
+        status: 403,
+      });
 
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({}, 404)));
       await expect(configured().fetchEmails(TOKEN)).rejects.toThrow(
@@ -277,6 +296,205 @@ describe('GithubOAuthClient', () => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({})));
       await expect(configured().fetchEmails(TOKEN)).rejects.toThrow(
         'GitHub email response is invalid',
+      );
+    });
+  });
+
+  describe('refreshUserToken', () => {
+    const configured = () =>
+      new GithubOAuthClient(
+        config({
+          GITHUB_CLIENT_ID: CLIENT_ID,
+          GITHUB_CLIENT_SECRET: CLIENT_SECRET,
+        }),
+      );
+
+    it('refreshes the pair with grant_type=refresh_token', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({
+          access_token: TOKEN,
+          refresh_token: 'ghr_new_refresh',
+          expires_in: 28800,
+          refresh_token_expires_in: 15897600,
+        }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const tokens = await configured().refreshUserToken(REFRESH);
+
+      expect(tokens).toMatchObject({
+        accessToken: TOKEN,
+        refreshToken: 'ghr_new_refresh',
+      });
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://github.com/login/oauth/access_token');
+      expect(init.method).toBe('POST');
+      expect(init.body).toBe(
+        new URLSearchParams({
+          client_id: CLIENT_ID,
+          client_secret: CLIENT_SECRET,
+          grant_type: 'refresh_token',
+          refresh_token: REFRESH,
+        }).toString(),
+      );
+    });
+
+    it('keeps the OAuth error code without leaking values', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(jsonResponse({ error: 'bad_refresh_token' })),
+      );
+
+      const error = await configured()
+        .refreshUserToken(REFRESH)
+        .then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+
+      expect(error).toBeInstanceOf(GithubOAuthError);
+      expect(error).toMatchObject({ oauthError: 'bad_refresh_token' });
+      expect((error as Error).message).not.toContain(REFRESH);
+    });
+
+    it('reads the OAuth error code from a non-2xx token response', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(jsonResponse({ error: 'bad_refresh_token' }, 400)),
+      );
+
+      await expect(
+        configured().refreshUserToken(REFRESH),
+      ).rejects.toMatchObject({
+        status: 400,
+        oauthError: 'bad_refresh_token',
+      });
+    });
+  });
+
+  describe('user repositories', () => {
+    const configured = () =>
+      new GithubOAuthClient(
+        config({
+          GITHUB_CLIENT_ID: CLIENT_ID,
+          GITHUB_CLIENT_SECRET: CLIENT_SECRET,
+        }),
+      );
+    const repo = (id: number, name: string, isPrivate = true) => ({
+      id,
+      full_name: `octo/${name}`,
+      private: isPrivate,
+      default_branch: 'main',
+      html_url: `https://github.com/octo/${name}`,
+    });
+
+    it('lists installation repositories for the user across pages', async () => {
+      const firstPage = Array.from({ length: 100 }, (_, index) =>
+        repo(index + 1, `repo-${index + 1}`),
+      );
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse({ repositories: firstPage }))
+        .mockResolvedValueOnce(
+          jsonResponse({ repositories: [repo(101, 'last', false)] }),
+        );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const repositories = await configured().fetchInstallationRepositories(
+        TOKEN,
+        '123456789',
+      );
+
+      expect(repositories).toHaveLength(101);
+      expect(repositories[0]).toEqual({
+        id: '1',
+        fullName: 'octo/repo-1',
+        isPrivate: true,
+        defaultBranch: 'main',
+        htmlUrl: 'https://github.com/octo/repo-1',
+      });
+      expect(repositories[100]).toMatchObject({
+        id: '101',
+        fullName: 'octo/last',
+        isPrivate: false,
+      });
+      expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+        'https://api.github.com/user/installations/123456789/repositories?per_page=100&page=1',
+        'https://api.github.com/user/installations/123456789/repositories?per_page=100&page=2',
+      ]);
+      expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+        Authorization: `Bearer ${TOKEN}`,
+      });
+    });
+
+    it('keeps the status when the installation is not accessible', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(jsonResponse({ message: 'Not Found' }, 404)),
+      );
+
+      await expect(
+        configured().fetchInstallationRepositories(TOKEN, '123456789'),
+      ).rejects.toMatchObject({
+        message: 'GitHub installation repositories request failed with 404',
+        status: 404,
+      });
+    });
+
+    it('rejects a malformed repository in the response', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            jsonResponse({ repositories: [{ id: 1, full_name: 42 }] }),
+          ),
+      );
+
+      await expect(
+        configured().fetchInstallationRepositories(TOKEN, '123456789'),
+      ).rejects.toThrow('GitHub repository response is invalid');
+    });
+
+    it('marks GitHub rate-limit responses as retryable', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+            status: 403,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-RateLimit-Remaining': '0',
+            },
+          }),
+        ),
+      );
+
+      await expect(
+        configured().fetchRepository(TOKEN, 'octo/messenger'),
+      ).rejects.toMatchObject({
+        status: 403,
+        rateLimited: true,
+      });
+    });
+
+    it('reads one repository by owner/name and keeps a 404 status', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(repo(11, 'messenger')))
+        .mockResolvedValueOnce(jsonResponse({}, 404));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(
+        configured().fetchRepository(TOKEN, 'octo/messenger'),
+      ).resolves.toMatchObject({ id: '11', fullName: 'octo/messenger' });
+      await expect(
+        configured().fetchRepository(TOKEN, 'octo/missing'),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'https://api.github.com/repos/octo/messenger',
       );
     });
   });

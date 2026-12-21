@@ -5,14 +5,27 @@ import { normalizedEmailSchema } from '../common/email.schema.js';
 export const GITHUB_OAUTH_STATE_COOKIE = 'github_oauth_state';
 /** HTTPS variant: `__Host-` stops a sibling subdomain from planting the cookie. */
 export const GITHUB_OAUTH_STATE_HOST_COOKIE = `__Host-${GITHUB_OAUTH_STATE_COOKIE}`;
+/** Same for connecting a GitHub account to an already signed-in user (KAN-133). */
+export const GITHUB_LINK_OAUTH_STATE_COOKIE = 'github_link_oauth_state';
+export const GITHUB_LINK_OAUTH_STATE_HOST_COOKIE = `__Host-${GITHUB_LINK_OAUTH_STATE_COOKIE}`;
 /** Cookie path on plain HTTP localhost: both the start route and its callback match it. */
 export const GITHUB_OAUTH_STATE_PATH = '/api/auth/github';
-/** How long a GitHub sign-in attempt may take. */
+/** How long a GitHub sign-in or account-link attempt may take. */
 export const GITHUB_OAUTH_STATE_TTL_SECONDS = 10 * 60;
 
 export interface GithubOAuthStateCookie {
   name: string;
   path: string;
+}
+
+function githubStateCookie(
+  frontendOrigin: string,
+  baseName: string,
+): GithubOAuthStateCookie {
+  const hostName = `__Host-${baseName}`;
+  return new URL(frontendOrigin).protocol === 'http:'
+    ? { name: baseName, path: GITHUB_OAUTH_STATE_PATH }
+    : { name: hostName, path: '/' };
 }
 
 /**
@@ -24,9 +37,21 @@ export interface GithubOAuthStateCookie {
 export function githubOAuthStateCookie(
   frontendOrigin: string,
 ): GithubOAuthStateCookie {
-  return new URL(frontendOrigin).protocol === 'http:'
-    ? { name: GITHUB_OAUTH_STATE_COOKIE, path: GITHUB_OAUTH_STATE_PATH }
-    : { name: GITHUB_OAUTH_STATE_HOST_COOKIE, path: '/' };
+  return githubStateCookie(frontendOrigin, GITHUB_OAUTH_STATE_COOKIE);
+}
+
+/** State cookie of connecting a GitHub account (KAN-133). */
+export function githubLinkOAuthStateCookie(
+  frontendOrigin: string,
+): GithubOAuthStateCookie {
+  return githubStateCookie(frontendOrigin, GITHUB_LINK_OAUTH_STATE_COOKIE);
+}
+
+export interface GithubUserTokens {
+  accessToken: string;
+  refreshToken: string | null;
+  accessTokenExpiresAt: Date | null;
+  refreshTokenExpiresAt: Date | null;
 }
 
 export interface GithubProfile {
@@ -198,14 +223,22 @@ function firstHeaderValue(value: string | undefined): string | undefined {
  * host would never receive it. Otherwise `GITHUB_OAUTH_CALLBACK_URL` wins;
  * without it the URL comes from the request's protocol and browser host.
  */
-export function githubCallbackUrl(input: GithubCallbackUrlInput): string {
+export function githubCallbackUrl(
+  input: GithubCallbackUrlInput,
+  path = '/api/auth/github/callback',
+): string {
   const corsHost = new URL(input.corsOrigin).host.toLowerCase();
   const browserHost =
     firstHeaderValue(input.forwardedHost) ?? firstHeaderValue(input.host);
   if (browserHost?.toLowerCase() === corsHost) {
-    return `${input.corsOrigin}/api/auth/github/callback`;
+    return `${input.corsOrigin}${path}`;
   }
   if (input.configured) return input.configured;
   const resolvedHost = browserHost || `localhost:${input.port}`;
-  return `${input.protocol}://${resolvedHost}/api/auth/github/callback`;
+  return `${input.protocol}://${resolvedHost}${path}`;
+}
+
+/** Callback URL of connecting a GitHub account to a signed-in user (KAN-133). */
+export function githubLinkCallbackUrl(input: GithubCallbackUrlInput): string {
+  return githubCallbackUrl(input, '/api/auth/github/link/callback');
 }

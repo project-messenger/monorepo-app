@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Param,
   Patch,
   Post,
@@ -57,12 +56,15 @@ import {
   type GithubSettings,
   type UpdateGithubConnectionRequest,
 } from './github.schema.js';
+import { GithubConnectionsService } from './github-connections.service.js';
 
 // Contract KAN-132, decisions ADR-0027. Only Project Admin manages the project's
 // GitHub connection; a Developer gets 403 and a non-member 404. Every endpoint
 // validates its input and answers 501 until the implementation lands.
 @Controller('workspaces/:id/projects/:projectId/github')
 export class GithubController {
+  constructor(private readonly connections: GithubConnectionsService) {}
+
   @Get()
   @ApiOkResponse({
     standardSchema: GithubSettingsSchema,
@@ -86,11 +88,11 @@ export class GithubController {
     description: PROJECT_NOT_FOUND,
   })
   findSettings(
-    @CurrentUser() _user: PublicUser,
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
   ): Promise<GithubSettings> {
-    throw new NotImplementedException();
+    return this.connections.findSettings(user.id, id, projectId);
   }
 
   @Get('installations/:installationId/repositories')
@@ -120,13 +122,18 @@ export class GithubController {
     description: `${GITHUB_NOT_CONFIGURED} Or: ${GITHUB_UNAVAILABLE}`,
   })
   listInstallationRepositories(
-    @CurrentUser() _user: PublicUser,
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
     @Param('installationId', { schema: GithubInstallationIdSchema })
-    _installationId: string,
+    installationId: string,
   ): Promise<GithubRepository[]> {
-    throw new NotImplementedException();
+    return this.connections.listInstallationRepositories(
+      user.id,
+      id,
+      projectId,
+      installationId,
+    );
   }
 
   @Post('connection')
@@ -161,13 +168,13 @@ export class GithubController {
     description: `${GITHUB_NOT_CONFIGURED} Or: ${GITHUB_UNAVAILABLE}`,
   })
   createConnection(
-    @CurrentUser() _user: PublicUser,
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
     @Body({ schema: CreateGithubConnectionRequestSchema })
-    _body: CreateGithubConnectionRequest,
+    body: CreateGithubConnectionRequest,
   ): Promise<GithubConnection> {
-    throw new NotImplementedException();
+    return this.connections.createConnection(user.id, id, projectId, body);
   }
 
   @Patch('connection')
@@ -193,13 +200,13 @@ export class GithubController {
     description: GITHUB_CONNECTION_NOT_FOUND,
   })
   updateConnection(
-    @CurrentUser() _user: PublicUser,
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
     @Body({ schema: UpdateGithubConnectionRequestSchema })
-    _body: UpdateGithubConnectionRequest,
+    body: UpdateGithubConnectionRequest,
   ): Promise<GithubConnection> {
-    throw new NotImplementedException();
+    return this.connections.updateConnection(user.id, id, projectId, body);
   }
 
   @Delete('connection')
@@ -225,10 +232,10 @@ export class GithubController {
     description: GITHUB_CONNECTION_NOT_FOUND,
   })
   removeConnection(
-    @CurrentUser() _user: PublicUser,
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
   ): Promise<void> {
-    throw new NotImplementedException();
+    return this.connections.removeConnection(user.id, id, projectId);
   }
 }

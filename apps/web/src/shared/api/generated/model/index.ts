@@ -47,7 +47,7 @@ export * from "./forgotPasswordRequest.zod.ts";
 export * from "./githubAuthControllerCallbackParams.zod.ts";
 export * from "./githubAuthControllerStartParams.zod.ts";
 export * from "./githubAuthLinkControllerCallbackParams.zod.ts";
-export * from "./githubAuthLinkControllerStartLinkParams.zod.ts";
+export * from "./githubAuthLinkControllerStartParams.zod.ts";
 export * from "./githubAutoTransitions.zod.ts";
 export * from "./githubAutoTransitionsUpdate.zod.ts";
 export * from "./githubChecksState.zod.ts";

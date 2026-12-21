@@ -1,0 +1,848 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "fb4fb2f3-a0c7-4d22-8743-7b2cb9d5ccfc",
+  "prevIds": [
+    "3121de09-b0f2-49e3-982b-e9b43ff1f4ca",
+    "d4867d05-759c-49e2-b229-e2a6306e07b9"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_connections"
+      ],
+      "writes": [
+        "s|tbl|public.github_connections",
+        "n|tbl|public.github_connections",
+        "e|tbl|public.github_connections",
+        "n|rel|public.github_connections",
+        "n|type|public.github_connections",
+        "n|rel|public.github_connections_pkey",
+        "n|rel|public.github_connections_project_id_unique",
+        "n|rel|public.github_connections_repository_id_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_github_accounts",
+        "access_token_encrypted"
+      ],
+      "writes": [
+        "s|col|public.user_github_accounts.access_token_encrypted",
+        "n|col|public.user_github_accounts.access_token_encrypted",
+        "e|col|public.user_github_accounts.access_token_encrypted"
+      ],
+      "reads": [
+        "n|tbl|public.user_github_accounts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_github_accounts",
+        "refresh_token_encrypted"
+      ],
+      "writes": [
+        "s|col|public.user_github_accounts.refresh_token_encrypted",
+        "n|col|public.user_github_accounts.refresh_token_encrypted",
+        "e|col|public.user_github_accounts.refresh_token_encrypted"
+      ],
+      "reads": [
+        "n|tbl|public.user_github_accounts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_github_accounts",
+        "access_token_expires_at"
+      ],
+      "writes": [
+        "s|col|public.user_github_accounts.access_token_expires_at",
+        "n|col|public.user_github_accounts.access_token_expires_at",
+        "e|col|public.user_github_accounts.access_token_expires_at"
+      ],
+      "reads": [
+        "n|tbl|public.user_github_accounts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_github_accounts",
+        "refresh_token_expires_at"
+      ],
+      "writes": [
+        "s|col|public.user_github_accounts.refresh_token_expires_at",
+        "n|col|public.user_github_accounts.refresh_token_expires_at",
+        "e|col|public.user_github_accounts.refresh_token_expires_at"
+      ],
+      "reads": [
+        "n|tbl|public.user_github_accounts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "user_github_accounts",
+        "token_updated_at"
+      ],
+      "writes": [
+        "s|col|public.user_github_accounts.token_updated_at",
+        "n|col|public.user_github_accounts.token_updated_at",
+        "e|col|public.user_github_accounts.token_updated_at"
+      ],
+      "reads": [
+        "n|tbl|public.user_github_accounts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|uq|public.conversations.conversations_id_project_id_unique",
+        "n|uq|public.conversations.conversations_id_project_id_unique",
+        "e|uq|public.conversations.conversations_id_project_id_unique",
+        "n|con|public.conversations.conversations_id_project_id_unique",
+        "n|rel|public.conversations_id_project_id_unique"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.id",
+        "n|col|public.conversations.project_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_connections"
+      ],
+      "writes": [
+        "s|fk|public.github_connections.github_connections_project_id_fk",
+        "n|fk|public.github_connections.github_connections_project_id_fk",
+        "e|fk|public.github_connections.github_connections_project_id_fk",
+        "n|con|public.github_connections.github_connections_project_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public",
+        "n|tbl|public.projects",
+        "n|sch|public",
+        "n|col|public.github_connections.project_id",
+        "n|col|public.projects.id",
+        "e|uniqueness|public.projects.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_connections"
+      ],
+      "writes": [
+        "s|fk|public.github_connections.github_connections_channel_fk",
+        "n|fk|public.github_connections.github_connections_channel_fk",
+        "e|fk|public.github_connections.github_connections_channel_fk",
+        "n|con|public.github_connections.github_connections_channel_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public",
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.github_connections.channel_id",
+        "n|col|public.github_connections.project_id",
+        "n|col|public.conversations.id",
+        "n|col|public.conversations.project_id",
+        "e|uniqueness|public.conversations.id.project_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_connections"
+      ],
+      "writes": [
+        "s|fk|public.github_connections.github_connections_opened_status_fk",
+        "n|fk|public.github_connections.github_connections_opened_status_fk",
+        "e|fk|public.github_connections.github_connections_opened_status_fk",
+        "n|con|public.github_connections.github_connections_opened_status_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public",
+        "n|tbl|public.task_statuses",
+        "n|sch|public",
+        "n|col|public.github_connections.opened_status_id",
+        "n|col|public.github_connections.project_id",
+        "n|col|public.task_statuses.id",
+        "n|col|public.task_statuses.project_id",
+        "e|uniqueness|public.task_statuses.id.project_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_connections"
+      ],
+      "writes": [
+        "s|fk|public.github_connections.github_connections_merged_status_fk",
+        "n|fk|public.github_connections.github_connections_merged_status_fk",
+        "e|fk|public.github_connections.github_connections_merged_status_fk",
+        "n|con|public.github_connections.github_connections_merged_status_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public",
+        "n|tbl|public.task_statuses",
+        "n|sch|public",
+        "n|col|public.github_connections.merged_status_id",
+        "n|col|public.github_connections.project_id",
+        "n|col|public.task_statuses.id",
+        "n|col|public.task_statuses.project_id",
+        "e|uniqueness|public.task_statuses.id.project_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_connections"
+      ],
+      "writes": [
+        "s|fk|public.github_connections.github_connections_closed_status_fk",
+        "n|fk|public.github_connections.github_connections_closed_status_fk",
+        "e|fk|public.github_connections.github_connections_closed_status_fk",
+        "n|con|public.github_connections.github_connections_closed_status_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public",
+        "n|tbl|public.task_statuses",
+        "n|sch|public",
+        "n|col|public.github_connections.closed_status_id",
+        "n|col|public.github_connections.project_id",
+        "n|col|public.task_statuses.id",
+        "n|col|public.task_statuses.project_id",
+        "e|uniqueness|public.task_statuses.id.project_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_connections"
+      ],
+      "writes": [
+        "s|fk|public.github_connections.github_connections_created_by_fk",
+        "n|fk|public.github_connections.github_connections_created_by_fk",
+        "e|fk|public.github_connections.github_connections_created_by_fk",
+        "n|con|public.github_connections.github_connections_created_by_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.github_connections.created_by",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_github_accounts"
+      ],
+      "writes": [
+        "s|ck|public.user_github_accounts.user_github_accounts_tokens_all_or_none",
+        "n|ck|public.user_github_accounts.user_github_accounts_tokens_all_or_none",
+        "e|ck|public.user_github_accounts.user_github_accounts_tokens_all_or_none",
+        "n|con|public.user_github_accounts.user_github_accounts_tokens_all_or_none"
+      ],
+      "reads": [
+        "n|tbl|public.user_github_accounts",
+        "n|sch|public",
+        "n|col|public.user_github_accounts.access_token_encrypted",
+        "n|col|public.user_github_accounts.refresh_token_encrypted",
+        "n|col|public.user_github_accounts.access_token_expires_at",
+        "n|col|public.user_github_accounts.refresh_token_expires_at",
+        "n|col|public.user_github_accounts.token_updated_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "github_connections",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_github_accounts",
+        "name": "access_token_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_github_accounts",
+        "name": "refresh_token_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_github_accounts",
+        "name": "access_token_expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_github_accounts",
+        "name": "refresh_token_expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_github_accounts",
+        "name": "token_updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "project_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "installation_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "repository_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "repository_full_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "repository_private",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "repository_default_branch",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "repository_html_url",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "channel_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "opened_status_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "merged_status_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "closed_status_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "created_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_project_id_fk",
+        "nameExplicit": true,
+        "columns": [
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "projects",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_channel_fk",
+        "nameExplicit": true,
+        "columns": [
+          "channel_id",
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "conversations",
+        "columnsTo": [
+          "id",
+          "project_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_opened_status_fk",
+        "nameExplicit": true,
+        "columns": [
+          "opened_status_id",
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "task_statuses",
+        "columnsTo": [
+          "id",
+          "project_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_merged_status_fk",
+        "nameExplicit": true,
+        "columns": [
+          "merged_status_id",
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "task_statuses",
+        "columnsTo": [
+          "id",
+          "project_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_closed_status_fk",
+        "nameExplicit": true,
+        "columns": [
+          "closed_status_id",
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "task_statuses",
+        "columnsTo": [
+          "id",
+          "project_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_created_by_fk",
+        "nameExplicit": true,
+        "columns": [
+          "created_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_id_project_id_unique",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "project_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_project_id_unique",
+        "nameExplicit": true,
+        "columns": [
+          "project_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_repository_id_unique",
+        "nameExplicit": true,
+        "columns": [
+          "repository_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_github_accounts",
+        "name": "user_github_accounts_tokens_all_or_none",
+        "value": "(\"access_token_encrypted\" IS NULL\n          AND \"refresh_token_encrypted\" IS NULL\n          AND \"access_token_expires_at\" IS NULL\n          AND \"refresh_token_expires_at\" IS NULL\n          AND \"token_updated_at\" IS NULL)\n        OR (\"access_token_encrypted\" IS NOT NULL\n          AND \"refresh_token_encrypted\" IS NOT NULL\n          AND \"access_token_expires_at\" IS NOT NULL\n          AND \"refresh_token_expires_at\" IS NOT NULL\n          AND \"token_updated_at\" IS NOT NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_positive_ids",
+        "value": "\"installation_id\" > 0 AND \"repository_id\" > 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

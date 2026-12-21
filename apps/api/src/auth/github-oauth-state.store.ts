@@ -4,6 +4,9 @@ import { createClient, type RedisClientType } from 'redis';
 
 /** Key prefix of a GitHub OAuth attempt in Redis (seen by operators only). */
 export const GITHUB_OAUTH_STATE_KEY_PREFIX = 'auth:github:oauth-state:';
+/** Key prefix of a GitHub account-link attempt (KAN-133). */
+export const GITHUB_LINK_OAUTH_STATE_KEY_PREFIX =
+  'auth:github:link-oauth-state:';
 
 /**
  * Stores one sign-in attempt with a TTL. The value is a fixed marker: the
@@ -23,9 +26,30 @@ export const CONSUME_GITHUB_OAUTH_STATE_SCRIPT = `
 return redis.call('DEL', KEYS[1])
 `;
 
+/** Stores an account-link attempt bound to the user who started it. */
+export const SAVE_GITHUB_LINK_STATE_SCRIPT = `
+redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[1])
+return 1
+`;
+
+/** Consumes the link attempt only for the same user. */
+export const CONSUME_GITHUB_LINK_STATE_SCRIPT = `
+local value = redis.call('GET', KEYS[1])
+if value == ARGV[1] then
+  redis.call('DEL', KEYS[1])
+  return 1
+end
+return 0
+`;
+
 export function githubOAuthStateKey(state: string): string {
   const digest = createHash('sha256').update(state, 'utf8').digest('hex');
   return `${GITHUB_OAUTH_STATE_KEY_PREFIX}${digest}`;
+}
+
+export function githubLinkOAuthStateKey(state: string): string {
+  const digest = createHash('sha256').update(state, 'utf8').digest('hex');
+  return `${GITHUB_LINK_OAUTH_STATE_KEY_PREFIX}${digest}`;
 }
 
 /** Redis calls the store needs; unit tests substitute a fake client. */
@@ -116,7 +140,7 @@ export class GithubOAuthStateStore implements OnApplicationShutdown {
   async save(state: string, ttlMs: number): Promise<boolean> {
     return this.run(
       SAVE_GITHUB_OAUTH_STATE_SCRIPT,
-      state,
+      githubOAuthStateKey(state),
       [String(ttlMs)],
       'save',
     );
@@ -124,7 +148,36 @@ export class GithubOAuthStateStore implements OnApplicationShutdown {
 
   /** Returns `true` only for the first callback with this state. */
   async consume(state: string): Promise<boolean> {
-    return this.run(CONSUME_GITHUB_OAUTH_STATE_SCRIPT, state, [], 'consume');
+    return this.run(
+      CONSUME_GITHUB_OAUTH_STATE_SCRIPT,
+      githubOAuthStateKey(state),
+      [],
+      'consume',
+    );
+  }
+
+  /** Marks a GitHub account-link attempt issued for this user. */
+  async saveLink(
+    state: string,
+    userId: string,
+    ttlMs: number,
+  ): Promise<boolean> {
+    return this.run(
+      SAVE_GITHUB_LINK_STATE_SCRIPT,
+      githubLinkOAuthStateKey(state),
+      [String(ttlMs), userId],
+      'save link',
+    );
+  }
+
+  /** Consumes the link attempt only for the user who started it. */
+  async consumeLink(state: string, userId: string): Promise<boolean> {
+    return this.run(
+      CONSUME_GITHUB_LINK_STATE_SCRIPT,
+      githubLinkOAuthStateKey(state),
+      [userId],
+      'consume link',
+    );
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -145,16 +198,16 @@ export class GithubOAuthStateStore implements OnApplicationShutdown {
 
   private async run(
     script: string,
-    state: string,
+    key: string,
     scriptArguments: string[],
-    action: 'save' | 'consume',
+    action: string,
   ): Promise<boolean> {
     let client: GithubOAuthStateRedisClient | undefined;
     try {
       client = await this.getClient();
       const reply = await runWithTimeout(
         client.eval(script, {
-          keys: [githubOAuthStateKey(state)],
+          keys: [key],
           arguments: scriptArguments,
         }),
         this.commandTimeoutMs,
@@ -163,7 +216,7 @@ export class GithubOAuthStateStore implements OnApplicationShutdown {
     } catch (error) {
       if (client) this.resetClient(client);
       this.warn(
-        `Redis GitHub OAuth state ${action} failed (${errorName(error)}); refusing sign-in`,
+        `Redis GitHub OAuth state ${action} failed (${errorName(error)}); refusing request`,
       );
       return false;
     }

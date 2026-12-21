@@ -20,7 +20,7 @@ import type {
 import type {
   ErrorResponse,
   GithubAuthLinkControllerCallbackParams,
-  GithubAuthLinkControllerStartLinkParams,
+  GithubAuthLinkControllerStartParams,
 } from "../model";
 
 import { apiFetch } from "../../http.ts";
@@ -46,8 +46,8 @@ const withQueryKey = <T extends object, K>(
   return result;
 };
 
-export const getGithubAuthLinkControllerStartLinkUrl = (
-  params?: GithubAuthLinkControllerStartLinkParams,
+export const getGithubAuthLinkControllerStartUrl = (
+  params?: GithubAuthLinkControllerStartParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -64,31 +64,31 @@ export const getGithubAuthLinkControllerStartLinkUrl = (
     : `/api/auth/github/link`;
 };
 
-export const githubAuthLinkControllerStartLink = async (
-  params?: GithubAuthLinkControllerStartLinkParams,
+export const githubAuthLinkControllerStart = async (
+  params?: GithubAuthLinkControllerStartParams,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<unknown> => {
-  return apiFetch<unknown>(getGithubAuthLinkControllerStartLinkUrl(params), {
+  return apiFetch<unknown>(getGithubAuthLinkControllerStartUrl(params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getGithubAuthLinkControllerStartLinkQueryKey = (
-  params?: GithubAuthLinkControllerStartLinkParams,
+export const getGithubAuthLinkControllerStartQueryKey = (
+  params?: GithubAuthLinkControllerStartParams,
 ) => {
   return [`/api/auth/github/link`, ...(params ? [params] : [])] as const;
 };
 
-export const getGithubAuthLinkControllerStartLinkQueryOptions = <
-  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+export const getGithubAuthLinkControllerStartQueryOptions = <
+  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
   TError = ErrorType<void | ErrorResponse>,
 >(
-  params?: GithubAuthLinkControllerStartLinkParams,
+  params?: GithubAuthLinkControllerStartParams,
   options?: {
     query?: Partial<
       UseQueryOptions<
-        Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+        Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
         TError,
         TData
       >
@@ -99,45 +99,44 @@ export const getGithubAuthLinkControllerStartLinkQueryOptions = <
   const { query: queryOptions, request: requestOptions } = options ?? {};
 
   const queryKey =
-    queryOptions?.queryKey ??
-    getGithubAuthLinkControllerStartLinkQueryKey(params);
+    queryOptions?.queryKey ?? getGithubAuthLinkControllerStartQueryKey(params);
 
   const queryFn: QueryFunction<
-    Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>
+    Awaited<ReturnType<typeof githubAuthLinkControllerStart>>
   > = ({ signal }) =>
-    githubAuthLinkControllerStartLink(params, { signal, ...requestOptions });
+    githubAuthLinkControllerStart(params, { signal, ...requestOptions });
 
   return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
-    Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+    Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
     TError,
     TData
   > & { queryKey: DataTag<QueryKey, TData, TError> };
 };
 
-export type GithubAuthLinkControllerStartLinkQueryResult = NonNullable<
-  Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>
+export type GithubAuthLinkControllerStartQueryResult = NonNullable<
+  Awaited<ReturnType<typeof githubAuthLinkControllerStart>>
 >;
-export type GithubAuthLinkControllerStartLinkQueryError =
+export type GithubAuthLinkControllerStartQueryError =
   ErrorType<void | ErrorResponse>;
 
-export function useGithubAuthLinkControllerStartLink<
-  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+export function useGithubAuthLinkControllerStart<
+  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
   TError = ErrorType<void | ErrorResponse>,
 >(
-  params: undefined | GithubAuthLinkControllerStartLinkParams,
+  params: undefined | GithubAuthLinkControllerStartParams,
   options: {
     query: Partial<
       UseQueryOptions<
-        Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+        Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
         TError,
         TData
       >
     > &
       Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+          Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
           TError,
-          Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>
+          Awaited<ReturnType<typeof githubAuthLinkControllerStart>>
         >,
         "initialData"
       >;
@@ -147,24 +146,24 @@ export function useGithubAuthLinkControllerStartLink<
 ): DefinedUseQueryResult<TData, TError> & {
   queryKey: DataTag<QueryKey, TData, TError>;
 };
-export function useGithubAuthLinkControllerStartLink<
-  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+export function useGithubAuthLinkControllerStart<
+  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
   TError = ErrorType<void | ErrorResponse>,
 >(
-  params?: GithubAuthLinkControllerStartLinkParams,
+  params?: GithubAuthLinkControllerStartParams,
   options?: {
     query?: Partial<
       UseQueryOptions<
-        Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+        Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
         TError,
         TData
       >
     > &
       Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+          Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
           TError,
-          Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>
+          Awaited<ReturnType<typeof githubAuthLinkControllerStart>>
         >,
         "initialData"
       >;
@@ -174,15 +173,15 @@ export function useGithubAuthLinkControllerStartLink<
 ): UseQueryResult<TData, TError> & {
   queryKey: DataTag<QueryKey, TData, TError>;
 };
-export function useGithubAuthLinkControllerStartLink<
-  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+export function useGithubAuthLinkControllerStart<
+  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
   TError = ErrorType<void | ErrorResponse>,
 >(
-  params?: GithubAuthLinkControllerStartLinkParams,
+  params?: GithubAuthLinkControllerStartParams,
   options?: {
     query?: Partial<
       UseQueryOptions<
-        Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+        Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
         TError,
         TData
       >
@@ -193,15 +192,15 @@ export function useGithubAuthLinkControllerStartLink<
 ): UseQueryResult<TData, TError> & {
   queryKey: DataTag<QueryKey, TData, TError>;
 };
-export function useGithubAuthLinkControllerStartLink<
-  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+export function useGithubAuthLinkControllerStart<
+  TData = Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
   TError = ErrorType<void | ErrorResponse>,
 >(
-  params?: GithubAuthLinkControllerStartLinkParams,
+  params?: GithubAuthLinkControllerStartParams,
   options?: {
     query?: Partial<
       UseQueryOptions<
-        Awaited<ReturnType<typeof githubAuthLinkControllerStartLink>>,
+        Awaited<ReturnType<typeof githubAuthLinkControllerStart>>,
         TError,
         TData
       >
@@ -212,7 +211,7 @@ export function useGithubAuthLinkControllerStartLink<
 ): UseQueryResult<TData, TError> & {
   queryKey: DataTag<QueryKey, TData, TError>;
 } {
-  const queryOptions = getGithubAuthLinkControllerStartLinkQueryOptions(
+  const queryOptions = getGithubAuthLinkControllerStartQueryOptions(
     params,
     options,
   );

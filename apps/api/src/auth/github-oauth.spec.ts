@@ -1,9 +1,13 @@
 import {
+  GITHUB_LINK_OAUTH_STATE_COOKIE,
+  GITHUB_LINK_OAUTH_STATE_HOST_COOKIE,
   GITHUB_OAUTH_STATE_COOKIE,
   GITHUB_OAUTH_STATE_HOST_COOKIE,
   createOAuthState,
   githubCallbackUrl,
   githubDisplayName,
+  githubLinkCallbackUrl,
+  githubLinkOAuthStateCookie,
   githubOAuthStateCookie,
   parseOAuthState,
   pickPrimaryVerifiedEmail,
@@ -68,6 +72,20 @@ describe('GitHub OAuth helpers (KAN-56)', () => {
         path: '/api/auth/github',
       });
       expect(GITHUB_OAUTH_STATE_COOKIE).toBe('github_oauth_state');
+    });
+
+    it('uses a separate cookie for GitHub account linking (KAN-133)', () => {
+      expect(githubLinkOAuthStateCookie('https://app.example.com')).toEqual({
+        name: GITHUB_LINK_OAUTH_STATE_HOST_COOKIE,
+        path: '/',
+      });
+      expect(githubLinkOAuthStateCookie('http://localhost:3000')).toEqual({
+        name: GITHUB_LINK_OAUTH_STATE_COOKIE,
+        path: '/api/auth/github',
+      });
+      expect(GITHUB_LINK_OAUTH_STATE_COOKIE).not.toBe(
+        GITHUB_OAUTH_STATE_COOKIE,
+      );
     });
   });
 
@@ -260,6 +278,27 @@ describe('GitHub OAuth helpers (KAN-56)', () => {
       ).toBe('https://95.182.102.76/api/auth/github/callback');
       expect(githubCallbackUrl(base)).toBe(
         'http://localhost:3001/api/auth/github/callback',
+      );
+    });
+
+    it('builds the GitHub account-link callback URL (KAN-133)', () => {
+      expect(
+        githubLinkCallbackUrl({
+          ...base,
+          protocol: 'https',
+          host: '95.182.102.76',
+          forwardedHost: 'localhost:3000',
+        }),
+      ).toBe('http://localhost:3000/api/auth/github/link/callback');
+      expect(
+        githubLinkCallbackUrl({
+          ...base,
+          configured: 'https://api.example.test/api/auth/github/link/callback',
+          host: 'api.example.test',
+        }),
+      ).toBe('https://api.example.test/api/auth/github/link/callback');
+      expect(githubLinkCallbackUrl(base)).toBe(
+        'http://localhost:3001/api/auth/github/link/callback',
       );
     });
   });

@@ -58,8 +58,10 @@
 
 Новые переменные окружения API: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (PEM в base64), `GITHUB_APP_SLUG`,
 `GITHUB_WEBHOOK_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY` (32 байта в base64). Существующие `GITHUB_CLIENT_ID`,
-`GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_CALLBACK_URL` продолжают обслуживать OAuth-вход и подключение аккаунта.
-Секреты задаются только в окружении/секретах стенда и в репозиторий не попадают.
+`GITHUB_CLIENT_SECRET`, `GITHUB_OAUTH_CALLBACK_URL` продолжают обслуживать OAuth-вход и подключение аккаунта;
+необязательный `GITHUB_LINK_CALLBACK_URL` задаёт запасной callback URL подключения аккаунта (иначе он строится из
+запроса так же, как callback входа). Секреты задаются только в окружении/секретах стенда и в репозиторий не
+попадают.
 
 `installation_id` из Setup URL нельзя считать доверенным: GitHub предупреждает, что его можно подделать
 ([About the setup URL](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url)).

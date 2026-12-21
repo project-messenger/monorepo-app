@@ -10,6 +10,7 @@ import {
 } from './github-accounts.service.js';
 import { GithubOAuthStateStore } from './github-oauth-state.store.js';
 import { GithubOAuthClient, GithubOAuthError } from './github.client.js';
+import { GithubTokenCipher } from './github-token-cipher.js';
 import {
   GITHUB_OAUTH_STATE_TTL_SECONDS,
   createOAuthState,
@@ -58,6 +59,8 @@ export class GithubAuthService {
     private readonly config: ConfigService<Env, true>,
     @Inject(GithubOAuthStateStore)
     private readonly states: Pick<GithubOAuthStateStore, 'save' | 'consume'>,
+    @Inject(GithubTokenCipher)
+    private readonly tokenCipher: Pick<GithubTokenCipher, 'encryptTokenSet'>,
   ) {}
 
   /** State cookie name and path for the current frontend origin. */
@@ -141,22 +144,27 @@ export class GithubAuthService {
     }
 
     try {
-      const token = await this.github.exchangeCode(
+      const tokens = await this.github.exchangeCode(
         input.code,
         input.callbackUrl,
       );
-      const profile = await this.github.fetchUser(token);
-      const emails = await this.github.fetchEmails(token);
+      const tokenColumns =
+        this.tokenCipher.encryptTokenSet(tokens) ?? undefined;
+      const profile = await this.github.fetchUser(tokens.accessToken);
+      const emails = await this.github.fetchEmails(tokens.accessToken);
       const email = pickPrimaryVerifiedEmail(emails);
       if (!email) {
         return this.loginErrorUrl('oauth_failed', stored.returnTo);
       }
-      const user = await this.accounts.findOrCreateLinked({
-        githubId: profile.id,
-        login: profile.login,
-        name: githubDisplayName(profile),
-        email,
-      });
+      const user = await this.accounts.findOrCreateLinked(
+        {
+          githubId: profile.id,
+          login: profile.login,
+          name: githubDisplayName(profile),
+          email,
+        },
+        tokenColumns,
+      );
       await this.signInService.signIn(user.id, { method: 'github' });
       return this.successUrl(stored.returnTo);
     } catch (error) {

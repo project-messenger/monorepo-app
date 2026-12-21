@@ -17,9 +17,16 @@
 
 Секреты находятся вне Git и образов. Каталог `/etc/messenger-dev` — root, `700`;
 `deploy.json` не может быть symlink. Дополнительные секреты API — в `api.env` из
-[шаблона окружения](./dev/.env.example). Для входа через GitHub положите туда `GITHUB_CLIENT_ID` и
+[шаблона окружения](./dev/.env.example). Для входа через GitHub положите в `api.env` `GITHUB_CLIENT_ID` и
 `GITHUB_CLIENT_SECRET` (и при необходимости `GITHUB_OAUTH_CALLBACK_URL=https://95.182.102.76/api/auth/github/callback`),
 проверьте callback URL в GitHub App и право `Email addresses: Read-only`.
+Для GitHub-интеграции (KAN-133, ADR-0027) добавьте туда же `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
+`GITHUB_APP_PRIVATE_KEY` (PEM в base64 одной строкой), `GITHUB_TOKEN_ENCRYPTION_KEY` (`openssl rand -base64 32`),
+`GITHUB_WEBHOOK_SECRET` и при необходимости
+`GITHUB_LINK_CALLBACK_URL=https://95.182.102.76/api/auth/github/link/callback`; в GitHub App зарегистрируйте
+callback URL подключения аккаунта (`.../api/auth/github/link/callback`), Setup URL `/github/setup`, webhook URL
+`.../api/github/webhooks` и права из [README API](../apps/api/README.md#github-интеграция-kan-133). Без полного набора
+настройки интеграции отвечают `configured: false`, а вход через GitHub продолжает работать.
 Не печатайте `docker compose config` без `--quiet`: там пароль БД и секреты API.
 Переменные терминала имеют приоритет над env-файлом.
 
