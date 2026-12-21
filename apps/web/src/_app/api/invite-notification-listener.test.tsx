@@ -103,7 +103,7 @@ describe("InviteNotificationListener", () => {
     expect(mocks.markRead).not.toHaveBeenCalled();
 
     onChange({ kind: "read", invitationId });
-    expect(invalidate).toHaveBeenCalledTimes(4);
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(4));
     expect(mocks.showToast).toHaveBeenCalledOnce();
   });
 });

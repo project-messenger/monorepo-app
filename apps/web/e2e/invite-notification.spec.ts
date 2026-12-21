@@ -1,7 +1,35 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const first = "b1addc92-836d-4016-95d2-79692a9bfc4d";
 const second = "14bc6dd1-346b-4c93-a600-e2b231a6e289";
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/auth/me", (route) =>
+    route.fulfill({
+      json: { id: "user", name: "Анна", email: "anna@example.com" },
+    }),
+  );
+  await page.route("**/api/workspaces", (route) => route.fulfill({ json: [] }));
+});
+
+async function mockInvitationSocket(page: Page) {
+  const ready = Promise.withResolvers<(invitationId: string) => void>();
+  await page.routeWebSocket("**/socket.io/**", (socket) => {
+    socket.send(
+      '0{"sid":"engine","upgrades":[],"pingInterval":25000,"pingTimeout":20000}',
+    );
+    socket.onMessage((packet) => {
+      if (packet !== "40") return;
+      socket.send('40{"sid":"recipient"}');
+      ready.resolve((invitationId) =>
+        socket.send(
+          `42${JSON.stringify(["notification:changed", { kind: "created", invitationId }])}`,
+        ),
+      );
+    });
+  });
+  return { ready: ready.promise };
+}
 
 test("the invitation toast can be deferred or opened from the overview", async ({
   page,
@@ -13,14 +41,7 @@ test("the invitation toast can be deferred or opened from the overview", async (
     createdAt: string;
   }[] = [];
   let readId: string | undefined;
-  let notify: ((invitationId: string) => void) | undefined;
 
-  await page.route("**/api/auth/me", (route) =>
-    route.fulfill({
-      json: { id: "user", name: "Анна", email: "anna@example.com" },
-    }),
-  );
-  await page.route("**/api/workspaces", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/invitations", (route) =>
     route.fulfill({ json: invitations }),
   );
@@ -41,24 +62,12 @@ test("the invitation toast can be deferred or opened from the overview", async (
       json: { id: readId, readAt: "2026-12-21T18:00:00Z" },
     });
   });
-  await page.routeWebSocket("**/socket.io/**", (socket) => {
-    socket.send(
-      '0{"sid":"engine","upgrades":[],"pingInterval":25000,"pingTimeout":20000}',
-    );
-    socket.onMessage((packet) => {
-      if (packet !== "40") return;
-      socket.send('40{"sid":"recipient"}');
-      notify = (invitationId) =>
-        socket.send(
-          `42${JSON.stringify(["notification:changed", { kind: "created", invitationId }])}`,
-        );
-    });
-  });
+  const socket = await mockInvitationSocket(page);
 
   await page.goto("/overview");
   await page.bringToFront();
   await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
-  await expect.poll(() => notify).toBeDefined();
+  const notify = await socket.ready;
 
   function invite(id: string, name: string) {
     invitations.push({
@@ -67,7 +76,7 @@ test("the invitation toast can be deferred or opened from the overview", async (
       role: "member",
       createdAt: "2026-12-21T18:00:00Z",
     });
-    notify?.(id);
+    notify(id);
   }
 
   invite(first, "Studio");
@@ -85,5 +94,57 @@ test("the invitation toast can be deferred or opened from the overview", async (
   await expect(page).toHaveURL(/\/overview$/);
   await expect(
     page.getByRole("button", { name: "Принять приглашение в Orbital" }),
+  ).toBeVisible();
+});
+
+test("an invitation received during the first overview request appears in the list", async ({
+  page,
+}) => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const invitation = {
+    id: first,
+    workspace: { id: "studio", name: "Studio" },
+    role: "member",
+    createdAt: "2026-12-21T18:00:00Z",
+  };
+  let created = false;
+
+  await page.route("**/api/invitations", async (route) => {
+    const snapshot = created ? [invitation] : [];
+    if (!created) {
+      started.resolve();
+      await release.promise;
+    }
+    await route.fulfill({ json: snapshot });
+  });
+  await page.route("**/api/notifications", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: first,
+          type: "workspace_invitation",
+          data: { invitationId: first, workspace: invitation.workspace },
+          createdAt: invitation.createdAt,
+          readAt: null,
+        },
+      ],
+    }),
+  );
+  const socket = await mockInvitationSocket(page);
+
+  await page.goto("/overview");
+  await page.bringToFront();
+  try {
+    await started.promise;
+    const notify = await socket.ready;
+    created = true;
+    notify(first);
+    await expect(page.getByText("Вас пригласили в «Studio»")).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await expect(
+    page.getByRole("button", { name: "Принять приглашение в Studio" }),
   ).toBeVisible();
 });

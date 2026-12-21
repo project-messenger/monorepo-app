@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import { io, type Socket } from "socket.io-client";
 import { toast } from "sonner";
 import type {
@@ -40,13 +40,17 @@ export function InviteNotificationListener() {
     let stopped = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    function refreshLists() {
-      void queryClient.invalidateQueries({
-        queryKey: getInvitationsControllerFindMineQueryKey(),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: getNotificationsControllerFindMineQueryKey(),
-      });
+    async function refreshLists() {
+      const lists: QueryFilters[] = [
+        { queryKey: getInvitationsControllerFindMineQueryKey() },
+        { queryKey: getNotificationsControllerFindMineQueryKey() },
+      ];
+      // Invalidation can reuse the first in-flight request if the cache is empty.
+      await Promise.all(lists.map((list) => queryClient.cancelQueries(list)));
+      if (stopped) return;
+      await Promise.all(
+        lists.map((list) => queryClient.invalidateQueries(list)),
+      );
     }
 
     function dismiss(invitationId: string) {
@@ -90,7 +94,7 @@ export function InviteNotificationListener() {
               router.push(ROUTES.OVERVIEW);
               void notificationsControllerMarkRead(notification.id)
                 .then(() => {
-                  if (!stopped) refreshLists();
+                  if (!stopped) return refreshLists();
                 })
                 .catch((error: unknown) => {
                   if (
@@ -114,7 +118,7 @@ export function InviteNotificationListener() {
     }
 
     function onChange({ kind, invitationId }: NotificationChanged) {
-      refreshLists();
+      void refreshLists();
       if (kind === "created") {
         void showInvitation(invitationId);
       } else {
