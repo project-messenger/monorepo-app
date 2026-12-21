@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
   DocumentBuilder,
   SwaggerModule,
@@ -24,6 +25,11 @@ export function setupApp(app: INestApplication): void {
 
   // Every route starts with /api: GET /api/health, not GET /health.
   app.setGlobalPrefix('api');
+
+  // GitHub pull_request payloads with a long PR body can exceed Express's
+  // 100 KB default before the webhook signature check. Parsing still keeps
+  // rawBody for HMAC verification when the app was created with rawBody: true.
+  (app as NestExpressApplication).useBodyParser('json', { limit: '2mb' });
 
   // Express `trust proxy` decides whose address `req.ip` is (KAN-124). With 0
   // (default) X-Forwarded-For is ignored and the socket address counts; with 1

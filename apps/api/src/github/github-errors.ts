@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -61,5 +62,25 @@ export function githubRepositoryTaken(): ConflictException {
   return new ConflictException(
     'The GitHub repository is connected to another project',
     { errorCode: 'github_repository_taken' },
+  );
+}
+
+export function githubPullRequestNotFound(): NotFoundException {
+  return new NotFoundException('GitHub pull request not found', {
+    errorCode: 'github_pull_request_not_found',
+  });
+}
+
+export function githubPullRequestUrlInvalid(): BadRequestException {
+  return new BadRequestException(
+    'The URL is not a pull request of the connected repository',
+    { errorCode: 'github_pull_request_url_invalid' },
+  );
+}
+
+export function githubPullRequestAlreadyLinked(): ConflictException {
+  return new ConflictException(
+    'The pull request is already linked to this task',
+    { errorCode: 'github_pull_request_already_linked' },
   );
 }

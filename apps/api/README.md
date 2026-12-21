@@ -220,11 +220,26 @@ callback URL, когда браузерный хост запроса не со�
   токены очищаются. `GithubRepositoryAccessService` проверяет доступ пользователя к приватному репозиторию его
   токеном.
 - `GithubAppClient` подписывает RS256 JWT приложения и получает часовой installation access token только на сервере.
+- `POST /api/github/webhooks` — публичный webhook без сессии; проверяет `X-Hub-Signature-256` по сырым байтам тела
+  (rawBody включён в `main.ts`), затем в одной транзакции записывает `X-GitHub-Delivery` и обрабатывает событие.
+  Повторная доставка отвечает `200` без эффектов, ошибка откатывает и доставку, и изменения. `ping` и неизвестные
+  события — `200`. Тело webhook и токены не логируются.
+- События `pull_request`, `check_suite`, `status`, `repository` и `github_app_authorization` сохраняют PR и проверки,
+  обновляют приватность/переименование репозитория, очищают токены при отзыве авторизации, связывают активные задачи по ключу
+  `<project.key>-<номер>` в заголовке/описании PR (ручная отвязка оставляет отклонённую связь, чтобы auto-link её не
+  вернул), применяют авто-переходы `opened/reopened`, `closed merged` и `closed` без merge к активным задачам (история
+  с `author = null`, рассылка `task:updated`) и агрегируют CI по head-коммиту PR; новый коммит сбрасывает сводку.
+- `GET .../tasks/{taskId}/pull-requests` отдаёт PR задачи с учётом доступа к приватному репозиторию (или
+  `access: github_not_linked` / `repository_access_denied` с пустым списком); `POST .../pull-requests` ручной привязке
+  по URL PR подключённого репозитория; `DELETE .../pull-requests/{pullRequestId}` отвязывает и помечает отклонение.
+  После изменений в `project:<projectId>` уходит `github:pull_requests_updated { taskIds }` без деталей PR — клиент
+  перезапрашивает HTTP.
 
 В GitHub App должны быть прописаны callback URL входа и подключения аккаунта (`.../api/auth/github/callback` и
 `.../api/auth/github/link/callback` для каждого адреса фронтенда/стенда), Setup URL фронтенда `/github/setup`,
 webhook URL `https://<api>/api/github/webhooks`, права `Metadata`, `Pull requests`, `Checks`, `Commit statuses`,
-`Email addresses` (read-only) и события `pull_request`, `check_suite`, `status`. Секреты и токены не выводятся в
+`Email addresses` (read-only) и события `pull_request`, `check_suite`, `status`, `repository` (`github_app_authorization`
+GitHub присылает автоматически). Секреты и токены не выводятся в
 ответы и не пишутся в логи.
 
 ## Ограничение частоты запросов

@@ -103,6 +103,100 @@ function parseRepository(value: unknown): GithubRepository {
   };
 }
 
+export interface GithubPullRequestSnapshot {
+  number: number;
+  title: string;
+  body: string;
+  htmlUrl: string;
+  authorLogin: string;
+  authorAvatarUrl: string | null;
+  state: 'open' | 'closed';
+  isDraft: boolean;
+  headSha: string;
+  createdAt: Date;
+  updatedAt: Date;
+  merged: boolean;
+  mergedAt: Date | null;
+  closedAt: Date | null;
+}
+
+function parseTimestamp(value: unknown): Date | null {
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
+    return null;
+  }
+  return new Date(value);
+}
+
+function parsePullRequestSnapshot(
+  value: unknown,
+  expectedNumber: number,
+): GithubPullRequestSnapshot {
+  const invalid = new GithubOAuthError(
+    'GitHub pull request response is invalid',
+  );
+  if (!isJsonObject(value)) throw invalid;
+  const number = value.number;
+  const title = typeof value.title === 'string' ? value.title : null;
+  const body =
+    value.body === null || value.body === undefined
+      ? ''
+      : typeof value.body === 'string'
+        ? value.body
+        : null;
+  const htmlUrl = typeof value.html_url === 'string' ? value.html_url : null;
+  const state =
+    value.state === 'open' || value.state === 'closed' ? value.state : null;
+  const draft = typeof value.draft === 'boolean' ? value.draft : null;
+  const head = isJsonObject(value.head) ? value.head : null;
+  const headSha =
+    head && typeof head.sha === 'string' && head.sha.length > 0
+      ? head.sha
+      : null;
+  const user = isJsonObject(value.user) ? value.user : null;
+  const authorLogin =
+    user && typeof user.login === 'string' && user.login.trim().length > 0
+      ? user.login.trim()
+      : null;
+  const authorAvatarUrl =
+    user && typeof user.avatar_url === 'string' && user.avatar_url.length > 0
+      ? user.avatar_url
+      : null;
+  const createdAt = parseTimestamp(value.created_at);
+  const updatedAt = parseTimestamp(value.updated_at);
+  const mergedAt = parseTimestamp(value.merged_at);
+  const closedAt = parseTimestamp(value.closed_at);
+  if (
+    number !== expectedNumber ||
+    !title ||
+    body === null ||
+    !htmlUrl ||
+    !state ||
+    draft === null ||
+    !headSha ||
+    !authorLogin ||
+    !createdAt ||
+    !updatedAt
+  ) {
+    throw invalid;
+  }
+  return {
+    number,
+    title,
+    body,
+    htmlUrl,
+    authorLogin,
+    authorAvatarUrl,
+    state,
+    isDraft: draft,
+    headSha,
+    createdAt,
+    updatedAt,
+    merged: value.merged === true || mergedAt !== null,
+    mergedAt,
+    closedAt,
+  };
+}
+
 /**
  * Server-side calls of the GitHub App OAuth2 flow (KAN-56, KAN-133): authorize
  * URL, `code` → user tokens, refresh, `/user`, `/user/emails`, installation
@@ -271,6 +365,30 @@ export class GithubOAuthClient {
       'repository request',
     );
     return parseRepository(body);
+  }
+
+  /** `GET /repos/{owner}/{repo}/pulls/{number}` for a manual task link. */
+  async fetchPullRequest(
+    token: string,
+    fullName: string,
+    number: number,
+  ): Promise<GithubPullRequestSnapshot> {
+    const parts = fullName.split('/');
+    if (
+      parts.length !== 2 ||
+      !parts[0] ||
+      !parts[1] ||
+      !Number.isSafeInteger(number) ||
+      number <= 0
+    ) {
+      throw new GithubOAuthError('Invalid GitHub pull request reference');
+    }
+    const body = await this.apiRequest(
+      token,
+      `/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}/pulls/${number}`,
+      'pull request request',
+    );
+    return parsePullRequestSnapshot(body, number);
   }
 
   private apiHeaders(token: string): Record<string, string> {

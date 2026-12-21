@@ -480,6 +480,50 @@ describe('GithubOAuthClient', () => {
       });
     });
 
+    it('reads one pull request snapshot by owner/name and number', async () => {
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        jsonResponse({
+          number: 12,
+          title: 'Fix task',
+          body: 'Closes GIT-1',
+          html_url: 'https://github.com/octo/messenger/pull/12',
+          state: 'closed',
+          draft: false,
+          merged: true,
+          merged_at: '2026-12-22T12:00:00Z',
+          closed_at: '2026-12-22T12:00:00Z',
+          created_at: '2026-12-22T10:00:00Z',
+          updated_at: '2026-12-22T12:00:00Z',
+          head: { sha: 'a'.repeat(40) },
+          user: {
+            login: 'octocat',
+            avatar_url: 'https://avatars.githubusercontent.com/u/1',
+          },
+        }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const pr = await configured().fetchPullRequest(
+        TOKEN,
+        'octo/messenger',
+        12,
+      );
+
+      expect(pr).toMatchObject({
+        number: 12,
+        title: 'Fix task',
+        body: 'Closes GIT-1',
+        authorLogin: 'octocat',
+        state: 'closed',
+        merged: true,
+        headSha: 'a'.repeat(40),
+      });
+      expect(pr.createdAt).toEqual(new Date('2026-12-22T10:00:00Z'));
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'https://api.github.com/repos/octo/messenger/pulls/12',
+      );
+    });
+
     it('reads one repository by owner/name and keeps a 404 status', async () => {
       const fetchMock = vi
         .fn()

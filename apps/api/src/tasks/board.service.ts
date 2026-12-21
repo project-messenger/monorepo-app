@@ -287,6 +287,7 @@ export class BoardService {
             openedStatusId: sql`CASE WHEN ${githubConnections.openedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.openedStatusId} END`,
             mergedStatusId: sql`CASE WHEN ${githubConnections.mergedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.mergedStatusId} END`,
             closedStatusId: sql`CASE WHEN ${githubConnections.closedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.closedStatusId} END`,
+            updatedAt: new Date(),
           })
           .where(
             and(

@@ -1,0 +1,64 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4be75213-5bb5-47f0-84f7-040e8ff5a8c9",
+  "prevIds": [
+    "66490002-1edb-4ba9-a551-7c065ee58180"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "github_pull_requests",
+        "github_pull_requests_connection_head_sha_idx"
+      ],
+      "writes": [
+        "s|idx|public.github_pull_requests_connection_head_sha_idx",
+        "n|idx|public.github_pull_requests_connection_head_sha_idx",
+        "e|idx|public.github_pull_requests_connection_head_sha_idx",
+        "n|rel|public.github_pull_requests_connection_head_sha_idx"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public",
+        "n|col|public.github_pull_requests.connection_id",
+        "n|col|public.github_pull_requests.head_sha"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_requests",
+        "name": "github_pull_requests_connection_head_sha_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "connection_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "head_sha",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

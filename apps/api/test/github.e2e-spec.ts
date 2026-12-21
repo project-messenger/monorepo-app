@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test } from '@nestjs/testing';
@@ -12,7 +12,13 @@ import { GithubTokenCipher } from './../src/auth/github-token-cipher.js';
 import { userGithubAccounts } from './../src/auth/user-github-accounts.table.js';
 import type { Env } from './../src/config/env.schema.js';
 import type { Database } from './../src/database/database.js';
-import { githubConnections } from './../src/github/github.table.js';
+import {
+  githubChecks,
+  githubConnections,
+  githubPullRequests,
+  githubWebhookDeliveries,
+  taskPullRequests,
+} from './../src/github/github.table.js';
 import { projectMembers } from './../src/projects/projects.table.js';
 import { users } from './../src/users/users.table.js';
 import {
@@ -36,6 +42,9 @@ const REFRESH_OLD = 'ghr_old_refresh_never_leak';
 const ACCESS_NEW = 'ghu_new_access_never_leak';
 const REFRESH_NEW = 'ghr_new_refresh_never_leak';
 const CODE = 'one-time-code-never-leak';
+const WEBHOOK_SECRET = 'test-github-webhook-secret';
+const HEAD_SHA = 'a'.repeat(40);
+const INSTALLATION_TOKEN = 'ghs_installation_token_never_leak';
 
 interface GithubCall {
   url: string;
@@ -128,6 +137,9 @@ function defaultGithubHandler(
             repositories: options.repositories ?? [repositoryBody()],
           });
     }
+    if (url === 'https://api.github.com/repos/octo/messenger') {
+      return jsonResponse(repositoryBody());
+    }
     return undefined;
   };
 }
@@ -164,7 +176,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    app = moduleRef.createNestApplication();
+    app = moduleRef.createNestApplication({ rawBody: true });
     setupApp(app);
     await app.init();
     db = app.get<Database>(getDrizzleToken());
@@ -189,9 +201,16 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     await app.close();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    if (workspaceIds.length > 0) {
+      await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+      workspaceIds.length = 0;
+    }
+    await db
+      .delete(userGithubAccounts)
+      .where(inArray(userGithubAccounts.userId, userIds));
   });
 
   function signedIn(cookie = adminCookie) {
@@ -225,7 +244,34 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       doneStatusId: byName('Готово') as string,
       github: `${base}/github`,
       board: `${base}/board`,
+      tasksPath: `${base}/tasks`,
     };
+  }
+
+  async function createTask(
+    project: Awaited<ReturnType<typeof createProject>>,
+    title: string,
+  ) {
+    const created = await signedIn()
+      .post(project.tasksPath)
+      .send({ title })
+      .expect(201);
+    return created.body as { id: string; key: string; status: { id: string } };
+  }
+
+  async function connectGithub(
+    project: Awaited<ReturnType<typeof createProject>>,
+  ) {
+    await linkGithub(adminCookie, defaultHandlerWithRepos());
+    mockGithub(defaultHandlerWithRepos());
+    return signedIn()
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
   }
 
   async function addDeveloper(
@@ -280,6 +326,70 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     } = {},
   ) {
     return defaultGithubHandler({ repositories, ...extras });
+  }
+
+  function pullRequestPayload(
+    action: string,
+    overrides: {
+      number?: number;
+      title?: string;
+      body?: string;
+      headSha?: string;
+      state?: 'open' | 'closed';
+      merged?: boolean;
+      updatedAt?: string;
+    } = {},
+  ) {
+    const number = overrides.number ?? 55;
+    const merged = overrides.merged ?? false;
+    const state = overrides.state ?? (merged ? 'closed' : 'open');
+    return {
+      action,
+      repository: repositoryBody(),
+      installation: { id: Number(INSTALLATION_ID) },
+      pull_request: {
+        number,
+        title: overrides.title ?? 'Implement GIT-1',
+        body: overrides.body ?? 'Closes GIT-1',
+        html_url: `https://github.com/octo/messenger/pull/${number}`,
+        state,
+        draft: false,
+        merged,
+        head: { sha: overrides.headSha ?? HEAD_SHA },
+        user: {
+          login: 'octocat',
+          avatar_url: 'https://avatars.githubusercontent.com/u/1',
+        },
+        created_at: '2026-12-22T10:00:00Z',
+        updated_at: overrides.updatedAt ?? '2026-12-22T11:00:00Z',
+        merged_at: merged ? '2026-12-22T12:00:00Z' : null,
+        closed_at: state === 'closed' ? '2026-12-22T12:00:00Z' : null,
+      },
+    };
+  }
+
+  function sendWebhook(
+    event: string,
+    payload: unknown,
+    options: {
+      deliveryId?: string;
+      secret?: string;
+      signature?: string;
+    } = {},
+  ) {
+    const raw = JSON.stringify(payload);
+    const signature =
+      options.signature ??
+      `sha256=${createHmac('sha256', options.secret ?? WEBHOOK_SECRET)
+        .update(raw)
+        .digest('hex')}`;
+    let req = request(app.getHttpServer())
+      .post('/api/github/webhooks')
+      .set('Content-Type', 'application/json')
+      .set('X-GitHub-Event', event)
+      .set('X-GitHub-Delivery', options.deliveryId ?? randomUUID());
+    if (signature) req = req.set('X-Hub-Signature-256', signature);
+    return req.send(raw);
   }
 
   it.each([
@@ -641,6 +751,735 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(disabled.body.errorCode).toBe('github_not_configured');
   });
 
+  describe('task pull requests and webhooks', () => {
+    const taskPrsPath = (
+      project: Awaited<ReturnType<typeof createProject>>,
+      taskId: string,
+    ) => `${project.tasksPath}/${taskId}/pull-requests`;
+
+    it('manually links a PR by URL, rejects duplicates and unlinks it', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const task = await createTask(project, 'Manual link');
+      const taskPrs = taskPrsPath(project, task.id);
+      const base = defaultHandlerWithRepos();
+      mockGithub((url, init, calls) => {
+        if (
+          url ===
+          `https://api.github.com/app/installations/${INSTALLATION_ID}/access_tokens`
+        ) {
+          return jsonResponse({
+            token: INSTALLATION_TOKEN,
+            expires_at: '2026-12-23T00:00:00Z',
+          });
+        }
+        if (url === 'https://api.github.com/repos/octo/messenger') {
+          return jsonResponse(repositoryBody());
+        }
+        if (url === 'https://api.github.com/repos/octo/messenger/pulls/77') {
+          return jsonResponse({
+            number: 77,
+            title: 'Manual PR',
+            body: 'Body',
+            html_url: 'https://github.com/octo/messenger/pull/77',
+            state: 'open',
+            draft: false,
+            merged: false,
+            merged_at: null,
+            closed_at: null,
+            created_at: '2026-12-22T10:00:00Z',
+            updated_at: '2026-12-22T10:00:00Z',
+            head: { sha: HEAD_SHA },
+            user: {
+              login: 'octocat',
+              avatar_url: 'https://avatars.githubusercontent.com/u/1',
+            },
+          });
+        }
+        return base(url, init, calls);
+      });
+
+      const linked = await signedIn()
+        .post(taskPrs)
+        .send({ url: 'https://github.com/octo/messenger/pull/77' })
+        .expect(201);
+      expect(linked.body).toMatchObject({
+        number: 77,
+        title: 'Manual PR',
+        url: 'https://github.com/octo/messenger/pull/77',
+        state: 'open',
+        isDraft: false,
+        checks: null,
+        repository: {
+          id: REPOSITORY_ID,
+          fullName: 'octo/messenger',
+          isPrivate: true,
+        },
+        author: {
+          login: 'octocat',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/1',
+        },
+      });
+      const [prRow] = await db
+        .select()
+        .from(githubPullRequests)
+        .where(
+          eq(
+            githubPullRequests.connectionId,
+            (
+              await db
+                .select({ id: githubConnections.id })
+                .from(githubConnections)
+                .where(eq(githubConnections.projectId, project.projectId))
+            )[0]!.id,
+          ),
+        );
+      expect(prRow).toMatchObject({
+        number: 77,
+        headSha: HEAD_SHA,
+        state: 'open',
+      });
+      const [linkRow] = await db
+        .select()
+        .from(taskPullRequests)
+        .where(eq(taskPullRequests.taskId, task.id));
+      expect(linkRow).toMatchObject({
+        pullRequestId: prRow.id,
+        source: 'manual',
+      });
+
+      const duplicate = await signedIn()
+        .post(taskPrs)
+        .send({ url: 'https://github.com/octo/messenger/pull/77' })
+        .expect(409);
+      expect(duplicate.body.errorCode).toBe(
+        'github_pull_request_already_linked',
+      );
+      await signedIn()
+        .post(taskPrs)
+        .send({ url: 'https://github.com/octo/other/pull/77' })
+        .expect(400)
+        .expect((response) => {
+          expect(response.body.errorCode).toBe(
+            'github_pull_request_url_invalid',
+          );
+        });
+
+      const listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.access).toBe('granted');
+      expect(listed.body.pullRequests).toHaveLength(1);
+      expect(listed.body.pullRequests[0].id).toBe(prRow.id);
+
+      await signedIn().delete(`${taskPrs}/${prRow.id}`).expect(204);
+      const afterUnlink = await signedIn().get(taskPrs).expect(200);
+      expect(afterUnlink.body).toEqual({ access: 'granted', pullRequests: [] });
+      const [dismissed] = await db
+        .select()
+        .from(taskPullRequests)
+        .where(eq(taskPullRequests.id, linkRow.id));
+      expect(dismissed.dismissedAt).toBeInstanceOf(Date);
+      await signedIn().delete(`${taskPrs}/${prRow.id}`).expect(404);
+    });
+
+    it('links PRs from webhook text, moves statuses, is idempotent and keeps manual unlink', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const task = await createTask(project, 'Webhook task');
+      const taskPrs = taskPrsPath(project, task.id);
+      const deliveryId = randomUUID();
+
+      const opened = pullRequestPayload('opened', {
+        title: `Add feature for ${task.key}`,
+        body: `Closes ${task.key}`,
+      });
+      await sendWebhook('pull_request', opened, { deliveryId }).expect(200);
+
+      const [connection] = await db
+        .select()
+        .from(githubConnections)
+        .where(eq(githubConnections.projectId, project.projectId));
+      const [pr] = await db
+        .select()
+        .from(githubPullRequests)
+        .where(eq(githubPullRequests.connectionId, connection.id));
+      expect(pr).toMatchObject({
+        number: 55,
+        title: `Add feature for ${task.key}`,
+        body: `Closes ${task.key}`,
+        authorLogin: 'octocat',
+        state: 'open',
+        headSha: HEAD_SHA,
+      });
+      const [link] = await db
+        .select()
+        .from(taskPullRequests)
+        .where(eq(taskPullRequests.taskId, task.id));
+      expect(link).toMatchObject({
+        pullRequestId: pr.id,
+        source: 'auto',
+        dismissedAt: null,
+      });
+      const moved = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(moved.body.status.id).toBe(project.openedStatusId);
+      const history = await signedIn()
+        .get(`${project.tasksPath}/${task.id}/history`)
+        .expect(200);
+      expect(history.body).toHaveLength(1);
+      expect(history.body[0]).toMatchObject({
+        field: 'status',
+        author: null,
+        oldValue: { id: expect.any(String), label: 'Нужно сделать' },
+        newValue: { id: project.openedStatusId, label: 'На проверке' },
+      });
+
+      const listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.access).toBe('granted');
+      expect(listed.body.pullRequests[0]).toMatchObject({
+        id: pr.id,
+        number: 55,
+        title: `Add feature for ${task.key}`,
+        state: 'open',
+      });
+
+      // A redelivered webhook is a no-op.
+      await sendWebhook('pull_request', opened, { deliveryId }).expect(200);
+      const deliveries = await db
+        .select()
+        .from(githubWebhookDeliveries)
+        .where(eq(githubWebhookDeliveries.deliveryId, deliveryId));
+      expect(deliveries).toHaveLength(1);
+      expect(
+        await db
+          .select()
+          .from(githubPullRequests)
+          .where(eq(githubPullRequests.connectionId, connection.id)),
+      ).toHaveLength(1);
+      const historyAfterRetry = await signedIn()
+        .get(`${project.tasksPath}/${task.id}/history`)
+        .expect(200);
+      expect(historyAfterRetry.body).toHaveLength(1);
+
+      // Merge moves the task to "Готово".
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          title: `Add feature for ${task.key}`,
+          body: `Closes ${task.key}`,
+          state: 'closed',
+          merged: true,
+        }),
+      ).expect(200);
+      const merged = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(merged.body.status.id).toBe(project.doneStatusId);
+      const historyMerged = await signedIn()
+        .get(`${project.tasksPath}/${task.id}/history`)
+        .expect(200);
+      expect(historyMerged.body).toHaveLength(2);
+      expect(historyMerged.body[1]).toMatchObject({
+        field: 'status',
+        author: null,
+        newValue: { id: project.doneStatusId, label: 'Готово' },
+      });
+
+      // Unlinking remembers the dismissal: an edited webhook does not restore it.
+      const base = defaultGithubHandler({
+        repositories: [repositoryBody()],
+      });
+      mockGithub((url, init, calls) => {
+        if (url === 'https://api.github.com/repos/octo/messenger') {
+          return jsonResponse(repositoryBody());
+        }
+        return base(url, init, calls);
+      });
+      await signedIn().delete(`${taskPrs}/${pr.id}`).expect(204);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('edited', {
+          title: `Add feature for ${task.key}`,
+          body: `Closes ${task.key}`,
+        }),
+      ).expect(200);
+      const afterEdit = await signedIn().get(taskPrs).expect(200);
+      expect(afterEdit.body.pullRequests).toEqual([]);
+      const [stillDismissed] = await db
+        .select()
+        .from(taskPullRequests)
+        .where(eq(taskPullRequests.id, link.id));
+      expect(stillDismissed.dismissedAt).toBeInstanceOf(Date);
+
+      // A manual link restores the dismissed pair without creating a new PR.
+      await signedIn()
+        .post(taskPrs)
+        .send({ url: 'https://github.com/octo/messenger/pull/55' })
+        .expect(201);
+      const restored = await signedIn().get(taskPrs).expect(200);
+      expect(restored.body.pullRequests).toHaveLength(1);
+      expect(
+        await db
+          .select()
+          .from(githubPullRequests)
+          .where(eq(githubPullRequests.connectionId, connection.id)),
+      ).toHaveLength(1);
+    });
+
+    it('moves a task on a PR closed without merge when that transition is configured', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      await signedIn()
+        .patch(`${project.github}/connection`)
+        .send({
+          autoTransitions: { closedStatusId: project.openedStatusId },
+        })
+        .expect(200);
+      const task = await createTask(project, 'Closed without merge');
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          number: 56,
+          title: `Work ${task.key}`,
+          body: `Refs ${task.key}`,
+          state: 'closed',
+          merged: false,
+        }),
+      ).expect(200);
+      const updated = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(updated.body.status.id).toBe(project.openedStatusId);
+    });
+
+    it('aggregates check suites and statuses per head commit and resets on a new commit', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const task = await createTask(project, 'Checks task');
+      const taskPrs = taskPrsPath(project, task.id);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', { title: `Checks ${task.key}`, body: '' }),
+      ).expect(200);
+
+      const suite = (status: string, conclusion: string | null) => ({
+        action: status === 'completed' ? 'completed' : 'requested',
+        repository: { id: Number(REPOSITORY_ID) },
+        check_suite: {
+          id: 7001,
+          head_sha: HEAD_SHA,
+          status,
+          conclusion,
+          updated_at: '2026-12-22T12:00:00Z',
+        },
+      });
+      await sendWebhook('check_suite', suite('in_progress', null)).expect(200);
+      let listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.pullRequests[0].checks).toMatchObject({
+        state: 'pending',
+        total: 1,
+        passed: 0,
+        failed: 0,
+        pending: 1,
+      });
+
+      await sendWebhook('check_suite', suite('completed', 'success')).expect(
+        200,
+      );
+      await sendWebhook('status', {
+        repository: { id: Number(REPOSITORY_ID) },
+        sha: HEAD_SHA,
+        context: 'ci/lint',
+        state: 'pending',
+        updated_at: '2026-12-22T12:00:01Z',
+      }).expect(200);
+      listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.pullRequests[0].checks).toMatchObject({
+        state: 'pending',
+        total: 2,
+        passed: 1,
+        failed: 0,
+        pending: 1,
+      });
+
+      await sendWebhook('status', {
+        repository: { id: Number(REPOSITORY_ID) },
+        sha: HEAD_SHA,
+        context: 'ci/lint',
+        state: 'success',
+        updated_at: '2026-12-22T12:00:02Z',
+      }).expect(200);
+      listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.pullRequests[0].checks).toMatchObject({
+        state: 'success',
+        total: 2,
+        passed: 2,
+        failed: 0,
+        pending: 0,
+      });
+      // An older status delivery cannot revert the newer success.
+      await sendWebhook('status', {
+        repository: { id: Number(REPOSITORY_ID) },
+        sha: HEAD_SHA,
+        context: 'ci/lint',
+        state: 'pending',
+        updated_at: '2026-12-22T12:00:00Z',
+      }).expect(200);
+      listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.pullRequests[0].checks).toMatchObject({
+        state: 'success',
+        total: 2,
+        passed: 2,
+        failed: 0,
+        pending: 0,
+      });
+      const checks = await db
+        .select()
+        .from(githubChecks)
+        .where(eq(githubChecks.headSha, HEAD_SHA));
+      expect(checks).toHaveLength(2);
+
+      const newHead = 'b'.repeat(40);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('synchronize', {
+          title: `Checks ${task.key}`,
+          body: '',
+          headSha: newHead,
+        }),
+      ).expect(200);
+      listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.pullRequests[0]).toMatchObject({
+        checks: null,
+      });
+    });
+
+    it('requires a valid signature and ignores ping and unsupported events', async () => {
+      const payload = { zen: 'Keep it logically awesome.' };
+      await sendWebhook('ping', payload, { signature: '' }).expect(401);
+      const invalid = await sendWebhook('ping', payload, {
+        signature: 'sha256=' + '0'.repeat(64),
+      }).expect(401);
+      expect(invalid.body.statusCode).toBe(401);
+
+      await sendWebhook('ping', payload).expect(200);
+      await sendWebhook('issues', payload).expect(200);
+      // A PR body up to 65k characters can make the full JSON bigger than the
+      // old 100 KB Express default.
+      await sendWebhook('ping', { zen: 'x'.repeat(150_000) }).expect(200);
+      expect(
+        await db
+          .select()
+          .from(githubWebhookDeliveries)
+          .where(eq(githubWebhookDeliveries.event, 'ping')),
+      ).toEqual([]);
+    });
+
+    it('does not expose private PR details to a user without GitHub access', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const task = await createTask(project, 'Private PR');
+      const taskPrs = taskPrsPath(project, task.id);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          title: `Secret ${task.key}`,
+          body: '',
+        }),
+      ).expect(200);
+      await addDeveloper(project);
+
+      // Developer has no linked GitHub account.
+      const noLink = await signedIn(developerCookie).get(taskPrs).expect(200);
+      expect(noLink.body).toEqual({
+        access: 'github_not_linked',
+        pullRequests: [],
+      });
+      const wrongName = await signedIn(developerCookie)
+        .post(taskPrs)
+        .send({ url: 'https://github.com/someone/else/pull/55' })
+        .expect(403);
+      expect(wrongName.body.errorCode).toBe('github_authorization_required');
+
+      // Linked but no access to this private repository.
+      const linkBase = defaultHandlerWithRepos();
+      await linkGithub(developerCookie, (url, init, calls) => {
+        if (url === USER_URL) {
+          return jsonResponse({
+            id: 222222222,
+            login: 'dev-user',
+            name: 'Dev User',
+          });
+        }
+        return linkBase(url, init, calls);
+      });
+      const helper = defaultGithubHandler({ repositories: [repositoryBody()] });
+      mockGithub((url, init, calls) => {
+        if (url === 'https://api.github.com/repos/octo/messenger') {
+          return jsonResponse({}, 404);
+        }
+        return helper(url, init, calls);
+      });
+      const denied = await signedIn(developerCookie).get(taskPrs).expect(200);
+      expect(denied.body).toEqual({
+        access: 'repository_access_denied',
+        pullRequests: [],
+      });
+      const deniedLink = await signedIn(developerCookie)
+        .post(taskPrs)
+        .send({ url: 'https://github.com/octo/messenger/pull/55' })
+        .expect(403);
+      expect(deniedLink.body.errorCode).toBe('github_repository_access_denied');
+    });
+
+    it('updates visibility/name from repository events and gates private data', async () => {
+      const project = await createProject();
+      await linkGithub(
+        adminCookie,
+        defaultHandlerWithRepos([
+          repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+        ]),
+      );
+      mockGithub(
+        defaultHandlerWithRepos([
+          repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+        ]),
+      );
+      await signedIn()
+        .post(`${project.github}/connection`)
+        .send({
+          installationId: INSTALLATION_ID,
+          repositoryId: REPOSITORY_ID,
+          channelId: project.channelId,
+        })
+        .expect(201);
+      const task = await createTask(project, 'Visibility PR');
+      const taskPrs = taskPrsPath(project, task.id);
+      const publicPr = {
+        ...pullRequestPayload('opened', {
+          title: `Public ${task.key}`,
+          body: '',
+        }),
+        repository: repositoryBody(REPOSITORY_ID, 'octo/messenger', false),
+      };
+      await sendWebhook('pull_request', publicPr).expect(200);
+      await addDeveloper(project);
+
+      const publicRead = await signedIn(developerCookie)
+        .get(taskPrs)
+        .expect(200);
+      expect(publicRead.body.access).toBe('granted');
+      expect(publicRead.body.pullRequests).toHaveLength(1);
+
+      await sendWebhook('repository', {
+        action: 'privatized',
+        repository: repositoryBody(REPOSITORY_ID, 'octo/messenger', true),
+      }).expect(200);
+      const denied = await signedIn(developerCookie).get(taskPrs).expect(200);
+      expect(denied.body).toEqual({
+        access: 'github_not_linked',
+        pullRequests: [],
+      });
+      const settingsPrivate = await signedIn().get(project.github).expect(200);
+      expect(settingsPrivate.body.connection.repository).toMatchObject({
+        fullName: 'octo/messenger',
+        isPrivate: true,
+      });
+
+      await sendWebhook('repository', {
+        action: 'renamed',
+        repository: repositoryBody(REPOSITORY_ID, 'octo/renamed', true),
+      }).expect(200);
+      const base = defaultHandlerWithRepos([
+        repositoryBody(REPOSITORY_ID, 'octo/renamed', true),
+      ]);
+      mockGithub((url, init, calls) => {
+        if (url === 'https://api.github.com/repos/octo/renamed') {
+          return jsonResponse(
+            repositoryBody(REPOSITORY_ID, 'octo/renamed', true),
+          );
+        }
+        return base(url, init, calls);
+      });
+      const renamed = await signedIn().get(taskPrs).expect(200);
+      expect(renamed.body.access).toBe('granted');
+      expect(renamed.body.pullRequests[0].repository.fullName).toBe(
+        'octo/renamed',
+      );
+    });
+
+    it('recomputes checks that arrived before the synchronize event', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const task = await createTask(project, 'Checks before sync');
+      const taskPrs = taskPrsPath(project, task.id);
+      const nextHead = 'c'.repeat(40);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', { title: `Checks ${task.key}`, body: '' }),
+      ).expect(200);
+      await sendWebhook('check_suite', {
+        action: 'completed',
+        repository: { id: Number(REPOSITORY_ID) },
+        check_suite: {
+          id: 7100,
+          head_sha: nextHead,
+          status: 'completed',
+          conclusion: 'success',
+          updated_at: '2026-12-22T12:00:00Z',
+        },
+      }).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('synchronize', {
+          title: `Checks ${task.key}`,
+          body: '',
+          headSha: nextHead,
+        }),
+      ).expect(200);
+      const listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.pullRequests[0].checks).toMatchObject({
+        state: 'success',
+        total: 1,
+        passed: 1,
+        pending: 0,
+      });
+    });
+
+    it('ignores stale pull_request deliveries after a newer merge', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const task = await createTask(project, 'Stale event');
+      const opened = pullRequestPayload('opened', {
+        title: `Stale ${task.key}`,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      });
+      await sendWebhook('pull_request', opened).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          title: `Stale ${task.key}`,
+          body: '',
+          state: 'closed',
+          merged: true,
+          updatedAt: '2026-12-22T12:00:00Z',
+        }),
+      ).expect(200);
+      await sendWebhook('pull_request', opened).expect(200);
+      const taskNow = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(taskNow.body.status.id).toBe(project.doneStatusId);
+      const taskPrs = taskPrsPath(project, task.id);
+      const listed = await signedIn().get(taskPrs).expect(200);
+      expect(listed.body.pullRequests[0].state).toBe('merged');
+    });
+
+    it('removes auto links when a PR edit drops the key but keeps manual links', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const first = await createTask(project, 'First linked task');
+      const second = await createTask(project, 'Second linked task');
+      const firstPrs = taskPrsPath(project, first.id);
+      const secondPrs = taskPrsPath(project, second.id);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          title: `Work ${first.key}`,
+          body: `Closes ${first.key}`,
+        }),
+      ).expect(200);
+      expect(
+        (await signedIn().get(firstPrs).expect(200)).body.pullRequests,
+      ).toHaveLength(1);
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('edited', {
+          title: 'Work changed',
+          body: `Closes ${second.key}`,
+        }),
+      ).expect(200);
+      expect(
+        (await signedIn().get(firstPrs).expect(200)).body.pullRequests,
+      ).toEqual([]);
+      expect(
+        (await signedIn().get(secondPrs).expect(200)).body.pullRequests,
+      ).toHaveLength(1);
+
+      await signedIn()
+        .post(firstPrs)
+        .send({ url: 'https://github.com/octo/messenger/pull/55' })
+        .expect(201);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('edited', {
+          title: 'Work changed again',
+          body: `Closes ${second.key}`,
+        }),
+      ).expect(200);
+      expect(
+        (await signedIn().get(firstPrs).expect(200)).body.pullRequests,
+      ).toHaveLength(1);
+      expect(
+        (await signedIn().get(secondPrs).expect(200)).body.pullRequests,
+      ).toHaveLength(1);
+    });
+
+    it('clears stored tokens on github_app_authorization revoked', async () => {
+      const revocationUser = await createUser('revocation');
+      const linkBase = defaultHandlerWithRepos();
+      await linkGithub(revocationUser.cookie, (url, init, calls) => {
+        if (url === USER_URL) {
+          return jsonResponse({
+            id: 333333333,
+            login: 'revoke-user',
+            name: 'Revoke User',
+          });
+        }
+        return linkBase(url, init, calls);
+      });
+      const project = await createProject(revocationUser.cookie);
+      const linkedProject = await signedIn(revocationUser.cookie)
+        .get(project.github)
+        .expect(200);
+      expect(linkedProject.body.viewer.githubLogin).toBe('revoke-user');
+
+      await sendWebhook('github_app_authorization', {
+        action: 'revoked',
+        sender: { id: 333333333, login: 'revoke-user' },
+      }).expect(200);
+      const [account] = await db
+        .select()
+        .from(userGithubAccounts)
+        .where(eq(userGithubAccounts.userId, revocationUser.id));
+      expect(account).toMatchObject({
+        accessTokenEncrypted: null,
+        refreshTokenEncrypted: null,
+        tokenUpdatedAt: null,
+      });
+      const after = await signedIn(revocationUser.cookie)
+        .get(project.github)
+        .expect(200);
+      expect(after.body.viewer).toEqual({ githubLogin: null });
+    });
+
+    it('refuses manual linking of an archived task', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const task = await createTask(project, 'Archived PR task');
+      await signedIn()
+        .post(`${project.tasksPath}/${task.id}/archive`)
+        .expect(200);
+      const response = await signedIn()
+        .post(taskPrsPath(project, task.id))
+        .send({ url: 'https://github.com/octo/messenger/pull/55' })
+        .expect(409);
+      expect(response.body.errorCode).toBe('task_archived');
+    });
+  });
+
   describe('validation and contract', () => {
     it('GET settings answers 400 for invalid ids', async () => {
       await signedIn()
@@ -696,19 +1535,12 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
         .expect(400);
     });
 
-    it('task pull request endpoints keep their contract validation and 501 until KAN-138', async () => {
+    it('task pull request endpoints validate ids and the URL body', async () => {
       const taskPrs = `/api/workspaces/0b8f3c52-6a1e-4c1d-9f2a-5e7b8c9d0a1b/projects/3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f/tasks/6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c/pull-requests`;
-      await signedIn().get(taskPrs).expect(501);
+      await signedIn().get(taskPrs).expect(404);
       const empty = await signedIn().post(taskPrs).send({}).expect(400);
       expect(empty.body.errors[0]).toMatchObject({ path: 'url' });
-      await signedIn()
-        .post(taskPrs)
-        .send({ url: 'https://github.com/owner/repo/pull/123' })
-        .expect(501);
       await signedIn().delete(`${taskPrs}/not-a-uuid`).expect(400);
-      await signedIn()
-        .delete(`${taskPrs}/7c6b5a49-3827-4a1b-9c0d-8e7f6a5b4c3d`)
-        .expect(501);
     });
 
     it('auth link callback answers oauth_failed without state', async () => {

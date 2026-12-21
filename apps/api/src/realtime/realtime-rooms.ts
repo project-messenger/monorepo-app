@@ -1,5 +1,6 @@
 import type {
   BoardColumn,
+  GithubPullRequestsUpdatedPayload,
   Message,
   TaskCard,
   TaskDeletedPayload,
@@ -108,6 +109,23 @@ export class RealtimeRooms {
     this.server
       .to(projectRoom(projectId))
       .emit('board:columns_updated', [...columns]);
+  }
+
+  /**
+   * Tells project members that linked PR data changed; the event carries no
+   * PR details, only task ids for refetching over HTTP (ADR-0027).
+   */
+  emitGithubPullRequestsUpdated(
+    projectId: string,
+    taskIds: readonly string[],
+  ): void {
+    if (!this.server || taskIds.length === 0) return;
+    const payload: GithubPullRequestsUpdatedPayload = {
+      taskIds: [...new Set(taskIds)],
+    };
+    this.server
+      .to(projectRoom(projectId))
+      .emit('github:pull_requests_updated', payload);
   }
 }
 

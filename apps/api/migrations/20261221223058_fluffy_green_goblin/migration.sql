@@ -1,0 +1,1 @@
+CREATE INDEX "github_pull_requests_connection_head_sha_idx" ON "github_pull_requests" ("connection_id","head_sha");

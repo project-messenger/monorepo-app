@@ -5,7 +5,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  NotImplementedException,
   Param,
   Post,
 } from '@nestjs/common';
@@ -51,6 +50,7 @@ import {
   type GithubTaskPullRequests,
   type LinkGithubPullRequestRequest,
 } from './github.schema.js';
+import { GithubTaskPullRequestsService } from './github-task-pull-requests.service.js';
 
 const TASK_ARCHIVED =
   'The task is archived: restore it before linking or unlinking a pull request (`errorCode: task_archived`).';
@@ -62,6 +62,8 @@ const LINK_PR_FORBIDDEN = `${GITHUB_AUTHORIZATION_REQUIRED} Or: ${GITHUB_ACCESS_
 // user. Every endpoint validates its input and answers 501 until implemented.
 @Controller('workspaces/:id/projects/:projectId/tasks/:taskId/pull-requests')
 export class GithubTaskPullRequestsController {
+  constructor(private readonly pullRequests: GithubTaskPullRequestsService) {}
+
   @Get()
   @ApiOkResponse({
     standardSchema: GithubTaskPullRequestsSchema,
@@ -85,12 +87,12 @@ export class GithubTaskPullRequestsController {
     description: `${GITHUB_NOT_CONFIGURED} Or: ${GITHUB_UNAVAILABLE} (a private repository check could not be completed; details are not returned on failure).`,
   })
   findForTask(
-    @CurrentUser() _user: PublicUser,
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
-    @Param('taskId', { schema: TaskIdSchema }) _taskId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('taskId', { schema: TaskIdSchema }) taskId: string,
   ): Promise<GithubTaskPullRequests> {
-    throw new NotImplementedException();
+    return this.pullRequests.findForTask(user.id, id, projectId, taskId);
   }
 
   @Post()
@@ -124,14 +126,14 @@ export class GithubTaskPullRequestsController {
     description: `${GITHUB_NOT_CONFIGURED} Or: ${GITHUB_UNAVAILABLE}`,
   })
   link(
-    @CurrentUser() _user: PublicUser,
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
-    @Param('taskId', { schema: TaskIdSchema }) _taskId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('taskId', { schema: TaskIdSchema }) taskId: string,
     @Body({ schema: LinkGithubPullRequestRequestSchema })
-    _body: LinkGithubPullRequestRequest,
+    body: LinkGithubPullRequestRequest,
   ): Promise<GithubPullRequest> {
-    throw new NotImplementedException();
+    return this.pullRequests.link(user.id, id, projectId, taskId, body.url);
   }
 
   @Delete(':pullRequestId')
@@ -165,13 +167,19 @@ export class GithubTaskPullRequestsController {
     description: `${GITHUB_NOT_CONFIGURED} Or: ${GITHUB_UNAVAILABLE}`,
   })
   unlink(
-    @CurrentUser() _user: PublicUser,
-    @Param('id', { schema: WorkspaceIdSchema }) _id: string,
-    @Param('projectId', { schema: ProjectIdSchema }) _projectId: string,
-    @Param('taskId', { schema: TaskIdSchema }) _taskId: string,
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Param('taskId', { schema: TaskIdSchema }) taskId: string,
     @Param('pullRequestId', { schema: GithubPullRequestIdSchema })
-    _pullRequestId: string,
+    pullRequestId: string,
   ): Promise<void> {
-    throw new NotImplementedException();
+    return this.pullRequests.unlink(
+      user.id,
+      id,
+      projectId,
+      taskId,
+      pullRequestId,
+    );
   }
 }

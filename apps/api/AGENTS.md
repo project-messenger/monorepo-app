@@ -40,8 +40,24 @@ for no usable authorization (callers answer `403 github_authorization_required`)
 ciphertext. `GET /api/auth/github/link` and `/link/callback` connect GitHub to an already signed-in user with
 `scope=offline_access`, a user-bound one-time Redis state and a separate state cookie; the session stays the same.
 `GithubAppClient` signs the app JWT and obtains short-lived installation tokens only server-side.
-`GithubRepositoryAccessService` checks a private repository with the user's token (public is readable by project
-members); GitHub API failures other than 403/404 are rethrown so endpoints answer `503 github_unavailable`. Workspaces (`src/workspaces/`): the workspace itself (KAN-75) and its members — list,
+`GithubRepositoryAccessService` checks a private repository with the user's token and verifies the immutable
+repository id (public is readable by project members); GitHub rate limits and failures other than plain 403/404 are
+rethrown so endpoints answer `503 github_unavailable`. Webhooks (`src/github/github-webhook*.ts`, KAN-138):
+`POST /api/github/webhooks` is `@Public`, hidden from OpenAPI, needs `rawBody: true` (set in `main.ts` and webhook
+e2e), verifies `X-Hub-Signature-256` over raw bytes in constant time and records `X-GitHub-Delivery` in
+`github_webhook_deliveries` inside the same transaction as its effects (a duplicate is a no-op; a failure rolls the
+delivery back). It handles `pull_request`, `check_suite`, `status`, `repository` and `github_app_authorization`: upserts
+`github_pull_requests` and `github_checks`, updates connection metadata on `repository` events (privatized/publicized/
+renamed/transferred), clears tokens by GitHub user id on authorization revocation, recomputes checks when a new head
+arrives (including checks that came before `synchronize`), ignores stale snapshots/checks by payload timestamps, auto-links non-archived tasks by `<project.key>-<number>` in title/body and removes non-matching auto links on edits
+(`task_pull_requests`; manual and dismissed links stay untouched), moves linked active tasks by the connection's status ids recording status history with
+`userId = null` after `lockProject()`, recomputes the PR check summary for the head commit (a changed head resets it),
+and emits `task:updated` / `github:pull_requests_updated { taskIds }` after commit. Never log payloads or headers with
+tokens. Task PR endpoints (`GithubTaskPullRequestsService`): GET allows archived tasks, reads private PR data only
+after `GithubRepositoryAccessService.check` (other access states return an empty list with `access`), manual
+POST/DELETE require an active task and, for a private repository, the same access check; link mutations lock
+workspace membership → project access → project row. Board column deletion clears matching auto-transition status ids
+so the FK does not turn DELETE into a 500. Workspaces (`src/workspaces/`): the workspace itself (KAN-75) and its members — list,
 role change, removal, leave, ownership transfer (KAN-79) — are implemented. Who may do what is in
 `workspace-permissions.ts` (the matrix of [docs/permissions.md](../../docs/permissions.md)); a stranger gets the same
 404 as for a missing workspace; a transaction that changes a workspace or its members starts with `lockMembership()`
