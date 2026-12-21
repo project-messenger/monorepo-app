@@ -3,10 +3,31 @@ import { normalizedEmailSchema } from '../common/email.schema.js';
 
 /** Cookie holding the OAuth state and the validated `returnTo` (KAN-56). */
 export const GITHUB_OAUTH_STATE_COOKIE = 'github_oauth_state';
-/** Cookie path: both the start route and its callback match it. */
+/** HTTPS variant: `__Host-` stops a sibling subdomain from planting the cookie. */
+export const GITHUB_OAUTH_STATE_HOST_COOKIE = `__Host-${GITHUB_OAUTH_STATE_COOKIE}`;
+/** Cookie path on plain HTTP localhost: both the start route and its callback match it. */
 export const GITHUB_OAUTH_STATE_PATH = '/api/auth/github';
 /** How long a GitHub sign-in attempt may take. */
 export const GITHUB_OAUTH_STATE_TTL_SECONDS = 10 * 60;
+
+export interface GithubOAuthStateCookie {
+  name: string;
+  path: string;
+}
+
+/**
+ * State cookie name and path for a frontend at `frontendOrigin` (`CORS_ORIGIN`):
+ * `__Host-github_oauth_state` with `Path=/` on HTTPS, `github_oauth_state` with
+ * `Path=/api/auth/github` on plain HTTP localhost (Safari drops `__Host-`
+ * cookies from `http://localhost`). Same rule as `sessionCookieName()`.
+ */
+export function githubOAuthStateCookie(
+  frontendOrigin: string,
+): GithubOAuthStateCookie {
+  return new URL(frontendOrigin).protocol === 'http:'
+    ? { name: GITHUB_OAUTH_STATE_COOKIE, path: GITHUB_OAUTH_STATE_PATH }
+    : { name: GITHUB_OAUTH_STATE_HOST_COOKIE, path: '/' };
+}
 
 export interface GithubProfile {
   /** GitHub's numeric id as a decimal string (bigint in the database). */
@@ -25,7 +46,7 @@ export interface GithubIdentity {
   githubId: string;
   login: string;
   name: string;
-  /** Verified and normalized email. */
+  /** Verified and normalized primary email. */
   email: string;
 }
 
@@ -109,18 +130,18 @@ export function safeReturnTo(value: string | null | undefined): string {
   return safeRelativePath(value) ?? '/';
 }
 
-/** The verified email to use: the verified primary one first, then any verified. */
-export function pickVerifiedEmail(
+/**
+ * The email to use (KAN-56): GitHub's primary email and only when GitHub
+ * marks it verified. A verified secondary address is not a fallback: the
+ * primary one proves which mailbox owns the GitHub account.
+ */
+export function pickPrimaryVerifiedEmail(
   emails: readonly GithubEmail[],
 ): string | undefined {
-  const candidates = emails
-    .filter((entry) => entry.verified)
-    .sort((a, b) => Number(b.primary) - Number(a.primary));
-  for (const candidate of candidates) {
-    const parsed = normalizedEmailSchema.safeParse(candidate.email);
-    if (parsed.success) return parsed.data;
-  }
-  return undefined;
+  const primary = emails.find((entry) => entry.primary && entry.verified);
+  if (!primary) return undefined;
+  const parsed = normalizedEmailSchema.safeParse(primary.email);
+  return parsed.success ? parsed.data : undefined;
 }
 
 /** The name stored in `users.name`: GitHub name, else login, without NUL. */
@@ -151,17 +172,40 @@ export function readCookie(
   return undefined;
 }
 
+export interface GithubCallbackUrlInput {
+  /** GITHUB_OAUTH_CALLBACK_URL when set. */
+  configured?: string;
+  /** Browser-facing frontend origin (also the CORS origin). */
+  corsOrigin: string;
+  protocol: string;
+  host?: string;
+  /** X-Forwarded-Host set by a proxy such as Next.js rewrites. */
+  forwardedHost?: string;
+  port: number;
+}
+
+function firstHeaderValue(value: string | undefined): string | undefined {
+  const first = value?.split(',')[0]?.trim();
+  return first ? first : undefined;
+}
+
 /**
- * The callback URL sent to GitHub. GITHUB_OAUTH_CALLBACK_URL wins when set
- * (behind a proxy); otherwise it comes from the request's protocol and host.
+ * The callback URL sent to GitHub. When the browser talks to the frontend and
+ * the frontend proxies `/api` (local `pnpm dev:web` → stand, or → local API),
+ * the proxy reports the browser's host in `X-Forwarded-Host`. If that host is
+ * the host of `CORS_ORIGIN`, the callback must stay on `CORS_ORIGIN`: the
+ * state cookie lives on that browser origin, so a callback on the API's own
+ * host would never receive it. Otherwise `GITHUB_OAUTH_CALLBACK_URL` wins;
+ * without it the URL comes from the request's protocol and browser host.
  */
-export function githubCallbackUrl(
-  configured: string | undefined,
-  protocol: string,
-  host: string | undefined,
-  port: number,
-): string {
-  if (configured) return configured;
-  const resolvedHost = host?.trim() || `localhost:${port}`;
-  return `${protocol}://${resolvedHost}/api/auth/github/callback`;
+export function githubCallbackUrl(input: GithubCallbackUrlInput): string {
+  const corsHost = new URL(input.corsOrigin).host.toLowerCase();
+  const browserHost =
+    firstHeaderValue(input.forwardedHost) ?? firstHeaderValue(input.host);
+  if (browserHost?.toLowerCase() === corsHost) {
+    return `${input.corsOrigin}/api/auth/github/callback`;
+  }
+  if (input.configured) return input.configured;
+  const resolvedHost = browserHost || `localhost:${input.port}`;
+  return `${input.protocol}://${resolvedHost}/api/auth/github/callback`;
 }

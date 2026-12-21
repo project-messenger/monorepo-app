@@ -59,7 +59,7 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 | `TRUST_PROXY`               | `0`                                  | Сколько обратных прокси перед API может задавать `X-Forwarded-For` (Express `trust proxy`); `0` — заголовок игнорируется, `1` — доверять ближайшему прокси (dev-Nginx) |
 | `GITHUB_CLIENT_ID`          | —                                    | Client ID GitHub App для входа через GitHub; задаётся вместе с `GITHUB_CLIENT_SECRET` или не задаётся                                                                  |
 | `GITHUB_CLIENT_SECRET`      | —                                    | Client secret GitHub App; секрет, в `.env.example` не пишется                                                                                                          |
-| `GITHUB_OAUTH_CALLBACK_URL` | —                                    | Callback URL для GitHub App; если не задан, строится из протокола и хоста запроса как `{protocol}://{host}/api/auth/github/callback`                                   |
+| `GITHUB_OAUTH_CALLBACK_URL` | —                                    | Callback URL для GitHub App, когда адрес не выводится из запроса; если браузерный хост из `X-Forwarded-Host`/`Host` совпадает с хостом `CORS_ORIGIN`, берётся `{CORS_ORIGIN}/api/auth/github/callback`, иначе это значение, а без него — `{protocol}://{host}/api/auth/github/callback` |
 
 Локальный Redis работает без аутентификации. Запуск сервисов, смена портов и работа с существующими данными —
 в [инструкции Docker Compose](../../README.md#локальные-postgresql-и-redis).
@@ -156,27 +156,36 @@ curl -b /tmp/jar localhost:3001/api/auth/me
 
 Один GitHub App используется и для входа, и для будущей интеграции. Вход — OAuth2 (не OIDC):
 `GET /api/auth/github?returnTo=/path` кладёт случайный `state` и проверенный `returnTo` в короткоживущую
-`httpOnly`-cookie `github_oauth_state` (`SameSite=Lax`, `Secure` на HTTPS, `Path=/api/auth/github`, 10 минут) и
-отвечает 302 на GitHub. `GET /api/auth/github/callback` сверяет `state` с cookie, меняет `code` на токен GitHub
-только на сервере (токен не хранится, не отдаётся и не логируется), читает `/user` и `/user/emails`, берёт
-подтверждённый email и через `SignInService` ставит обычную cookie сессии, после чего отвечает 302 на
-`{CORS_ORIGIN}{returnTo}`. Ошибки (отказ `access_denied`, сбой GitHub, несовпадение state, нет подтверждённого
-email или у пользователя уже привязан другой GitHub-аккаунт) — 302 на `{CORS_ORIGIN}/login?error=<код>`.
+`httpOnly`-cookie (`__Host-github_oauth_state` с `Path=/` на HTTPS-фронтенде или `github_oauth_state` с
+`Path=/api/auth/github` на `http://localhost`; `SameSite=Lax`, `Secure` на HTTPS, 10 минут), сохраняет
+`state` в Redis (`auth:github:oauth-state:<sha256(state)>`, TTL 10 минут) и отвечает 302 на GitHub. Если GitHub не
+настроен или Redis недоступен, вход не начинается (fail-closed) — редирект на `/login?error=oauth_failed` без cookie
+(с проверенным `returnTo`, если он не `/`).
+`GET /api/auth/github/callback` сверяет `state` с cookie, атомарно изымает его в Redis (`consume` до разбора `error` и
+`code`: повтор и отмена `access_denied` тоже расходуют `state`), меняет `code` на токен GitHub только на сервере (токен
+не хранится, не отдаётся и не логируется), читает `/user` и `/user/emails`, берёт **подтверждённый основной** email и
+через `SignInService` ставит обычную cookie сессии, после чего отвечает 302 на `{CORS_ORIGIN}{returnTo}`. Ошибки
+(отказ `access_denied`, сбой GitHub, несовпадение/повтор/отсутствие `state`, недоступный Redis, нет подтверждённого
+основного email или у пользователя уже привязан другой GitHub-аккаунт) — 302 на `{CORS_ORIGIN}/login?error=<код>`; если
+cookie `state` совпала и проверенный `returnTo` не `/`, добавляется `&returnTo=<path>`.
 
-Привязка в `user_github_accounts`: по `github_id`, иначе по подтверждённому email (существующий подтверждённый
-аккаунт сохраняет имя и пароль; неподтверждённый забирается с очисткой пароля и кодов, как в ADR-0017), иначе
-создаётся новый пользователь с `password_hash = NULL` и заполненным `email_verified_at`. Без `GITHUB_CLIENT_ID` и
-`GITHUB_CLIENT_SECRET` бэкенд запускается, но оба маршрута отвечают редиректом на `/login?error=oauth_failed`.
-Поток для фронтенда — в [`docs/auth-flows.md`](../../docs/auth-flows.md#вход-через-github).
+Привязка в `user_github_accounts`: по `github_id`, иначе по подтверждённому основному email (существующий подтверждённый
+аккаунт сохраняет имя и пароль; неподтверждённый забирается с очисткой пароля и кодов, как в ADR-0017; неподтверждённый
+основной или подтверждённый дополнительный email для привязки не подходит), иначе создаётся новый пользователь с
+`password_hash = NULL` и заполненным `email_verified_at`. Без `GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET` бэкенд
+запускается, но оба маршрута отвечают редиректом на `/login?error=oauth_failed`. Поток для фронтенда — в
+[`docs/auth-flows.md`](../../docs/auth-flows.md#вход-через-github).
 
-В настройках GitHub App должен быть прописан callback URL `{API}/api/auth/github/callback` и включено
-пользовательское право `Email addresses: Read-only` — без него `/user/emails` не отдаст подтверждённый email.
-`GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET` — только в `.env` или секретах стенда, не в git. Локально фронтенд по
-умолчанию ходит через прокси Next.js на `http://localhost:3000`, поэтому задайте
-`GITHUB_OAUTH_CALLBACK_URL=http://localhost:3001/api/auth/github/callback` явно: иначе адрес выведется из хоста
-запроса (`localhost:3000`) и не совпадёт с callback URL приложения. В общем случае `GITHUB_OAUTH_CALLBACK_URL`
-должен быть тем адресом, по которому браузер открывает API: если фронтенд проксирует `/api/*` со своего домена
-(например, Netlify), callback тоже должен быть на этом домене, иначе state-cookie не вернётся на бэкенд.
+В настройках GitHub App должны быть прописаны callback URL `https://95.182.102.76/api/auth/github/callback` (стенд),
+`http://localhost:3000/api/auth/github/callback` (`pnpm dev:web` через прокси Next.js и локальный прокси на стенд) и, если
+используется прямой доступ к API, `http://localhost:3001/api/auth/github/callback`; также включите пользовательское
+право `Email addresses: Read-only` — без него `/user/emails` не отдаст подтверждённый email. `GITHUB_CLIENT_ID` и
+`GITHUB_CLIENT_SECRET` — только в `.env` или секретах стенда, не в git. `GITHUB_OAUTH_CALLBACK_URL` задаёт запасной
+callback URL, когда браузерный хост запроса не совпадает с хостом `CORS_ORIGIN`; если Next.js проксирует `/api/*` с
+`localhost:3000`, запрос приходит с `X-Forwarded-Host: localhost:3000`, совпадает с `CORS_ORIGIN` и callback строится на
+`CORS_ORIGIN` — так `state`-cookie остаётся на фронтенде. Для фронтенда на другом домене (например, Netlify) адрес
+фронтенда должен быть в `CORS_ORIGIN`, а callback на этом домене — в GitHub App; иначе `state`-cookie не вернётся на
+бэкенд.
 
 ## Ограничение частоты запросов
 

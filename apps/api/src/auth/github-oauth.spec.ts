@@ -1,9 +1,12 @@
 import {
+  GITHUB_OAUTH_STATE_COOKIE,
+  GITHUB_OAUTH_STATE_HOST_COOKIE,
   createOAuthState,
   githubCallbackUrl,
   githubDisplayName,
+  githubOAuthStateCookie,
   parseOAuthState,
-  pickVerifiedEmail,
+  pickPrimaryVerifiedEmail,
   readCookie,
   safeRelativePath,
   safeReturnTo,
@@ -47,6 +50,24 @@ describe('GitHub OAuth helpers (KAN-56)', () => {
 
     it('normalizes like a browser', () => {
       expect(safeReturnTo('/chats/\t42')).toBe('/chats/42');
+    });
+  });
+
+  describe('state cookie name and path', () => {
+    it('uses __Host- and Path=/ on an HTTPS frontend', () => {
+      expect(githubOAuthStateCookie('https://app.example.com')).toEqual({
+        name: GITHUB_OAUTH_STATE_HOST_COOKIE,
+        path: '/',
+      });
+      expect(GITHUB_OAUTH_STATE_HOST_COOKIE).toBe('__Host-github_oauth_state');
+    });
+
+    it('keeps the scoped cookie on plain HTTP localhost', () => {
+      expect(githubOAuthStateCookie('http://localhost:3000')).toEqual({
+        name: GITHUB_OAUTH_STATE_COOKIE,
+        path: '/api/auth/github',
+      });
+      expect(GITHUB_OAUTH_STATE_COOKIE).toBe('github_oauth_state');
     });
   });
 
@@ -107,33 +128,41 @@ describe('GitHub OAuth helpers (KAN-56)', () => {
     });
   });
 
-  describe('pickVerifiedEmail', () => {
-    it('prefers the verified primary email', () => {
+  describe('pickPrimaryVerifiedEmail', () => {
+    it('uses the normalized verified primary email', () => {
       expect(
-        pickVerifiedEmail([
+        pickPrimaryVerifiedEmail([
           { email: 'first@example.com', primary: false, verified: true },
           { email: ' Main@Example.COM ', primary: true, verified: true },
         ]),
       ).toBe('main@example.com');
     });
 
-    it('falls back to another verified email', () => {
+    it('does not fall back to another verified email when primary is unverified', () => {
       expect(
-        pickVerifiedEmail([
+        pickPrimaryVerifiedEmail([
           { email: 'unverified@example.com', primary: true, verified: false },
           { email: 'second@example.com', primary: false, verified: true },
         ]),
-      ).toBe('second@example.com');
+      ).toBeUndefined();
     });
 
-    it('returns undefined without a valid verified email', () => {
+    it('does not use a verified non-primary email', () => {
       expect(
-        pickVerifiedEmail([
-          { email: 'unverified@example.com', primary: true, verified: false },
-          { email: 'not-an-email', primary: false, verified: true },
+        pickPrimaryVerifiedEmail([
+          { email: 'second@example.com', primary: false, verified: true },
         ]),
       ).toBeUndefined();
-      expect(pickVerifiedEmail([])).toBeUndefined();
+    });
+
+    it('returns undefined without a valid verified primary email', () => {
+      expect(
+        pickPrimaryVerifiedEmail([
+          { email: 'unverified@example.com', primary: true, verified: false },
+          { email: 'not-an-email', primary: true, verified: true },
+        ]),
+      ).toBeUndefined();
+      expect(pickPrimaryVerifiedEmail([])).toBeUndefined();
     });
   });
 
@@ -182,22 +211,54 @@ describe('GitHub OAuth helpers (KAN-56)', () => {
   });
 
   describe('githubCallbackUrl', () => {
-    it('prefers the configured callback URL', () => {
+    const base = {
+      corsOrigin: 'http://localhost:3000',
+      protocol: 'http',
+      port: 3001,
+    };
+
+    it('prefers the configured callback URL for another host', () => {
       expect(
-        githubCallbackUrl(
-          'https://95.182.102.76/api/auth/github/callback',
-          'http',
-          'localhost:3000',
-          3001,
-        ),
+        githubCallbackUrl({
+          ...base,
+          configured: 'https://95.182.102.76/api/auth/github/callback',
+          host: '95.182.102.76',
+        }),
+      ).toBe('https://95.182.102.76/api/auth/github/callback');
+    });
+
+    it('stays on CORS_ORIGIN when the forwarded browser host is its host', () => {
+      expect(
+        githubCallbackUrl({
+          ...base,
+          configured: 'https://95.182.102.76/api/auth/github/callback',
+          protocol: 'https',
+          host: '95.182.102.76',
+          forwardedHost: 'LOCALHOST:3000, proxy.internal',
+        }),
+      ).toBe('http://localhost:3000/api/auth/github/callback');
+    });
+
+    it('ignores a forwarded host that is not CORS_ORIGIN', () => {
+      expect(
+        githubCallbackUrl({
+          ...base,
+          configured: 'https://95.182.102.76/api/auth/github/callback',
+          host: 'api.internal',
+          forwardedHost: 'deploy-preview-74--syncapp11.netlify.app',
+        }),
       ).toBe('https://95.182.102.76/api/auth/github/callback');
     });
 
     it('builds it from the request protocol and host otherwise', () => {
-      expect(githubCallbackUrl(undefined, 'https', '95.182.102.76', 3001)).toBe(
-        'https://95.182.102.76/api/auth/github/callback',
-      );
-      expect(githubCallbackUrl(undefined, 'http', undefined, 3001)).toBe(
+      expect(
+        githubCallbackUrl({
+          ...base,
+          protocol: 'https',
+          host: '95.182.102.76',
+        }),
+      ).toBe('https://95.182.102.76/api/auth/github/callback');
+      expect(githubCallbackUrl(base)).toBe(
         'http://localhost:3001/api/auth/github/callback',
       );
     });

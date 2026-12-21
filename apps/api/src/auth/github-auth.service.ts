@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SignInService } from '@nestjs/authentication';
 import { DrizzleQueryError } from 'drizzle-orm';
@@ -8,16 +8,20 @@ import {
   GithubAccountLinkError,
   GithubAccountsService,
 } from './github-accounts.service.js';
+import { GithubOAuthStateStore } from './github-oauth-state.store.js';
 import { GithubOAuthClient, GithubOAuthError } from './github.client.js';
 import {
+  GITHUB_OAUTH_STATE_TTL_SECONDS,
   createOAuthState,
   githubCallbackUrl,
   githubDisplayName,
+  githubOAuthStateCookie,
   parseOAuthState,
-  pickVerifiedEmail,
+  pickPrimaryVerifiedEmail,
   safeReturnTo,
   stateMatches,
   type GithubOAuthErrorCode,
+  type GithubOAuthStateCookie,
 } from './github-oauth.js';
 
 export type GithubStartResult =
@@ -52,27 +56,61 @@ export class GithubAuthService {
     private readonly accounts: GithubAccountsService,
     private readonly signInService: SignInService,
     private readonly config: ConfigService<Env, true>,
+    @Inject(GithubOAuthStateStore)
+    private readonly states: Pick<GithubOAuthStateStore, 'save' | 'consume'>,
   ) {}
 
-  /** The URL GitHub sends the browser back to. */
-  callbackUrl(protocol: string, host: string | undefined): string {
-    return githubCallbackUrl(
-      this.config.get('GITHUB_OAUTH_CALLBACK_URL', { infer: true }),
-      protocol,
-      host,
-      this.config.get('PORT', { infer: true }),
-    );
+  /** State cookie name and path for the current frontend origin. */
+  stateCookie(): GithubOAuthStateCookie {
+    return githubOAuthStateCookie(this.frontendOrigin);
   }
 
-  start(returnTo: string | undefined, callbackUrl: string): GithubStartResult {
+  /** The URL GitHub sends the browser back to. */
+  callbackUrl(
+    protocol: string,
+    host: string | undefined,
+    forwardedHost?: string,
+  ): string {
+    return githubCallbackUrl({
+      configured: this.config.get('GITHUB_OAUTH_CALLBACK_URL', {
+        infer: true,
+      }),
+      corsOrigin: this.config.get('CORS_ORIGIN', { infer: true }),
+      protocol,
+      host,
+      forwardedHost,
+      port: this.config.get('PORT', { infer: true }),
+    });
+  }
+
+  async start(
+    returnTo: string | undefined,
+    callbackUrl: string,
+  ): Promise<GithubStartResult> {
+    const safeReturn = safeReturnTo(returnTo);
     if (!this.github.isConfigured()) {
-      return { ok: false, redirectTo: this.loginErrorUrl('oauth_failed') };
+      return {
+        ok: false,
+        redirectTo: this.loginErrorUrl('oauth_failed', safeReturn),
+      };
     }
     const state = createOAuthState();
+    const saved = await this.states.save(
+      state,
+      GITHUB_OAUTH_STATE_TTL_SECONDS * 1000,
+    );
+    if (!saved) {
+      // Without the one-time record we cannot reject a replayed state later,
+      // so a failed Redis write denies sign-in before it starts.
+      return {
+        ok: false,
+        redirectTo: this.loginErrorUrl('oauth_failed', safeReturn),
+      };
+    }
     return {
       ok: true,
       state,
-      returnTo: safeReturnTo(returnTo),
+      returnTo: safeReturn,
       authorizeUrl: this.github.authorizeUrl(state, callbackUrl),
     };
   }
@@ -87,13 +125,19 @@ export class GithubAuthService {
     if (!stored || !stateMatches(stored.state, input.state)) {
       return this.loginErrorUrl('oauth_failed');
     }
+    // The state is one-time even when the person cancels or GitHub answers
+    // with an error: consume it before looking at the error or code.
+    if (!(await this.states.consume(stored.state))) {
+      return this.loginErrorUrl('oauth_failed', stored.returnTo);
+    }
     if (input.error) {
       return this.loginErrorUrl(
         input.error === 'access_denied' ? 'access_denied' : 'oauth_failed',
+        stored.returnTo,
       );
     }
     if (!input.code) {
-      return this.loginErrorUrl('oauth_failed');
+      return this.loginErrorUrl('oauth_failed', stored.returnTo);
     }
 
     try {
@@ -103,9 +147,9 @@ export class GithubAuthService {
       );
       const profile = await this.github.fetchUser(token);
       const emails = await this.github.fetchEmails(token);
-      const email = pickVerifiedEmail(emails);
+      const email = pickPrimaryVerifiedEmail(emails);
       if (!email) {
-        return this.loginErrorUrl('oauth_failed');
+        return this.loginErrorUrl('oauth_failed', stored.returnTo);
       }
       const user = await this.accounts.findOrCreateLinked({
         githubId: profile.id,
@@ -117,12 +161,16 @@ export class GithubAuthService {
       return this.successUrl(stored.returnTo);
     } catch (error) {
       this.logger.warn(`GitHub sign-in failed: ${this.describeFailure(error)}`);
-      return this.loginErrorUrl('oauth_failed');
+      return this.loginErrorUrl('oauth_failed', stored.returnTo);
     }
   }
 
-  loginErrorUrl(code: GithubOAuthErrorCode): string {
-    return `${this.frontendOrigin}/login?error=${code}`;
+  loginErrorUrl(code: GithubOAuthErrorCode, returnTo?: string): string {
+    const url = new URL('/login', this.frontendOrigin);
+    url.searchParams.set('error', code);
+    const safe = returnTo ? safeReturnTo(returnTo) : '/';
+    if (safe !== '/') url.searchParams.set('returnTo', safe);
+    return url.toString();
   }
 
   private get frontendOrigin(): string {

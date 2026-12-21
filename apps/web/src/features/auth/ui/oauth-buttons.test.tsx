@@ -57,4 +57,18 @@ describe("OAuthButtons", () => {
       screen.getByText("Вход отменён: доступ не был предоставлен."),
     ).toBeInTheDocument();
   });
+
+  it("сохраняет returnTo из редиректа с ошибкой при повторном входе", () => {
+    searchParams.current = new URLSearchParams(
+      "error=access_denied&returnTo=%2Fchats%2F42",
+    );
+    render(<OAuthButtons intent="login" />);
+
+    expect(
+      screen.getByText("Вход отменён: доступ не был предоставлен."),
+    ).toBeInTheDocument();
+    expect(hrefOf("Войти через GitHub").searchParams.get("returnTo")).toBe(
+      "/chats/42",
+    );
+  });
 });

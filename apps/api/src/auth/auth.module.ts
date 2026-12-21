@@ -10,6 +10,7 @@ import { DrizzleEmailTokenStore } from './email-token.store.js';
 import { GithubAccountsService } from './github-accounts.service.js';
 import { GithubAuthController } from './github-auth.controller.js';
 import { GithubAuthService } from './github-auth.service.js';
+import { GithubOAuthStateStore } from './github-oauth-state.store.js';
 import { GithubOAuthClient } from './github.client.js';
 import {
   PASSWORD_RESET_TTL_MINUTES,
@@ -71,6 +72,16 @@ import { VerificationCodeService } from './verification-code.service.js';
     GithubOAuthClient,
     GithubAccountsService,
     GithubAuthService,
+    {
+      provide: GithubOAuthStateStore,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) =>
+        new GithubOAuthStateStore({
+          host: config.get('REDIS_HOST', { infer: true }),
+          port: config.get('REDIS_PORT', { infer: true }),
+          db: config.get('REDIS_DB', { infer: true }),
+        }),
+    },
   ],
   // For the WebSocket gateway (src/realtime/): it reads sessions and closes
   // sockets of ended ones.

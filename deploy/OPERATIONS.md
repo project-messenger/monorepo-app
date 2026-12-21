@@ -17,7 +17,10 @@
 
 Секреты находятся вне Git и образов. Каталог `/etc/messenger-dev` — root, `700`;
 `deploy.json` не может быть symlink. Дополнительные секреты API — в `api.env` из
-[шаблона окружения](./dev/.env.example). Не печатайте `docker compose config` без `--quiet`: там пароль БД.
+[шаблона окружения](./dev/.env.example). Для входа через GitHub положите туда `GITHUB_CLIENT_ID` и
+`GITHUB_CLIENT_SECRET` (и при необходимости `GITHUB_OAUTH_CALLBACK_URL=https://95.182.102.76/api/auth/github/callback`),
+проверьте callback URL в GitHub App и право `Email addresses: Read-only`.
+Не печатайте `docker compose config` без `--quiet`: там пароль БД и секреты API.
 Переменные терминала имеют приоритет над env-файлом.
 
 Публичные порты — SSH, HTTP и HTTPS (22/80/443). API, БД, Redis и мониторинг не публикуют свои порты.

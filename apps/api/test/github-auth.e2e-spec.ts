@@ -9,9 +9,14 @@ import { eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import { AppModule } from './../src/app.module.js';
 import { setupApp } from './../src/app.setup.js';
+import {
+  GithubAccountLinkError,
+  GithubAccountsService,
+} from './../src/auth/github-accounts.service.js';
 import { emailVerificationCodes } from './../src/auth/email-verification-codes.table.js';
 import {
   GITHUB_OAUTH_STATE_COOKIE,
+  GITHUB_OAUTH_STATE_HOST_COOKIE,
   parseOAuthState,
 } from './../src/auth/github-oauth.js';
 import { userGithubAccounts } from './../src/auth/user-github-accounts.table.js';
@@ -147,11 +152,14 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
 
   const http = () => request(app.getHttpServer());
 
-  async function start(returnTo?: string) {
-    const req = http().get('/api/auth/github');
-    const response = await (
-      returnTo === undefined ? req : req.query({ returnTo })
-    ).expect(302);
+  async function start(
+    returnTo?: string,
+    headers: Record<string, string> = {},
+  ) {
+    let req = http().get('/api/auth/github');
+    if (returnTo !== undefined) req = req.query({ returnTo });
+    if (Object.keys(headers).length > 0) req = req.set(headers);
+    const response = await req.expect(302);
     const location = new URL(response.headers.location);
     expect(location.origin + location.pathname).toBe(
       'https://github.com/login/oauth/authorize',
@@ -182,6 +190,7 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     cookie?: string;
     code?: string;
     error?: string;
+    headers?: Record<string, string>;
   }) {
     const query: Record<string, string> = {};
     if (input.code !== undefined) query.code = input.code;
@@ -189,6 +198,7 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     if (input.error !== undefined) query.error = input.error;
     let req = http().get('/api/auth/github/callback').query(query);
     if (input.cookie !== undefined) req = req.set('Cookie', input.cookie);
+    if (input.headers) req = req.set(input.headers);
     return req.expect(302);
   }
 
@@ -232,6 +242,51 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     const unsafe = await start('https://evil.example/steal');
     expect(unsafe.returnTo).toBe('/');
     expect(unsafe.state).not.toBe(state);
+  });
+
+  it('uses __Host-github_oauth_state with Path=/ when the frontend is HTTPS', async () => {
+    const config = app.get<ConfigService<Env, true>>(ConfigService);
+    const originalGet = config.get.bind(config);
+    vi.spyOn(config, 'get').mockImplementation(((
+      key: string,
+      ...rest: unknown[]
+    ) =>
+      key === 'CORS_ORIGIN'
+        ? 'https://app.example.test'
+        : (originalGet as (...args: unknown[]) => unknown)(
+            key,
+            ...rest,
+          )) as ConfigService<Env, true>['get']);
+
+    const response = await http().get('/api/auth/github').expect(302);
+    const cookies = response.get('Set-Cookie') ?? [];
+    const stateCookie = cookies.find((cookie) =>
+      cookie.startsWith(`${GITHUB_OAUTH_STATE_HOST_COOKIE}=`),
+    );
+    if (!stateCookie) throw new Error('The start route set no __Host cookie');
+    expect(stateCookie).toMatch(/; Secure/i);
+    expect(stateCookie).toMatch(/; HttpOnly/i);
+    expect(stateCookie).toMatch(/; Path=\/(?:;|$)/i);
+    expect(stateCookie).toMatch(/; SameSite=Lax/i);
+    const pair = stateCookie.split(';')[0];
+    const state = parseOAuthState(
+      pair.slice(`${GITHUB_OAUTH_STATE_HOST_COOKIE}=`.length),
+    )?.state;
+    expect(state).toBeDefined();
+
+    const denied = await callback({
+      error: 'access_denied',
+      state,
+      cookie: pair,
+    });
+    expect(denied.headers.location).toBe(
+      'https://app.example.test/login?error=access_denied',
+    );
+    const cleared = (denied.get('Set-Cookie') ?? []).find((cookie) =>
+      cookie.startsWith(`${GITHUB_OAUTH_STATE_HOST_COOKIE}=;`),
+    );
+    expect(cleared).toMatch(/; Path=\/(?:;|$)/i);
+    expect(cleared).toMatch(/; Secure/i);
   });
 
   it('start answers oauth_failed without a cookie when GitHub is not configured', async () => {
@@ -346,16 +401,52 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain(ACCESS_TOKEN);
     expect(JSON.stringify(warn.mock.calls)).not.toContain(CODE);
 
-    // The state cookie is single-use in the browser: a second callback without
-    // it fails and signs in nobody.
-    const replay = await callback({ code: CODE, state: started.state });
-    expect(replay.headers.location).toBe(
-      `${FRONTEND}/login?error=oauth_failed`,
+    // The state is one-time on the server too: a second callback with the same
+    // state and even the same copied cookie fails and signs in nobody.
+    const replay = await callback({
+      code: CODE,
+      state: started.state,
+      cookie: started.cookie,
+    });
+    const replayUrl = new URL(replay.headers.location);
+    expect(replayUrl.origin + replayUrl.pathname).toBe(`${FRONTEND}/login`);
+    expect(replayUrl.searchParams.get('error')).toBe('oauth_failed');
+    expect(replayUrl.searchParams.get('returnTo')).toBe(
+      '/chats/42?tab=files#top',
     );
     expect(replay.get('Set-Cookie') ?? []).not.toEqual(
       expect.arrayContaining([expect.stringMatching(/^sid=/)]),
     );
+    expectClearedStateCookie(replay);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('derives the callback URL from the proxying browser origin', async () => {
+    const email = newEmail('proxy');
+    const { calls } = mockGithub({
+      profile: { id: uniqueGithubId(), login: 'octocat', name: 'Octo Cat' },
+      emails: [{ email, primary: true, verified: true }],
+    });
+    const proxyHeaders = { 'X-Forwarded-Host': 'localhost:3000' };
+
+    const started = await start('/chats', proxyHeaders);
+    expect(started.location.searchParams.get('redirect_uri')).toBe(
+      `${FRONTEND}/api/auth/github/callback`,
+    );
+
+    const response = await callback({
+      code: CODE,
+      state: started.state,
+      cookie: started.cookie,
+      headers: proxyHeaders,
+    });
+    expect(response.headers.location).toBe(`${FRONTEND}/chats`);
+    expectClearedStateCookie(response);
+    expect(sessionCookie(response)).toMatch(/^sid=/);
+    const tokenBody = new URLSearchParams(calls[0].init.body as string);
+    expect(tokenBody.get('redirect_uri')).toBe(
+      `${FRONTEND}/api/auth/github/callback`,
+    );
   });
 
   it('signs in by github_id even when the GitHub email changed', async () => {
@@ -404,7 +495,7 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(bySecondEmail).toEqual([]);
   });
 
-  it('links a GitHub account to an existing verified user by verified email and keeps the password', async () => {
+  it('links a GitHub account to an existing verified user by the verified primary email and keeps the password', async () => {
     const email = newEmail('existing');
     const password = `pw-${randomUUID()}`;
     const passwords = app.get(PasswordHasher);
@@ -420,13 +511,11 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
       .returning({ id: users.id, emailVerifiedAt: users.emailVerifiedAt });
     const githubId = uniqueGithubId();
 
-    // The primary email is unverified and different: the verified fallback
-    // matching the account is used instead.
     mockGithub({
       profile: { id: githubId, login: 'octocat', name: 'GitHub Name' },
       emails: [
-        { email: newEmail('other'), primary: true, verified: false },
-        { email: `  ${email.toUpperCase()} `, primary: false, verified: true },
+        { email: newEmail('other'), primary: false, verified: true },
+        { email: `  ${email.toUpperCase()} `, primary: true, verified: true },
       ],
     });
     const started = await start();
@@ -465,6 +554,116 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     });
 
     await http().post('/api/auth/login').send({ email, password }).expect(200);
+  });
+
+  it('does not link by a verified secondary address when the primary email is unverified', async () => {
+    const email = newEmail('secondary');
+    const [existing] = await db
+      .insert(users)
+      .values({
+        email,
+        name: 'Existing',
+        emailVerifiedAt: new Date(),
+      })
+      .returning({ id: users.id });
+    mockGithub({
+      profile: { id: uniqueGithubId(), login: 'octocat', name: 'GitHub Name' },
+      emails: [
+        { email: newEmail('primary'), primary: true, verified: false },
+        { email, primary: false, verified: true },
+      ],
+    });
+
+    const started = await start();
+    const response = await callback({
+      code: CODE,
+      state: started.state,
+      cookie: started.cookie,
+    });
+
+    expect(response.headers.location).toBe(
+      `${FRONTEND}/login?error=oauth_failed`,
+    );
+    expectClearedStateCookie(response);
+    expect(
+      (response.get('Set-Cookie') ?? []).filter((cookie) =>
+        cookie.startsWith('sid='),
+      ),
+    ).toEqual([]);
+    const links = await db
+      .select()
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, existing.id));
+    expect(links).toEqual([]);
+  });
+
+  it('links and signs in one user when the same GitHub account arrives concurrently', async () => {
+    const email = newEmail('race-same');
+    const githubId = uniqueGithubId();
+    const accounts = app.get(GithubAccountsService);
+    const identity = {
+      githubId: String(githubId),
+      login: 'octocat',
+      name: 'Octo Cat',
+      email,
+    };
+
+    const results = await Promise.all([
+      accounts.findOrCreateLinked(identity),
+      accounts.findOrCreateLinked(identity),
+    ]);
+
+    expect(results[0].id).toBe(results[1].id);
+    const userRows = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, email));
+    expect(userRows).toHaveLength(1);
+    const links = await db
+      .select()
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, userRows[0].id));
+    expect(links).toHaveLength(1);
+    expect(links[0].githubId).toBe(String(githubId));
+  });
+
+  it('refuses one of two concurrent different GitHub accounts for the same email', async () => {
+    const email = newEmail('race-diff');
+    const accounts = app.get(GithubAccountsService);
+    const identity = {
+      login: 'octocat',
+      name: 'Octo Cat',
+      email,
+    };
+
+    const results = await Promise.allSettled([
+      accounts.findOrCreateLinked({
+        ...identity,
+        githubId: String(uniqueGithubId()),
+      }),
+      accounts.findOrCreateLinked({
+        ...identity,
+        githubId: String(uniqueGithubId()),
+      }),
+    ]);
+
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toBeDefined();
+    expect(rejected?.reason).toBeInstanceOf(GithubAccountLinkError);
+    const userRows = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, email));
+    expect(userRows).toHaveLength(1);
+    const links = await db
+      .select()
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, userRows[0].id));
+    expect(links).toHaveLength(1);
   });
 
   it('takes over an unverified account when GitHub proves the email', async () => {
@@ -577,9 +776,9 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(JSON.stringify(warn.mock.calls)).toContain('GitHub sign-in failed');
   });
 
-  it('returns access_denied when the person refuses, only with a matching state', async () => {
+  it('returns access_denied with returnTo when the person refuses and consumes the state', async () => {
     const { fetchMock } = mockGithub();
-    const started = await start();
+    const started = await start('/chats/42');
 
     const denied = await callback({
       error: 'access_denied',
@@ -587,16 +786,28 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
       cookie: started.cookie,
     });
 
-    expect(denied.headers.location).toBe(
-      `${FRONTEND}/login?error=access_denied`,
-    );
+    const deniedUrl = new URL(denied.headers.location);
+    expect(deniedUrl.origin + deniedUrl.pathname).toBe(`${FRONTEND}/login`);
+    expect(deniedUrl.searchParams.get('error')).toBe('access_denied');
+    expect(deniedUrl.searchParams.get('returnTo')).toBe('/chats/42');
     expectClearedStateCookie(denied);
     expect(
       (denied.get('Set-Cookie') ?? []).filter((cookie) =>
         cookie.startsWith('sid='),
       ),
     ).toEqual([]);
-    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Cancel uses the state up: repeating the callback with the same cookie
+    // is rejected as a reused state.
+    const replay = await callback({
+      error: 'access_denied',
+      state: started.state,
+      cookie: started.cookie,
+    });
+    const replayUrl = new URL(replay.headers.location);
+    expect(replayUrl.searchParams.get('error')).toBe('oauth_failed');
+    expect(replayUrl.searchParams.get('returnTo')).toBe('/chats/42');
+    expectClearedStateCookie(replay);
 
     const mismatched = await callback({
       error: 'access_denied',

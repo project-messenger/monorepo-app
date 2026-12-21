@@ -10,7 +10,8 @@ import { safeRelativePath } from "./return-path";
  *        → 302 на страницу согласия провайдера.
  *   GET  {API}/api/auth/{provider}/callback
  *        → успех: ставит httpOnly-cookie сессии, 302 на {WEB}{returnTo};
- *        → ошибка: 302 на {WEB}/login?error={код} (коды — в OAUTH_ERRORS).
+ *        → ошибка: 302 на {WEB}/login?error={код}&returnTo={путь}
+ *          (returnTo — только проверенный путь, не `/`). Коды — в OAUTH_ERRORS.
  *   GET  {API}/api/auth/me      → 200 User (тип от Orval) | 401.
  *   POST {API}/api/auth/logout  → 2xx, сбрасывает cookie.
  *

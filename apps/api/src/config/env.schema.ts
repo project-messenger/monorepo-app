@@ -56,8 +56,9 @@ const envObject = z.object({
   GITHUB_CLIENT_ID: z.string().trim().min(1).optional(),
   GITHUB_CLIENT_SECRET: z.string().min(1).optional(),
   // Where GitHub sends the browser back; must match the app's callback URL.
-  // Optional: without it the callback is built from the request's protocol
-  // and host (behind a proxy, set it explicitly).
+  // Optional fallback when the browser host does not match CORS_ORIGIN (e.g. a
+  // direct API or proxy on another domain). When the proxy forwards the
+  // browser host equal to CORS_ORIGIN, the callback stays on CORS_ORIGIN.
   GITHUB_OAUTH_CALLBACK_URL: z
     .url({ protocol: /^https?$/, abort: true })
     .optional(),

@@ -36,6 +36,11 @@ API_PROXY_TARGET=https://95.182.102.76
 Перезапустите Next.js. Cookie остаётся на localhost; прямой адрес VDS в `NEXT_PUBLIC_API_URL`
 для браузерной сессии не подходит. Другой порт или `127.0.0.1` вместо `localhost` меняет origin.
 
+Для входа через GitHub в этом режиме в GitHub App должен быть зарегистрирован callback URL
+`http://localhost:3000/api/auth/github/callback` (его подставляет API по `X-Forwarded-Host` прокси Next.js, если
+хост совпадает с `CORS_ORIGIN` стенда — `http://localhost:3000`). На стенде в `/etc/messenger-dev/api.env` должны
+быть заданы `GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET` — см. [OPERATIONS.md](./OPERATIONS.md).
+
 Письма наружу не отправляются: коды регистрации и ссылки ищите в общем Mailpit.
 При открытии Mailpit браузер запросит общий логин и пароль. Сохраните их в менеджере паролей;
 в `.env.local` этот доступ добавлять не нужно.
@@ -61,6 +66,23 @@ pnpm dev
 PostgreSQL, Redis и Mailpit работают в локальном Docker; API и фронтенд — на компьютере.
 Локальная почта: `http://localhost:8025`. Данные с VDS не копируются и не синхронизируются.
 `pnpm infra:down` сохраняет локальные данные. Запуск локального API сам по себе не переключает на него фронтенд.
+
+Для входа через GitHub локально в корневом `.env` задайте `GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET`; callback
+URL для этого режима тоже `http://localhost:3000/api/auth/github/callback` (фронтенд проксирует `/api` через
+Next.js). Если фронтенд ходит на локальный API напрямую (`NEXT_PUBLIC_API_URL=http://localhost:3001`), нужен ещё
+`http://localhost:3001/api/auth/github/callback` в GitHub App. Оба адреса и право `Email addresses: Read-only`
+проверьте в настройках GitHub App.
+
+## Проверка связок фронтенда и API
+
+Мини-чек-лист перед ручной проверкой входа через GitHub и запросов с cookie:
+
+| Связка | Где открыт фронтенд | Куда идут `/api/*` | Что проверить |
+| --- | --- | --- | --- |
+| `pnpm dev:web` → dev-стенд | `http://localhost:3000` | прокси Next.js на `https://95.182.102.76` | `GET http://localhost:3000/api/auth/github` уходит на GitHub с `redirect_uri=http://localhost:3000/api/auth/github/callback` и ставит `github_oauth_state` на `localhost`; на стенде в `api.env` есть `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`, его `CORS_ORIGIN` — `http://localhost:3000`; callback из GitHub возвращается на `localhost:3000` и проксируется на стенд |
+| локальный API + локальный фронтенд | `http://localhost:3000` | прокси Next.js на `http://localhost:3001` | заданы `GITHUB_*` в корневом `.env`, подняты `pnpm infra:up` и миграции; в GitHub App есть `http://localhost:3000/api/auth/github/callback`; после callback cookie сессии остаётся на `localhost`, `GET http://localhost:3000/api/auth/me` — 200 |
+| прямой доступ к локальному API | `http://localhost:3000` | браузер ходит на `http://localhost:3001` (`NEXT_PUBLIC_API_URL`) | в GitHub App есть `http://localhost:3001/api/auth/github/callback`; `CORS_ORIGIN=http://localhost:3000`; cookie сессии и `state` не смешиваются между портами |
+| Netlify (production и deploy preview) | `https://syncapp11.netlify.app` / `https://deploy-preview-74--syncapp11.netlify.app` | зависит от `NEXT_PUBLIC_API_URL` сборки Netlify | конфигурация Netlify в этом репозитории не хранится: проверьте в панели Netlify, куда идут `/api/*`; если через прокси на том же домене — домен фронтенда должен быть в `CORS_ORIGIN` API, а `{домен}/api/auth/github/callback` — в GitHub App; для preview-домена нужен свой callback или API на своём домене; после смены настроек пересоберите/перезапустите фронтенд и проверьте `Set-Cookie` и `/api/auth/me` |
 
 ## Работа с БД и изменениями API
 
