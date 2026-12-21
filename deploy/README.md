@@ -81,8 +81,12 @@ Next.js). Если фронтенд ходит на локальный API на�
 | --- | --- | --- | --- |
 | `pnpm dev:web` → dev-стенд | `http://localhost:3000` | прокси Next.js на `https://95.182.102.76` | `GET http://localhost:3000/api/auth/github` уходит на GitHub с `redirect_uri=http://localhost:3000/api/auth/github/callback` и ставит `github_oauth_state` на `localhost`; на стенде в `api.env` есть `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`, его `CORS_ORIGIN` — `http://localhost:3000`; callback из GitHub возвращается на `localhost:3000` и проксируется на стенд |
 | локальный API + локальный фронтенд | `http://localhost:3000` | прокси Next.js на `http://localhost:3001` | заданы `GITHUB_*` в корневом `.env`, подняты `pnpm infra:up` и миграции; в GitHub App есть `http://localhost:3000/api/auth/github/callback`; после callback cookie сессии остаётся на `localhost`, `GET http://localhost:3000/api/auth/me` — 200 |
-| прямой доступ к локальному API | `http://localhost:3000` | браузер ходит на `http://localhost:3001` (`NEXT_PUBLIC_API_URL`) | в GitHub App есть `http://localhost:3001/api/auth/github/callback`; `CORS_ORIGIN=http://localhost:3000`; cookie сессии и `state` не смешиваются между портами |
+| прямой доступ к локальному API | `http://localhost:3000` | браузер ходит на `http://localhost:3001` (`NEXT_PUBLIC_API_URL`) | в GitHub App есть `http://localhost:3001/api/auth/github/callback`; `CORS_ORIGIN=http://localhost:3000`; после входа успешный callback и 200 от `/api/auth/me` на API |
 | Netlify (production и deploy preview) | `https://syncapp11.netlify.app` / `https://deploy-preview-74--syncapp11.netlify.app` | зависит от `NEXT_PUBLIC_API_URL` сборки Netlify | конфигурация Netlify в этом репозитории не хранится: проверьте в панели Netlify, куда идут `/api/*`; если через прокси на том же домене — домен фронтенда должен быть в `CORS_ORIGIN` API, а `{домен}/api/auth/github/callback` — в GitHub App; для preview-домена нужен свой callback или API на своём домене; после смены настроек пересоберите/перезапустите фронтенд и проверьте `Set-Cookie` и `/api/auth/me` |
+
+Браузер разделяет cookie по домену и пути, но не по порту: локальные режимы (`localhost:3000` и `localhost:3001`) используют
+одно имя `github_oauth_state` и общий путь, поэтому параллельные попытки входа в двух режимах перезапишут `state` друг
+друга. Проверяйте вход по одному режиму за раз; при ошибке `oauth_failed` начните вход заново.
 
 ## Работа с БД и изменениями API
 
