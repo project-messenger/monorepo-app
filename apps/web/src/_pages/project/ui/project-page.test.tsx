@@ -444,4 +444,50 @@ describe("ProjectPage GitHub settings", () => {
       await screen.findByText(GITHUB_SETTINGS_TEXTS.installationIdInvalid),
     ).toBeInTheDocument();
   });
+  it("по умолчанию открывает обсуждение и сохраняет выбранную вкладку в URL", async () => {
+    let boardRequests = 0;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json([]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/board`,
+        () => {
+          boardRequests += 1;
+          return HttpResponse.json([]);
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject({ initialTab: null });
+
+    expect(
+      await screen.findByRole("heading", { name: "Обсуждение" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(GITHUB_SETTINGS_TEXTS.accountTitle)).toBeNull();
+    expect(window.location.search).toBe("");
+
+    await user.click(screen.getByRole("tab", { name: "Задачи" }));
+    expect(
+      await screen.findByRole("heading", { name: "Доска задач" }),
+    ).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=tasks");
+    expect(boardRequests).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("tab", { name: "GitHub" }));
+    expect(
+      await screen.findByText(GITHUB_SETTINGS_TEXTS.accountTitle),
+    ).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=github");
+  });
 });

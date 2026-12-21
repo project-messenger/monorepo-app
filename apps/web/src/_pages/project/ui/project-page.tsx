@@ -11,6 +11,7 @@ import { Spinner } from "@/shared/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Typography } from "@/shared/ui/typography";
 
+import { ChannelMessagesPanel } from "./channel-messages-panel";
 import { GithubSettingsPanel } from "./github-settings-panel";
 import { ProjectTasksPanel } from "./project-tasks-panel";
 import {
@@ -18,7 +19,7 @@ import {
   projectLoadErrorMessage,
 } from "../model/project-page";
 
-type ProjectTab = "tasks" | "github";
+type ProjectTab = "messages" | "tasks" | "github";
 
 type ProjectPageProps = {
   workspaceId: string;
@@ -29,7 +30,7 @@ type ProjectPageProps = {
 };
 
 function isProjectTab(value: string): value is ProjectTab {
-  return value === "tasks" || value === "github";
+  return value === "messages" || value === "tasks" || value === "github";
 }
 
 function initialProjectTab(
@@ -39,7 +40,7 @@ function initialProjectTab(
 ): ProjectTab {
   if (tab !== undefined && isProjectTab(tab)) return tab;
   if (installationId !== undefined || githubResult) return "github";
-  return "tasks";
+  return "messages";
 }
 
 function updateTabInUrl(tab: ProjectTab) {
@@ -120,9 +121,16 @@ function ProjectPage(props: ProjectPageProps) {
             }}
           >
             <TabsList>
+              <TabsTrigger value="messages">Обсуждение</TabsTrigger>
               <TabsTrigger value="tasks">Задачи</TabsTrigger>
               <TabsTrigger value="github">GitHub</TabsTrigger>
             </TabsList>
+            <TabsContent value="messages">
+              <ChannelMessagesPanel
+                workspaceId={workspaceId}
+                projectId={projectId}
+              />
+            </TabsContent>
             <TabsContent value="tasks">
               <ProjectTasksPanel
                 workspaceId={workspaceId}
