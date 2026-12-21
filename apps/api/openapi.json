@@ -3677,7 +3677,7 @@
         },
         "responses": {
           "200": {
-            "description": "The given fields are changed: `key`, `name` and/or `description`. `description: \"\"` clears the description. The key may change only while the project has no tasks; after the first task it is locked.",
+            "description": "The given fields are changed: `key`, `name` and/or `description`. `description: \"\"` clears the description. The key may change only while the project has no active or archived tasks; a new key starts task numbering from 1.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3727,7 +3727,7 @@
             }
           },
           "409": {
-            "description": "The key is already used by another project of this workspace: `errorCode: project_key_taken`. Or the project has tasks already, so its key cannot change: `errorCode: project_key_locked`.",
+            "description": "The key is already used by another project of this workspace: `errorCode: project_key_taken`. Or the project still has active or archived tasks, so its key cannot change: `errorCode: project_key_locked`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4742,7 +4742,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The task is permanently deleted with its checklist and history. Only a Project Admin. Irreversible; the task number is not reused and the project key stays locked."
+            "description": "The task is permanently deleted with its checklist and history. Only a Project Admin. Irreversible; the task number is not reused while the key stays the same."
           },
           "400": {
             "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",

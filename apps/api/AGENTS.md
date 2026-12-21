@@ -38,11 +38,11 @@ default task statuses KAN-122). Who may do what is in `project-permissions.ts`; 
 start with `lockMembership()` like the workspace ones. A project's `key` is 2–10 characters A–Z/0–9 starting with a
 letter, normalized to upper case by `ProjectKeySchema` and unique per workspace (`projects_workspace_id_key_unique`
 plus a format `CHECK`); it is required on create (`POST`), editable through `PATCH` only while the project has no
-task (`409 project_key_locked` otherwise; the same normalized key is a true no-op without a task lookup or
-`updatedAt` bump), and a conflict answers `409 project_key_taken`. The lock check uses `projects.next_task_number`
-(> 1 means a task was ever created), so deleting every task does not unlock the key. `PATCH` takes the project row
-`FOR UPDATE` before checking the counter; create inserts the four `DEFAULT_TASK_STATUSES` (`src/tasks/task-statuses.ts`)
-in the same transaction. `project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or
+tasks at all, active or archived (`409 project_key_locked` otherwise; the same normalized key is a true no-op
+without a task lookup or `updatedAt` bump), and a conflict answers `409 project_key_taken`. `PATCH` takes the project
+row `FOR UPDATE` before checking for tasks; a key change resets `projects.next_task_number` to 1 so the first task
+under the new key gets number 1. `POST` inserts the four `DEFAULT_TASK_STATUSES` (`src/tasks/task-statuses.ts`) in the
+same transaction. `project_members` points at `workspace_members` with `ON DELETE CASCADE`, so removal from or
 leaving a workspace takes the user out of its projects without code in `MembersService`.
 Tasks (`src/tasks/`, KAN-122; contract in `tasks.schema.ts`/`tasks.controller.ts`): `/api/workspaces/:id/projects/:projectId/tasks`
 supports list (short `TaskCard`s with filters, no description/checklist), create, full read, edit, archive, restore,
@@ -50,7 +50,8 @@ permanent delete, history and checklist CRUD. Only project members see or change
 workspace Owner/Admin outside the project gets 404. Every task/checklist mutation locks in the order `lockMembership()` →
 `findProjectMemberAccess()` → project row `FOR UPDATE` → statuses/tasks/checklist, wrapped in
 `withDeadlockRetry()`. Task numbers are allocated atomically by incrementing `projects.next_task_number` inside that
-transaction (a rollback returns the number); deleting a task never reuses its number. Task/checklist `position` values
+transaction (a rollback returns the number); deleting a task never reuses its number while the key stays the same
+(a key change is allowed only with no tasks and resets the counter). Task/checklist `position` values
 are bigint decimal strings with step 1024, appended at the maximum of the target status/task. A task key is
 `<project.key>-<number>`. `statusId` must be a status of the same project and `assigneeId` a member of the same
 project, both checked in the transaction and answered 400; otherwise 404. A `source` is `{ conversationId, messageId }`
@@ -66,8 +67,8 @@ sets it and records an `archived` history entry (false → true), `POST .../rest
 are idempotent no-ops without history when repeated.
 `GET /tasks` returns active tasks only by default and archived tasks with `?archived=true`; `GET` by id and history
 work for archived tasks, while `PATCH` and checklist mutations answer `409 task_archived` until restored. `DELETE`
-hard-deletes the task; checklist and history go by `ON DELETE CASCADE`, the task number is never reused and the
-project key stays locked. Removing a member from a project or workspace, or leaving a workspace, calls
+hard-deletes the task; checklist and history go by `ON DELETE CASCADE`, and the task number is not reused while the
+key stays the same. Removing a member from a project or workspace, or leaving a workspace, calls
 `clearAssigneeForExcludedMember()` (`assignee-removal.ts`) in the same transaction, which clears `assignee_id` on
 their tasks and inserts an automatic history row. Migration `20261219213844_steady_anthem` adds the tables, backfills
 deterministic keys for existing projects and inserts the four default statuses for each; migration

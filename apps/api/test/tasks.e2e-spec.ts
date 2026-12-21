@@ -1428,7 +1428,7 @@ describe('Tasks (e2e)', () => {
       await http(dev).delete(taskPath(randomUUID())).expect(404);
     });
 
-    it('deletes a task permanently, cascades checklist and history, and never reuses its number', async () => {
+    it('deletes a task permanently, cascades checklist and history, and resets numbering after a key change', async () => {
       const task = await createTask(owner, {
         title: 'Delete me',
         checklist: [{ text: 'Step' }],
@@ -1461,20 +1461,37 @@ describe('Tasks (e2e)', () => {
       const second = await createTask(owner, { title: 'Second' });
       expect(second).toMatchObject({ key: 'SITE-2', number: 2 });
 
-      // Deleting an archived task works too.
+      // An archived task still counts as a task and keeps the key locked.
       await http(lead)
         .post(`${taskPath(second.id)}/archive`)
         .expect(200);
-      await http(lead).delete(taskPath(second.id)).expect(204);
-
-      // Deleting every task must not unlock the project key.
-      const locked = await http(lead)
+      const lockedByArchived = await http(lead)
         .patch(projectPath())
         .send({ key: 'OTHER' })
         .expect(409);
-      expect(locked.body).toMatchObject({ errorCode: 'project_key_locked' });
+      expect(lockedByArchived.body).toMatchObject({
+        errorCode: 'project_key_locked',
+      });
+
+      // Deleting the archived task leaves no tasks, so the key may change and
+      // numbering restarts from 1 under the new key.
+      await http(lead).delete(taskPath(second.id)).expect(204);
+      const renamed = await http(lead)
+        .patch(projectPath())
+        .send({ key: ' other ' })
+        .expect(200);
+      expect(renamed.body).toMatchObject({ key: 'OTHER' });
+
       const third = await createTask(owner, { title: 'Third' });
-      expect(third).toMatchObject({ key: 'SITE-3', number: 3 });
+      expect(third).toMatchObject({ key: 'OTHER-1', number: 1 });
+
+      const lockedAgain = await http(lead)
+        .patch(projectPath())
+        .send({ key: 'THIRD' })
+        .expect(409);
+      expect(lockedAgain.body).toMatchObject({
+        errorCode: 'project_key_locked',
+      });
     });
   });
 

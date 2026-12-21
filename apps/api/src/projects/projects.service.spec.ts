@@ -251,7 +251,7 @@ describe('ProjectsService', () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
-        [{ id: project.id, key: project.key, nextTaskNumber: 1 }],
+        [{ id: project.id, key: project.key }],
         [{ ...project, description: 'New' }],
       ]);
 
@@ -271,7 +271,7 @@ describe('ProjectsService', () => {
       });
     });
 
-    it('changes the key before the first task', async () => {
+    it('changes the key and resets numbering when there are no tasks', async () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
@@ -281,9 +281,9 @@ describe('ProjectsService', () => {
             key: project.key,
             name: project.name,
             description: project.description,
-            nextTaskNumber: 1,
           },
         ],
+        [],
         [{ ...project, key: 'NEW' }],
       ]);
 
@@ -294,15 +294,17 @@ describe('ProjectsService', () => {
       expect(result).toEqual({ ...project, key: 'NEW', role: 'project_admin' });
       expect(writes()[0].args.set).toEqual({
         key: 'NEW',
+        nextTaskNumber: 1,
         updatedAt: expect.any(Date),
       });
     });
 
-    it('refuses to change the key after the first task', async () => {
+    it('refuses to change the key while the project has tasks', async () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
-        [{ id: project.id, key: project.key, nextTaskNumber: 2 }],
+        [{ id: project.id, key: project.key }],
+        [{ id: 'task-1' }],
       ]);
 
       expect(
@@ -316,7 +318,7 @@ describe('ProjectsService', () => {
       expect(writes()).toEqual([]);
     });
 
-    it('treats the same normalized key as a no-op even after the first task', async () => {
+    it('treats the same normalized key as a no-op even while tasks exist', async () => {
       const projects = service([
         ...signedInAs('member'),
         access('member', 'project_admin'),
@@ -326,7 +328,6 @@ describe('ProjectsService', () => {
             key: project.key,
             name: project.name,
             description: project.description,
-            nextTaskNumber: 2,
           },
         ],
       ]);

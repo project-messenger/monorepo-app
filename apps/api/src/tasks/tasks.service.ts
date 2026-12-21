@@ -295,8 +295,8 @@ async function nextChecklistPosition(
  *
  * Every mutation follows the lock order workspace membership → project member
  * access → project row `FOR UPDATE` → statuses/tasks/checklist. The project
- * row serializes task numbers and positions and also makes the project key
- * immutable after the first task (ProjectsService.update takes the same lock).
+ * row serializes task numbers and positions and also protects a key change:
+ * `ProjectsService.update` takes the same lock and checks for any tasks.
  */
 @Injectable()
 export class TasksService {
@@ -676,8 +676,8 @@ export class TasksService {
 
   /**
    * Permanently deletes a task (KAN-122). Only a Project Admin. Checklist
-   * and history go by ON DELETE CASCADE; the task number is never reused and
-   * the project key stays locked because next_task_number keeps growing.
+   * and history go by ON DELETE CASCADE; the task number is not reused while
+   * the project key stays the same.
    */
   async remove(
     userId: string,

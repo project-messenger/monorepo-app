@@ -143,7 +143,7 @@ export class ProjectsController {
   @ApiOkResponse({
     standardSchema: ProjectSchema,
     description:
-      'The given fields are changed: `key`, `name` and/or `description`. `description: ""` clears the description. The key may change only while the project has no tasks; after the first task it is locked.',
+      'The given fields are changed: `key`, `name` and/or `description`. `description: ""` clears the description. The key may change only while the project has no active or archived tasks; a new key starts task numbering from 1.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -164,7 +164,7 @@ export class ProjectsController {
   @ApiConflictResponse({
     standardSchema: ErrorResponseSchema,
     description:
-      'The key is already used by another project of this workspace: `errorCode: project_key_taken`. Or the project has tasks already, so its key cannot change: `errorCode: project_key_locked`.',
+      'The key is already used by another project of this workspace: `errorCode: project_key_taken`. Or the project still has active or archived tasks, so its key cannot change: `errorCode: project_key_locked`.',
   })
   update(
     @CurrentUser() user: PublicUser,

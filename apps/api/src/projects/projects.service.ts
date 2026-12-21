@@ -12,7 +12,7 @@ import type { Database } from '../database/database.js';
 import { isUniqueViolation } from '../database/constraint-violation.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import { DEFAULT_TASK_STATUSES } from '../tasks/task-statuses.js';
-import { taskStatuses } from '../tasks/tasks.table.js';
+import { taskStatuses, tasks } from '../tasks/tasks.table.js';
 import {
   lockMembership,
   workspaceNotFound,
@@ -245,22 +245,20 @@ export class ProjectsService {
           // Lock the project row after the workspace/membership rows, the same
           // order task creation uses: the key check and the first task cannot
           // race (KAN-122).
-          const [locked] = await tx
+          const [project] = await tx
             .select({
               id: projects.id,
               key: projects.key,
               name: projects.name,
               description: projects.description,
-              nextTaskNumber: projects.nextTaskNumber,
             })
             .from(projects)
             .where(eq(projects.id, projectId))
             .for('update');
-          if (!locked) throw new NotFoundException('Project not found');
-          const { nextTaskNumber, ...project } = locked;
+          if (!project) throw new NotFoundException('Project not found');
           const keyChanges = body.key !== undefined && body.key !== project.key;
           // The same key after normalization is a true no-op: no task lookup,
-          // no key change and no updatedAt bump, even after the first task.
+          // no key change and no updatedAt bump, even while the project has tasks.
           if (
             body.key !== undefined &&
             body.name === undefined &&
@@ -277,15 +275,22 @@ export class ProjectsService {
             changes.description = body.description;
           }
           if (keyChanges) {
-            // The counter is incremented when a task is created and never
-            // decremented: deleting every task must not unlock the key.
-            if (nextTaskNumber > 1) {
+            // Active and archived tasks both keep the key: it may change only
+            // when the project has no tasks at all. A new key starts numbering
+            // from 1 again (the next create increments the counter to 1).
+            const [existingTask] = await tx
+              .select({ id: tasks.id })
+              .from(tasks)
+              .where(eq(tasks.projectId, projectId))
+              .limit(1);
+            if (existingTask) {
               throw new ConflictException(
-                'The project has tasks already: its key cannot change',
+                'The project has tasks: its key cannot change',
                 { errorCode: 'project_key_locked' },
               );
             }
             changes.key = body.key;
+            changes.nextTaskNumber = 1;
           }
           const [updated] = await tx
             .update(projects)

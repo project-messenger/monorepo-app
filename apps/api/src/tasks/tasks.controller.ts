@@ -291,7 +291,7 @@ export class TasksController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
-      'The task is permanently deleted with its checklist and history. Only a Project Admin. Irreversible; the task number is not reused and the project key stays locked.',
+      'The task is permanently deleted with its checklist and history. Only a Project Admin. Irreversible; the task number is not reused while the key stays the same.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
