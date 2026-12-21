@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { ThemeProvider } from "next-themes";
 
@@ -8,15 +10,24 @@ import { AuthLayout } from "./auth-layout";
 function PasswordResetPreview(
   props: { state: "new-password"; token: string } | { state: "invalid-link" },
 ) {
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: { mutations: { retry: false } },
+      }),
+  );
+
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
-      <AuthLayout params={Promise.resolve({})}>
-        {props.state === "new-password" ? (
-          <PasswordResetScreen state={props.state} token={props.token} />
-        ) : (
-          <PasswordResetScreen state={props.state} />
-        )}
-      </AuthLayout>
+      <QueryClientProvider client={queryClient}>
+        <AuthLayout params={Promise.resolve({})}>
+          {props.state === "new-password" ? (
+            <PasswordResetScreen state={props.state} token={props.token} />
+          ) : (
+            <PasswordResetScreen state={props.state} />
+          )}
+        </AuthLayout>
+      </QueryClientProvider>
     </ThemeProvider>
   );
 }

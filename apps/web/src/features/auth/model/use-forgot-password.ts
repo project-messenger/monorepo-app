@@ -20,9 +20,9 @@ export function useForgotPassword(
   resendDelaySeconds = PASSWORD_RESET_RESEND_DELAY_SECONDS,
 ) {
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [resendDeadlines, setResendDeadlines] = useState<
-    Record<string, number>
-  >({});
+  const [resendDeadlines, setResendDeadlines] = useState<Map<string, number>>(
+    () => new Map(),
+  );
   const [now, setNow] = useState(0);
   const forgotPassword = useAuthControllerForgotPassword();
   const submitInFlight = useRef(false);
@@ -40,9 +40,9 @@ export function useForgotPassword(
 
   const email = useWatch({ control, name: "email", defaultValue: "" });
   const currentEmail = normalizeEmail(email);
-  const resendAvailableAt = resendDeadlines[currentEmail] ?? null;
+  const resendAvailableAt = resendDeadlines.get(currentEmail) ?? null;
   const requestAccepted = resendAvailableAt !== null;
-  const futureDeadlines = Object.values(resendDeadlines).filter(
+  const futureDeadlines = Array.from(resendDeadlines.values()).filter(
     (deadline) => deadline > now,
   );
   const nextResendAvailableAt =
@@ -95,10 +95,9 @@ export function useForgotPassword(
         const requestAcceptedAt = Date.now();
         const resendDeadline = requestAcceptedAt + resendDelaySeconds * 1000;
         setNow(requestAcceptedAt);
-        setResendDeadlines((deadlines) => ({
-          ...deadlines,
-          [normalizeEmail(data.email)]: resendDeadline,
-        }));
+        setResendDeadlines((deadlines) =>
+          new Map(deadlines).set(normalizeEmail(data.email), resendDeadline),
+        );
         setStatusError(null);
       } catch (caught) {
         if (authErrorCodeOf(caught) === "validation_failed") {

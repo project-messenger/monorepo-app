@@ -48,6 +48,39 @@ describe("ForgotPasswordForm", () => {
     expect(await screen.findByText("Некорректный email")).toBeInTheDocument();
   });
 
+  it.each(["constructor", "__proto__"])(
+    "validates %s without treating an inherited property as a cooldown",
+    async (email) => {
+      const user = userEvent.setup();
+      const request = vi.fn();
+      server.use(
+        http.post(forgotPasswordUrl, () => {
+          request();
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      renderForm();
+
+      const emailInput = screen.getByRole("textbox", { name: "Email" });
+      await user.type(emailInput, email);
+
+      const submitButton = screen.getByRole("button", {
+        name: "Отправить ссылку",
+      });
+      expect(submitButton).toBeEnabled();
+      expect(
+        screen.queryByText(
+          "Если аккаунт с таким email зарегистрирован, мы отправили на него ссылку для сброса пароля.",
+        ),
+      ).not.toBeInTheDocument();
+
+      await user.click(submitButton);
+
+      expect(await screen.findByText("Некорректный email")).toBeInTheDocument();
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps email after submission and re-enables the same button after cooldown", async () => {
     const user = userEvent.setup();
     const request = vi.fn();

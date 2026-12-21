@@ -2,7 +2,9 @@
 import { useRef } from "react";
 import { useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { ROUTES } from "@/shared/config";
+import { sessionQueryKey } from "@/shared/api";
 
 import { AUTH_TOAST_OPTIONS } from "../config/auth";
 import { passwordResetCopy } from "../config/password-reset";
@@ -24,6 +26,7 @@ export function useNewPasswordForm(token: string) {
     defaultValues: { password: "" },
   });
   const resetPassword = useAuthControllerResetPassword();
+  const queryClient = useQueryClient();
   const submitInFlight = useRef(false);
   const router = useRouter();
 
@@ -34,6 +37,10 @@ export function useNewPasswordForm(token: string) {
       await resetPassword.mutateAsync({
         data: { ...data, token },
       });
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== sessionQueryKey[0],
+      });
+      queryClient.setQueryData(sessionQueryKey, null);
       toast.success(passwordResetCopy.reset.requestSuccess, AUTH_TOAST_OPTIONS);
       router.replace(ROUTES.LOGIN);
     } catch (caught) {

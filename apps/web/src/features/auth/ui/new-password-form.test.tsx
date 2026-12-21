@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
@@ -29,16 +30,20 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderForm(token = "test-token") {
-  const queryClient = new QueryClient({
+function renderForm(
+  token = "test-token",
+  queryClient = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
-  });
-
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <NewPasswordForm token={token} />
-    </QueryClientProvider>,
-  );
+  }),
+) {
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <NewPasswordForm token={token} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 describe("NewPasswordForm", () => {
@@ -81,7 +86,16 @@ describe("NewPasswordForm", () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    renderForm("token-from-email-link");
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    });
+    queryClient.setQueryData(["private-projects"], ["private-project"]);
+    renderForm("token-from-email-link", queryClient);
 
     await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
     await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
@@ -99,6 +113,8 @@ describe("NewPasswordForm", () => {
       "Пароль изменён. Войдите с новым паролем.",
       { duration: 5000, closeButton: true },
     );
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+    expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
   });
 
   it("disables the password field and submit button while the request is pending", async () => {
