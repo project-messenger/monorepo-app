@@ -4,3 +4,11 @@ export * from "./generated";
 export type * from "./generated/model";
 export { ApiError, type ErrorType } from "./http";
 export { sessionQueryKey, useSession } from "./use-session";
+export { normalizeGithubInstallationId } from "./installation-id";
+
+export {
+  connectRealtimeSocket,
+  disconnectRealtimeSocket,
+  getRealtimeSocket,
+  sendChatMessage,
+} from "./socket";

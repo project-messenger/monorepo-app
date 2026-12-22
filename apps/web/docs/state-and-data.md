@@ -288,28 +288,29 @@ export const registerSchema = registerFields
 
 ## WebSocket (socket.io) — realtime
 
-Соединение ещё не реализовано. Договорённость, как его делать. Справочник всех событий с payload, ack и кодами
-ошибок — [`docs/websocket.md`](../../../docs/websocket.md):
+Одно соединение создаёт `shared/api/socket.ts` (`transports: ['websocket']`, cookie сессии), а
+`_app/api/realtime-provider.tsx` подключает его после появления сессии. Справочник всех событий с payload, ack и
+кодами ошибок — [`docs/websocket.md`](../../../docs/websocket.md):
 
 ```mermaid
 flowchart LR
-    BE["Бэкенд"] -- "message:new" --> Sock["socket.io-client<br/>одно соединение на приложение"]
-    Sock -- "setQueryData / invalidateQueries" --> Q["Кэш TanStack Query"]
-    Sock -- "connected / reconnecting" --> Z["Zustand: статус соединения"]
+    BE["Бэкенд"] -- "message:new / task:* / github:*" --> Sock["socket.io-client<br/>одно соединение на приложение"]
+    Sock -- "invalidateQueries" --> Q["Кэш TanStack Query"]
     Q --> UI["Компоненты"]
-    Z --> UI
 ```
 
 - **Одно соединение на всё приложение**, а не по одному на компонент.
-- Событие с сервера **обновляет кэш TanStack Query** (`queryClient.setQueryData`), а не отдельный store:
-  компоненты продолжают читать данные через свои хуки запросов.
-- Статус соединения — в отдельном Zustand-store: по нему показываем «Переподключение…».
-- После переподключения нужно догрузить пропущенные сообщения (требование ТЗ) — на каждом `connect` вызывать
-  `message:sync` для открытых переписок (подробно — [ADR-0019](../../../docs/adr/0019-direct-messages.md)).
+- Событие с сервера **инвалидирует нужные запросы TanStack Query**, а не хранит копию данных: `message:new`
+  перечитывает сообщения и ветку переписки, `github:pull_requests_updated` — PR перечисленных задач,
+  `task:*` и `board:columns_updated` — доску/задачи соответствующего проекта. HTTP-запросы заново проверяют
+  доступ и права пользователя.
+- После (пере)подключения `connect` инвалидирует активные запросы, чтобы догрузить пропущенное; при
+  `connect_error unavailable` подключение повторяется с паузой, `unauthorized` и `exception` с `401` сверяют
+  сессию через `/api/auth/me` и переподключаются, только если она ещё жива.
 - Имена и данные событий — из интерфейсов `ClientToServerEvents` и `ServerToClientEvents` в `@app/shared` (дженерики
   socket.io), а не строки в коде: так фронт и бэк не разойдутся. События сообщений — [ADR-0019](../../../docs/adr/0019-direct-messages.md).
-- У отправляемого сообщения — id, сгенерированный на клиенте (`crypto.randomUUID()`): повторная отправка после
-  ошибки сети не создаст дубль.
+- Отправка сообщений идёт через `sendChatMessage` (`message:send` с таймаутом ack); `clientId` генерируется на
+  клиенте (`crypto.randomUUID()`). Сообщения о тредах и интеграциях используют те же события.
 
 ## Zustand — состояние интерфейса
 

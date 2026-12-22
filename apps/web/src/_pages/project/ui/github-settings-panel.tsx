@@ -1,0 +1,156 @@
+"use client";
+
+import { useGithubControllerFindSettings } from "@/shared/api";
+import { Alert, AlertDescription } from "@/shared/ui/alert";
+import { Button } from "@/shared/ui/button";
+import { Spinner } from "@/shared/ui/spinner";
+import { Typography } from "@/shared/ui/typography";
+
+import {
+  GITHUB_SETTINGS_TEXTS,
+  githubSettingsErrorMessage,
+} from "../model/github-settings";
+import { GithubAccountCard } from "./github-account-card";
+import { GithubConnectForm } from "./github-connect-form";
+import { GithubConnectionEditor } from "./github-connection-editor";
+
+type GithubSettingsPanelProps = {
+  workspaceId: string;
+  projectId: string;
+  canManage: boolean;
+  initialInstallationId?: string;
+  githubResult?: string;
+};
+
+function GithubSettingsPanel(props: GithubSettingsPanelProps) {
+  const {
+    workspaceId,
+    projectId,
+    canManage,
+    initialInstallationId,
+    githubResult,
+  } = props;
+
+  return (
+    <section
+      aria-labelledby="github-settings-title"
+      className="flex flex-col gap-6"
+    >
+      <div className="flex flex-col gap-1">
+        <Typography as="h2" id="github-settings-title">
+          {GITHUB_SETTINGS_TEXTS.title}
+        </Typography>
+        <Typography as="p" variant="body" className="text-muted-foreground">
+          {canManage
+            ? GITHUB_SETTINGS_TEXTS.description
+            : GITHUB_SETTINGS_TEXTS.adminOnly}
+        </Typography>
+      </div>
+      {canManage && (
+        <GithubSettingsAccess
+          workspaceId={workspaceId}
+          projectId={projectId}
+          initialInstallationId={initialInstallationId}
+          githubResult={githubResult}
+        />
+      )}
+    </section>
+  );
+}
+
+type GithubSettingsAccessProps = {
+  workspaceId: string;
+  projectId: string;
+  initialInstallationId?: string;
+  githubResult?: string;
+};
+
+function GithubSettingsAccess(props: GithubSettingsAccessProps) {
+  const { workspaceId, projectId, initialInstallationId, githubResult } = props;
+  const settingsQuery = useGithubControllerFindSettings(workspaceId, projectId);
+
+  if (settingsQuery.isPending) {
+    return (
+      <div className="flex items-center gap-2 text-muted-foreground">
+        <Spinner />
+        <Typography as="p" variant="body-small">
+          {GITHUB_SETTINGS_TEXTS.settingsLoading}
+        </Typography>
+      </div>
+    );
+  }
+
+  if (settingsQuery.isError) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription className="flex flex-col items-start gap-2">
+          <span>
+            {GITHUB_SETTINGS_TEXTS.settingsError}:{" "}
+            {githubSettingsErrorMessage(settingsQuery.error)}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void settingsQuery.refetch()}
+          >
+            {GITHUB_SETTINGS_TEXTS.retryLabel}
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  const settings = settingsQuery.data;
+
+  return (
+    <div className="flex flex-col gap-6">
+      {!settings.configured && (
+        <Alert variant="warning">
+          <AlertDescription>
+            {GITHUB_SETTINGS_TEXTS.notConfigured}
+          </AlertDescription>
+        </Alert>
+      )}
+      {settings.connection ? (
+        <GithubConnectionEditor
+          key={settings.connection.updatedAt}
+          workspaceId={workspaceId}
+          projectId={projectId}
+          connection={settings.connection}
+          accountCard={
+            <GithubAccountCard
+              workspaceId={workspaceId}
+              projectId={projectId}
+              viewer={settings.viewer}
+              canLink={settings.configured}
+              result={githubResult}
+            />
+          }
+        />
+      ) : (
+        <>
+          <GithubAccountCard
+            workspaceId={workspaceId}
+            projectId={projectId}
+            viewer={settings.viewer}
+            canLink={settings.configured}
+            result={githubResult}
+          />
+          {settings.configured && (
+            <GithubConnectForm
+              workspaceId={workspaceId}
+              projectId={projectId}
+              installUrl={settings.installUrl}
+              hasGithubAccount={settings.viewer.githubLogin !== null}
+              initialInstallationId={initialInstallationId}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export { GithubSettingsPanel };
+export type { GithubSettingsPanelProps };

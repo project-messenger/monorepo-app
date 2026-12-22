@@ -8,6 +8,7 @@ import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { Toaster } from "@/shared/ui/sonner";
 import { AuthProvider } from "@/features/auth";
 import { QueryProvider } from "../api/query-provider";
+import { RealtimeProvider } from "../api/realtime-provider";
 
 const inter = Inter({
   subsets: ["latin", "cyrillic"],
@@ -53,7 +54,9 @@ export function RootLayout({ children }: LayoutProps<"/">) {
         >
           <NuqsAdapter>
             <QueryProvider>
-              <AuthProvider>{children}</AuthProvider>
+              <AuthProvider>
+                <RealtimeProvider>{children}</RealtimeProvider>
+              </AuthProvider>
             </QueryProvider>
           </NuqsAdapter>
           <Toaster />

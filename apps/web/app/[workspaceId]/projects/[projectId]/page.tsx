@@ -1,1 +1,3 @@
-export { ProjectPage as default } from "@/_pages/project";
+import { ProjectIndexRoute } from "@/_pages/project";
+
+export default ProjectIndexRoute;
