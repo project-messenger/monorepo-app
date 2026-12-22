@@ -101,4 +101,49 @@ describe("clearProjectDraft", () => {
     expect(readProjectDraft(otherUserId, workspaceId)).toEqual(otherDraft);
     expect(readProjectDraft(userId, otherWorkspaceId)).toEqual(thirdDraft);
   });
+
+  it("удаляет черновик, если сохранённый совпадает с ожидаемым снимком", () => {
+    saveProjectDraft(userId, workspaceId, draft);
+    const expectedDraft: CreateProjectFormValues = {
+      ...draft,
+      members: (draft.members ?? []).map((member) => ({ ...member })),
+    };
+
+    clearProjectDraft(userId, workspaceId, expectedDraft);
+
+    expect(readProjectDraft(userId, workspaceId)).toBeUndefined();
+  });
+
+  it("сохраняет более свежий черновик, если его поля отличаются от ожидаемых", () => {
+    const updatedDraft: CreateProjectFormValues = {
+      ...draft,
+      name: "Обновлённый проект",
+    };
+    saveProjectDraft(userId, workspaceId, updatedDraft);
+
+    clearProjectDraft(userId, workspaceId, draft);
+
+    expect(readProjectDraft(userId, workspaceId)).toEqual(updatedDraft);
+  });
+
+  it("сохраняет черновик, если отличаются только участники", () => {
+    const updatedDraft: CreateProjectFormValues = {
+      ...draft,
+      members: [
+        { userId, role: "project_admin" },
+        { userId: otherUserId, role: "project_admin" },
+      ],
+    };
+    saveProjectDraft(userId, workspaceId, updatedDraft);
+
+    clearProjectDraft(userId, workspaceId, draft);
+
+    expect(readProjectDraft(userId, workspaceId)).toEqual(updatedDraft);
+  });
+
+  it("не бросает исключение, если черновика нет, и оставляет чтение пустым", () => {
+    expect(() => clearProjectDraft(userId, workspaceId, draft)).not.toThrow();
+
+    expect(readProjectDraft(userId, workspaceId)).toBeUndefined();
+  });
 });

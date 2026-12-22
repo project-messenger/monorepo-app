@@ -1,3 +1,4 @@
+import { Activity } from "react";
 import {
   QueryClient,
   QueryClientProvider,
@@ -98,6 +99,28 @@ function renderPage() {
   );
 
   return { ...view, queryClient };
+}
+
+function renderActivityPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  const tree = (mode: "visible" | "hidden") => (
+    <QueryClientProvider client={queryClient}>
+      <Activity mode={mode}>
+        <CreateProjectPage workspaceId={workspaceId} />
+      </Activity>
+    </QueryClientProvider>
+  );
+
+  const view = render(tree("visible"));
+
+  return {
+    ...view,
+    queryClient,
+    setActivityMode: (mode: "visible" | "hidden") => view.rerender(tree(mode)),
+  };
 }
 
 // Кнопка отправки появляется сразу, но включается только после загрузки прав.
@@ -455,6 +478,162 @@ describe("CreateProjectPage", () => {
 
     expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
     expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("не восстанавливает черновик после успешного создания через Activity", async () => {
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () =>
+        HttpResponse.json(
+          {
+            id: projectId,
+            key: "SITE",
+            name: projectName,
+            description: "",
+            role: "project_admin",
+          },
+          { status: 201 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    const { setActivityMode } = renderActivityPage();
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
+    );
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+
+    setActivityMode("hidden");
+    setActivityMode("visible");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("не восстанавливает черновик после отмены через Activity", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { setActivityMode } = renderActivityPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Отмена" }));
+
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+
+    setActivityMode("hidden");
+    setActivityMode("visible");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("сохраняет незавершённый черновик при обычном скрытии через Activity", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { setActivityMode } = renderActivityPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    setActivityMode("hidden");
+    setActivityMode("visible");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("SITE");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue(
+        projectName,
+      );
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+      key: "SITE",
+      name: projectName,
+    });
+  });
+
+  it("не удаляет более свежий черновик, сохранённый во время создания проекта", async () => {
+    mockApi();
+    let resolvePost!: () => void;
+    const postPending = new Promise<void>((resolve) => {
+      resolvePost = resolve;
+    });
+    server.use(
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects`,
+        async () => {
+          await postPending;
+
+          return HttpResponse.json(
+            {
+              id: projectId,
+              key: "SITE",
+              name: projectName,
+              description: "",
+              role: "project_admin",
+            },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    const pendingButton = await screen.findByRole("button", {
+      name: SUBMIT_PROJECT_PENDING_LABEL,
+    });
+    await waitFor(() => expect(pendingButton).toBeDisabled());
+
+    const nameInput = screen.getByLabelText("Название проекта");
+    await user.clear(nameInput);
+    await user.type(nameInput, "Новое название");
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: "Новое название",
+      }),
+    );
+
+    await act(async () => {
+      resolvePost();
+    });
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
+    );
+    expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+      key: "SITE",
+      name: "Новое название",
+    });
   });
 
   it("держит форму занятой, пока список проектов не обновился", async () => {

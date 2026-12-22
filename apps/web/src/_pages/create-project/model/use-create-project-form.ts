@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type FormEvent } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -23,6 +23,16 @@ import {
 // Текст toast об успехе — зона ответственности этого хука.
 const CREATE_PROJECT_SUCCESS_MESSAGE = "Проект создан";
 
+// Пустой черновик не нужно сохранять после завершения формы, но ручная очистка полей сохраняется как раньше.
+function hasProjectDraftContent(values: CreateProjectFormValues): boolean {
+  return (
+    (values.key ?? "") !== "" ||
+    (values.name ?? "") !== "" ||
+    (values.description ?? "") !== "" ||
+    (values.members ?? []).length > 0
+  );
+}
+
 // Пока права на создание неизвестны или отсутствуют, `canSubmit` равно `false`.
 function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
   const router = useRouter();
@@ -44,6 +54,7 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
     compute: (formValues) => formValues,
   });
   const loadedKeyRef = useRef<string | null>(null);
+  const skipEmptyDraftSaveRef = useRef(false);
 
   useEffect(() => {
     if (userId === undefined) return;
@@ -65,19 +76,37 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
       // На первом монтировании без черновика не сбрасываем ранний ввод.
     }
 
+    if (skipEmptyDraftSaveRef.current && !hasProjectDraftContent(values)) {
+      return;
+    }
+
+    skipEmptyDraftSaveRef.current = false;
     saveProjectDraft(userId, workspaceId, values);
   }, [form, userId, workspaceId, values]);
 
   async function onSubmit(data: CreateProjectData) {
+    const currentValues = form.getValues();
+    const submittedDraft: CreateProjectFormValues = {
+      ...currentValues,
+      members: currentValues.members?.map((member) => ({ ...member })),
+    };
     const created = await createProject(data);
 
     // Ошибку уже показал хук мутации, поэтому здесь только успех.
     if (!created) return;
     if (userId !== undefined) {
-      clearProjectDraft(userId, workspaceId);
+      clearProjectDraft(userId, workspaceId, submittedDraft);
     }
+    skipEmptyDraftSaveRef.current = true;
+    loadedKeyRef.current = null;
+    form.reset(defaultProjectValues);
     toast.success(CREATE_PROJECT_SUCCESS_MESSAGE);
     router.push(afterCreateRoute(workspaceId));
+  }
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void form.handleSubmit(onSubmit)(event);
   }
 
   // Отмена ведёт на ту же страницу, что и успешное создание: «Команда и доступ».
@@ -86,13 +115,16 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
     if (userId !== undefined) {
       clearProjectDraft(userId, workspaceId);
     }
+    skipEmptyDraftSaveRef.current = true;
+    loadedKeyRef.current = null;
+    form.reset(defaultProjectValues);
     router.push(afterCreateRoute(workspaceId));
   }
 
   return {
     canSubmit,
     form,
-    onSubmit: form.handleSubmit(onSubmit),
+    onSubmit: handleFormSubmit,
     onCancel,
     isPending,
   };

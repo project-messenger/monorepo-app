@@ -78,10 +78,44 @@ function saveProjectDraft(
   }
 }
 
-/** Удалить сохранённый черновик. */
-function clearProjectDraft(userId: string, workspaceId: string): void {
+/** Сравнить черновики по полям формы: отсутствующие описание и участники равны пустым. */
+function isSameProjectDraft(
+  left: CreateProjectFormValues,
+  right: CreateProjectFormValues,
+): boolean {
+  if (left.key !== right.key || left.name !== right.name) {
+    return false;
+  }
+  if ((left.description ?? "") !== (right.description ?? "")) {
+    return false;
+  }
+  const leftMembers = left.members ?? [];
+  const rightMembers = right.members ?? [];
+  if (leftMembers.length !== rightMembers.length) {
+    return false;
+  }
+  return leftMembers.every(
+    (member, index) =>
+      member.userId === rightMembers[index].userId &&
+      member.role === rightMembers[index].role,
+  );
+}
+
+/** Удалить сохранённый черновик; при заданном ожидаемом черновике — только если он совпадает с сохранённым. */
+function clearProjectDraft(
+  userId: string,
+  workspaceId: string,
+  expectedDraft?: CreateProjectFormValues,
+): void {
   if (typeof window === "undefined") {
     return;
+  }
+
+  if (expectedDraft !== undefined) {
+    const current = readProjectDraft(userId, workspaceId);
+    if (current === undefined || !isSameProjectDraft(current, expectedDraft)) {
+      return;
+    }
   }
 
   try {

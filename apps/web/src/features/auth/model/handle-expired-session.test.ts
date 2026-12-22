@@ -92,6 +92,20 @@ describe("handleExpiredSession", () => {
     expect(loginRedirectTarget(queryClient, "/overview")).toBe(ROUTES.LOGIN);
   });
 
+  it("clearSession очищает sessionStorage с черновиками", async () => {
+    const queryClient = new QueryClient();
+    const draftKey =
+      "create-project-draft:6f1c1c3e-0000-4000-8000-000000000000:workspace";
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ name: "Черновик" }),
+    );
+
+    await clearSession(queryClient, { explicitLogout: true });
+
+    expect(window.sessionStorage.getItem(draftKey)).toBeNull();
+  });
+
   it("следующий вход удаляет устаревший признак явного выхода", async () => {
     const queryClient = new QueryClient();
     await clearSession(queryClient, { explicitLogout: true });

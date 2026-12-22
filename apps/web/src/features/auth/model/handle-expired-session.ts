@@ -26,6 +26,18 @@ export async function clearPrivateQueries(
   queryClient.removeQueries({ predicate: isPrivateQuery });
 }
 
+function clearSessionStorage(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  try {
+    window.sessionStorage.clear();
+  } catch {
+    return;
+  }
+}
+
 /** Сбрасывает сессию и приватный кэш, не затрагивая публичные query. */
 export async function clearSession(
   queryClient: QueryClient,
@@ -36,6 +48,8 @@ export async function clearSession(
     queryClient.cancelQueries({ queryKey: sessionQueryKey }),
     clearPrivateQueries(queryClient),
   ]);
+  // Черновики форм в sessionStorage не должны переживать выход или истечение сессии.
+  clearSessionStorage();
   // Ставим признак после очистки: она же удаляет устаревший признак прошлого
   // выхода перед истечением следующей сессии.
   if (options?.explicitLogout === true) markLogoutRedirect(queryClient);
