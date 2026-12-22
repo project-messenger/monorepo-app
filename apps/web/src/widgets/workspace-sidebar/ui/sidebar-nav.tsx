@@ -3,7 +3,6 @@ import { PlusIcon } from "lucide-react";
 import NextLink from "next/link";
 import { usePathname } from "next/navigation";
 
-import { useChannelsControllerFindAll } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 import { cn } from "@/shared/lib/utils";
 import { Link } from "@/shared/ui/link";
@@ -22,10 +21,7 @@ import {
 
 const LOADING_TEXT = "Загрузка…";
 const ERROR_TEXT = "Не удалось загрузить";
-const CHANNELS_LOADING_TEXT = "Загружаем каналы…";
-const CHANNELS_ERROR_TEXT = "Не удалось загрузить каналы";
 const STATUS_ROW_CLASSNAME = "px-2 py-1.5";
-const NESTED_STATUS_CLASSNAME = "py-1 pr-2 pl-7";
 const TOP_LEVEL_LINK_CLASSNAME = "pl-2";
 
 type NavLinkProps = {
@@ -124,8 +120,7 @@ type ProjectNavItemProps = {
 
 function ProjectNavItem(props: ProjectNavItemProps) {
   const { workspaceId, pathname, project } = props;
-  const channelsQuery = useChannelsControllerFindAll(workspaceId, project.id);
-  const channels = channelsQuery.data ?? [];
+  const githubHref = ROUTES.workspaceProjectGithub(workspaceId, project.id);
 
   return (
     <li className="flex flex-col gap-0.5">
@@ -137,71 +132,18 @@ function ProjectNavItem(props: ProjectNavItemProps) {
         {project.label}
       </NavLink>
 
-      <ul className="flex flex-col gap-0.5">
-        {channelsQuery.isPending && (
-          <li>
-            <Typography
-              as="span"
-              role="status"
-              variant="body-small"
-              className={`block ${NESTED_STATUS_CLASSNAME} text-sidebar-muted-foreground`}
-            >
-              {CHANNELS_LOADING_TEXT}
-            </Typography>
-          </li>
-        )}
-        {channelsQuery.isError && (
-          <li>
-            <Typography
-              as="span"
-              role="alert"
-              variant="body-small"
-              className={`block ${NESTED_STATUS_CLASSNAME} text-destructive`}
-            >
-              {CHANNELS_ERROR_TEXT}
-            </Typography>
-          </li>
-        )}
-        {channels.map((channel) => {
-          const href = ROUTES.workspaceProjectChannel(
-            workspaceId,
-            project.id,
-            channel.id,
-          );
-          return (
-            <li key={channel.id}>
-              <NavLink
-                href={href}
-                isCurrent={isSamePath(pathname, href)}
-              >{`# ${channel.name}`}</NavLink>
-            </li>
-          );
-        })}
-        <li>
-          <NavLink
-            href={ROUTES.workspaceProjectBoard(workspaceId, project.id)}
-            isCurrent={isSamePath(
-              pathname,
-              ROUTES.workspaceProjectBoard(workspaceId, project.id),
-            )}
-          >
-            Доска задач
-          </NavLink>
-        </li>
-        {project.role === "project_admin" && (
+      {project.role === "project_admin" && (
+        <ul className="flex flex-col gap-0.5">
           <li>
             <NavLink
-              href={ROUTES.workspaceProjectGithub(workspaceId, project.id)}
-              isCurrent={isSamePath(
-                pathname,
-                ROUTES.workspaceProjectGithub(workspaceId, project.id),
-              )}
+              href={githubHref}
+              isCurrent={isSamePath(pathname, githubHref)}
             >
               GitHub
             </NavLink>
           </li>
-        )}
-      </ul>
+        </ul>
+      )}
     </li>
   );
 }

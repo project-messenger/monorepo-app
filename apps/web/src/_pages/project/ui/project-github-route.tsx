@@ -1,4 +1,5 @@
 import { normalizeGithubInstallationId } from "@/shared/api";
+import { Container } from "@/shared/ui/container";
 
 import { ProjectGithubPage } from "./project-github-page";
 
@@ -19,14 +20,16 @@ async function ProjectGithubRoute(props: ProjectGithubRouteProps) {
   ]);
 
   return (
-    <ProjectGithubPage
-      workspaceId={workspaceId}
-      projectId={projectId}
-      initialInstallationId={normalizeGithubInstallationId(
-        firstValue(query.installationId) ?? firstValue(query.installation_id),
-      )}
-      githubResult={firstValue(query.github)}
-    />
+    <Container className="py-6 lg:py-8">
+      <ProjectGithubPage
+        workspaceId={workspaceId}
+        projectId={projectId}
+        initialInstallationId={normalizeGithubInstallationId(
+          firstValue(query.installationId) ?? firstValue(query.installation_id),
+        )}
+        githubResult={firstValue(query.github)}
+      />
+    </Container>
   );
 }
 

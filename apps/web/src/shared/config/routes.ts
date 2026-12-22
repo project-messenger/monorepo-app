@@ -9,18 +9,9 @@ export const ROUTES = {
   CREATE_WORKSPACE: "/create-workspace",
   /** Страница участников пространства: `/:workspaceId/members`. */
   workspaceMembers: (workspaceId: string) => `/${workspaceId}/members`,
-  /** Корень проекта: `/:workspaceId/projects/:projectId` (ведёт в канал или на доску). */
+  /** Страница проекта: `/:workspaceId/projects/:projectId`. */
   workspaceProject: (workspaceId: string, projectId: string) =>
     `/${workspaceId}/projects/${projectId}`,
-  /** Доска задач проекта: `/:workspaceId/projects/:projectId/board`. */
-  workspaceProjectBoard: (workspaceId: string, projectId: string) =>
-    `/${workspaceId}/projects/${projectId}/board`,
-  /** Канал проекта: `/:workspaceId/projects/:projectId/channels/:channelId`. */
-  workspaceProjectChannel: (
-    workspaceId: string,
-    projectId: string,
-    channelId: string,
-  ) => `/${workspaceId}/projects/${projectId}/channels/${channelId}`,
   /** Настройки GitHub проекта: `/:workspaceId/projects/:projectId/github`. */
   workspaceProjectGithub: (workspaceId: string, projectId: string) =>
     `/${workspaceId}/projects/${projectId}/github`,

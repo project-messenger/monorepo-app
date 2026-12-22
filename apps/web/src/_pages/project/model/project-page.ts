@@ -1,10 +1,5 @@
 import { ApiError } from "@/shared/api";
 
-export const PROJECT_PAGE_TEXTS = {
-  title: "Проект",
-  opening: "Открываем проект…",
-} as const;
-
 export function projectLoadErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 404) return "Проект не найден или недоступен";

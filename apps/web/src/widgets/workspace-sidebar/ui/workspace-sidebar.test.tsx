@@ -56,22 +56,6 @@ const workspaces = [
   { id: studioId, name: "Studio", role: "member" },
 ];
 
-const CHANNEL = {
-  id: "6f1c1c3e-0000-4000-8000-000000000013",
-  workspaceId: orbitalId,
-  projectId: "6f1c1c3e-0000-4000-8000-000000000010",
-  name: "Обсуждения",
-  isPrivate: false,
-  isMember: true,
-  lastChangeSeq: "0",
-  lastMessageAt: null,
-  createdAt: "2026-12-22T10:00:00Z",
-};
-
-function projectChannelsPath(projectId: string) {
-  return `${API_URL}/api/workspaces/${orbitalId}/projects/${projectId}/channels`;
-}
-
 function mockApi(logout = vi.fn()) {
   server.use(
     http.get(`${API_URL}/api/auth/me`, () =>
@@ -364,9 +348,6 @@ describe("WorkspaceSidebar", () => {
       http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
         HttpResponse.json([PROJECT]),
       ),
-      http.get(projectChannelsPath(PROJECT.id), () =>
-        HttpResponse.json([CHANNEL]),
-      ),
       http.get(`${API_URL}/api/workspaces/:workspaceId/direct-messages`, () =>
         HttpResponse.json([DM]),
       ),
@@ -380,18 +361,9 @@ describe("WorkspaceSidebar", () => {
       "href",
       ROUTES.workspaceProject(orbitalId, PROJECT.id),
     );
-
-    const channelLink = await screen.findByRole("link", {
-      name: `# ${CHANNEL.name}`,
-    });
-    expect(channelLink).toHaveAttribute(
-      "href",
-      ROUTES.workspaceProjectChannel(orbitalId, PROJECT.id, CHANNEL.id),
-    );
-    expect(screen.getByRole("link", { name: "Доска задач" })).toHaveAttribute(
-      "href",
-      ROUTES.workspaceProjectBoard(orbitalId, PROJECT.id),
-    );
+    expect(
+      screen.queryByRole("link", { name: "Доска задач" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "GitHub" }),
     ).not.toBeInTheDocument();
@@ -419,13 +391,6 @@ describe("WorkspaceSidebar", () => {
           },
         ]),
       ),
-      http.get(projectChannelsPath(PROJECT.id), () =>
-        HttpResponse.json([CHANNEL]),
-      ),
-      http.get(
-        projectChannelsPath("6f1c1c3e-0000-4000-8000-000000000020"),
-        () => HttpResponse.json([]),
-      ),
     );
     renderSidebar();
 
@@ -439,73 +404,23 @@ describe("WorkspaceSidebar", () => {
     );
   });
 
-  it("подсвечивает текущие пункты вложенного меню проекта", async () => {
+  it("подсвечивает GitHub в сайдбаре на странице настроек", async () => {
     mockApi();
-    const channels = [
-      CHANNEL,
-      {
-        ...CHANNEL,
-        id: "6f1c1c3e-0000-4000-8000-000000000014",
-        name: "Релизы",
-      },
-    ];
     server.use(
       http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
         HttpResponse.json([{ ...PROJECT, role: "project_admin" }]),
       ),
-      http.get(projectChannelsPath(PROJECT.id), () =>
-        HttpResponse.json(channels),
-      ),
     );
-    pathname = ROUTES.workspaceProjectChannel(
-      orbitalId,
-      PROJECT.id,
-      CHANNEL.id,
-    );
-    const first = renderSidebar();
-
-    const activeChannel = await screen.findByRole("link", {
-      name: `# ${CHANNEL.name}`,
-    });
-    expect(activeChannel).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "# Релизы" })).not.toHaveAttribute(
-      "aria-current",
-    );
-    first.unmount();
-
     pathname = ROUTES.workspaceProjectGithub(orbitalId, PROJECT.id);
-    const second = renderSidebar();
+    renderSidebar();
+
     expect(await screen.findByRole("link", { name: "GitHub" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    second.unmount();
-
-    pathname = ROUTES.workspaceProjectBoard(orbitalId, PROJECT.id);
-    renderSidebar();
     expect(
-      await screen.findByRole("link", { name: "Доска задач" }),
-    ).toHaveAttribute("aria-current", "page");
-  });
-
-  it("показывает ошибку загрузки каналов проекта", async () => {
-    mockApi();
-    server.use(
-      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
-        HttpResponse.json([PROJECT]),
-      ),
-      http.get(projectChannelsPath(PROJECT.id), () =>
-        HttpResponse.json({ message: "error" }, { status: 503 }),
-      ),
-    );
-    renderSidebar();
-
-    expect(
-      await screen.findByText("Не удалось загрузить каналы"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Доска задач" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("link", { name: "Доска задач" }),
+    ).not.toBeInTheDocument();
   });
 
   it("пустые списки: секция личных сообщений скрыта, моков нет", async () => {
