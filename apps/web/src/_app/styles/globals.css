@@ -21,6 +21,15 @@
   --text-display-hero--font-weight: 600;
   --text-display-hero-mobile: 2.1875rem;
   --text-display-hero-tablet: 2.875rem;
+  --text-display-error: 13rem;
+  --text-display-error--line-height: 0.9;
+  --text-display-error--font-weight: 600;
+  --text-display-error-mobile: 6.5rem;
+  --text-display-error-mobile--line-height: 0.9;
+  --text-display-error-mobile--font-weight: 600;
+  --text-display-error-tablet: 9.5rem;
+  --text-display-error-tablet--line-height: 0.9;
+  --text-display-error-tablet--font-weight: 600;
   --text-display-auth: 3rem;
   --text-display-auth--line-height: 1.45;
   --text-display-auth--font-weight: 600;

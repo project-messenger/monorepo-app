@@ -6,7 +6,10 @@ import { ROUTES } from "@/shared/config";
 
 import {
   ACCESS_DENIED_BACK_ACTION,
+  ACCESS_DENIED_CODE,
   ACCESS_DENIED_DESCRIPTION,
+  ACCESS_DENIED_EYEBROW,
+  ACCESS_DENIED_HINT,
   ACCESS_DENIED_HOME_ACTION,
   ACCESS_DENIED_TITLE,
 } from "../config/messages";
@@ -29,7 +32,13 @@ describe("AccessDeniedPage", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: ACCESS_DENIED_TITLE }),
     ).toBeInTheDocument();
+    expect(screen.getByText(ACCESS_DENIED_CODE)).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(screen.getByText(ACCESS_DENIED_EYEBROW)).toBeVisible();
     expect(screen.getByText(ACCESS_DENIED_DESCRIPTION)).toBeVisible();
+    expect(screen.getByText(ACCESS_DENIED_HINT)).toBeVisible();
     expect(
       screen.getByRole("link", { name: ACCESS_DENIED_HOME_ACTION }),
     ).toHaveAttribute("href", ROUTES.LANDING);
