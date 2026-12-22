@@ -1,17 +1,9 @@
 "use client";
 
-import { Typography } from "@/shared/ui/typography";
-
-import { LOADING_TEXT } from "../config/guard-messages";
+import { GuardPending } from "./guard-pending";
 
 function PermissionGuardPending() {
-  return (
-    <div className="grid min-h-[16rem] place-items-center">
-      <Typography as="p" role="status">
-        {LOADING_TEXT}
-      </Typography>
-    </div>
-  );
+  return <GuardPending minHeight="compact" />;
 }
 
 export { PermissionGuardPending };

@@ -11,6 +11,10 @@ export {
 } from "./model/logout-redirect";
 export { rateLimitedErrorMessage } from "./model/auth-api-errors";
 export { storeSessionUser } from "./model/store-session-user";
+export {
+  PROJECT_CREATE_ALLOWED_ROLES,
+  canCreateProject,
+} from "./model/project-permissions";
 export { useEmailVerification } from "./model/use-email-verification";
 export { useLogout } from "./model/use-logout";
 export { AuthFlow } from "./ui/auth-flow";

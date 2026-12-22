@@ -23,7 +23,7 @@ function AccessDenied({ workspaceId }: AccessDeniedProps) {
   );
 
   return (
-    <Container className="flex min-h-[60vh] items-center justify-center py-6 lg:py-8">
+    <Container className="flex min-h-[30rem] items-center justify-center py-6 lg:py-8">
       <Card className="w-full max-w-lg">
         <CardHeader>
           <Typography as="h1" variant="heading-section">
