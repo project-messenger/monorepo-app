@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -32,33 +32,21 @@ export function useNewPasswordForm(token: string) {
   const resetPassword = useAuthControllerResetPassword();
   const queryClient = useQueryClient();
   const submitInFlight = useRef(false);
+  const requestGeneration = useRef(0);
+  const currentToken = useRef(token);
   const router = useRouter();
 
-  const submitValidatedForm = validateForm(async (data) => {
-    clearErrors("password");
-
-    try {
-      await resetPassword.mutateAsync({
-        data: { ...data, token },
-      });
-      await clearSession(queryClient);
-      toast.success(passwordResetCopy.reset.requestSuccess, AUTH_TOAST_OPTIONS);
-      router.replace(ROUTES.LOGIN);
-    } catch (caught) {
-      if (authErrorCodeOf(caught) === "validation_failed") {
-        const passwordError = authServerFieldErrors(caught)?.password;
-        if (passwordError) {
-          setError("password", { type: "server", message: passwordError });
-          return;
-        }
-      } else if (authErrorCodeOf(caught) === "invalid_reset_token") {
-        router.replace(ROUTES.RESET_PASSWORD);
-        return;
-      }
-
-      toast.error(passwordResetCopy.reset.requestError, AUTH_TOAST_OPTIONS);
+  useEffect(() => {
+    if (currentToken.current !== token) {
+      currentToken.current = token;
+      reset({ password: "" });
     }
-  });
+
+    return () => {
+      requestGeneration.current += 1;
+      submitInFlight.current = false;
+    };
+  }, [reset, token]);
 
   const onFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     if (submitInFlight.current) {
@@ -67,8 +55,46 @@ export function useNewPasswordForm(token: string) {
     }
 
     submitInFlight.current = true;
+    const requestId = ++requestGeneration.current;
+    const submitValidatedForm = validateForm(async (data) => {
+      clearErrors("password");
+
+      try {
+        await resetPassword.mutateAsync({
+          data: { ...data, token },
+        });
+        if (requestId !== requestGeneration.current) return;
+
+        await clearSession(queryClient);
+        if (requestId !== requestGeneration.current) return;
+
+        toast.success(
+          passwordResetCopy.reset.requestSuccess,
+          AUTH_TOAST_OPTIONS,
+        );
+        router.replace(ROUTES.LOGIN);
+      } catch (caught) {
+        if (requestId !== requestGeneration.current) return;
+
+        if (authErrorCodeOf(caught) === "validation_failed") {
+          const passwordError = authServerFieldErrors(caught)?.password;
+          if (passwordError) {
+            setError("password", { type: "server", message: passwordError });
+            return;
+          }
+        } else if (authErrorCodeOf(caught) === "invalid_reset_token") {
+          router.replace(ROUTES.RESET_PASSWORD);
+          return;
+        }
+
+        toast.error(passwordResetCopy.reset.requestError, AUTH_TOAST_OPTIONS);
+      }
+    });
+
     void submitValidatedForm(event).finally(() => {
-      submitInFlight.current = false;
+      if (requestId === requestGeneration.current) {
+        submitInFlight.current = false;
+      }
     });
   };
 
@@ -79,6 +105,8 @@ export function useNewPasswordForm(token: string) {
   });
 
   const resetForm = useCallback(() => {
+    requestGeneration.current += 1;
+    submitInFlight.current = false;
     reset({ password: "" });
   }, [reset]);
   useResetOnPageRestore(resetForm);

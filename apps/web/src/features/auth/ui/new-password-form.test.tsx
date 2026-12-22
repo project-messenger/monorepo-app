@@ -149,6 +149,77 @@ describe("NewPasswordForm", () => {
     );
   });
 
+  it.each(["success", "invalid reset token"] as const)(
+    "ignores a late %s response after the page is left",
+    async (responseType) => {
+      const user = userEvent.setup();
+      let releaseRequest: () => void = () => {};
+      let markResponseSent: () => void = () => {};
+      const requestGate = new Promise<void>((resolve) => {
+        releaseRequest = resolve;
+      });
+      const responseSent = new Promise<void>((resolve) => {
+        markResponseSent = resolve;
+      });
+      const requestStarted = vi.fn();
+      server.use(
+        http.post(resetPasswordUrl, async () => {
+          requestStarted();
+          await requestGate;
+          markResponseSent();
+          return responseType === "success"
+            ? new HttpResponse(null, { status: 204 })
+            : HttpResponse.json(
+                {
+                  statusCode: 400,
+                  errorCode: "invalid_reset_token",
+                  message: "Internal reset token details",
+                },
+                { status: 400 },
+              );
+        }),
+      );
+
+      const queryClient = new QueryClient({
+        defaultOptions: { mutations: { retry: false } },
+      });
+      const sessionUser = {
+        id: "user-1",
+        email: "user@example.com",
+        name: "User",
+      };
+      queryClient.setQueryData(sessionQueryKey, sessionUser);
+      queryClient.setQueryData(["private-projects"], ["private-project"]);
+      const tree = (mode: "visible" | "hidden") => (
+        <QueryClientProvider client={queryClient}>
+          <Activity mode={mode}>
+            <NewPasswordForm token="test-token" />
+          </Activity>
+        </QueryClientProvider>
+      );
+
+      const { rerender } = render(tree("visible"));
+      await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+      await user.click(
+        screen.getByRole("button", { name: "Сохранить пароль" }),
+      );
+      await vi.waitFor(() => expect(requestStarted).toHaveBeenCalledOnce());
+
+      rerender(tree("hidden"));
+      releaseRequest();
+      await responseSent;
+      await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
+
+      expect(routerReplace).not.toHaveBeenCalled();
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(toastError).not.toHaveBeenCalled();
+      expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sessionUser);
+      expect(queryClient.getQueryData(["private-projects"])).toEqual([
+        "private-project",
+      ]);
+    },
+  );
+
   it("clears the new password when restored from a hidden Activity", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient({
