@@ -13,7 +13,7 @@ import {
 import { sessionQueryKey, type MessagePage, type User } from "@/shared/api";
 import { useConnectionStore } from "@/shared/realtime";
 
-import { getMessageTextValidationError } from "./error-messages";
+import { getMessageTextValidationError } from "../errors/error-messages";
 
 /** Управляет полем ввода и отправкой сообщения в личной переписке. */
 function useDirectMessageComposer(

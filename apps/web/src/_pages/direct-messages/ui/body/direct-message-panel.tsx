@@ -9,11 +9,11 @@ import { TypingIndicator } from "./typing-indicator";
 import { MessageComposer } from "../message-composer/message-composer";
 import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
-import { useMessageHistory } from "../../model/use-message-history";
+import { useMessageHistory } from "../../model/queries/use-message-history";
 import { DirectMessageConnectionStatus } from "./connection-status";
-import { useDirectMessageComposer } from "../../model/use-direct-message-composer";
+import { useDirectMessageComposer } from "../../model/composer/use-direct-message-composer";
 import { DirectMessageSendError } from "../errors/direct-message-send-error";
-import { getMessageSendError } from "../../model/error-messages";
+import { getMessageSendError } from "../../model/errors/error-messages";
 
 type DirectMessagePanelProps = {
   conversationId: string;

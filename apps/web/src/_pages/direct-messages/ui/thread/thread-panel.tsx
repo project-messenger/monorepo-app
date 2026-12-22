@@ -12,7 +12,7 @@ function ThreadPanel(props: ThreadPanelProps) {
   const { onClose } = props;
 
   return (
-    <section className="flex min-h-0 w-94 shrink-0 flex-col gap-6 rounded-sm bg-surface p-6 text-surface-foreground">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 rounded-sm bg-surface p-6 text-surface-foreground">
       <ThreadHeader onClose={onClose} />
 
       <MessageList entries={THREAD_DEMO_ENTRIES} />

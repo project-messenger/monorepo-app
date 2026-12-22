@@ -1,7 +1,7 @@
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 
-import { getDirectMessageQueryError } from "../../model/error-messages";
+import { getDirectMessageQueryError } from "../../model/errors/error-messages";
 
 type DirectMessageQueryErrorProps = {
   title: string;
