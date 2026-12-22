@@ -89,6 +89,7 @@ export const Task = zod.object({
     }),
     zod.literal(null),
   ]),
+  blockedReason: zod.string().nullable(),
   archivedAt: zod.iso
     .datetime({ offset: true })
     .regex(taskArchivedAtRegExp)

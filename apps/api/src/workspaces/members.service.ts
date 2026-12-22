@@ -1,3 +1,4 @@
+import type { TaskCard } from '@app/shared';
 import {
   BadRequestException,
   ConflictException,
@@ -12,6 +13,7 @@ import { ChannelsService } from '../conversations/channels.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { GroupsService } from '../conversations/groups.service.js';
 import type { Database, Transaction } from '../database/database.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
 import { clearAssigneeForExcludedMember } from '../tasks/assignee-removal.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import { users } from '../users/users.table.js';
@@ -55,6 +57,7 @@ export class MembersService {
     private readonly conversations: ConversationsService,
     private readonly channels: ChannelsService,
     private readonly groups: GroupsService,
+    private readonly projectRooms: ProjectRoomsService,
   ) {}
 
   /** Every member may see the list (404 for a non-member). Oldest first. */
@@ -107,11 +110,15 @@ export class MembersService {
     let channelIds: string[] = [];
     let groupIds: string[] = [];
     let personalRooms: string[] = [];
+    let projectIds: string[] = [];
+    let updatedTasks: TaskCard[] = [];
     await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         channelIds = [];
         groupIds = [];
         personalRooms = [];
+        projectIds = [];
+        updatedTasks = [];
         const actor = await lockMembership(tx, userId, workspaceId);
         const target = await lockMember(tx, workspaceId, targetId);
         if (!target) throw memberNotFound();
@@ -121,7 +128,16 @@ export class MembersService {
         // Project membership cascades with workspace_members below, without
         // calling ProjectMembersService: tasks lose the assignee here, before
         // the membership row, with an automatic history entry (KAN-122).
-        await clearAssigneeForExcludedMember(tx, { workspaceId }, targetId);
+        updatedTasks = await clearAssigneeForExcludedMember(
+          tx,
+          { workspaceId },
+          targetId,
+        );
+        projectIds = await this.projectRooms.workspaceMemberProjectIds(
+          tx,
+          workspaceId,
+          targetId,
+        );
         // Before the membership row: project_members still has the user's
         // projects, which the hook needs to find open channels without a
         // conversation_members row (KAN-106). Project membership cascades, but a
@@ -169,7 +185,14 @@ export class MembersService {
       workspaceId,
       personalRooms,
     );
-    await Promise.all([channelLeave, personalLeave]);
+    await Promise.all([
+      channelLeave,
+      personalLeave,
+      this.projectRooms.leaveProjectRooms(targetId, projectIds),
+    ]);
+    for (const task of updatedTasks) {
+      this.projectRooms.emitTaskUpdated(task.projectId, task);
+    }
   }
 
   /** Any member except the Owner (409 `owner_cannot_leave`). */
@@ -177,11 +200,15 @@ export class MembersService {
     let channelIds: string[] = [];
     let groupIds: string[] = [];
     let personalRooms: string[] = [];
+    let projectIds: string[] = [];
+    let updatedTasks: TaskCard[] = [];
     await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         channelIds = [];
         groupIds = [];
         personalRooms = [];
+        projectIds = [];
+        updatedTasks = [];
         const { role } = await lockMembership(tx, userId, workspaceId);
         if (!canLeaveWorkspace(role)) {
           throw new ConflictException(
@@ -191,7 +218,16 @@ export class MembersService {
         }
         // Project membership cascades with the workspace membership below:
         // clear the user from every task of the workspace first (KAN-122).
-        await clearAssigneeForExcludedMember(tx, { workspaceId }, userId);
+        updatedTasks = await clearAssigneeForExcludedMember(
+          tx,
+          { workspaceId },
+          userId,
+        );
+        projectIds = await this.projectRooms.workspaceMemberProjectIds(
+          tx,
+          workspaceId,
+          userId,
+        );
         // Before the membership row: see remove(). Project membership cascades;
         // channel membership rows need this hook.
         channelIds = await this.channels.removeFromWorkspaceChannels(
@@ -224,7 +260,14 @@ export class MembersService {
       workspaceId,
       personalRooms,
     );
-    await Promise.all([channelLeave, personalLeave]);
+    await Promise.all([
+      channelLeave,
+      personalLeave,
+      this.projectRooms.leaveProjectRooms(userId, projectIds),
+    ]);
+    for (const task of updatedTasks) {
+      this.projectRooms.emitTaskUpdated(task.projectId, task);
+    }
   }
 
   /**

@@ -19,3 +19,12 @@ export function sessionRoom(sessionId: string): string {
 export function chatRoom(conversationId: string): string {
   return `chat:${conversationId}`;
 }
+
+/**
+ * Members of a project: task and board events go here (KAN-121). Sockets join
+ * it on connection and when added to the project, and leave it with project
+ * or workspace membership.
+ */
+export function projectRoom(projectId: string): string {
+  return `project:${projectId}`;
+}

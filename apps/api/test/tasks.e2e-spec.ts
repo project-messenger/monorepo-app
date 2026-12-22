@@ -518,6 +518,7 @@ describe('Tasks (e2e)', () => {
         assignee: null,
         author: { id: owner.id, name: 'Olga Owner' },
         source: null,
+        blockedReason: null,
         archivedAt: null,
         checklist: [],
         createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
@@ -1301,7 +1302,9 @@ describe('Tasks (e2e)', () => {
         id: task.id,
         archivedAt: null,
         status: task.status,
-        position: task.position,
+        // Restore puts the task at the end of its current column (KAN-121):
+        // its archived position 1024 + step 1024.
+        position: '2048',
         assignee: task.assignee,
         source: task.source,
         checklist: task.checklist,

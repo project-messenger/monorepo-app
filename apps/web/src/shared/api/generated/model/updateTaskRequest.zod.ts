@@ -20,6 +20,7 @@ export const updateTaskRequestAssigneeIdRegExp = new RegExp(
 export const updateTaskRequestDueDateRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
 );
+export const updateTaskRequestBlockedReasonMax = 200;
 
 export const UpdateTaskRequest = zod.object({
   title: zod.string().min(1).max(updateTaskRequestTitleMax).optional(),
@@ -38,6 +39,14 @@ export const UpdateTaskRequest = zod.object({
   assigneeId: zod.uuid().regex(updateTaskRequestAssigneeIdRegExp).nullish(),
   priority: zod.enum(["low", "medium", "high", "urgent"]).optional(),
   dueDate: zod.iso.date().regex(updateTaskRequestDueDateRegExp).nullish(),
+  blockedReason: zod
+    .string()
+    .min(1)
+    .max(updateTaskRequestBlockedReasonMax)
+    .nullish()
+    .describe(
+      "Blocked reason: 1–200 characters after trim, or `null` to clear the block.",
+    ),
 });
 
 export type UpdateTaskRequest = zod.input<typeof UpdateTaskRequest>;

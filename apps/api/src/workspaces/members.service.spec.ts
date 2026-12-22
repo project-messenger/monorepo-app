@@ -3,6 +3,7 @@ import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { ChannelsService } from '../conversations/channels.service.js';
 import type { ConversationsService } from '../conversations/conversations.service.js';
 import type { GroupsService } from '../conversations/groups.service.js';
+import type { ProjectRoomsService } from '../realtime/project-rooms.js';
 import { MembersService } from './members.service.js';
 import type { WorkspaceRole } from './workspaces.schema.js';
 
@@ -32,6 +33,16 @@ describe('MembersService', () => {
     Promise.resolve([] as string[]),
   );
   const groups = { removeFromWorkspaceGroups };
+  const workspaceMemberProjectIds = vi.fn(() =>
+    Promise.resolve([] as string[]),
+  );
+  const leaveProjectRooms = vi.fn(() => Promise.resolve());
+  const emitTaskUpdated = vi.fn();
+  const projectRooms = {
+    workspaceMemberProjectIds,
+    leaveProjectRooms,
+    emitTaskUpdated,
+  };
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
@@ -44,6 +55,7 @@ describe('MembersService', () => {
       } as unknown as ConversationsService,
       channels as unknown as ChannelsService,
       groups as unknown as GroupsService,
+      projectRooms as unknown as ProjectRoomsService,
     );
   }
 
@@ -53,6 +65,9 @@ describe('MembersService', () => {
     removeFromWorkspaceChannels.mockClear();
     leaveChannelRooms.mockClear();
     removeFromWorkspaceGroups.mockClear();
+    workspaceMemberProjectIds.mockClear();
+    leaveProjectRooms.mockClear();
+    emitTaskUpdated.mockClear();
   });
   const writes = () => queries.filter((query) => query.kind !== 'select');
 
@@ -193,6 +208,7 @@ describe('MembersService', () => {
         [{ id: 'task-1' }],
         [],
         [],
+        [],
       ]);
 
       await members.remove(me, workspace.id, other);
@@ -319,6 +335,7 @@ describe('MembersService', () => {
         ...signedInAs('member'),
         [{ name: 'Lena Member' }],
         [{ id: 'task-1' }],
+        [],
         [],
         [],
       ]);

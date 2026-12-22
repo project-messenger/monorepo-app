@@ -3,7 +3,7 @@ import type { AuthMode } from "../model/types";
 /**
  * OAuth-провайдеры, которые поддерживает бэкенд. Чтобы добавить провайдера,
  * добавьте его сюда и иконку в ui/provider-icons.tsx; бэкенд должен
- * обслуживать /auth/{id} и /auth/{id}/callback (см. lib/oauth.ts).
+ * обслуживать `/api/auth/{id}` и `/api/auth/{id}/callback` (см. lib/oauth.ts).
  */
 export const OAUTH_PROVIDERS = [
   { id: "google", name: "Google" },

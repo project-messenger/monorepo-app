@@ -50,15 +50,38 @@ const envObject = z.object({
   // Passed to Express `trust proxy`: 0 ignores the header (the socket address
   // is the client), 1 trusts the nearest proxy (e.g. the dev Nginx).
   TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+  // GitHub App for "Sign in with GitHub" (KAN-56). Set both or neither: the
+  // app still starts without them, and the GitHub route answers oauth_failed.
+  // Secrets live in .env or the stand's secrets, never in git.
+  GITHUB_CLIENT_ID: z.string().trim().min(1).optional(),
+  GITHUB_CLIENT_SECRET: z.string().min(1).optional(),
+  // Where GitHub sends the browser back; must match the app's callback URL.
+  // Optional fallback when the browser host does not match CORS_ORIGIN (e.g. a
+  // direct API or proxy on another domain). When the proxy forwards the
+  // browser host equal to CORS_ORIGIN, the callback stays on CORS_ORIGIN.
+  GITHUB_OAUTH_CALLBACK_URL: z
+    .url({ protocol: /^https?$/, abort: true })
+    .optional(),
 });
 
 // SMTP_USER and SMTP_PASSWORD are checked together, so the rule is on the whole object.
-export const envSchema = envObject.refine(
-  (env) => (env.SMTP_USER === undefined) === (env.SMTP_PASSWORD === undefined),
-  {
-    message: 'set both SMTP_USER and SMTP_PASSWORD, or neither',
-    path: ['SMTP_PASSWORD'],
-  },
-);
+export const envSchema = envObject
+  .refine(
+    (env) =>
+      (env.SMTP_USER === undefined) === (env.SMTP_PASSWORD === undefined),
+    {
+      message: 'set both SMTP_USER and SMTP_PASSWORD, or neither',
+      path: ['SMTP_PASSWORD'],
+    },
+  )
+  .refine(
+    (env) =>
+      (env.GITHUB_CLIENT_ID === undefined) ===
+      (env.GITHUB_CLIENT_SECRET === undefined),
+    {
+      message: 'set both GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or neither',
+      path: ['GITHUB_CLIENT_SECRET'],
+    },
+  );
 
 export type Env = z.infer<typeof envSchema>;

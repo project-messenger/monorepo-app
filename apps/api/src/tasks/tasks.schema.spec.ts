@@ -258,3 +258,107 @@ describe('HistoryValueSchema', () => {
     expect(HistoryValueSchema.safeParse(42).success).toBe(false);
   });
 });
+
+describe('board schemas (KAN-121)', () => {
+  it('accepts board query filters and `assigneeId=none`', async () => {
+    const { BoardQuerySchema } = await import('./tasks.schema.js');
+    expect(
+      BoardQuerySchema.parse({
+        assigneeId: USER.toUpperCase(),
+        priority: 'high',
+        dueFrom: '2026-12-01',
+        dueTo: '2026-12-31',
+      }),
+    ).toEqual({
+      assigneeId: USER,
+      priority: 'high',
+      dueFrom: '2026-12-01',
+      dueTo: '2026-12-31',
+    });
+    expect(BoardQuerySchema.parse({ assigneeId: 'none' })).toEqual({
+      assigneeId: 'none',
+    });
+    expect(BoardQuerySchema.safeParse({ assigneeId: 'nope' }).success).toBe(
+      false,
+    );
+    expect(BoardQuerySchema.safeParse({ priority: 'critical' }).success).toBe(
+      false,
+    );
+  });
+
+  it('validates column names, trims them and limits them to 1–100', async () => {
+    const { CreateBoardColumnRequestSchema, UpdateBoardColumnRequestSchema } =
+      await import('./tasks.schema.js');
+    expect(
+      CreateBoardColumnRequestSchema.parse({ name: '  In review  ' }),
+    ).toEqual({ name: 'In review' });
+    expect(UpdateBoardColumnRequestSchema.parse({ name: 'Done' })).toEqual({
+      name: 'Done',
+    });
+    for (const name of ['', '   ', 'a'.repeat(101), 'a\u0000b']) {
+      expect(CreateBoardColumnRequestSchema.safeParse({ name }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      CreateBoardColumnRequestSchema.safeParse({ name: 'a'.repeat(100) })
+        .success,
+    ).toBe(true);
+  });
+
+  it('requires every column id exactly once in a reorder', async () => {
+    const { ReorderBoardColumnsRequestSchema } =
+      await import('./tasks.schema.js');
+    expect(
+      ReorderBoardColumnsRequestSchema.parse({
+        columnIds: [USER.toUpperCase(), CONVERSATION],
+      }),
+    ).toEqual({ columnIds: [USER, CONVERSATION] });
+    expect(
+      ReorderBoardColumnsRequestSchema.safeParse({ columnIds: [] }).success,
+    ).toBe(false);
+    expect(
+      ReorderBoardColumnsRequestSchema.safeParse({
+        columnIds: [USER, USER],
+      }).success,
+    ).toBe(false);
+    expect(
+      ReorderBoardColumnsRequestSchema.safeParse({ columnIds: ['bad'] })
+        .success,
+    ).toBe(false);
+  });
+
+  it('validates move requests and blockedReason', async () => {
+    const { MoveTaskRequestSchema, UpdateTaskRequestSchema } =
+      await import('./tasks.schema.js');
+    expect(
+      MoveTaskRequestSchema.parse({
+        statusId: USER.toUpperCase(),
+        beforeTaskId: null,
+      }),
+    ).toEqual({ statusId: USER, beforeTaskId: null });
+    expect(
+      MoveTaskRequestSchema.safeParse({
+        statusId: USER,
+        beforeTaskId: 'bad',
+      }).success,
+    ).toBe(false);
+    expect(
+      UpdateTaskRequestSchema.parse({
+        blockedReason: '  Waiting for API  ',
+      }),
+    ).toEqual({ blockedReason: 'Waiting for API' });
+    expect(UpdateTaskRequestSchema.parse({ blockedReason: null })).toEqual({
+      blockedReason: null,
+    });
+    for (const blockedReason of ['', '   ', 'a'.repeat(201), 'a\u0000b']) {
+      expect(UpdateTaskRequestSchema.safeParse({ blockedReason }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      UpdateTaskRequestSchema.safeParse({ blockedReason: 'x'.repeat(200) })
+        .success,
+    ).toBe(true);
+  });
+});
