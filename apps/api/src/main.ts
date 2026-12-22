@@ -11,7 +11,8 @@ import { describeDatabaseError } from './database/database-error.js';
 import type { Database } from './database/database.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // rawBody keeps the original bytes for the GitHub webhook HMAC check.
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   setupApp(app);
   // `true` tells ConfigService the values were validated, so `get` never returns undefined.
   const config = app.get<ConfigService<Env, true>>(ConfigService);

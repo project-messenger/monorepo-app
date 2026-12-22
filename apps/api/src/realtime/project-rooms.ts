@@ -242,6 +242,13 @@ export class ProjectRoomsService implements OnModuleDestroy {
     this.rooms.emitBoardColumnsUpdated(projectId, columns);
   }
 
+  emitGithubPullRequestsUpdated(
+    projectId: string,
+    taskIds: readonly string[],
+  ): void {
+    this.rooms.emitGithubPullRequestsUpdated(projectId, taskIds);
+  }
+
   private async memberIds(
     projectId: string,
     userIds: readonly string[],

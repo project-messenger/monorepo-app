@@ -1,4 +1,5 @@
 import { z, type ZodType } from "zod";
+import { GithubPullRequestsUpdatedPayloadSchema } from "./schemas/github.ts";
 import {
   MessageSchema,
   SendMessageAckSchema,
@@ -170,8 +171,9 @@ export const serverToClientEventDocs = {
         changeSeq: "Номер последнего изменения в переписке.",
         clientId:
           "UUID, который создал отправитель; по нему сопоставить с ожидающим сообщением.",
-        kind: "`user` — написал человек, `system` — создал сервер.",
-        userId: "Автор сообщения; `null` для системного.",
+        kind: "`user` — написал человек, `system` — создал сервер, `integration` — событие GitHub без автора.",
+        userId:
+          "Автор сообщения; `null` для системного или integration-сообщения.",
         text: "Текст сообщения.",
         savedFrom:
           "Источник сохранённой копии `{ conversationId, messageId }` или `null`. Ссылка не даёт доступа к оригиналу; если оригинал недоступен или удалён, копия текста остаётся (при удалении `savedFrom` становится `null`, и копия приходит в `message:sync` с новым `changeSeq`).",
@@ -210,8 +212,7 @@ export const serverToClientEventDocs = {
           "Позиция в колонке, десятичная строка `bigint`; сортировка колонки — по `(position, id)`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
-        source:
-          "Источник `{ conversationId, messageId }` или `null`.",
+        source: "Источник `{ conversationId, messageId }` или `null`.",
         blockedReason:
           "Причина блокировки (1–200 символов) или `null`, если задача не заблокирована.",
         archivedAt:
@@ -245,8 +246,7 @@ export const serverToClientEventDocs = {
           "Позиция в колонке, десятичная строка `bigint`; сортировка колонки — по `(position, id)`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
-        source:
-          "Источник `{ conversationId, messageId }` или `null`.",
+        source: "Источник `{ conversationId, messageId }` или `null`.",
         blockedReason:
           "Причина блокировки (1–200 символов) или `null`, если задача не заблокирована.",
         archivedAt:
@@ -305,8 +305,7 @@ export const serverToClientEventDocs = {
         status: "Статус (колонка) задачи `{ id, name }`.",
         priority: "Приоритет: `low`, `medium`, `high` или `urgent`.",
         dueDate: "Срок `YYYY-MM-DD` или `null`.",
-        position:
-          "Новая позиция в конце колонки, десятичная строка `bigint`.",
+        position: "Новая позиция в конце колонки, десятичная строка `bigint`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
         source: "Источник `{ conversationId, messageId }` или `null`.",
@@ -362,7 +361,24 @@ export const serverToClientEventDocs = {
       fields: {
         id: "Id колонки (статуса).",
         name: "Название колонки.",
-        position: "Позиция колонки в порядке доски, десятичная строка `bigint`.",
+        position:
+          "Позиция колонки в порядке доски, десятичная строка `bigint`.",
+      },
+    },
+  },
+  "github:pull_requests_updated": {
+    summary:
+      "Связи задач с PR или данные связанных PR изменились. Отправляется в `project:<projectId>` после коммита.",
+    notes: [
+      "Событие не содержит деталей PR: ни названия, ни автора, ни проверок, ни ссылки. По нему фронтенд перезапрашивает `GET /api/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-requests`, где доступ к приватному репозиторию проверяется для текущего пользователя.",
+      "Автоматические переходы статуса задачи приходят отдельным существующим событием `task:updated`.",
+    ],
+    payload: {
+      schema: GithubPullRequestsUpdatedPayloadSchema,
+      typeName: "GithubPullRequestsUpdatedPayload",
+      fields: {
+        taskIds:
+          "Id задач, у которых изменились связанные PR; непустой массив. Порядок не задан.",
       },
     },
   },

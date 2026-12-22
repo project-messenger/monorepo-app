@@ -59,6 +59,9 @@ function setup(answers: unknown[][], options: { configured?: boolean } = {}) {
         : null,
     ),
   };
+  const projectRooms = {
+    emitGithubPullRequestsUpdated: vi.fn(),
+  };
   const service = new GithubConnectionsService(
     db,
     github as unknown as Pick<
@@ -70,8 +73,9 @@ function setup(answers: unknown[][], options: { configured?: boolean } = {}) {
       GithubIntegrationConfig,
       'isConfigured' | 'installUrl'
     >,
+    projectRooms as never,
   );
-  return { service, github, tokens, integration, queries };
+  return { service, github, tokens, integration, projectRooms, queries };
 }
 
 describe('GitHub auto-transition helpers', () => {
@@ -354,6 +358,24 @@ describe('GithubConnectionsService', () => {
       ),
     ).toMatchObject({ status: 403 });
     expect(developer.tokens.withValidToken).not.toHaveBeenCalled();
+  });
+
+  it('emits PR updates for linked tasks after disconnecting a repository', async () => {
+    const { service, projectRooms } = setup([
+      [{ id: WORKSPACE, name: 'Workspace' }],
+      [{ role: 'member' }],
+      [PROJECT_ROW],
+      [{ id: PROJECT }],
+      [{ taskId: 'task-1' }, { taskId: 'task-2' }],
+      [{ id: 'connection-1' }],
+    ]);
+
+    await service.removeConnection(ME, WORKSPACE, PROJECT);
+
+    expect(projectRooms.emitGithubPullRequestsUpdated).toHaveBeenCalledWith(
+      PROJECT,
+      ['task-1', 'task-2'],
+    );
   });
 
   it('refuses to connect a repository not returned for the verified installation', async () => {

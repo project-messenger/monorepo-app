@@ -70,6 +70,19 @@ describe('RealtimeRooms', () => {
     expect(all.emit).toHaveBeenCalledWith('message:new', message);
   });
 
+  it('broadcasts a PR update signal without details to the project room', () => {
+    const { server, all } = fakeServer();
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+
+    rooms.emitGithubPullRequestsUpdated('pr-1', ['t-1', 't-1', 't-2']);
+
+    expect(server.to).toHaveBeenCalledWith('project:pr-1');
+    expect(all.emit).toHaveBeenCalledWith('github:pull_requests_updated', {
+      taskIds: ['t-1', 't-2'],
+    });
+  });
+
   it('does nothing before the server starts', () => {
     const rooms = new RealtimeRooms();
 

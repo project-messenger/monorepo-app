@@ -1,0 +1,1035 @@
+import {
+  BadRequestException,
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectDrizzle } from '@nestjs/drizzle';
+import { DrizzleQueryError } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { Message, TaskCard } from '@app/shared';
+import type { GithubPullRequestSnapshot } from './github-api.client.js';
+import { userGithubAccounts } from '../auth/user-github-accounts.table.js';
+import type { Env } from '../config/env.schema.js';
+import { describeDatabaseError } from '../database/database-error.js';
+import type { Database, Transaction } from '../database/database.js';
+import { withDeadlockRetry } from '../database/deadlock-retry.js';
+import { projects } from '../projects/projects.table.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
+import { RealtimeRooms } from '../realtime/realtime-rooms.js';
+import {
+  findTaskCardRow,
+  findTaskRow,
+  toTaskCard,
+} from '../tasks/task-rows.js';
+import { POSITION_STEP } from '../tasks/task-statuses.js';
+import { taskHistory, tasks, taskStatuses } from '../tasks/tasks.table.js';
+import { githubNotConfigured } from './github-errors.js';
+import {
+  activeLinkedTaskIds,
+  checksColumns,
+  CONNECTION_REPOSITORY_COLUMNS,
+  PR_COLUMNS,
+  recomputeChecksSummary,
+  upsertPullRequest,
+  type GithubPullRequestRow,
+  type GithubRepositorySource,
+} from './github-pull-requests.store.js';
+import { GithubNotificationsService } from './github-notifications.service.js';
+import { verifyGithubWebhookSignature } from './github-webhook-signature.js';
+import {
+  githubChecks,
+  githubConnections,
+  githubPullRequests,
+  githubWebhookDeliveries,
+  taskPullRequests,
+} from './github.table.js';
+
+type CheckState = 'pending' | 'success' | 'failure' | 'neutral';
+type CheckKind = 'check_suite' | 'status';
+
+const SUPPORTED_EVENTS = new Set([
+  'pull_request',
+  'check_suite',
+  'status',
+  'repository',
+  'github_app_authorization',
+]);
+
+const CLEARED_TOKENS = {
+  accessTokenEncrypted: null,
+  refreshTokenEncrypted: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+  tokenUpdatedAt: null,
+} as const;
+const MAX_ACTION_LENGTH = 100;
+
+const CONNECTION_COLUMNS = {
+  id: githubConnections.id,
+  projectId: githubConnections.projectId,
+  installationId: githubConnections.installationId,
+  channelId: githubConnections.channelId,
+  ...CONNECTION_REPOSITORY_COLUMNS,
+  openedStatusId: githubConnections.openedStatusId,
+  reopenedStatusId: githubConnections.reopenedStatusId,
+  mergedStatusId: githubConnections.mergedStatusId,
+  closedStatusId: githubConnections.closedStatusId,
+};
+
+type ConnectionRecord = GithubRepositorySource & {
+  id: string;
+  projectId: string;
+  installationId: string;
+  channelId: string;
+  openedStatusId: string | null;
+  reopenedStatusId: string | null;
+  mergedStatusId: string | null;
+  closedStatusId: string | null;
+};
+
+type ProjectRecord = { id: string; key: string };
+
+interface WebhookEffects {
+  taskUpdates: Array<{ projectId: string; task: TaskCard }>;
+  pullRequestUpdates: Array<{ projectId: string; taskIds: string[] }>;
+  messages: Message[];
+}
+
+function emptyEffects(): WebhookEffects {
+  return { taskUpdates: [], pullRequestUpdates: [], messages: [] };
+}
+
+function invalidPayload(): BadRequestException {
+  return new BadRequestException('Invalid GitHub webhook payload');
+}
+
+type JsonObject = Record<string, unknown>;
+
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseNumericId(value: unknown): string | undefined {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
+  }
+  return typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value)
+    ? value
+    : undefined;
+}
+
+function parseDate(value: unknown): Date | null {
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
+    return null;
+  }
+  return new Date(value);
+}
+
+function parseRepositoryId(payload: JsonObject): string {
+  const repository = isJsonObject(payload.repository)
+    ? payload.repository
+    : null;
+  const id = repository ? parseNumericId(repository.id) : undefined;
+  if (!id) throw invalidPayload();
+  return id;
+}
+
+function parseSnapshot(value: unknown): GithubPullRequestSnapshot {
+  if (!isJsonObject(value)) throw invalidPayload();
+  const number = value.number;
+  const title = typeof value.title === 'string' ? value.title : null;
+  const body =
+    value.body === null || value.body === undefined
+      ? ''
+      : typeof value.body === 'string'
+        ? value.body
+        : null;
+  const htmlUrl = typeof value.html_url === 'string' ? value.html_url : null;
+  const state =
+    value.state === 'open' || value.state === 'closed' ? value.state : null;
+  const head = isJsonObject(value.head) ? value.head : null;
+  const headSha =
+    head && typeof head.sha === 'string' && head.sha.length > 0
+      ? head.sha
+      : null;
+  const user = isJsonObject(value.user) ? value.user : null;
+  const authorLogin =
+    user && typeof user.login === 'string' && user.login.trim().length > 0
+      ? user.login.trim()
+      : null;
+  const avatarUrl =
+    user &&
+    typeof user.avatar_url === 'string' &&
+    /^https?:\/\//.test(user.avatar_url)
+      ? user.avatar_url
+      : null;
+  const createdAt = parseDate(value.created_at);
+  const updatedAt = parseDate(value.updated_at);
+  const mergedAt = parseDate(value.merged_at);
+  const closedAt = parseDate(value.closed_at);
+  if (
+    typeof number !== 'number' ||
+    !Number.isInteger(number) ||
+    number <= 0 ||
+    !title ||
+    body === null ||
+    !htmlUrl ||
+    !state ||
+    !headSha ||
+    !authorLogin ||
+    !createdAt ||
+    !updatedAt
+  ) {
+    throw invalidPayload();
+  }
+  return {
+    number,
+    title,
+    body,
+    htmlUrl,
+    authorLogin,
+    authorAvatarUrl: avatarUrl,
+    state,
+    isDraft: value.draft === true,
+    headSha,
+    createdAt,
+    updatedAt,
+    merged: value.merged === true || mergedAt !== null,
+    mergedAt,
+    closedAt,
+  };
+}
+
+interface RepositoryMetadata {
+  fullName: string;
+  isPrivate: boolean;
+  defaultBranch: string;
+  htmlUrl: string;
+}
+
+/**
+ * Some legacy/minimal test payloads carry only the repository id; a real
+ * GitHub webhook always includes the full repository object. When metadata is
+ * present, parse it strictly and sync it before making privacy-dependent
+ * notification decisions.
+ */
+function parseOptionalRepositoryMetadata(
+  repository: unknown,
+): RepositoryMetadata | null {
+  if (!isJsonObject(repository)) return null;
+  const hasMetadata =
+    repository.full_name !== undefined ||
+    repository.private !== undefined ||
+    repository.default_branch !== undefined ||
+    repository.html_url !== undefined;
+  return hasMetadata ? parseRepositoryMetadata(repository) : null;
+}
+
+function parseRepositoryMetadata(repository: JsonObject): RepositoryMetadata {
+  const fullName =
+    typeof repository.full_name === 'string' ? repository.full_name.trim() : '';
+  const defaultBranch =
+    typeof repository.default_branch === 'string'
+      ? repository.default_branch.trim()
+      : '';
+  const htmlUrl =
+    typeof repository.html_url === 'string' ? repository.html_url : '';
+  if (
+    !fullName ||
+    typeof repository.private !== 'boolean' ||
+    !defaultBranch ||
+    !htmlUrl.startsWith('https://github.com/')
+  ) {
+    throw invalidPayload();
+  }
+  return {
+    fullName,
+    isPrivate: repository.private,
+    defaultBranch,
+    htmlUrl,
+  };
+}
+
+/**
+ * Task numbers mentioned as `<PROJECT_KEY>-<number>` in PR text (ADR-0027),
+ * with token boundaries and case-insensitive project key. Exported for tests.
+ */
+export function extractTaskNumbers(projectKey: string, text: string): number[] {
+  const escaped = projectKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(
+    `(?<![A-Za-z0-9])${escaped}-([1-9][0-9]{0,8})(?![A-Za-z0-9])`,
+    'gi',
+  );
+  const numbers = new Set<number>();
+  for (const match of text.matchAll(regex)) {
+    const number = Number(match[1]);
+    if (Number.isSafeInteger(number) && number > 0 && number <= 2_147_483_647) {
+      numbers.add(number);
+    }
+  }
+  return [...numbers];
+}
+
+function checkStateFromSuite(status: unknown, conclusion: unknown): CheckState {
+  if (status !== 'completed') return 'pending';
+  if (
+    conclusion === 'failure' ||
+    conclusion === 'timed_out' ||
+    conclusion === 'cancelled' ||
+    conclusion === 'action_required' ||
+    conclusion === 'startup_failure'
+  ) {
+    return 'failure';
+  }
+  if (conclusion === 'success') return 'success';
+  return 'neutral';
+}
+
+function checkStateFromStatus(state: unknown): CheckState {
+  if (state === 'pending') return 'pending';
+  if (state === 'success') return 'success';
+  if (state === 'failure' || state === 'error') return 'failure';
+  throw invalidPayload();
+}
+
+/**
+ * GitHub App webhooks (KAN-140, ADR-0027): verifies the HMAC-SHA256 signature
+ * on the raw body, records the delivery id in the same transaction as its
+ * effects so redelivery is a no-op, upserts PRs and checks, links tasks by PR
+ * text, applies automatic status transitions and emits post-commit events.
+ * The webhook body is never logged.
+ */
+@Injectable()
+export class GithubWebhooksService {
+  private readonly logger = new Logger(GithubWebhooksService.name);
+
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly config: ConfigService<Env, true>,
+    private readonly projectRooms: ProjectRoomsService,
+    @Inject(GithubNotificationsService)
+    private readonly notifications: Pick<
+      GithubNotificationsService,
+      | 'notifyOpened'
+      | 'notifyMerged'
+      | 'notifyEvent'
+      | 'notifyFinalChecksIfNeeded'
+    >,
+    @Inject(RealtimeRooms) private readonly realtimeRooms: RealtimeRooms,
+  ) {}
+
+  async handle(input: {
+    signature?: string;
+    deliveryId?: string;
+    event?: string;
+    rawBody?: Buffer;
+  }): Promise<void> {
+    const secret = this.config.get('GITHUB_WEBHOOK_SECRET', { infer: true });
+    if (!secret) throw githubNotConfigured();
+    if (!input.rawBody) {
+      throw new UnauthorizedException('Invalid GitHub webhook signature');
+    }
+    if (!verifyGithubWebhookSignature(secret, input.rawBody, input.signature)) {
+      throw new UnauthorizedException('Invalid GitHub webhook signature');
+    }
+    const deliveryId = input.deliveryId?.trim();
+    const event = input.event?.trim();
+    if (!deliveryId || deliveryId.length > 255) {
+      throw new BadRequestException('Missing GitHub delivery id');
+    }
+    if (!event || event.length > 100) {
+      throw new BadRequestException('Missing GitHub event');
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(input.rawBody.toString('utf8'));
+    } catch {
+      throw invalidPayload();
+    }
+    if (!isJsonObject(payload)) throw invalidPayload();
+    if (event === 'ping' || !SUPPORTED_EVENTS.has(event)) return;
+
+    let effects: WebhookEffects | null;
+    try {
+      effects = await withDeadlockRetry(() =>
+        this.db.transaction((tx) =>
+          this.process(tx, deliveryId, event, payload),
+        ),
+      );
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      if (error instanceof DrizzleQueryError) {
+        this.logger.error(
+          `GitHub webhook processing failed: ${describeDatabaseError(error)}`,
+        );
+      } else {
+        this.logger.error(
+          `GitHub webhook processing failed: ${error instanceof Error ? error.name : 'unknown error'}`,
+        );
+      }
+      throw new ServiceUnavailableException('GitHub webhook processing failed');
+    }
+    if (!effects) return;
+    for (const update of effects.taskUpdates) {
+      this.projectRooms.emitTaskUpdated(update.projectId, update.task);
+    }
+    for (const update of effects.pullRequestUpdates) {
+      this.projectRooms.emitGithubPullRequestsUpdated(
+        update.projectId,
+        update.taskIds,
+      );
+    }
+    for (const message of effects.messages) {
+      this.realtimeRooms.emitNewMessage(message.conversationId, message);
+    }
+  }
+
+  private async process(
+    tx: Transaction,
+    deliveryId: string,
+    event: string,
+    payload: JsonObject,
+  ): Promise<WebhookEffects | null> {
+    const action =
+      typeof payload.action === 'string'
+        ? payload.action.slice(0, MAX_ACTION_LENGTH)
+        : null;
+    let repositoryId: string | null = null;
+    try {
+      const repository = isJsonObject(payload.repository)
+        ? payload.repository
+        : null;
+      repositoryId = repository
+        ? (parseNumericId(repository.id) ?? null)
+        : null;
+    } catch {
+      repositoryId = null;
+    }
+    const [delivery] = await tx
+      .insert(githubWebhookDeliveries)
+      .values({
+        deliveryId,
+        event,
+        action,
+        repositoryId,
+      })
+      .onConflictDoNothing()
+      .returning({ deliveryId: githubWebhookDeliveries.deliveryId });
+    if (!delivery) return null;
+    if (event === 'pull_request') {
+      return this.processPullRequest(tx, payload);
+    }
+    if (event === 'check_suite') {
+      return this.processCheckSuite(tx, payload);
+    }
+    if (event === 'status') {
+      return this.processStatus(tx, payload);
+    }
+    if (event === 'repository') {
+      return this.processRepository(tx, payload);
+    }
+    if (event === 'github_app_authorization') {
+      return this.processAppAuthorization(tx, payload);
+    }
+    return emptyEffects();
+  }
+
+  private async processPullRequest(
+    tx: Transaction,
+    payload: JsonObject,
+  ): Promise<WebhookEffects> {
+    const action = typeof payload.action === 'string' ? payload.action : null;
+    if (!action) throw invalidPayload();
+    const repositoryId = parseRepositoryId(payload);
+    const snapshot = parseSnapshot(payload.pull_request);
+    const context = await this.lockConnectionForRepository(tx, repositoryId);
+    if (!context) return emptyEffects();
+    const { project, connection: initialConnection } = context;
+    const metadata = parseOptionalRepositoryMetadata(payload.repository);
+    const connection = metadata
+      ? await this.tightenConnectionRepository(tx, initialConnection, metadata)
+      : initialConnection;
+
+    const [existingPr] = await tx
+      .select({ id: githubPullRequests.id })
+      .from(githubPullRequests)
+      .where(
+        and(
+          eq(githubPullRequests.connectionId, connection.id),
+          eq(githubPullRequests.number, snapshot.number),
+        ),
+      )
+      .limit(1);
+    const previousTaskIds = existingPr
+      ? await activeLinkedTaskIds(tx, existingPr.id)
+      : [];
+    const upsert = await upsertPullRequest(tx, connection.id, snapshot);
+    const pullRequest = upsert.row;
+    const effects = emptyEffects();
+    const notificationContext = {
+      id: connection.id,
+      channelId: connection.channelId,
+      repositoryPrivate: connection.repositoryPrivate,
+    };
+
+    if (upsert.stale) {
+      // A stale snapshot must not change PR fields or links, but a merge that
+      // was never processed (e.g. a newer edit payload arrived first) still
+      // needs its message and automatic status transition.
+      if (
+        action !== 'closed' ||
+        !snapshot.merged ||
+        pullRequest.state !== 'merged' ||
+        pullRequest.mergeProcessedAt !== null
+      ) {
+        return effects;
+      }
+      effects.messages.push(
+        ...(await this.notifications.notifyMerged(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+        )),
+      );
+      await this.markMergeProcessed(tx, pullRequest.id);
+      if (connection.mergedStatusId) {
+        effects.taskUpdates.push(
+          ...(await this.applyTransition(
+            tx,
+            project,
+            pullRequest.id,
+            connection.mergedStatusId,
+          )),
+        );
+      }
+      const currentTaskIds = await activeLinkedTaskIds(tx, pullRequest.id);
+      const taskIds = [...new Set([...previousTaskIds, ...currentTaskIds])];
+      if (taskIds.length > 0) {
+        effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
+      }
+      return effects;
+    }
+
+    await this.autoLinkTasks(tx, project, pullRequest);
+
+    let targetStatusId: string | null = null;
+    if (action === 'closed' && snapshot.merged) {
+      if (pullRequest.mergeProcessedAt === null) {
+        effects.messages.push(
+          ...(await this.notifications.notifyMerged(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+          )),
+        );
+        await this.markMergeProcessed(tx, pullRequest.id);
+        targetStatusId = connection.mergedStatusId;
+      }
+    } else {
+      if (action === 'opened') {
+        effects.messages.push(
+          ...(await this.notifications.notifyOpened(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+          )),
+        );
+      } else if (
+        action === 'closed' ||
+        action === 'reopened' ||
+        action === 'review_requested'
+      ) {
+        effects.messages.push(
+          ...(await this.notifications.notifyEvent(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+            action === 'closed'
+              ? 'closed'
+              : action === 'reopened'
+                ? 'reopened'
+                : 'review_requested',
+          )),
+        );
+      }
+      targetStatusId =
+        action === 'opened'
+          ? connection.openedStatusId
+          : action === 'reopened'
+            ? connection.reopenedStatusId
+            : action === 'closed'
+              ? connection.closedStatusId
+              : null;
+    }
+    effects.messages.push(
+      ...(await this.notifications.notifyFinalChecksIfNeeded(
+        tx,
+        project,
+        notificationContext,
+        pullRequest,
+      )),
+    );
+    if (targetStatusId) {
+      effects.taskUpdates.push(
+        ...(await this.applyTransition(
+          tx,
+          project,
+          pullRequest.id,
+          targetStatusId,
+        )),
+      );
+    }
+    const currentTaskIds = await activeLinkedTaskIds(tx, pullRequest.id);
+    const taskIds = [...new Set([...previousTaskIds, ...currentTaskIds])];
+    if (taskIds.length > 0) {
+      effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
+    }
+    return effects;
+  }
+
+  private async processCheckSuite(
+    tx: Transaction,
+    payload: JsonObject,
+  ): Promise<WebhookEffects> {
+    const repositoryId = parseRepositoryId(payload);
+    const suite = isJsonObject(payload.check_suite)
+      ? payload.check_suite
+      : null;
+    if (!suite) throw invalidPayload();
+    const id = parseNumericId(suite.id);
+    const headSha =
+      typeof suite.head_sha === 'string' ? suite.head_sha.toLowerCase() : '';
+    const eventAt = parseDate(suite.updated_at);
+    if (!id || !/^[0-9a-f]{40,64}$/.test(headSha) || !eventAt) {
+      throw invalidPayload();
+    }
+    const state = checkStateFromSuite(suite.status, suite.conclusion);
+    const context = await this.lockConnectionForRepository(tx, repositoryId);
+    if (!context) return emptyEffects();
+    const metadata = parseOptionalRepositoryMetadata(payload.repository);
+    const connection = metadata
+      ? await this.tightenConnectionRepository(tx, context.connection, metadata)
+      : context.connection;
+    return this.upsertCheckAndSummarize(
+      tx,
+      context.project,
+      connection,
+      headSha,
+      'check_suite',
+      id,
+      state,
+      eventAt,
+    );
+  }
+
+  private async processStatus(
+    tx: Transaction,
+    payload: JsonObject,
+  ): Promise<WebhookEffects> {
+    const repositoryId = parseRepositoryId(payload);
+    const headSha =
+      typeof payload.sha === 'string' ? payload.sha.toLowerCase() : '';
+    const externalKey =
+      typeof payload.context === 'string' ? payload.context.trim() : '';
+    if (
+      !/^[0-9a-f]{40,64}$/.test(headSha) ||
+      externalKey.length === 0 ||
+      externalKey.length > 255
+    ) {
+      throw invalidPayload();
+    }
+    const state = checkStateFromStatus(payload.state);
+    const eventAt = parseDate(payload.updated_at);
+    if (!eventAt) throw invalidPayload();
+    const context = await this.lockConnectionForRepository(tx, repositoryId);
+    if (!context) return emptyEffects();
+    const metadata = parseOptionalRepositoryMetadata(payload.repository);
+    const connection = metadata
+      ? await this.tightenConnectionRepository(tx, context.connection, metadata)
+      : context.connection;
+    return this.upsertCheckAndSummarize(
+      tx,
+      context.project,
+      connection,
+      headSha,
+      'status',
+      externalKey,
+      state,
+      eventAt,
+    );
+  }
+
+  private async processRepository(
+    tx: Transaction,
+    payload: JsonObject,
+  ): Promise<WebhookEffects> {
+    const repositoryId = parseRepositoryId(payload);
+    const repository = isJsonObject(payload.repository)
+      ? payload.repository
+      : null;
+    if (!repository) throw invalidPayload();
+    const metadata = parseRepositoryMetadata(repository);
+    const context = await this.lockConnectionForRepository(tx, repositoryId);
+    if (!context) return emptyEffects();
+    const installation = isJsonObject(payload.installation)
+      ? parseNumericId(payload.installation.id)
+      : undefined;
+    const connection = await this.syncConnectionRepository(
+      tx,
+      context.connection,
+      metadata,
+      installation,
+    );
+    const linked = await tx
+      .selectDistinct({ taskId: taskPullRequests.taskId })
+      .from(taskPullRequests)
+      .innerJoin(
+        githubPullRequests,
+        eq(taskPullRequests.pullRequestId, githubPullRequests.id),
+      )
+      .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
+      .where(
+        and(
+          eq(githubPullRequests.connectionId, connection.id),
+          isNull(taskPullRequests.dismissedAt),
+          isNull(tasks.archivedAt),
+        ),
+      );
+    const taskIds = linked.map((row) => row.taskId);
+    return {
+      taskUpdates: [],
+      pullRequestUpdates:
+        taskIds.length > 0 ? [{ projectId: context.project.id, taskIds }] : [],
+      messages: [],
+    };
+  }
+
+  private async processAppAuthorization(
+    tx: Transaction,
+    payload: JsonObject,
+  ): Promise<WebhookEffects> {
+    if (payload.action !== undefined && payload.action !== 'revoked') {
+      return emptyEffects();
+    }
+    const sender = isJsonObject(payload.sender) ? payload.sender : null;
+    const githubId = sender ? parseNumericId(sender.id) : undefined;
+    if (!githubId) throw invalidPayload();
+    await tx
+      .update(userGithubAccounts)
+      .set(CLEARED_TOKENS)
+      .where(eq(userGithubAccounts.githubId, githubId));
+    return emptyEffects();
+  }
+
+  /**
+   * Only a `repository` event may change repository metadata or make a
+   * repository public again. PR and check payloads may carry a newer privacy
+   * flag, so they can tighten public → private at once, but never loosen a
+   * connection privatized by a newer event.
+   */
+  private async tightenConnectionRepository(
+    tx: Transaction,
+    connection: ConnectionRecord,
+    metadata: RepositoryMetadata,
+  ): Promise<ConnectionRecord> {
+    if (!metadata.isPrivate || connection.repositoryPrivate) return connection;
+    const [updated] = await tx
+      .update(githubConnections)
+      .set({ repositoryPrivate: true, updatedAt: new Date() })
+      .where(eq(githubConnections.id, connection.id))
+      .returning(CONNECTION_COLUMNS);
+    return updated ?? connection;
+  }
+
+  private async syncConnectionRepository(
+    tx: Transaction,
+    connection: ConnectionRecord,
+    metadata: RepositoryMetadata,
+    installationId?: string,
+  ): Promise<ConnectionRecord> {
+    const installationChanged =
+      installationId !== undefined &&
+      installationId !== connection.installationId;
+    const metadataChanged =
+      metadata.fullName !== connection.repositoryFullName ||
+      metadata.isPrivate !== connection.repositoryPrivate ||
+      metadata.defaultBranch !== connection.repositoryDefaultBranch ||
+      metadata.htmlUrl !== connection.repositoryHtmlUrl;
+    if (!installationChanged && !metadataChanged) return connection;
+    const [updated] = await tx
+      .update(githubConnections)
+      .set({
+        repositoryFullName: metadata.fullName,
+        repositoryPrivate: metadata.isPrivate,
+        repositoryDefaultBranch: metadata.defaultBranch,
+        repositoryHtmlUrl: metadata.htmlUrl,
+        ...(installationChanged ? { installationId } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(githubConnections.id, connection.id))
+      .returning(CONNECTION_COLUMNS);
+    return updated ?? connection;
+  }
+
+  private async lockConnectionForRepository(
+    tx: Transaction,
+    repositoryId: string,
+  ): Promise<{ project: ProjectRecord; connection: ConnectionRecord } | null> {
+    const [initial] = await tx
+      .select({ projectId: githubConnections.projectId })
+      .from(githubConnections)
+      .where(eq(githubConnections.repositoryId, repositoryId))
+      .limit(1);
+    if (!initial) return null;
+    const [project] = await tx
+      .select({ id: projects.id, key: projects.key })
+      .from(projects)
+      .where(eq(projects.id, initial.projectId))
+      .for('update');
+    if (!project) return null;
+    const [connection] = await tx
+      .select(CONNECTION_COLUMNS)
+      .from(githubConnections)
+      .where(eq(githubConnections.projectId, project.id))
+      .limit(1);
+    if (!connection || connection.repositoryId !== repositoryId) return null;
+    return { project, connection };
+  }
+
+  private async autoLinkTasks(
+    tx: Transaction,
+    project: ProjectRecord,
+    pullRequest: GithubPullRequestRow,
+  ): Promise<void> {
+    const numbers = extractTaskNumbers(
+      project.key,
+      `${pullRequest.title}\n${pullRequest.body}`,
+    );
+    const found =
+      numbers.length === 0
+        ? []
+        : await tx
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(
+              and(
+                eq(tasks.projectId, project.id),
+                isNull(tasks.archivedAt),
+                inArray(tasks.number, numbers),
+              ),
+            );
+    const matchedIds = new Set(found.map((task) => task.id));
+    const existingAuto = await tx
+      .select({ id: taskPullRequests.id, taskId: taskPullRequests.taskId })
+      .from(taskPullRequests)
+      .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
+      .where(
+        and(
+          eq(taskPullRequests.pullRequestId, pullRequest.id),
+          eq(taskPullRequests.source, 'auto'),
+          isNull(taskPullRequests.dismissedAt),
+          isNull(tasks.archivedAt),
+        ),
+      );
+    const removeIds = existingAuto
+      .filter((link) => !matchedIds.has(link.taskId))
+      .map((link) => link.id);
+    if (removeIds.length > 0) {
+      await tx
+        .delete(taskPullRequests)
+        .where(inArray(taskPullRequests.id, removeIds));
+    }
+    if (found.length > 0) {
+      await tx
+        .insert(taskPullRequests)
+        .values(
+          found.map((task) => ({
+            taskId: task.id,
+            pullRequestId: pullRequest.id,
+            source: 'auto' as const,
+          })),
+        )
+        .onConflictDoNothing();
+    }
+  }
+
+  private async markMergeProcessed(
+    tx: Transaction,
+    pullRequestId: string,
+  ): Promise<void> {
+    await tx
+      .update(githubPullRequests)
+      .set({ mergeProcessedAt: new Date() })
+      .where(eq(githubPullRequests.id, pullRequestId));
+  }
+
+  private async applyTransition(
+    tx: Transaction,
+    project: ProjectRecord,
+    pullRequestId: string,
+    targetStatusId: string,
+  ): Promise<Array<{ projectId: string; task: TaskCard }>> {
+    const [target] = await tx
+      .select({ id: taskStatuses.id, name: taskStatuses.name })
+      .from(taskStatuses)
+      .where(
+        and(
+          eq(taskStatuses.id, targetStatusId),
+          eq(taskStatuses.projectId, project.id),
+        ),
+      )
+      .limit(1);
+    if (!target) return [];
+    const taskIds = await activeLinkedTaskIds(tx, pullRequestId);
+    const updates: Array<{ projectId: string; task: TaskCard }> = [];
+    for (const taskId of taskIds) {
+      const current = await findTaskRow(tx, project.id, taskId);
+      if (
+        !current ||
+        current.archivedAt !== null ||
+        current.statusId === target.id
+      ) {
+        continue;
+      }
+      const position = await nextTaskPosition(tx, project.id, target.id);
+      await tx
+        .update(tasks)
+        .set({
+          statusId: target.id,
+          position,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(tasks.id, taskId), eq(tasks.projectId, project.id)));
+      await tx.insert(taskHistory).values({
+        taskId,
+        userId: null,
+        field: 'status',
+        oldValue: { id: current.statusId, label: current.statusName },
+        newValue: { id: target.id, label: target.name },
+      });
+      const updated = await findTaskCardRow(tx, project.id, taskId);
+      if (updated) {
+        updates.push({ projectId: project.id, task: toTaskCard(updated) });
+      }
+    }
+    return updates;
+  }
+
+  private async upsertCheckAndSummarize(
+    tx: Transaction,
+    project: ProjectRecord,
+    connection: ConnectionRecord,
+    headSha: string,
+    kind: CheckKind,
+    externalKey: string,
+    state: CheckState,
+    eventAt: Date,
+  ): Promise<WebhookEffects> {
+    const [existing] = await tx
+      .select({ updatedAt: githubChecks.updatedAt })
+      .from(githubChecks)
+      .where(
+        and(
+          eq(githubChecks.connectionId, connection.id),
+          eq(githubChecks.headSha, headSha),
+          eq(githubChecks.kind, kind),
+          eq(githubChecks.externalKey, externalKey),
+        ),
+      )
+      .limit(1);
+    if (existing && eventAt.getTime() < existing.updatedAt.getTime()) {
+      return emptyEffects();
+    }
+    await tx
+      .insert(githubChecks)
+      .values({
+        connectionId: connection.id,
+        headSha,
+        kind,
+        externalKey,
+        state,
+        updatedAt: eventAt,
+      })
+      .onConflictDoUpdate({
+        target: [
+          githubChecks.connectionId,
+          githubChecks.headSha,
+          githubChecks.kind,
+          githubChecks.externalKey,
+        ],
+        set: { state, updatedAt: eventAt },
+      });
+    const summary = await recomputeChecksSummary(tx, connection.id, headSha);
+    if (!summary) return emptyEffects();
+    const updatedPullRequests = await tx
+      .update(githubPullRequests)
+      .set(checksColumns(summary))
+      .where(
+        and(
+          eq(githubPullRequests.connectionId, connection.id),
+          eq(githubPullRequests.headSha, headSha),
+        ),
+      )
+      .returning(PR_COLUMNS);
+    if (updatedPullRequests.length === 0) return emptyEffects();
+    const effects = emptyEffects();
+    const notificationContext = {
+      id: connection.id,
+      channelId: connection.channelId,
+      repositoryPrivate: connection.repositoryPrivate,
+    };
+    for (const pullRequest of updatedPullRequests) {
+      effects.messages.push(
+        ...(await this.notifications.notifyFinalChecksIfNeeded(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+        )),
+      );
+    }
+    const linked = await tx
+      .selectDistinct({ taskId: taskPullRequests.taskId })
+      .from(taskPullRequests)
+      .innerJoin(
+        githubPullRequests,
+        eq(taskPullRequests.pullRequestId, githubPullRequests.id),
+      )
+      .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
+      .where(
+        and(
+          eq(githubPullRequests.connectionId, connection.id),
+          eq(githubPullRequests.headSha, headSha),
+          isNull(taskPullRequests.dismissedAt),
+          isNull(tasks.archivedAt),
+        ),
+      );
+    const taskIds = linked.map((row) => row.taskId);
+    if (taskIds.length > 0) {
+      effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
+    }
+    return effects;
+  }
+}
+
+async function nextTaskPosition(
+  tx: Transaction,
+  projectId: string,
+  statusId: string,
+): Promise<string> {
+  const [row] = await tx
+    .select({ max: sql<string | null>`max(${tasks.position})` })
+    .from(tasks)
+    .where(and(eq(tasks.projectId, projectId), eq(tasks.statusId, statusId)));
+  const current = row?.max ? BigInt(row.max) : 0n;
+  return (current + POSITION_STEP).toString();
+}

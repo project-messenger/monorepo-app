@@ -46,7 +46,24 @@ repository id (public is readable by project members); GitHub rate limits and fa
 rethrown so endpoints answer `503 github_unavailable`. Auto-transition settings are stored per connection:
 `opened_status_id`, `reopened_status_id`, `merged_status_id`, `closed_status_id` (defaults from columns «На проверке»
 and «Готово», else «Не менять»); deleting a board column clears matching connection settings to «Не менять» in the
-same transaction.
+same transaction. Webhooks (`src/github/github-webhook*.ts`, KAN-140):
+`POST /api/github/webhooks` is `@Public`, hidden from OpenAPI, needs `rawBody: true` (set in `main.ts` and webhook
+e2e), verifies `X-Hub-Signature-256` over raw bytes in constant time and records `X-GitHub-Delivery` in
+`github_webhook_deliveries` inside the same transaction as its effects (a duplicate is a no-op; a failure rolls the
+delivery back). It handles `pull_request`, `check_suite`, `status`, `repository` and `github_app_authorization`: upserts
+`github_pull_requests` and `github_checks`, updates connection metadata on `repository` events (privatized/publicized/
+renamed/transferred), clears tokens by GitHub user id on authorization revocation, recomputes checks when a new head
+arrives (including checks that came before `synchronize`), ignores stale snapshots/checks by payload timestamps, auto-links non-archived tasks by `<project.key>-<number>` in title/body and removes non-matching auto links on edits
+(`task_pull_requests`; manual and dismissed links stay untouched), moves linked active tasks by the connection's status ids recording status history with
+`userId = null` after `lockProject()`, recomputes the PR check summary for the head commit (a changed head resets it),
+posts integration messages (`GithubNotificationsService`, KAN-140) and emits
+`task:updated` / `github:pull_requests_updated { taskIds }` / `message:new` after commit. Never log payloads or
+tokens; the webhook controller answers `200` even for ignored events and never exposes whether the connection exists.
+Users can manually link/unlink PRs of the connected repository; the manual API re-checks task activity, uses an
+installation token scoped to the connected repository and verifies the GitHub response repository id. Installation
+tokens are scoped to the connected repository (`repository_ids`); PR responses must match the connected `repositoryId`.
+`GithubPullRequestsUpdatedPayload` carries only task ids; clients refetch PR data over HTTP where access is checked
+for the current user.
 Workspaces (`src/workspaces/`): the workspace itself (KAN-75) and its members — list,
 role change, removal, leave, ownership transfer (KAN-79) — are implemented. Who may do what is in
 `workspace-permissions.ts` (the matrix of [docs/permissions.md](../../docs/permissions.md)); a stranger gets the same
@@ -232,8 +249,8 @@ only to `chat:<id>`. Account deletion is not implemented yet
 (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
 `owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
-Threads (`MessagesService`, KAN-123): one-level replies. `messages.parent_id` points at a root user message
-(`parent_id IS NULL`, `kind = 'user'`) of the same conversation. A composite FK
+Threads (`MessagesService`, KAN-123, KAN-140): one-level replies. `messages.parent_id` points at a root user or
+`integration` message (`parent_id IS NULL`, `kind IN ('user', 'integration')`) of the same conversation. A composite FK
 `(conversation_id, parent_id) → messages(conversation_id, id)` and the check `parent_id <> id` keep it in the
 same conversation and not to itself, with no `ON DELETE` action; partial indexes `messages_thread_replies_idx`
 and `messages_root_history_idx` serve thread pages and root-only history. A reply is an ordinary message with
@@ -244,9 +261,15 @@ conversation transaction after the retry lookup by `clientId` and before taking 
 missing/non-root/system/foreign message returns `invalid_payload` (a retry returns the saved message with its own
 `parentId` and current summary). The root summary (`replyCount`, `lastReplyAt`, `replyParticipantIds` ordered by
 each author's latest reply, latest first) is computed in the same snapshot for a page, `message:sync` or retry,
-never stored, and does not change the root's `changeSeq`; replies always carry the empty summary.
+never stored, and does not change the root's `changeSeq`; replies always carry the empty summary, and
+`replyParticipantIds` includes only `user` authors while `replyCount` counts all replies. `MessagesService.addIntegrationMessage()`
+writes an `integration` message (no author) inside the caller's transaction and validates an optional root parent;
+`GithubNotificationsService` posts PR opened/merged as roots and review requests, final CI once per head commit,
+closed without merge and other PR events as replies in the PR thread. Private repository messages contain only a
+safe fact and linked task keys, while public ones include author, title, link and checks. Users may reply in a PR
+thread; system roots still accept no replies.
 `GET /api/conversations/:id/messages` returns only roots; `GET /api/conversations/:id/messages/:messageId/replies`
-pages one root's replies (404 without access or for a message that is not a root user message of the
+pages one root's replies (404 without access or for a message that is not a root user or integration message of the
 conversation); `message:sync` returns changed roots and replies. A `MessagePage.lastChangeSeq` cursor only catches
 changes after its snapshot — it is not confirmation that existing replies were loaded, so read a root's thread via
 `/replies`. System messages are never replies.

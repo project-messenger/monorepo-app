@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { GithubOAuthError } from '../auth/github.client.js';
 import { GithubUserTokensService } from '../auth/github-user-tokens.service.js';
 import { userGithubAccounts } from '../auth/user-github-accounts.table.js';
@@ -15,7 +15,8 @@ import type { Database, Transaction } from '../database/database.js';
 import { isUniqueViolation } from '../database/constraint-violation.js';
 import { findProjectMemberAccess } from '../projects/project-access.js';
 import { projects } from '../projects/projects.table.js';
-import { taskStatuses } from '../tasks/tasks.table.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
+import { tasks, taskStatuses } from '../tasks/tasks.table.js';
 import { lockMembership } from '../workspaces/workspace-locks.js';
 import {
   githubAlreadyConnected,
@@ -38,7 +39,11 @@ import type {
   GithubSettings,
   UpdateGithubConnectionRequest,
 } from './github.schema.js';
-import { githubConnections } from './github.table.js';
+import {
+  githubConnections,
+  githubPullRequests,
+  taskPullRequests,
+} from './github.table.js';
 
 const CONNECTION_COLUMNS = {
   repositoryId: githubConnections.repositoryId,
@@ -161,6 +166,11 @@ export class GithubConnectionsService {
     private readonly integration: Pick<
       GithubIntegrationConfig,
       'isConfigured' | 'installUrl'
+    >,
+    @Inject(ProjectRoomsService)
+    private readonly projectRooms: Pick<
+      ProjectRoomsService,
+      'emitGithubPullRequestsUpdated'
     >,
   ) {}
 
@@ -357,16 +367,39 @@ export class GithubConnectionsService {
     workspaceId: string,
     projectId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
+    const taskIds = await this.db.transaction(async (tx) => {
       await lockMembership(tx, userId, workspaceId);
       await requireProjectAdmin(tx, userId, workspaceId, projectId);
       await lockProject(tx, projectId);
+      const linked = await tx
+        .selectDistinct({ taskId: taskPullRequests.taskId })
+        .from(githubConnections)
+        .innerJoin(
+          githubPullRequests,
+          eq(githubPullRequests.connectionId, githubConnections.id),
+        )
+        .innerJoin(
+          taskPullRequests,
+          eq(taskPullRequests.pullRequestId, githubPullRequests.id),
+        )
+        .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
+        .where(
+          and(
+            eq(githubConnections.projectId, projectId),
+            isNull(taskPullRequests.dismissedAt),
+            isNull(tasks.archivedAt),
+          ),
+        );
       const [deleted] = await tx
         .delete(githubConnections)
         .where(eq(githubConnections.projectId, projectId))
         .returning({ id: githubConnections.id });
       if (!deleted) throw githubNotConnected();
+      return linked.map((row) => row.taskId);
     });
+    if (taskIds.length > 0) {
+      this.projectRooms.emitGithubPullRequestsUpdated(projectId, taskIds);
+    }
   }
 
   private async listRepositories(

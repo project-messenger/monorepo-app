@@ -66,7 +66,7 @@ interface MessageBody {
   seq: string;
   changeSeq: string;
   clientId: string;
-  kind: 'user' | 'system';
+  kind: 'user' | 'system' | 'integration';
   userId: string | null;
   text: string;
   createdAt: string;
