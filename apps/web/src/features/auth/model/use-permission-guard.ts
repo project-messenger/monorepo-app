@@ -1,16 +1,19 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useEffect, useRef } from "react";
+
+import { useParams, useRouter } from "next/navigation";
 
 import {
   useWorkspacesControllerFindOne,
   type WorkspaceRole,
 } from "@/shared/api";
+import { ROUTES } from "@/shared/config";
 
 export type PermissionGuardState =
   | { kind: "loading" }
   | { kind: "error" }
-  | { kind: "denied"; workspaceId: string }
+  | { kind: "denied" }
   | { kind: "allowed" };
 
 // Проверяем роль по уже загруженным данным пространства: ошибка фонового
@@ -19,6 +22,8 @@ export function usePermissionGuard(
   allowedRoles: readonly WorkspaceRole[],
 ): PermissionGuardState {
   const params = useParams();
+  const router = useRouter();
+  const redirectedRef = useRef(false);
   const rawWorkspaceId = params.workspaceId;
   const workspaceId =
     typeof rawWorkspaceId === "string" && rawWorkspaceId.length > 0
@@ -28,15 +33,27 @@ export function usePermissionGuard(
     query: { enabled: workspaceId !== null },
   });
 
-  if (workspaceId === null) return { kind: "error" };
-
   const role = workspaceQuery.data?.role;
-  if (role !== undefined) {
-    if (allowedRoles.includes(role)) return { kind: "allowed" };
-
-    return { kind: "denied", workspaceId };
+  let state: PermissionGuardState;
+  if (workspaceId === null) {
+    state = { kind: "error" };
+  } else if (role === undefined) {
+    state = workspaceQuery.isError ? { kind: "error" } : { kind: "loading" };
+  } else if (allowedRoles.includes(role)) {
+    state = { kind: "allowed" };
+  } else {
+    state = { kind: "denied" };
   }
-  if (workspaceQuery.isError) return { kind: "error" };
 
-  return { kind: "loading" };
+  useEffect(() => {
+    if (state.kind !== "denied") {
+      redirectedRef.current = false;
+      return;
+    }
+    if (redirectedRef.current) return;
+    redirectedRef.current = true;
+    router.replace(ROUTES.ACCESS_DENIED);
+  }, [state.kind, router]);
+
+  return state;
 }

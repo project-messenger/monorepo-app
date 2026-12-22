@@ -23,6 +23,10 @@ import {
   SUBMIT_PROJECT_PENDING_LABEL,
 } from "../model/create-project-form";
 import { CREATE_PROJECT_SUCCESS_MESSAGE } from "../model/use-create-project-form";
+import {
+  readProjectDraft,
+  saveProjectDraft,
+} from "../model/project-draft-storage";
 import { CreateProjectPage } from "./create-project-page";
 
 const push = vi.fn();
@@ -118,6 +122,7 @@ beforeEach(() => {
   push.mockClear();
   toastSuccess.mockClear();
   toastError.mockClear();
+  window.sessionStorage.clear();
 });
 
 describe("CreateProjectPage", () => {
@@ -376,6 +381,7 @@ describe("CreateProjectPage", () => {
     const body = postedBody as { name?: string } | null;
     expect(body).toMatchObject({ name: projectName });
     expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
     // Список проектов сбрасывается, чтобы сайдбар увидел новый проект.
     await waitFor(() =>
       expect(invalidateSpy).toHaveBeenCalledWith({
@@ -383,6 +389,72 @@ describe("CreateProjectPage", () => {
       }),
     );
     invalidateSpy.mockRestore();
+  });
+
+  it("восстанавливает черновик формы для того же пользователя и пространства", async () => {
+    mockApi();
+    saveProjectDraft(creatorId, workspaceId, {
+      key: "SITE",
+      name: projectName,
+      description: "Описание проекта",
+      members: [],
+    });
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("SITE");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue(
+        projectName,
+      );
+      expect(screen.getByLabelText("Описание")).toHaveValue("Описание проекта");
+    });
+  });
+
+  it("сохраняет введённый черновик при размонтировании", async () => {
+    mockApi();
+    const { unmount } = renderPage();
+    const user = userEvent.setup();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    unmount();
+
+    expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+      key: "SITE",
+      name: projectName,
+    });
+    expect(
+      readProjectDraft("другой-пользователь", workspaceId),
+    ).toBeUndefined();
+    expect(readProjectDraft(creatorId, "другое-пространство")).toBeUndefined();
+  });
+
+  it("очищает черновик при отмене", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Отмена" }));
+
+    expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
   });
 
   it("держит форму занятой, пока список проектов не обновился", async () => {

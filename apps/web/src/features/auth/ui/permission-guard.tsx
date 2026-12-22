@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import type { WorkspaceRole } from "@/shared/api";
 
 import { usePermissionGuard } from "../model/use-permission-guard";
-import { AccessDenied } from "./access-denied";
 import { PermissionGuardError } from "./permission-guard-error";
 import { PermissionGuardPending } from "./permission-guard-pending";
 
@@ -24,7 +23,7 @@ function PermissionGuard({ allowedRoles, children }: PermissionGuardProps) {
     return <PermissionGuardError />;
   }
   if (state.kind === "denied") {
-    return <AccessDenied workspaceId={state.workspaceId} />;
+    return <PermissionGuardPending />;
   }
   return children;
 }

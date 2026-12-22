@@ -5,6 +5,8 @@ export const ROUTES = {
   OVERVIEW: "/overview",
   LOGIN: "/login",
   REGISTER: "/register",
+  /** Отдельная страница 403 без привязки к пространству: `/403`. */
+  ACCESS_DENIED: "/403",
   /** Экран создания пространства (KAN-61): `/create-workspace`. */
   CREATE_WORKSPACE: "/create-workspace",
   /** Страница участников пространства: `/:workspaceId/members`. */

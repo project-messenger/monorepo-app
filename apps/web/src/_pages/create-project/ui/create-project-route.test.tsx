@@ -1,20 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getWorkspacesControllerFindOneQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
-import { API_URL } from "@/shared/config";
+import { API_URL, ROUTES } from "@/shared/config";
 
 import { PAGE_TITLE } from "../model/create-project-form";
+import { readProjectDraft } from "../model/project-draft-storage";
 import { CreateProjectRoute } from "./create-project-route";
 
 const workspaceId = "6f1c1c3e-0000-4000-8000-000000000001";
 const creatorId = "6f1c1c3e-0000-4000-8000-000000000002";
 
+const { replaceMock } = vi.hoisted(() => ({
+  replaceMock: vi.fn(),
+}));
+
 vi.mock("next/navigation", () => ({
   useParams: () => ({ workspaceId }),
-  useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), back: vi.fn(), replace: replaceMock }),
   usePathname: () => "/",
 }));
 
@@ -35,18 +42,23 @@ async function renderRoute() {
     params: Promise.resolve({ workspaceId }),
   });
 
-  return render(
-    <QueryClientProvider client={queryClient}>{element}</QueryClientProvider>,
-  );
+  return {
+    ...render(
+      <QueryClientProvider client={queryClient}>{element}</QueryClientProvider>,
+    ),
+    queryClient,
+  };
 }
 
 beforeEach(() => {
   toastSuccess.mockClear();
   toastError.mockClear();
+  replaceMock.mockClear();
+  window.sessionStorage.clear();
 });
 
 describe("CreateProjectRoute", () => {
-  it("не монтирует страницу создания проекта участнику и показывает 403", async () => {
+  it("не монтирует страницу создания проекта участнику и перенаправляет на /403", async () => {
     let workspaceRequests = 0;
     let authRequests = 0;
     let membersRequests = 0;
@@ -85,12 +97,10 @@ describe("CreateProjectRoute", () => {
 
     const { container } = await renderRoute();
 
-    expect(
-      await screen.findByRole("heading", {
-        level: 1,
-        name: "Доступ запрещён",
-      }),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED),
+    );
+    expect(replaceMock).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByRole("heading", { level: 1, name: PAGE_TITLE }),
     ).not.toBeInTheDocument();
@@ -137,6 +147,64 @@ describe("CreateProjectRoute", () => {
     expect(
       await screen.findByRole("button", { name: /Создать проект/ }),
     ).toBeVisible();
+    expect(replaceMock).not.toHaveBeenCalled();
     expect(workspaceRequests).toBe(1);
+  });
+
+  it("сохраняет черновик при отзыве роли и восстанавливает после возврата", async () => {
+    let role: "admin" | "member" = "admin";
+
+    server.use(
+      http.get(`${API_URL}/api/workspaces/${workspaceId}`, () =>
+        HttpResponse.json({
+          id: workspaceId,
+          name: "Orbital",
+          role,
+        }),
+      ),
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json({
+          id: creatorId,
+          name: "Анна Смирнова",
+          email: "anna@orbital.team",
+        }),
+      ),
+      http.get(`${API_URL}/api/workspaces/${workspaceId}/members`, () =>
+        HttpResponse.json([]),
+      ),
+    );
+
+    const { queryClient } = await renderRoute();
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByLabelText("Ключ проекта"), "SITE");
+    await user.type(await screen.findByLabelText("Название проекта"), "Проект");
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: "Проект",
+      }),
+    );
+
+    role = "member";
+    await queryClient.refetchQueries({
+      queryKey: getWorkspacesControllerFindOneQueryKey(workspaceId),
+    });
+
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED),
+    );
+    expect(screen.queryByLabelText("Ключ проекта")).not.toBeInTheDocument();
+
+    role = "admin";
+    await queryClient.refetchQueries({
+      queryKey: getWorkspacesControllerFindOneQueryKey(workspaceId),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("SITE");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("Проект");
+    });
   });
 });

@@ -1,17 +1,11 @@
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  ACCESS_DENIED_ACTION,
-  ACCESS_DENIED_DESCRIPTION,
-  ACCESS_DENIED_TITLE,
-  ERROR_TEXT,
-  LOADING_TEXT,
-} from "../config/guard-messages";
+import { ERROR_TEXT, LOADING_TEXT } from "../config/guard-messages";
 import { PermissionGuard } from "./permission-guard";
 import { getWorkspacesControllerFindOneQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
@@ -23,8 +17,10 @@ const PROTECTED_TEXT = "защищённый контент";
 
 let workspaceId = WORKSPACE_A;
 
+const { replaceMock } = vi.hoisted(() => ({ replaceMock: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ workspaceId }),
+  useRouter: () => ({ replace: replaceMock }),
 }));
 
 const ALLOWED_ROLES = ["owner", "admin"] as const;
@@ -72,6 +68,7 @@ function ProtectedContent({ onMount }: { onMount: () => void }) {
 
 beforeEach(() => {
   workspaceId = WORKSPACE_A;
+  replaceMock.mockClear();
 });
 
 describe("PermissionGuard", () => {
@@ -84,9 +81,7 @@ describe("PermissionGuard", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent(LOADING_TEXT);
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: ACCESS_DENIED_TITLE }),
-    ).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
   });
 
   it.each(["owner", "admin"] as const)(
@@ -100,21 +95,16 @@ describe("PermissionGuard", () => {
     },
   );
 
-  it("запрещает доступ участнику и не монтирует защищённый контент", async () => {
+  it("перенаправляет участника на страницу 403 и не монтирует защищённый контент", async () => {
     const protectedEffect = vi.fn();
     mockWorkspace(WORKSPACE_A, "member");
 
     renderGuard(<ProtectedContent onMount={protectedEffect} />);
 
-    expect(
-      await screen.findByRole("heading", {
-        level: 1,
-        name: ACCESS_DENIED_TITLE,
-      }),
-    ).toBeVisible();
-    expect(screen.getByText(ACCESS_DENIED_DESCRIPTION)).toBeVisible();
-    const link = screen.getByRole("link", { name: ACCESS_DENIED_ACTION });
-    expect(link).toHaveAttribute("href", ROUTES.workspaceMembers(workspaceId));
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED),
+    );
+    expect(replaceMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
     expect(protectedEffect).not.toHaveBeenCalled();
   });
@@ -134,9 +124,7 @@ describe("PermissionGuard", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(ERROR_TEXT);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: ACCESS_DENIED_TITLE }),
-    ).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
   });
 
@@ -173,16 +161,15 @@ describe("PermissionGuard", () => {
 
     await workspaceBStarted;
     expect(screen.getByRole("status")).toHaveTextContent(LOADING_TEXT);
+    expect(replaceMock).not.toHaveBeenCalled();
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
 
     releaseWorkspaceB();
 
-    expect(
-      await screen.findByRole("heading", {
-        level: 1,
-        name: ACCESS_DENIED_TITLE,
-      }),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED),
+    );
+    expect(replaceMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
   });
 
@@ -209,7 +196,18 @@ describe("PermissionGuard", () => {
       queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
     });
 
+    const queryState = queryClient.getQueryState(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+    );
+    expect(queryState?.status).toBe("error");
+    expect(queryState?.data).toMatchObject({ id: WORKSPACE_A, role: "owner" });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
     expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
   });
 });
