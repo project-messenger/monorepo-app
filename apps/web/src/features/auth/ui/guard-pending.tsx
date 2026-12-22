@@ -2,9 +2,7 @@
 
 import { cva } from "class-variance-authority";
 
-import { Typography } from "@/shared/ui/typography";
-
-import { LOADING_TEXT } from "../config/guard-messages";
+import { Loader } from "@/shared/ui/loader";
 
 const guardPendingVariants = cva("grid place-items-center", {
   variants: {
@@ -26,9 +24,7 @@ type GuardPendingProps = {
 function GuardPending({ minHeight = "none" }: GuardPendingProps) {
   return (
     <div className={guardPendingVariants({ minHeight })}>
-      <Typography as="p" role="status">
-        {LOADING_TEXT}
-      </Typography>
+      <Loader />
     </div>
   );
 }

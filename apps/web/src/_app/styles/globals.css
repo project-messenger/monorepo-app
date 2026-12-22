@@ -6,6 +6,54 @@
 
 @theme {
   --breakpoint-landing-header: 72rem;
+  --animate-loader-square: loader-square 10s ease-in-out infinite both;
+
+  @keyframes loader-square {
+    0%,
+    10.5% {
+      left: 0;
+      top: 0;
+    }
+    12.5%,
+    23% {
+      left: calc(var(--loader-unit) * 1);
+      top: 0;
+    }
+    25%,
+    35.5% {
+      left: calc(var(--loader-unit) * 2);
+      top: 0;
+    }
+    37.5%,
+    48% {
+      left: calc(var(--loader-unit) * 2);
+      top: calc(var(--loader-unit) * 1);
+    }
+    50%,
+    60.5% {
+      left: calc(var(--loader-unit) * 1);
+      top: calc(var(--loader-unit) * 1);
+    }
+    62.5%,
+    73% {
+      left: calc(var(--loader-unit) * 1);
+      top: calc(var(--loader-unit) * 2);
+    }
+    75%,
+    85.5% {
+      left: 0;
+      top: calc(var(--loader-unit) * 2);
+    }
+    87.5%,
+    98% {
+      left: 0;
+      top: calc(var(--loader-unit) * 1);
+    }
+    100% {
+      left: 0;
+      top: 0;
+    }
+  }
 }
 
 @theme inline {

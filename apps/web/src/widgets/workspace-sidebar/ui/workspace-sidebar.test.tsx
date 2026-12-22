@@ -411,7 +411,7 @@ describe("WorkspaceSidebar", () => {
     }
   });
 
-  it("загрузка показывает «Загрузка…»", async () => {
+  it("загрузка показывает компактный loader", async () => {
     mockApi();
     server.use(
       http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, async () => {
@@ -428,11 +428,21 @@ describe("WorkspaceSidebar", () => {
     );
     renderSidebar();
 
-    const loading = await screen.findAllByRole("status");
+    const loading = await screen.findAllByRole("status", { name: "Загрузка" });
     expect(loading).toHaveLength(2);
     for (const status of loading) {
-      expect(status).toHaveTextContent("Загрузка…");
+      expect(status).toHaveAttribute("data-slot", "loader");
+      expect(status).toHaveClass(
+        "[--loader-unit:0.75rem]",
+        "justify-center",
+        "text-sidebar-primary",
+      );
+      expect(status).not.toHaveClass("text-primary");
+      expect(
+        status.querySelectorAll('[data-slot="loader-square"]'),
+      ).toHaveLength(7);
     }
+    expect(screen.queryByText("Загрузка…")).not.toBeInTheDocument();
   });
 
   it("сообщает об ошибке, если выход не удался", async () => {

@@ -88,7 +88,7 @@ export function useAuthGuard(
       cancelled = true;
       // Cleanup сбрасывает флаг, чтобы повторный запуск эффекта мог заново
       // начать переход (иначе StrictMode-двойной эффект или смена session.data
-      // оставили гостя на «Загрузка…» навсегда).
+      // оставили гостя в состоянии загрузки навсегда).
       redirectedRef.current = false;
     };
   }, [

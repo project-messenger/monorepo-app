@@ -5,7 +5,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ERROR_TEXT, LOADING_TEXT } from "../config/guard-messages";
+import { ERROR_TEXT } from "../config/guard-messages";
 import { PermissionGuard } from "./permission-guard";
 import { getWorkspacesControllerFindOneQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
@@ -58,6 +58,14 @@ function renderGuard(
   return { queryClient, ...render(guardTree(queryClient, children)) };
 }
 
+function expectLoader() {
+  const status = screen.getByRole("status", { name: "Загрузка" });
+  expect(status).toHaveAttribute("data-slot", "loader");
+  expect(status.querySelectorAll('[data-slot="loader-square"]')).toHaveLength(
+    7,
+  );
+}
+
 function ProtectedContent({ onMount }: { onMount: () => void }) {
   useEffect(() => {
     onMount();
@@ -79,7 +87,7 @@ describe("PermissionGuard", () => {
 
     renderGuard();
 
-    expect(screen.getByRole("status")).toHaveTextContent(LOADING_TEXT);
+    expectLoader();
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
     expect(replaceMock).not.toHaveBeenCalled();
   });
@@ -160,7 +168,7 @@ describe("PermissionGuard", () => {
     rerender(guardTree(queryClient, <p>{PROTECTED_TEXT}</p>));
 
     await workspaceBStarted;
-    expect(screen.getByRole("status")).toHaveTextContent(LOADING_TEXT);
+    expectLoader();
     expect(replaceMock).not.toHaveBeenCalled();
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
 

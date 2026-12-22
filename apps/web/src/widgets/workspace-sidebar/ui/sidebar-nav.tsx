@@ -3,6 +3,7 @@ import { PlusIcon } from "lucide-react";
 import { ROUTES } from "@/shared/config";
 import { cn } from "@/shared/lib/utils";
 import { Link } from "@/shared/ui/link";
+import { Loader } from "@/shared/ui/loader";
 import { Typography } from "@/shared/ui/typography";
 
 import type {
@@ -14,7 +15,6 @@ import {
   type SidebarNavSectionData,
 } from "../model/use-sidebar-nav-data";
 
-const LOADING_TEXT = "Загрузка…";
 const ERROR_TEXT = "Не удалось загрузить";
 const NAV_ITEM_CLASSNAME =
   "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sidebar-item-foreground hover:bg-sidebar-accent";
@@ -116,13 +116,7 @@ function SidebarNav(props: SidebarNavProps) {
               <NavSectionLabel section={section} actionHref={actionHref} />
             )}
             {isLoading && (
-              <Typography
-                role="status"
-                variant="body-small"
-                className={`${STATUS_ROW_CLASSNAME} text-sidebar-muted-foreground`}
-              >
-                {LOADING_TEXT}
-              </Typography>
+              <Loader size="xs" className="py-1.5 text-sidebar-primary" />
             )}
             {isError && (
               <Typography
