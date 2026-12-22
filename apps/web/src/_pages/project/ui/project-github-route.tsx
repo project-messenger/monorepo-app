@@ -1,8 +1,8 @@
 import { normalizeGithubInstallationId } from "@/shared/api";
 
-import { ProjectPage } from "./project-page";
+import { ProjectGithubPage } from "./project-github-page";
 
-type ProjectRouteProps = {
+type ProjectGithubRouteProps = {
   params: Promise<{ workspaceId: string; projectId: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
@@ -11,26 +11,24 @@ function firstValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-/** Адаптер маршрута: читает workspaceId, projectId и параметры GitHub из URL. */
-async function ProjectRoute(props: ProjectRouteProps) {
-  const { params, searchParams } = props;
+/** Адаптер маршрута настроек GitHub: читает installationId и результат OAuth. */
+async function ProjectGithubRoute(props: ProjectGithubRouteProps) {
   const [{ workspaceId, projectId }, query] = await Promise.all([
-    params,
-    searchParams,
+    props.params,
+    props.searchParams,
   ]);
 
   return (
-    <ProjectPage
+    <ProjectGithubPage
       workspaceId={workspaceId}
       projectId={projectId}
       initialInstallationId={normalizeGithubInstallationId(
         firstValue(query.installationId) ?? firstValue(query.installation_id),
       )}
-      initialTab={firstValue(query.tab)}
       githubResult={firstValue(query.github)}
     />
   );
 }
 
-export { ProjectRoute };
-export type { ProjectRouteProps };
+export { ProjectGithubRoute };
+export type { ProjectGithubRouteProps };

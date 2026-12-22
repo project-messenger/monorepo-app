@@ -67,8 +67,10 @@
 ([About the setup URL](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url)).
 Поэтому API принимает `installation_id` только вместе с user-токеном текущего пользователя и проверяет через
 GitHub, что установка принадлежит этому приложению и доступна этому пользователю
-(`GET /user/installations/{installation_id}/repositories`). Токен установки приложения получается на сервере
-короткоживущим (1 час) по JWT приложения
+(`GET /user/installations` для списка установок и `GET /user/installations/{installation_id}/repositories` для
+репозиториев выбранной установки). Список установок позволяет выбрать установку в настройках проекта без ручного
+ввода ID; Setup URL по-прежнему полезен, чтобы после установки сразу вернуть пользователя в нужный проект.
+Токен установки приложения получается на сервере короткоживущим (1 час) по JWT приложения
 ([Generating an installation access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app));
 в БД он не хранится.
 
@@ -187,6 +189,7 @@ webhook и после коммита рассылается существующ
 | Метод и путь | Назначение |
 | --- | --- |
 | `GET .../github` | Настройки для Project Admin: `configured`, `installUrl`, логин связанного GitHub текущего пользователя и `connection` или `null`. |
+| `GET .../github/installations` | Установки GitHub App, доступные текущему пользователю через его GitHub-токен; UI выбирает установку без ручного ID. |
 | `GET .../github/installations/{installationId}/repositories` | Репозитории установки, доступные текущему пользователю; `installation_id` проверяется через GitHub-токен пользователя. |
 | `POST .../github/connection` | Подключить репозиторий: `installationId`, `repositoryId`, `channelId`, необязательные авто-переходы. |
 | `PATCH .../github/connection` | Изменить канал и/или авто-переходы; `null` у статуса значит «Не менять». |

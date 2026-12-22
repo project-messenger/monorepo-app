@@ -25,6 +25,7 @@ import type {
   CreateGithubConnectionRequest,
   ErrorResponse,
   GithubConnection,
+  GithubInstallation,
   GithubRepository,
   GithubSettings,
   UpdateGithubConnectionRequest,
@@ -229,6 +230,200 @@ export function useGithubControllerFindSettings<
   queryKey: DataTag<QueryKey, TData, TError>;
 } {
   const queryOptions = getGithubControllerFindSettingsQueryOptions(
+    id,
+    projectId,
+    options,
+  );
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getGithubControllerListInstallationsUrl = (
+  id: string,
+  projectId: string,
+) => {
+  return `/api/workspaces/${id}/projects/${projectId}/github/installations`;
+};
+
+export const githubControllerListInstallations = async (
+  id: string,
+  projectId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<GithubInstallation[]> => {
+  return apiFetch<GithubInstallation[]>(
+    getGithubControllerListInstallationsUrl(id, projectId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getGithubControllerListInstallationsQueryKey = (
+  id: string,
+  projectId: string,
+) => {
+  return [
+    `/api/workspaces/${id}/projects/${projectId}/github/installations`,
+  ] as const;
+};
+
+export const getGithubControllerListInstallationsQueryOptions = <
+  TData = Awaited<ReturnType<typeof githubControllerListInstallations>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof githubControllerListInstallations>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getGithubControllerListInstallationsQueryKey(id, projectId);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof githubControllerListInstallations>>
+  > = ({ signal }) =>
+    githubControllerListInstallations(id, projectId, {
+      signal,
+      ...requestOptions,
+    });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled:
+      id !== null &&
+      id !== undefined &&
+      projectId !== null &&
+      projectId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof githubControllerListInstallations>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type GithubControllerListInstallationsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof githubControllerListInstallations>>
+>;
+export type GithubControllerListInstallationsQueryError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+
+export function useGithubControllerListInstallations<
+  TData = Awaited<ReturnType<typeof githubControllerListInstallations>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options: {
+    query: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof githubControllerListInstallations>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof githubControllerListInstallations>>,
+          TError,
+          Awaited<ReturnType<typeof githubControllerListInstallations>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useGithubControllerListInstallations<
+  TData = Awaited<ReturnType<typeof githubControllerListInstallations>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof githubControllerListInstallations>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof githubControllerListInstallations>>,
+          TError,
+          Awaited<ReturnType<typeof githubControllerListInstallations>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useGithubControllerListInstallations<
+  TData = Awaited<ReturnType<typeof githubControllerListInstallations>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof githubControllerListInstallations>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useGithubControllerListInstallations<
+  TData = Awaited<ReturnType<typeof githubControllerListInstallations>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  projectId: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof githubControllerListInstallations>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getGithubControllerListInstallationsQueryOptions(
     id,
     projectId,
     options,

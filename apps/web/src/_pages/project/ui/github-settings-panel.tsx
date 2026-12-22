@@ -112,29 +112,41 @@ function GithubSettingsAccess(props: GithubSettingsAccessProps) {
           </AlertDescription>
         </Alert>
       )}
-      <GithubAccountCard
-        workspaceId={workspaceId}
-        projectId={projectId}
-        viewer={settings.viewer}
-        canLink={settings.configured}
-        result={githubResult}
-      />
       {settings.connection ? (
         <GithubConnectionEditor
           key={settings.connection.updatedAt}
           workspaceId={workspaceId}
           projectId={projectId}
           connection={settings.connection}
+          accountCard={
+            <GithubAccountCard
+              workspaceId={workspaceId}
+              projectId={projectId}
+              viewer={settings.viewer}
+              canLink={settings.configured}
+              result={githubResult}
+            />
+          }
         />
       ) : (
-        settings.configured && (
-          <GithubConnectForm
+        <>
+          <GithubAccountCard
             workspaceId={workspaceId}
             projectId={projectId}
-            installUrl={settings.installUrl}
-            initialInstallationId={initialInstallationId}
+            viewer={settings.viewer}
+            canLink={settings.configured}
+            result={githubResult}
           />
-        )
+          {settings.configured && (
+            <GithubConnectForm
+              workspaceId={workspaceId}
+              projectId={projectId}
+              installUrl={settings.installUrl}
+              hasGithubAccount={settings.viewer.githubLogin !== null}
+              initialInstallationId={initialInstallationId}
+            />
+          )}
+        </>
       )}
     </div>
   );

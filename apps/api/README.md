@@ -205,8 +205,11 @@ callback URL, когда браузерный хост запроса не со�
 
 - `GET /api/workspaces/{id}/projects/{projectId}/github` — настройки проекта для Project Admin: `configured`,
   `installUrl`, логин связанного GitHub текущего пользователя и подключение (репозиторий, канал, авто-переходы).
+- `GET .../github/installations` — установки GitHub App, доступные пользователю через его GitHub-токен
+  (`GET /user/installations`); по ним UI выбирает установку без ручного ввода ID.
 - `GET .../github/installations/{installationId}/repositories` — репозитории установки, доступные пользователю
-  через его GitHub-токен; `installation_id` из Setup URL проверяется в GitHub, а не принимается на веру.
+  через его GitHub-токен; `installation_id` из Setup URL или выбранной установки проверяется в GitHub, а не
+  принимается на веру.
 - `POST/PATCH/DELETE .../github/connection` — подключение репозитория (только из проверенной установки и с
   уникальностью репозитория глобально), настройка канала и авто-переходов, отключение.
   По умолчанию открытый PR переводится в колонку «На проверке», merge — в «Готово», закрытие без merge ничего не

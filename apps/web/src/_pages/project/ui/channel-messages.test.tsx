@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
-import { ProjectPage } from "./project-page";
+import { ProjectChannelPage } from "./project-channel-page";
 
 const socketMock = vi.hoisted(() => {
   const emitWithAck = vi.fn();
@@ -31,14 +31,6 @@ const rootId = "100";
 const integrationReplyId = "101";
 const userReplyId = "102";
 
-const project = {
-  id: projectId,
-  key: "GIT",
-  name: "GitHub проект",
-  description: "",
-  role: "developer" as const,
-};
-
 const channel = {
   id: channelId,
   workspaceId,
@@ -50,6 +42,10 @@ const channel = {
   lastMessageAt: "2026-12-22T10:05:00Z",
   createdAt: "2026-12-22T10:00:00Z",
 };
+
+function channelPath() {
+  return `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels/${channelId}`;
+}
 
 function message(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -73,22 +69,22 @@ function message(id: string, overrides: Record<string, unknown> = {}) {
 
 const rootMessage = message(rootId, { replyCount: 2 });
 
-function renderProject() {
+function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <ProjectPage
+      <ProjectChannelPage
         workspaceId={workspaceId}
         projectId={projectId}
-        initialTab="messages"
+        channelId={channelId}
       />
     </QueryClientProvider>,
   );
 }
 
-describe("Channel messages and PR threads", () => {
+describe("Project channel page and PR threads", () => {
   beforeEach(() => {
     server.use(
       http.get(`${API_URL}/api/auth/me`, () =>
@@ -147,14 +143,7 @@ describe("Channel messages and PR threads", () => {
     );
 
     server.use(
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
-        () => HttpResponse.json(project),
-      ),
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
-        () => HttpResponse.json([channel]),
-      ),
+      http.get(channelPath(), () => HttpResponse.json(channel)),
       http.get(`${API_URL}/api/conversations/${channelId}/messages`, () =>
         HttpResponse.json({
           messages,
@@ -174,10 +163,10 @@ describe("Channel messages and PR threads", () => {
     );
 
     const user = userEvent.setup();
-    renderProject();
+    renderPage();
 
     expect(
-      await screen.findByRole("heading", { name: "Обсуждение" }),
+      await screen.findByRole("heading", { name: "# Обсуждения" }),
     ).toBeInTheDocument();
     expect(
       await screen.findByText("PR по задаче GIT-7 открыт."),
@@ -255,21 +244,14 @@ describe("Channel messages and PR threads", () => {
       error: "unavailable",
     });
     server.use(
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
-        () => HttpResponse.json(project),
-      ),
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
-        () => HttpResponse.json([channel]),
-      ),
+      http.get(channelPath(), () => HttpResponse.json(channel)),
       http.get(`${API_URL}/api/conversations/${channelId}/messages`, () =>
         HttpResponse.json({ messages: [], hasMore: false, lastChangeSeq: "0" }),
       ),
     );
 
     const user = userEvent.setup();
-    renderProject();
+    renderPage();
 
     const input = await screen.findByLabelText("Сообщение");
     await user.type(input, "Не отправится");
@@ -298,93 +280,89 @@ describe("Channel messages and PR threads", () => {
     expect(secondPayload.clientId).toBe(firstPayload.clientId);
   });
 
-  it("показывает ошибку загрузки каналов и повторяет запрос", async () => {
+  it("показывает ошибку загрузки канала и повторяет запрос", async () => {
     let channelRequests = 0;
     server.use(
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
-        () => HttpResponse.json(project),
-      ),
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
-        () => {
-          channelRequests += 1;
-          return channelRequests === 1
-            ? HttpResponse.json({ message: "error" }, { status: 503 })
-            : HttpResponse.json([channel]);
-        },
-      ),
+      http.get(channelPath(), () => {
+        channelRequests += 1;
+        return channelRequests === 1
+          ? HttpResponse.json({ message: "error" }, { status: 503 })
+          : HttpResponse.json(channel);
+      }),
       http.get(`${API_URL}/api/conversations/${channelId}/messages`, () =>
         HttpResponse.json({ messages: [], hasMore: false, lastChangeSeq: "0" }),
       ),
     );
 
     const user = userEvent.setup();
-    renderProject();
+    renderPage();
+
     expect(
-      await screen.findByText(/Не удалось загрузить каналы проекта/),
+      await screen.findByText(/Не удалось загрузить канал/),
     ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Сообщение")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Повторить" }));
-    expect(await screen.findByLabelText("Канал")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "# Обсуждения" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByLabelText("Сообщение")).toBeInTheDocument();
     expect(channelRequests).toBe(2);
   });
-  it("не выбирает закрытый канал без членства и поясняет это", async () => {
+
+  it("показывает метку закрытого канала", async () => {
     server.use(
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
-        () => HttpResponse.json(project),
-      ),
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
-        () =>
-          HttpResponse.json([
-            {
-              ...channel,
-              id: "private-channel",
-              name: "Закрытый",
-              isPrivate: true,
-              isMember: false,
-            },
-            channel,
-          ]),
+      http.get(channelPath(), () =>
+        HttpResponse.json({ ...channel, isPrivate: true }),
       ),
       http.get(`${API_URL}/api/conversations/${channelId}/messages`, () =>
         HttpResponse.json({ messages: [], hasMore: false, lastChangeSeq: "0" }),
       ),
     );
 
-    const user = userEvent.setup();
-    renderProject();
+    renderPage();
 
-    const select = await screen.findByLabelText("Канал");
-    expect(select).toHaveTextContent("Обсуждения");
     expect(
-      screen.getByText(
-        "Закрытые каналы, в которых вы не состоите, недоступны для чтения.",
-      ),
+      await screen.findByRole("heading", { name: "# Обсуждения" }),
     ).toBeInTheDocument();
-    await user.click(select);
-    expect(screen.queryByRole("option", { name: "Закрытый" })).toBeNull();
+    expect(screen.getByText("Закрытый канал")).toBeInTheDocument();
+  });
+
+  it("для недоступного закрытого канала показывает ошибку и не грузит сообщения", async () => {
+    let messageRequests = 0;
+    server.use(
+      http.get(channelPath(), () =>
+        HttpResponse.json({ message: "Channel not found" }, { status: 404 }),
+      ),
+      http.get(`${API_URL}/api/conversations/${channelId}/messages`, () => {
+        messageRequests += 1;
+        return HttpResponse.json({
+          messages: [],
+          hasMore: false,
+          lastChangeSeq: "0",
+        });
+      }),
+    );
+
+    renderPage();
+
+    expect(
+      await screen.findByText(/Не удалось загрузить канал: Канал недоступен/),
+    ).toBeInTheDocument();
+    expect(messageRequests).toBe(0);
+    expect(screen.queryByLabelText("Сообщение")).toBeNull();
   });
 
   it("после таймаута повторяет тот же текст с тем же clientId, а изменённый — с новым", async () => {
     socketMock.emitWithAck.mockRejectedValue(new Error("timeout"));
     server.use(
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
-        () => HttpResponse.json(project),
-      ),
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
-        () => HttpResponse.json([channel]),
-      ),
+      http.get(channelPath(), () => HttpResponse.json(channel)),
       http.get(`${API_URL}/api/conversations/${channelId}/messages`, () =>
         HttpResponse.json({ messages: [], hasMore: false, lastChangeSeq: "0" }),
       ),
     );
 
     const user = userEvent.setup();
-    renderProject();
+    renderPage();
     const input = await screen.findByLabelText("Сообщение");
     await user.type(input, "Текст для повтора");
     await user.click(screen.getByRole("button", { name: "Отправить" }));

@@ -40,6 +40,24 @@ export const GithubRepositorySchema = z
   .meta({ id: 'GithubRepository' });
 export type GithubRepository = z.infer<typeof GithubRepositorySchema>;
 
+/** A GitHub App installation accessible to the current user. */
+export const GithubInstallationSchema = z
+  .object({
+    id: GithubInstallationIdSchema,
+    accountLogin: z
+      .string()
+      .describe(
+        'GitHub account (user or organization) the App is installed on.',
+      ),
+    accountType: z
+      .string()
+      .describe(
+        'GitHub account type as GitHub returns it, e.g. `User` or `Organization`.',
+      ),
+  })
+  .meta({ id: 'GithubInstallation' });
+export type GithubInstallation = z.infer<typeof GithubInstallationSchema>;
+
 /**
  * Automatic transitions of task statuses caused by PR events. A column id of
  * this project, or `null` for "do not change the status" (ADR-0027).

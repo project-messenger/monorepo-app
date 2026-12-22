@@ -1,5 +1,3 @@
-import { ProjectRoute } from "@/_pages/project";
+import { ProjectIndexRoute } from "@/_pages/project";
 
-export { metadata } from "@/_pages/project";
-
-export default ProjectRoute;
+export default ProjectIndexRoute;

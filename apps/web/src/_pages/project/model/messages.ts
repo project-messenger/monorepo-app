@@ -10,6 +10,9 @@ import { ApiError } from "@/shared/api";
 export const MESSAGES_TEXTS = {
   title: "Обсуждение",
   channelLabel: "Канал",
+  channelLoading: "Загружаем канал…",
+  channelLoadError: "Не удалось загрузить канал",
+  privateChannelBadge: "Закрытый канал",
   channelsLoading: "Загружаем каналы…",
   channelsError: "Не удалось загрузить каналы проекта",
   channelsEmpty: "В проекте пока нет доступных каналов",

@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 import { GITHUB_SETTINGS_TEXTS } from "../model/github-settings";
-import { ProjectPage } from "./project-page";
+import { ProjectGithubPage } from "./project-github-page";
 
 const { toastError, toastSuccess } = vi.hoisted(() => ({
   toastError: vi.fn(),
@@ -25,6 +25,14 @@ const statusReview = "6f1c1c3e-0000-4000-8000-000000000005";
 const statusDone = "6f1c1c3e-0000-4000-8000-000000000006";
 const repositoryId = "987654321";
 const installationId = "123456789";
+const secondInstallationId = "111222333";
+const repositoryB = {
+  id: "123123123",
+  fullName: "octo/second",
+  isPrivate: false,
+  defaultBranch: "master",
+  htmlUrl: "https://github.com/octo/second",
+};
 
 const project = {
   id: projectId,
@@ -72,6 +80,18 @@ const statuses = [
   { id: statusDone, name: "Готово" },
 ];
 
+const installations = [
+  {
+    id: installationId,
+    accountLogin: "octocat",
+    accountType: "User",
+  },
+];
+
+function installationsPath() {
+  return `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations`;
+}
+
 function connection(overrides: Record<string, unknown> = {}) {
   return {
     repository,
@@ -97,21 +117,16 @@ function settings(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderProject(
-  options: { installationId?: string; initialTab?: string | null } = {},
-) {
+function renderProject(options: { installationId?: string } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const initialTab =
-    options.initialTab === null ? undefined : (options.initialTab ?? "github");
   return render(
     <QueryClientProvider client={queryClient}>
-      <ProjectPage
+      <ProjectGithubPage
         workspaceId={workspaceId}
         projectId={projectId}
         initialInstallationId={options.installationId}
-        initialTab={initialTab}
       />
     </QueryClientProvider>,
   );
@@ -143,7 +158,9 @@ describe("ProjectPage GitHub settings", () => {
     renderProject();
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "GitHub проект" }),
+      await screen.findByRole("heading", {
+        name: GITHUB_SETTINGS_TEXTS.title,
+      }),
     ).toBeInTheDocument();
     expect(
       screen.getByText(GITHUB_SETTINGS_TEXTS.adminOnly),
@@ -184,7 +201,8 @@ describe("ProjectPage GitHub settings", () => {
     ).toBeNull();
   });
 
-  it("строит ссылку подключения GitHub-аккаунта с возвратом на вкладку GitHub", async () => {
+  it("строит ссылку подключения GitHub-аккаунта и не грузит установки без аккаунта", async () => {
+    let installationRequests = 0;
     server.use(
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
@@ -194,6 +212,10 @@ describe("ProjectPage GitHub settings", () => {
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
         () => HttpResponse.json(settings({ viewer: { githubLogin: null } })),
       ),
+      http.get(installationsPath(), () => {
+        installationRequests += 1;
+        return HttpResponse.json(installations);
+      }),
     );
 
     renderProject();
@@ -203,8 +225,12 @@ describe("ProjectPage GitHub settings", () => {
     const href = new URL(link.getAttribute("href") ?? "");
     expect(href.pathname).toBe("/api/auth/github/link");
     expect(href.searchParams.get("returnTo")).toBe(
-      `/${workspaceId}/projects/${projectId}?tab=github`,
+      `/${workspaceId}/projects/${projectId}/github`,
     );
+    expect(
+      screen.getByText(GITHUB_SETTINGS_TEXTS.installationsAccountRequired),
+    ).toBeInTheDocument();
+    expect(installationRequests).toBe(0);
   });
 
   it("подключает репозиторий из установки и обновляет настройки", async () => {
@@ -222,6 +248,7 @@ describe("ProjectPage GitHub settings", () => {
             settings({ connection: connected ? connection() : null }),
           ),
       ),
+      http.get(installationsPath(), () => HttpResponse.json(installations)),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
         () => HttpResponse.json([repository]),
@@ -229,6 +256,10 @@ describe("ProjectPage GitHub settings", () => {
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
         () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
       ),
       http.post(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
@@ -241,8 +272,10 @@ describe("ProjectPage GitHub settings", () => {
     );
 
     const user = userEvent.setup();
-    renderProject({ installationId });
+    renderProject();
 
+    const installationSelect = await screen.findByLabelText("Установка GitHub");
+    expect(installationSelect).toHaveTextContent("octocat · User");
     const repositorySelect = await screen.findByLabelText("Репозиторий");
     await user.click(repositorySelect);
     await user.click(
@@ -314,6 +347,10 @@ describe("ProjectPage GitHub settings", () => {
         },
       ),
       http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations`,
+        () => HttpResponse.json(installations),
+      ),
+      http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
         () => HttpResponse.json([repository]),
       ),
@@ -364,6 +401,7 @@ describe("ProjectPage GitHub settings", () => {
     ).toBeInTheDocument();
     expect(toastSuccess).toHaveBeenCalledWith("Репозиторий отключён");
   });
+
   it("показывает ошибки загрузки репозиториев и каналов с возможностью повторить", async () => {
     server.use(
       http.get(
@@ -374,6 +412,7 @@ describe("ProjectPage GitHub settings", () => {
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
         () => HttpResponse.json(settings()),
       ),
+      http.get(installationsPath(), () => HttpResponse.json(installations)),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
         () => HttpResponse.json({ message: "error" }, { status: 503 }),
@@ -384,7 +423,7 @@ describe("ProjectPage GitHub settings", () => {
       ),
     );
 
-    renderProject({ installationId });
+    renderProject();
 
     expect(
       await screen.findByText(/Не удалось загрузить репозитории/),
@@ -397,8 +436,108 @@ describe("ProjectPage GitHub settings", () => {
     ).toBeGreaterThanOrEqual(2);
   });
 
-  it("не отправляет подключение, пока репозитории не загружены для введённой установки", async () => {
-    let connectRequests = 0;
+  it("показывает несколько установок и загружает репозитории выбранной", async () => {
+    let connectedBody: unknown;
+    let connected = false;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () =>
+          HttpResponse.json(
+            settings({
+              connection: connected
+                ? connection({ repository: repositoryB })
+                : null,
+            }),
+          ),
+      ),
+      http.get(installationsPath(), () =>
+        HttpResponse.json([
+          {
+            id: installationId,
+            accountLogin: "octocat",
+            accountType: "User",
+          },
+          {
+            id: secondInstallationId,
+            accountLogin: "octo-org",
+            accountType: "Organization",
+          },
+        ]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
+        () => HttpResponse.json([repository]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${secondInstallationId}/repositories`,
+        () => HttpResponse.json([repositoryB]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        async ({ request }) => {
+          connectedBody = await request.json();
+          connected = true;
+          return HttpResponse.json(
+            connection({
+              repository: repositoryB,
+              channelId: channelB,
+            }),
+            { status: 201 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    const installationSelect = await screen.findByLabelText("Установка GitHub");
+    expect(installationSelect).toHaveTextContent("octocat · User");
+    await screen.findByLabelText("Репозиторий");
+    await user.click(installationSelect);
+    await user.click(
+      await screen.findByRole("option", { name: /octo-org · Organization/ }),
+    );
+    expect(installationSelect).toHaveTextContent("octo-org · Organization");
+    const repositorySelect = await screen.findByLabelText("Репозиторий");
+    await user.click(repositorySelect);
+    expect(
+      await screen.findByRole("option", { name: /octo\/second/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /octo\/messenger/ }),
+    ).toBeNull();
+    await user.click(screen.getByRole("option", { name: /octo\/second/ }));
+    await user.click(screen.getByLabelText("Канал уведомлений"));
+    await user.click(await screen.findByRole("option", { name: "Релизы" }));
+    await user.click(
+      screen.getByRole("button", { name: "Подключить репозиторий" }),
+    );
+
+    await waitFor(() => {
+      expect(connectedBody).toEqual({
+        installationId: secondInstallationId,
+        repositoryId: repositoryB.id,
+        channelId: channelB,
+      });
+    });
+  });
+
+  it("показывает пустой список установок и обновляет его", async () => {
+    let installationRequests = 0;
     server.use(
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
@@ -408,86 +547,326 @@ describe("ProjectPage GitHub settings", () => {
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
         () => HttpResponse.json(settings()),
       ),
+      http.get(installationsPath(), () => {
+        installationRequests += 1;
+        return HttpResponse.json(
+          installationRequests === 1 ? [] : installations,
+        );
+      }),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
+        () => HttpResponse.json([repository]),
+      ),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
         () => HttpResponse.json(channels),
       ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    expect(
+      await screen.findByText(GITHUB_SETTINGS_TEXTS.installationsEmpty),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Установка GitHub")).toBeNull();
+    await user.click(
+      screen.getByRole("button", {
+        name: GITHUB_SETTINGS_TEXTS.refreshInstallationsLabel,
+      }),
+    );
+    expect(await screen.findByLabelText("Установка GitHub")).toHaveTextContent(
+      "octocat · User",
+    );
+    expect(await screen.findByLabelText("Репозиторий")).toBeInTheDocument();
+    expect(installationRequests).toBe(2);
+  });
+
+  it("предвыбирает установку из Setup URL и загружает её репозитории", async () => {
+    const requestedRepositories: string[] = [];
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () =>
+        HttpResponse.json([
+          ...installations,
+          {
+            id: secondInstallationId,
+            accountLogin: "octo-org",
+            accountType: "Organization",
+          },
+        ]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/:installationId/repositories`,
+        ({ request }) => {
+          requestedRepositories.push(request.url);
+          return HttpResponse.json(
+            request.url.includes(secondInstallationId)
+              ? [repositoryB]
+              : [repository],
+          );
+        },
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject({ installationId: secondInstallationId });
+
+    expect(await screen.findByLabelText("Установка GitHub")).toHaveTextContent(
+      "octo-org · Organization",
+    );
+    const repositorySelect = await screen.findByLabelText("Репозиторий");
+    await user.click(repositorySelect);
+    expect(
+      await screen.findByRole("option", { name: /octo\/second/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /octo\/messenger/ }),
+    ).toBeNull();
+    expect(requestedRepositories.length).toBeGreaterThan(0);
+    expect(
+      requestedRepositories.every((url) => url.includes(secondInstallationId)),
+    ).toBe(true);
+  });
+
+  it("возвращается к первой установке, если ID из Setup URL недоступен", async () => {
+    const params = new URLSearchParams({
+      per_page: "100",
+      page: "1",
+    });
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () => HttpResponse.json(installations)),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/:installationId/repositories`,
+        ({ request }) =>
+          HttpResponse.json(
+            request.url.includes(installationId) ? [repository] : [],
+          ),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+    );
+    expect(params.get("page")).toBe("1");
+
+    const user = userEvent.setup();
+    renderProject({ installationId: "999999999" });
+
+    expect(await screen.findByLabelText("Установка GitHub")).toHaveTextContent(
+      "octocat · User",
+    );
+    const repositorySelect = await screen.findByLabelText("Репозиторий");
+    await user.click(repositorySelect);
+    expect(
+      await screen.findByRole("option", { name: /octo\/messenger/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("показывает ошибку списка установок и повторяет загрузку", async () => {
+    let installationRequests = 0;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () => {
+        installationRequests += 1;
+        return installationRequests === 1
+          ? HttpResponse.json(
+              { errorCode: "github_unavailable", message: "error" },
+              { status: 503 },
+            )
+          : HttpResponse.json(installations);
+      }),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
+        () => HttpResponse.json([repository]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    expect(
+      await screen.findByText(/Не удалось загрузить установки GitHub/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByLabelText("Установка GitHub")).toHaveTextContent(
+      "octocat · User",
+    );
+    expect(installationRequests).toBe(2);
+  });
+
+  it("сохраняет установку при ошибке обновления списка", async () => {
+    let installationRequests = 0;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () => {
+        installationRequests += 1;
+        return installationRequests === 1
+          ? HttpResponse.json(installations)
+          : HttpResponse.json(
+              { errorCode: "github_unavailable", message: "error" },
+              { status: 503 },
+            );
+      }),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
+        () => HttpResponse.json([repository]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    const installationSelect = await screen.findByLabelText("Установка GitHub");
+    const repositorySelect = await screen.findByLabelText("Репозиторий");
+    await user.click(
+      screen.getByRole("button", {
+        name: GITHUB_SETTINGS_TEXTS.refreshInstallationsLabel,
+      }),
+    );
+
+    expect(
+      await screen.findByText(/Не удалось загрузить установки GitHub/),
+    ).toBeInTheDocument();
+    expect(installationSelect).toHaveTextContent("octocat · User");
+    expect(repositorySelect).toBeInTheDocument();
+  });
+
+  it("сбрасывает репозиторий при смене установки после обновления списка", async () => {
+    let installationRequests = 0;
+    let repositoryRequests = 0;
+    let connectedBody: unknown;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () => {
+        installationRequests += 1;
+        return HttpResponse.json(
+          installationRequests === 1
+            ? [
+                ...installations,
+                {
+                  id: secondInstallationId,
+                  accountLogin: "octo-org",
+                  accountType: "Organization",
+                },
+              ]
+            : [
+                {
+                  id: secondInstallationId,
+                  accountLogin: "octo-org",
+                  accountType: "Organization",
+                },
+              ],
+        );
+      }),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/:installationId/repositories`,
+        ({ request }) => {
+          repositoryRequests += 1;
+          return HttpResponse.json(
+            request.url.includes(secondInstallationId)
+              ? [repositoryB]
+              : [repository],
+          );
+        },
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
       http.post(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
-        () => {
-          connectRequests += 1;
+        async ({ request }) => {
+          connectedBody = await request.json();
           return HttpResponse.json(connection(), { status: 201 });
         },
       ),
     );
 
     const user = userEvent.setup();
-    renderProject({ installationId });
+    renderProject();
 
-    const input = await screen.findByLabelText("ID установки");
-    await user.clear(input);
-    await user.type(input, "999");
+    const installationSelect = await screen.findByLabelText("Установка GitHub");
+    await user.click(await screen.findByLabelText("Репозиторий"));
+    await user.click(
+      await screen.findByRole("option", { name: /octo\/messenger/ }),
+    );
+    const beforeRepositoryRequests = repositoryRequests;
+    await user.click(
+      screen.getByRole("button", {
+        name: GITHUB_SETTINGS_TEXTS.refreshInstallationsLabel,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(installationSelect).toHaveTextContent("octo-org · Organization"),
+    );
+    await waitFor(() => {
+      expect(repositoryRequests).toBeGreaterThan(beforeRepositoryRequests);
+      expect(screen.getByLabelText("Репозиторий")).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText("Репозиторий")).not.toHaveTextContent(
+      "octo/messenger",
+    );
     await user.click(
       screen.getByRole("button", { name: "Подключить репозиторий" }),
     );
-    expect(
-      await screen.findByText(GITHUB_SETTINGS_TEXTS.repositoriesNotLoaded),
-    ).toBeInTheDocument();
-    expect(connectRequests).toBe(0);
-
-    await user.clear(input);
-    await user.type(input, "../repos");
-    await user.click(
-      screen.getByRole("button", { name: "Показать репозитории" }),
-    );
-    expect(
-      await screen.findByText(GITHUB_SETTINGS_TEXTS.installationIdInvalid),
-    ).toBeInTheDocument();
-  });
-  it("по умолчанию открывает обсуждение и сохраняет выбранную вкладку в URL", async () => {
-    let boardRequests = 0;
-    server.use(
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
-        () => HttpResponse.json(project),
-      ),
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
-        () => HttpResponse.json([]),
-      ),
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
-        () => HttpResponse.json(settings()),
-      ),
-      http.get(
-        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/board`,
-        () => {
-          boardRequests += 1;
-          return HttpResponse.json([]);
-        },
-      ),
-    );
-
-    const user = userEvent.setup();
-    renderProject({ initialTab: null });
 
     expect(
-      await screen.findByRole("heading", { name: "Обсуждение" }),
+      await screen.findByText(GITHUB_SETTINGS_TEXTS.repositoryRequired),
     ).toBeInTheDocument();
-    expect(screen.queryByText(GITHUB_SETTINGS_TEXTS.accountTitle)).toBeNull();
-    expect(window.location.search).toBe("");
-
-    await user.click(screen.getByRole("tab", { name: "Задачи" }));
-    expect(
-      await screen.findByRole("heading", { name: "Доска задач" }),
-    ).toBeInTheDocument();
-    expect(window.location.search).toBe("?tab=tasks");
-    expect(boardRequests).toBeGreaterThan(0);
-
-    await user.click(screen.getByRole("tab", { name: "GitHub" }));
-    expect(
-      await screen.findByText(GITHUB_SETTINGS_TEXTS.accountTitle),
-    ).toBeInTheDocument();
-    expect(window.location.search).toBe("?tab=github");
+    expect(connectedBody).toBeUndefined();
   });
 });

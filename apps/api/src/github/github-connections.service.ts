@@ -32,6 +32,7 @@ import type {
   CreateGithubConnectionRequest,
   GithubAutoTransitionsUpdate,
   GithubConnection,
+  GithubInstallation,
   GithubRepository,
   GithubSettings,
   UpdateGithubConnectionRequest,
@@ -145,7 +146,7 @@ export class GithubConnectionsService {
     @Inject(GithubOAuthClient)
     private readonly github: Pick<
       GithubOAuthClient,
-      'fetchInstallationRepositories'
+      'fetchInstallationRepositories' | 'fetchUserInstallations'
     >,
     @Inject(GithubUserTokensService)
     private readonly tokens: Pick<GithubUserTokensService, 'withValidToken'>,
@@ -191,6 +192,26 @@ export class GithubConnectionsService {
       viewer: { githubLogin },
       connection: connection ? toConnection(connection) : null,
     };
+  }
+
+  async listInstallations(
+    userId: string,
+    workspaceId: string,
+    projectId: string,
+  ): Promise<GithubInstallation[]> {
+    await requireProjectAdmin(this.db, userId, workspaceId, projectId);
+    requireConfigured(this.integration);
+    let installations: GithubInstallation[] | null;
+    try {
+      installations = await this.tokens.withValidToken(userId, (token) =>
+        this.github.fetchUserInstallations(token),
+      );
+    } catch (error) {
+      if (error instanceof GithubOAuthError) throw githubUnavailable();
+      throw error;
+    }
+    if (installations === null) throw githubAuthorizationRequired();
+    return installations;
   }
 
   async listInstallationRepositories(

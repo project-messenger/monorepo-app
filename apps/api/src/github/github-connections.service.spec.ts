@@ -45,6 +45,7 @@ function setup(answers: unknown[][], options: { configured?: boolean } = {}) {
   const { db, queries } = fakeDatabase(answers);
   const github = {
     fetchInstallationRepositories: vi.fn(async () => []),
+    fetchUserInstallations: vi.fn(async () => []),
   };
   const tokens = {
     withValidToken: vi.fn(
@@ -64,7 +65,7 @@ function setup(answers: unknown[][], options: { configured?: boolean } = {}) {
     db,
     github as unknown as Pick<
       GithubOAuthClient,
-      'fetchInstallationRepositories'
+      'fetchInstallationRepositories' | 'fetchUserInstallations'
     >,
     tokens as unknown as Pick<GithubUserTokensService, 'withValidToken'>,
     integration as unknown as Pick<
@@ -289,6 +290,65 @@ describe('GithubConnectionsService', () => {
       status: 503,
       body: { errorCode: 'github_unavailable' },
     });
+  });
+
+  it('lists GitHub App installations accessible to the current user', async () => {
+    const { service, github, tokens } = setup([[PROJECT_ROW]]);
+    github.fetchUserInstallations.mockResolvedValue([
+      { id: '123456789', accountLogin: 'octocat', accountType: 'User' },
+    ]);
+
+    await expect(
+      service.listInstallations(ME, WORKSPACE, PROJECT),
+    ).resolves.toEqual([
+      { id: '123456789', accountLogin: 'octocat', accountType: 'User' },
+    ]);
+    expect(github.fetchUserInstallations).toHaveBeenCalledWith('ghu_token');
+    expect(tokens.withValidToken).toHaveBeenCalledWith(
+      ME,
+      expect.any(Function),
+    );
+  });
+
+  it('maps installation list failures like other GitHub calls', async () => {
+    const notConfigured = setup([[PROJECT_ROW]], { configured: false });
+    expect(
+      await errorOf(
+        notConfigured.service.listInstallations(ME, WORKSPACE, PROJECT),
+      ),
+    ).toMatchObject({
+      status: 503,
+      body: { errorCode: 'github_not_configured' },
+    });
+    expect(notConfigured.tokens.withValidToken).not.toHaveBeenCalled();
+
+    const noLink = setup([[PROJECT_ROW]]);
+    noLink.tokens.withValidToken.mockResolvedValue(null);
+    expect(
+      await errorOf(noLink.service.listInstallations(ME, WORKSPACE, PROJECT)),
+    ).toMatchObject({
+      status: 403,
+      body: { errorCode: 'github_authorization_required' },
+    });
+
+    const outage = setup([[PROJECT_ROW]]);
+    outage.tokens.withValidToken.mockRejectedValue(
+      new GithubOAuthError('unavailable', { status: 500 }),
+    );
+    expect(
+      await errorOf(outage.service.listInstallations(ME, WORKSPACE, PROJECT)),
+    ).toMatchObject({
+      status: 503,
+      body: { errorCode: 'github_unavailable' },
+    });
+
+    const developer = setup([[{ ...PROJECT_ROW, projectRole: 'developer' }]]);
+    expect(
+      await errorOf(
+        developer.service.listInstallations(ME, WORKSPACE, PROJECT),
+      ),
+    ).toMatchObject({ status: 403 });
+    expect(developer.tokens.withValidToken).not.toHaveBeenCalled();
   });
 
   it('refuses to connect a repository not returned for the verified installation', async () => {

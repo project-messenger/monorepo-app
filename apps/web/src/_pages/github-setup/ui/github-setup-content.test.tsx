@@ -64,14 +64,14 @@ describe("GithubSetupContent", () => {
     });
     expect(link).toHaveAttribute(
       "href",
-      `/${workspaceId}/projects/${projectId}?tab=github&installationId=555666777`,
+      `/${workspaceId}/projects/${projectId}/github?installationId=555666777`,
     );
     expect(
       screen.queryByRole("link", { name: /Только разработчик/ }),
     ).toBeNull();
   });
 
-  it("без ID установки предлагает ввести его в настройках проекта", async () => {
+  it("без ID установки предлагает выбрать её в настройках проекта", async () => {
     server.use(
       http.get(`${API_URL}/api/workspaces`, () => HttpResponse.json([])),
     );
@@ -88,7 +88,7 @@ describe("GithubSetupContent", () => {
 
   it("строит ссылку без installationId, когда его нет", () => {
     expect(githubSetupProjectHref("w", "p", undefined)).toBe(
-      "/w/projects/p?tab=github",
+      "/w/projects/p/github",
     );
   });
 });

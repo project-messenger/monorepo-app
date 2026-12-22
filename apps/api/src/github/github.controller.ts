@@ -47,11 +47,13 @@ import {
   CreateGithubConnectionRequestSchema,
   GithubConnectionSchema,
   GithubInstallationIdSchema,
+  GithubInstallationSchema,
   GithubRepositorySchema,
   GithubSettingsSchema,
   UpdateGithubConnectionRequestSchema,
   type CreateGithubConnectionRequest,
   type GithubConnection,
+  type GithubInstallation,
   type GithubRepository,
   type GithubSettings,
   type UpdateGithubConnectionRequest,
@@ -93,6 +95,40 @@ export class GithubController {
     @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
   ): Promise<GithubSettings> {
     return this.connections.findSettings(user.id, id, projectId);
+  }
+
+  @Get('installations')
+  @ApiOkResponse({
+    standardSchema: z.array(GithubInstallationSchema),
+    description:
+      'GitHub App installations the current user can access through their linked GitHub token, so the UI can choose an installation without copying its id from the Setup URL. Only a Project Admin.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${GITHUB_PROJECT_NOT_ADMIN} Or: ${GITHUB_AUTHORIZATION_REQUIRED}`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description: PROJECT_NOT_FOUND,
+  })
+  @ApiServiceUnavailableResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${GITHUB_NOT_CONFIGURED} Or: ${GITHUB_UNAVAILABLE}`,
+  })
+  listInstallations(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: WorkspaceIdSchema }) id: string,
+    @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+  ): Promise<GithubInstallation[]> {
+    return this.connections.listInstallations(user.id, id, projectId);
   }
 
   @Get('installations/:installationId/repositories')

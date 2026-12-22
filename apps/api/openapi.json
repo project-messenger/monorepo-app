@@ -6207,6 +6207,101 @@
         ]
       }
     },
+    "/api/workspaces/{id}/projects/{projectId}/github/installations": {
+      "get": {
+        "operationId": "GithubController_listInstallations",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GitHub App installations the current user can access through their linked GitHub token, so the UI can choose an installation without copying its id from the Setup URL. Only a Project Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GithubInstallation"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The GitHub App is not configured on the server: `errorCode: github_not_configured`. Or: GitHub API is unreachable, timed out or rate-limited: `errorCode: github_unavailable`. Retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Github"
+        ]
+      }
+    },
     "/api/workspaces/{id}/projects/{projectId}/github/installations/{installationId}/repositories": {
       "get": {
         "operationId": "GithubController_listInstallationRepositories",
@@ -9149,6 +9244,30 @@
           "openedStatusId",
           "mergedStatusId",
           "closedStatusId"
+        ],
+        "additionalProperties": false
+      },
+      "GithubInstallation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "A positive GitHub numeric id as a decimal string, at most 9223372036854775807 (bigint max)."
+          },
+          "accountLogin": {
+            "type": "string",
+            "description": "GitHub account (user or organization) the App is installed on."
+          },
+          "accountType": {
+            "type": "string",
+            "description": "GitHub account type as GitHub returns it, e.g. `User` or `Organization`."
+          }
+        },
+        "required": [
+          "id",
+          "accountLogin",
+          "accountType"
         ],
         "additionalProperties": false
       },

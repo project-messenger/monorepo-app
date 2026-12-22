@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.schema.js';
-import type { GithubRepository } from '../github/github.schema.js';
+import type {
+  GithubInstallation,
+  GithubRepository,
+} from '../github/github.schema.js';
 import type {
   GithubEmail,
   GithubProfile,
@@ -15,7 +18,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const API_VERSION = '2022-11-28';
 const USER_AGENT = 'messenger-api';
 const REPOSITORIES_PER_PAGE = 100;
-const MAX_REPOSITORY_PAGES = 50;
+const INSTALLATIONS_PER_PAGE = 100;
+const MAX_PAGES = 50;
 
 /**
  * A failed GitHub call. The message is a fixed, safe description: tokens,
@@ -101,6 +105,32 @@ function parseRepository(value: unknown): GithubRepository {
     defaultBranch,
     htmlUrl,
   };
+}
+
+function parseInstallation(value: unknown): GithubInstallation {
+  if (!isJsonObject(value)) {
+    throw new GithubOAuthError('GitHub installation response is invalid');
+  }
+  const id = parseGithubId(value.id);
+  const account = isJsonObject(value.account) ? value.account : null;
+  const login =
+    account && typeof account.login === 'string' ? account.login.trim() : '';
+  const type =
+    account && typeof account.type === 'string' ? account.type.trim() : '';
+  if (id && login && type) {
+    return { id, accountLogin: login, accountType: type };
+  }
+  // GitHub's installation account union also includes Enterprise, which
+  // exposes name/slug instead of login/type.
+  const enterpriseName =
+    account && typeof account.name === 'string' ? account.name.trim() : '';
+  const enterpriseSlug =
+    account && typeof account.slug === 'string' ? account.slug.trim() : '';
+  const enterpriseLogin = enterpriseName || enterpriseSlug;
+  if (id && !login && enterpriseLogin) {
+    return { id, accountLogin: enterpriseLogin, accountType: 'Enterprise' };
+  }
+  throw new GithubOAuthError('GitHub installation response is invalid');
 }
 
 export interface GithubPullRequestSnapshot {
@@ -319,6 +349,30 @@ export class GithubOAuthClient {
   }
 
   /**
+   * `GET /user/installations`: GitHub App installations the user can access
+   * through their user token, across pages (ADR-0027). Lets the UI choose an
+   * installation without copying its id from the Setup URL.
+   */
+  async fetchUserInstallations(token: string): Promise<GithubInstallation[]> {
+    const installations: GithubInstallation[] = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const body = await this.apiRequest(
+        token,
+        `/user/installations?per_page=${INSTALLATIONS_PER_PAGE}&page=${page}`,
+        'installations request',
+      );
+      if (!isJsonObject(body) || !Array.isArray(body.installations)) {
+        throw new GithubOAuthError('GitHub installations response is invalid');
+      }
+      for (const entry of body.installations) {
+        installations.push(parseInstallation(entry));
+      }
+      if (body.installations.length < INSTALLATIONS_PER_PAGE) break;
+    }
+    return installations;
+  }
+
+  /**
    * Repositories of one GitHub App installation that this user can access
    * through their user token. Checks the setup URL's `installation_id` against
    * GitHub instead of trusting it (ADR-0027).
@@ -331,7 +385,7 @@ export class GithubOAuthClient {
       throw new GithubOAuthError('Invalid GitHub installation id');
     }
     const repositories: GithubRepository[] = [];
-    for (let page = 1; page <= MAX_REPOSITORY_PAGES; page++) {
+    for (let page = 1; page <= MAX_PAGES; page++) {
       const body = await this.apiRequest(
         token,
         `/user/installations/${installationId}/repositories?per_page=${REPOSITORIES_PER_PAGE}&page=${page}`,

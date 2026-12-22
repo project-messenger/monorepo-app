@@ -147,7 +147,7 @@ function TaskPullRequests(props: TaskPullRequestsProps) {
   const access = query.data?.access;
   const pullRequests = query.data?.pullRequests ?? [];
   const githubLinkHref = buildGithubAccountLinkUrl(
-    `${ROUTES.workspaceProject(workspaceId, projectId)}?tab=tasks`,
+    ROUTES.workspaceProjectBoard(workspaceId, projectId),
   );
   const canLink = access === "granted" && !archived;
   const canUnlink = access === "granted" && !archived;

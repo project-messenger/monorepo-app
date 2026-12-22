@@ -22,19 +22,21 @@ export const GITHUB_SETTINGS_TEXTS = {
   accountLinkLabel: "Подключить GitHub",
   installTitle: "Установите GitHub App",
   installDescription:
-    "Установите приложение на нужный репозиторий, затем вернитесь сюда и укажите ID установки.",
+    "Установите приложение на нужный аккаунт или организацию, затем вернитесь сюда — установка появится в списке.",
   installAppLabel: "Установить GitHub App",
-  connectTitle: "Выберите репозиторий и канал",
-  installationIdLabel: "ID установки",
-  installationIdPlaceholder: "Например, 123456789",
-  installationIdRequired: "Введите ID установки",
-  installationIdInvalid: "Проверьте ID установки: он должен быть числом",
-  findRepositoriesLabel: "Показать репозитории",
+  connectTitle: "Выберите установку, репозиторий и канал",
+  installationLabel: "Установка GitHub",
+  installationsLoading: "Загружаем установки GitHub…",
+  installationsError: "Не удалось загрузить установки GitHub",
+  installationsEmpty:
+    "У приложения пока нет установок, доступных вашему GitHub-аккаунту. Установите GitHub App и обновите список.",
+  refreshInstallationsLabel: "Обновить список",
+  installationsAccountRequired:
+    "Подключите GitHub-аккаунт, чтобы увидеть доступные установки приложения.",
+  installationRequired: "Выберите установку GitHub",
   repositoriesLoading: "Загружаем репозитории…",
-  repositoriesEmpty: "В этой установке нет доступных репозиториев.",
+  repositoriesEmpty: "В выбранной установке нет доступных репозиториев.",
   repositoriesError: "Не удалось загрузить репозитории",
-  repositoriesNotLoaded:
-    "Сначала загрузите репозитории для указанной установки",
   repositoriesTitle: "Репозиторий",
   channelsLoading: "Загружаем каналы…",
   channelsError: "Не удалось загрузить каналы проекта",
@@ -43,6 +45,8 @@ export const GITHUB_SETTINGS_TEXTS = {
   connectLabel: "Подключить репозиторий",
   connectingLabel: "Подключаем…",
   connectionTitle: "Подключённый репозиторий",
+  rulesTitle: "События и правила",
+  dangerTitle: "Отключение репозитория",
   channelRequired: "Выберите канал уведомлений",
   repositoryRequired: "Выберите репозиторий",
   autoTransitionsTitle: "Автоматические переходы",
@@ -94,7 +98,7 @@ export function githubAccountReturnToPath(
   workspaceId: string,
   projectId: string,
 ): string {
-  return `${ROUTES.workspaceProject(workspaceId, projectId)}?tab=github`;
+  return ROUTES.workspaceProjectGithub(workspaceId, projectId);
 }
 
 export function buildGithubAccountLinkUrl(returnTo: string): string {
@@ -110,6 +114,31 @@ function errorCodeOf(error: unknown): string | undefined {
     return undefined;
   }
   return typeof body.errorCode === "string" ? body.errorCode : undefined;
+}
+
+export function resolveActiveInstallationId(options: {
+  hasGithubAccount: boolean;
+  selectedInstallationId: string | null;
+  installations: ReadonlyArray<{ id: string }>;
+  installationsLoaded: boolean;
+}): string | null {
+  const {
+    hasGithubAccount,
+    selectedInstallationId,
+    installations,
+    installationsLoaded,
+  } = options;
+  if (!hasGithubAccount) return null;
+  if (
+    selectedInstallationId !== null &&
+    installations.some(
+      (installation) => installation.id === selectedInstallationId,
+    )
+  ) {
+    return selectedInstallationId;
+  }
+  if (installationsLoaded) return installations[0]?.id ?? null;
+  return selectedInstallationId;
 }
 
 export function githubSettingsErrorMessage(error: unknown): string {

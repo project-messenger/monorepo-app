@@ -30,7 +30,8 @@ installation repositories and connect/update/disconnect; a Developer gets 403, a
 project 404 (`findProjectMemberAccess`). Mutations lock `lockMembership()` → `findProjectMemberAccess()` → project row,
 and validate that the notification channel is a channel of the project and statuses are its statuses (composite FKs
 repeat the status/project and channel/project pairs). Repository data comes from GitHub after the user's own token
-verifies the installation (`GET /user/installations/{id}/repositories`), never from the request body alone. Linked
+verifies the installation (`GET /user/installations` for the list and
+`GET /user/installations/{id}/repositories` for repositories), never from the request body alone. Linked
 GitHub tokens live in `user_github_accounts` encrypted with AES-256-GCM (`GITHUB_TOKEN_ENCRYPTION_KEY`); GitHub App
 integration requires `GITHUB_CLIENT_ID/SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY` (base64
 PEM), `GITHUB_TOKEN_ENCRYPTION_KEY` and `GITHUB_WEBHOOK_SECRET`, otherwise integration actions answer

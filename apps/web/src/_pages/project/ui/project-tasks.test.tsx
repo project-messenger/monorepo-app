@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
-import { ProjectPage } from "./project-page";
+import { ProjectBoardPage } from "./project-board-page";
 
 const { toastError, toastSuccess } = vi.hoisted(() => ({
   toastError: vi.fn(),
@@ -120,11 +120,7 @@ function renderProject() {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <ProjectPage
-        workspaceId={workspaceId}
-        projectId={projectId}
-        initialTab="tasks"
-      />
+      <ProjectBoardPage workspaceId={workspaceId} projectId={projectId} />
     </QueryClientProvider>,
   );
 }
@@ -264,7 +260,7 @@ describe("ProjectPage task card and pull requests", () => {
     const href = new URL(link.getAttribute("href") ?? "");
     expect(href.pathname).toBe("/api/auth/github/link");
     expect(href.searchParams.get("returnTo")).toBe(
-      `/${workspaceId}/projects/${projectId}?tab=tasks`,
+      `/${workspaceId}/projects/${projectId}/board`,
     );
     expect(screen.queryByLabelText("Ссылка на PR")).toBeNull();
   });

@@ -127,6 +127,17 @@ function defaultGithubHandler(
         name: 'Octo Cat',
       });
     }
+    if (url.startsWith('https://api.github.com/user/installations?')) {
+      return jsonResponse({
+        total_count: 1,
+        installations: [
+          {
+            id: Number(INSTALLATION_ID),
+            account: { login: 'octocat', type: 'User' },
+          },
+        ],
+      });
+    }
     if (
       url.startsWith(
         `https://api.github.com/user/installations/${INSTALLATION_ID}/repositories`,
@@ -395,6 +406,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
   it.each([
     ['get', '/api/workspaces/x/projects/x/github'],
+    ['get', '/api/workspaces/x/projects/x/github/installations'],
     [
       'get',
       '/api/workspaces/x/projects/x/github/installations/123/repositories',
@@ -448,6 +460,16 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       viewer: { githubLogin: 'octocat' },
       connection: null,
     });
+    const installations = await signedIn()
+      .get(`${project.github}/installations`)
+      .expect(200);
+    expect(installations.body).toEqual([
+      {
+        id: INSTALLATION_ID,
+        accountLogin: 'octocat',
+        accountType: 'User',
+      },
+    ]);
     const me = await signedIn().get('/api/auth/me').expect(200);
     expect(me.body.id).toBe(adminId);
   });
@@ -563,9 +585,15 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     await addDeveloper(project);
     await signedIn(developerCookie).get(project.github).expect(403);
     await signedIn(developerCookie)
+      .get(`${project.github}/installations`)
+      .expect(403);
+    await signedIn(developerCookie)
       .get(`${project.github}/installations/${INSTALLATION_ID}/repositories`)
       .expect(403);
     await signedIn(outsiderCookie).get(project.github).expect(404);
+    await signedIn(outsiderCookie)
+      .get(`${project.github}/installations`)
+      .expect(404);
 
     await signedIn().delete(`${project.github}/connection`).expect(204);
     const settings = await signedIn().get(project.github).expect(200);
@@ -1909,6 +1937,13 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       const github =
         doc.paths['/api/workspaces/{id}/projects/{projectId}/github'];
       expect(json(github.get.responses['200'])).toEqual(ref('GithubSettings'));
+      const installations =
+        doc.paths[
+          '/api/workspaces/{id}/projects/{projectId}/github/installations'
+        ];
+      expect(json(installations.get.responses['200'])).toEqual(
+        arrayOf('GithubInstallation'),
+      );
       const repositories =
         doc.paths[
           '/api/workspaces/{id}/projects/{projectId}/github/installations/{installationId}/repositories'

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 
 import type { GithubConnection } from "@/shared/api";
@@ -40,10 +41,12 @@ type GithubConnectionEditorProps = {
   workspaceId: string;
   projectId: string;
   connection: GithubConnection;
+  /** Карточка подключённого GitHub-аккаунта в боковой колонке. */
+  accountCard: ReactNode;
 };
 
 function GithubConnectionEditor(props: GithubConnectionEditorProps) {
-  const { workspaceId, projectId, connection } = props;
+  const { workspaceId, projectId, connection, accountCard } = props;
   const [channelId, setChannelId] = useState(connection.channelId);
   const [openedStatusId, setOpenedStatusId] = useState(
     toStatusSelectValue(connection.autoTransitions.openedStatusId),
@@ -104,9 +107,9 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <div className="flex flex-col gap-1">
             <Typography as="h2" variant="heading-subsection">
               {GITHUB_SETTINGS_TEXTS.connectionTitle}
@@ -133,167 +136,197 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
               </Badge>
             </div>
           </div>
-          <Button
-            variant="destructive"
-            type="button"
-            onClick={() => setDisconnectOpen(true)}
-          >
-            {GITHUB_SETTINGS_TEXTS.disconnectLabel}
-          </Button>
         </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {channelsQuery.isPending && (
-            <Typography
-              as="p"
-              variant="body-small"
-              className="text-muted-foreground"
-            >
-              {GITHUB_SETTINGS_TEXTS.channelsLoading}
-            </Typography>
-          )}
-          {channelsQuery.isError && (
-            <Alert variant="destructive">
-              <AlertDescription className="flex flex-col items-start gap-2">
-                <span>{GITHUB_SETTINGS_TEXTS.channelsError}</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void channelsQuery.refetch()}
-                >
-                  {GITHUB_SETTINGS_TEXTS.retryLabel}
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-          {channelsQuery.isSuccess && channels.length === 0 && (
-            <Alert>
-              <AlertDescription>
-                {GITHUB_SETTINGS_TEXTS.channelsEmpty}
-              </AlertDescription>
-            </Alert>
-          )}
-          {channels.length > 0 && (
-            <Field data-invalid={validationError ? true : undefined}>
-              <FieldLabel htmlFor="github-connected-channel">
-                {GITHUB_SETTINGS_TEXTS.channelLabel}
-              </FieldLabel>
-              <SingleSelect
-                id="github-connected-channel"
-                variant="settings"
-                options={channelOptions}
-                value={channelId}
-                invalid={validationError !== null}
-                onValueChange={(value) => {
-                  setChannelId(value);
-                  setValidationError(null);
-                }}
-              />
-              {validationError && (
-                <Typography
-                  as="p"
-                  role="alert"
-                  variant="body-small"
-                  className="text-destructive"
-                >
-                  {validationError}
-                </Typography>
-              )}
-            </Field>
-          )}
+      </Card>
 
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <Typography as="h3" variant="heading-subsection">
-                {GITHUB_SETTINGS_TEXTS.autoTransitionsTitle}
-              </Typography>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <Card>
+          <CardHeader>
+            <Typography as="h2" variant="heading-subsection">
+              {GITHUB_SETTINGS_TEXTS.rulesTitle}
+            </Typography>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            {channelsQuery.isPending && (
               <Typography
                 as="p"
                 variant="body-small"
                 className="text-muted-foreground"
               >
-                {GITHUB_SETTINGS_TEXTS.autoTransitionsDescription}
-              </Typography>
-            </div>
-            {statusesQuery.isPending && (
-              <Typography
-                as="p"
-                variant="body-small"
-                className="text-muted-foreground"
-              >
-                {GITHUB_SETTINGS_TEXTS.statusesLoading}
+                {GITHUB_SETTINGS_TEXTS.channelsLoading}
               </Typography>
             )}
-            {statusesQuery.isError && (
+            {channelsQuery.isError && (
               <Alert variant="destructive">
                 <AlertDescription className="flex flex-col items-start gap-2">
-                  <span>{GITHUB_SETTINGS_TEXTS.statusesError}</span>
+                  <span>{GITHUB_SETTINGS_TEXTS.channelsError}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void statusesQuery.refetch()}
+                    onClick={() => void channelsQuery.refetch()}
                   >
                     {GITHUB_SETTINGS_TEXTS.retryLabel}
                   </Button>
                 </AlertDescription>
               </Alert>
             )}
-            <div className="grid gap-4 md:grid-cols-3">
-              <Field>
-                <FieldLabel htmlFor="github-opened-status">
-                  {GITHUB_SETTINGS_TEXTS.openedLabel}
+            {channelsQuery.isSuccess && channels.length === 0 && (
+              <Alert>
+                <AlertDescription>
+                  {GITHUB_SETTINGS_TEXTS.channelsEmpty}
+                </AlertDescription>
+              </Alert>
+            )}
+            {channels.length > 0 && (
+              <Field data-invalid={validationError ? true : undefined}>
+                <FieldLabel htmlFor="github-connected-channel">
+                  {GITHUB_SETTINGS_TEXTS.channelLabel}
                 </FieldLabel>
                 <SingleSelect
-                  id="github-opened-status"
+                  id="github-connected-channel"
                   variant="settings"
-                  options={statusOptions}
-                  value={openedStatusId}
-                  disabled={!canEditStatuses}
-                  onValueChange={setOpenedStatusId}
+                  options={channelOptions}
+                  value={channelId}
+                  invalid={validationError !== null}
+                  onValueChange={(value) => {
+                    setChannelId(value);
+                    setValidationError(null);
+                  }}
                 />
+                {validationError && (
+                  <Typography
+                    as="p"
+                    role="alert"
+                    variant="body-small"
+                    className="text-destructive"
+                  >
+                    {validationError}
+                  </Typography>
+                )}
               </Field>
-              <Field>
-                <FieldLabel htmlFor="github-merged-status">
-                  {GITHUB_SETTINGS_TEXTS.mergedLabel}
-                </FieldLabel>
-                <SingleSelect
-                  id="github-merged-status"
-                  variant="settings"
-                  options={statusOptions}
-                  value={mergedStatusId}
-                  disabled={!canEditStatuses}
-                  onValueChange={setMergedStatusId}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="github-closed-status">
-                  {GITHUB_SETTINGS_TEXTS.closedLabel}
-                </FieldLabel>
-                <SingleSelect
-                  id="github-closed-status"
-                  variant="settings"
-                  options={statusOptions}
-                  value={closedStatusId}
-                  disabled={!canEditStatuses}
-                  onValueChange={setClosedStatusId}
-                />
-              </Field>
-            </div>
-          </div>
+            )}
 
-          <Button
-            type="button"
-            className="w-fit"
-            disabled={!canSave}
-            onClick={() => void save()}
-          >
-            {isUpdating
-              ? GITHUB_SETTINGS_TEXTS.savingLabel
-              : GITHUB_SETTINGS_TEXTS.saveLabel}
-          </Button>
-        </CardContent>
-      </Card>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <Typography as="h3" variant="heading-subsection">
+                  {GITHUB_SETTINGS_TEXTS.autoTransitionsTitle}
+                </Typography>
+                <Typography
+                  as="p"
+                  variant="body-small"
+                  className="text-muted-foreground"
+                >
+                  {GITHUB_SETTINGS_TEXTS.autoTransitionsDescription}
+                </Typography>
+              </div>
+              {statusesQuery.isPending && (
+                <Typography
+                  as="p"
+                  variant="body-small"
+                  className="text-muted-foreground"
+                >
+                  {GITHUB_SETTINGS_TEXTS.statusesLoading}
+                </Typography>
+              )}
+              {statusesQuery.isError && (
+                <Alert variant="destructive">
+                  <AlertDescription className="flex flex-col items-start gap-2">
+                    <span>{GITHUB_SETTINGS_TEXTS.statusesError}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void statusesQuery.refetch()}
+                    >
+                      {GITHUB_SETTINGS_TEXTS.retryLabel}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+              <div className="grid gap-4 md:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="github-opened-status">
+                    {GITHUB_SETTINGS_TEXTS.openedLabel}
+                  </FieldLabel>
+                  <SingleSelect
+                    id="github-opened-status"
+                    variant="settings"
+                    options={statusOptions}
+                    value={openedStatusId}
+                    disabled={!canEditStatuses}
+                    onValueChange={setOpenedStatusId}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="github-merged-status">
+                    {GITHUB_SETTINGS_TEXTS.mergedLabel}
+                  </FieldLabel>
+                  <SingleSelect
+                    id="github-merged-status"
+                    variant="settings"
+                    options={statusOptions}
+                    value={mergedStatusId}
+                    disabled={!canEditStatuses}
+                    onValueChange={setMergedStatusId}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="github-closed-status">
+                    {GITHUB_SETTINGS_TEXTS.closedLabel}
+                  </FieldLabel>
+                  <SingleSelect
+                    id="github-closed-status"
+                    variant="settings"
+                    options={statusOptions}
+                    value={closedStatusId}
+                    disabled={!canEditStatuses}
+                    onValueChange={setClosedStatusId}
+                  />
+                </Field>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              className="w-fit"
+              disabled={!canSave}
+              onClick={() => void save()}
+            >
+              {isUpdating
+                ? GITHUB_SETTINGS_TEXTS.savingLabel
+                : GITHUB_SETTINGS_TEXTS.saveLabel}
+            </Button>
+          </CardContent>
+        </Card>
+
+        <div className="flex flex-col gap-6">
+          {accountCard}
+          <Card>
+            <CardHeader>
+              <Typography as="h2" variant="heading-subsection">
+                {GITHUB_SETTINGS_TEXTS.dangerTitle}
+              </Typography>
+            </CardHeader>
+            <CardContent className="flex flex-col items-start gap-3">
+              <Typography
+                as="p"
+                variant="body-small"
+                className="text-muted-foreground"
+              >
+                {GITHUB_SETTINGS_TEXTS.disconnectConfirmDescription}
+              </Typography>
+              <Button
+                variant="destructive"
+                type="button"
+                onClick={() => setDisconnectOpen(true)}
+              >
+                {GITHUB_SETTINGS_TEXTS.disconnectLabel}
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
 
       <Dialog open={isDisconnectOpen} onOpenChange={setDisconnectOpen}>
         <DialogContent>

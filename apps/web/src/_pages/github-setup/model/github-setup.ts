@@ -3,9 +3,9 @@ import { ROUTES } from "@/shared/config";
 export const GITHUB_SETUP_TEXTS = {
   title: "Подключение GitHub",
   description:
-    "GitHub App установлен. Выберите проект, в котором нужно подключить репозиторий — настройки откроются на вкладке GitHub.",
+    "GitHub App установлен. Выберите проект, в котором нужно подключить репозиторий — настройки откроются на странице GitHub.",
   missingInstallation:
-    "В ссылке GitHub нет ID установки. Откройте настройки GitHub проекта и укажите ID установки вручную.",
+    "В ссылке GitHub нет ID установки. Выберите проект — установку можно выбрать в его настройках GitHub.",
   installationId: (id: string) => `ID установки: ${id}`,
   workspacesLoading: "Загружаем пространства…",
   workspacesError: "Не удалось загрузить пространства",
@@ -25,7 +25,8 @@ export function githubSetupProjectHref(
   projectId: string,
   installationId: string | undefined,
 ): string {
-  const params = new URLSearchParams({ tab: "github" });
-  if (installationId) params.set("installationId", installationId);
-  return `${ROUTES.workspaceProject(workspaceId, projectId)}?${params.toString()}`;
+  const href = ROUTES.workspaceProjectGithub(workspaceId, projectId);
+  if (!installationId) return href;
+  const params = new URLSearchParams({ installationId });
+  return `${href}?${params.toString()}`;
 }

@@ -4,14 +4,18 @@ import {
 } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 import type {
+  SidebarNavItem,
   SidebarNavSection,
+  SidebarProjectItem,
   SidebarSectionAction,
 } from "../config/nav-sections";
 
 export type SidebarNavSectionStatus = "loading" | "error" | "ready";
 
-export type SidebarNavSectionData = {
-  section: SidebarNavSection;
+export type SidebarNavSectionData<
+  Item extends SidebarNavItem = SidebarNavItem,
+> = {
+  section: SidebarNavSection<Item>;
   status: SidebarNavSectionStatus;
 };
 
@@ -37,11 +41,11 @@ function toSectionStatus(query: {
 
 /** Секции сайдбара пространства: проекты и личные сообщения из API. */
 export function useSidebarNavData(workspaceId: string): {
-  projects: SidebarNavSectionData;
+  projects: SidebarNavSectionData<SidebarProjectItem>;
   directMessages: SidebarNavSectionData | null;
 } {
   const projectsQuery = useProjectsControllerFindAll(workspaceId);
-  const projects: SidebarNavSectionData = {
+  const projects: SidebarNavSectionData<SidebarProjectItem> = {
     section: {
       id: "projects",
       label: PROJECTS_LABEL,
@@ -51,6 +55,7 @@ export function useSidebarNavData(workspaceId: string): {
           id: project.id,
           label: project.name,
           href: ROUTES.workspaceProject(workspaceId, project.id),
+          role: project.role,
         })) ?? [],
     },
     status: toSectionStatus(projectsQuery),

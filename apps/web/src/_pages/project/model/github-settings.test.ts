@@ -9,6 +9,7 @@ import {
   githubAccountResultMessage,
   githubResultVariant,
   githubSettingsErrorMessage,
+  resolveActiveInstallationId,
   statusSelectOptions,
   toStatusSelectValue,
 } from "./github-settings";
@@ -51,11 +52,11 @@ describe("githubSettingsErrorMessage", () => {
 });
 
 describe("github account link", () => {
-  it("строит ссылку с закодированным returnTo на вкладку GitHub", () => {
-    const href = buildGithubAccountLinkUrl("/ws/projects/pr?tab=github");
+  it("строит ссылку с закодированным returnTo на страницу GitHub", () => {
+    const href = buildGithubAccountLinkUrl("/ws/projects/pr/github");
     const url = new URL(href);
     expect(url.pathname).toBe("/api/auth/github/link");
-    expect(url.searchParams.get("returnTo")).toBe("/ws/projects/pr?tab=github");
+    expect(url.searchParams.get("returnTo")).toBe("/ws/projects/pr/github");
   });
 
   it("различает результат подключения", () => {
@@ -85,5 +86,58 @@ describe("status select helpers", () => {
     expect(toStatusSelectValue("status-1")).toBe("status-1");
     expect(fromStatusSelectValue(GITHUB_NO_STATUS_VALUE)).toBeNull();
     expect(fromStatusSelectValue("status-1")).toBe("status-1");
+  });
+});
+
+describe("resolveActiveInstallationId", () => {
+  const installations = [{ id: "111" }, { id: "222" }];
+
+  it("выбирает установку из списка, сохранённый выбор или первую", () => {
+    expect(
+      resolveActiveInstallationId({
+        hasGithubAccount: true,
+        selectedInstallationId: "222",
+        installations,
+        installationsLoaded: true,
+      }),
+    ).toBe("222");
+    expect(
+      resolveActiveInstallationId({
+        hasGithubAccount: true,
+        selectedInstallationId: null,
+        installations,
+        installationsLoaded: true,
+      }),
+    ).toBe("111");
+  });
+
+  it("до загрузки списка сохраняет installationId из Setup URL", () => {
+    expect(
+      resolveActiveInstallationId({
+        hasGithubAccount: true,
+        selectedInstallationId: "333",
+        installations: [],
+        installationsLoaded: false,
+      }),
+    ).toBe("333");
+    expect(
+      resolveActiveInstallationId({
+        hasGithubAccount: true,
+        selectedInstallationId: "333",
+        installations: [],
+        installationsLoaded: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("без привязанного GitHub-аккаунта установку не выбирает", () => {
+    expect(
+      resolveActiveInstallationId({
+        hasGithubAccount: false,
+        selectedInstallationId: "111",
+        installations,
+        installationsLoaded: true,
+      }),
+    ).toBeNull();
   });
 });

@@ -54,6 +54,7 @@ export * from "./githubChecksState.zod.ts";
 export * from "./githubConnection.zod.ts";
 export * from "./githubControllerCreateConnectionBody.zod.ts";
 export * from "./githubControllerUpdateConnectionBody.zod.ts";
+export * from "./githubInstallation.zod.ts";
 export * from "./githubPullRequest.zod.ts";
 export * from "./githubPullRequestAccess.zod.ts";
 export * from "./githubPullRequestAuthor.zod.ts";
