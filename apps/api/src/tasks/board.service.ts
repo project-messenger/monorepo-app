@@ -6,11 +6,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, gte, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { BoardColumn } from '@app/shared';
 import { isUniqueViolation } from '../database/constraint-violation.js';
 import type { Database, Transaction } from '../database/database.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
+import { githubConnections } from '../github/github.table.js';
 import { findProjectMemberAccess } from '../projects/project-access.js';
 import { canManageBoardColumns } from '../projects/project-permissions.js';
 import { projects } from '../projects/projects.table.js';
@@ -278,6 +279,28 @@ export class BoardService {
             { errorCode: 'column_not_empty' },
           );
         }
+        // A selected GitHub auto-transition would block the delete with a
+        // foreign key error; the rule becomes "do not change" (KAN-139).
+        await tx
+          .update(githubConnections)
+          .set({
+            openedStatusId: sql`CASE WHEN ${githubConnections.openedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.openedStatusId} END`,
+            reopenedStatusId: sql`CASE WHEN ${githubConnections.reopenedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.reopenedStatusId} END`,
+            mergedStatusId: sql`CASE WHEN ${githubConnections.mergedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.mergedStatusId} END`,
+            closedStatusId: sql`CASE WHEN ${githubConnections.closedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.closedStatusId} END`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(githubConnections.projectId, projectId),
+              or(
+                eq(githubConnections.openedStatusId, columnId),
+                eq(githubConnections.reopenedStatusId, columnId),
+                eq(githubConnections.mergedStatusId, columnId),
+                eq(githubConnections.closedStatusId, columnId),
+              ),
+            ),
+          );
         await tx
           .delete(taskStatuses)
           .where(

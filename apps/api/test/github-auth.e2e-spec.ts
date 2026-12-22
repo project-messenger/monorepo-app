@@ -89,6 +89,9 @@ function mockGithub(options: GithubMockOptions = {}) {
         return jsonResponse(
           options.tokenBody ?? {
             access_token: ACCESS_TOKEN,
+            refresh_token: 'ghr_test_refresh_token_never_leak',
+            expires_in: 28800,
+            refresh_token_expires_in: 15897600,
             token_type: 'bearer',
           },
           options.tokenStatus ?? 200,
@@ -228,7 +231,7 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(location.searchParams.get('client_id')).toBe(CLIENT_ID);
     expect(location.searchParams.get('redirect_uri')).toBe(CALLBACK_URL);
     expect(returnTo).toBe('/chats/42?tab=files#top');
-    expect(location.searchParams.get('scope')).toBeNull();
+    expect(location.searchParams.get('scope')).toBe('offline_access');
     expect(response.headers['cache-control']).toBe('no-store');
     expect(stateCookie).toMatch(/HttpOnly/i);
     expect(stateCookie).toMatch(/SameSite=Lax/i);
@@ -368,6 +371,12 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
       githubId: String(githubId),
       login: 'octocat',
     });
+    expect(links[0].accessTokenEncrypted).toMatch(/^v1\./);
+    expect(links[0].refreshTokenEncrypted).toMatch(/^v1\./);
+    expect(links[0].accessTokenEncrypted).not.toContain(ACCESS_TOKEN);
+    expect(links[0].accessTokenExpiresAt).toBeInstanceOf(Date);
+    expect(links[0].refreshTokenExpiresAt).toBeInstanceOf(Date);
+    expect(links[0].tokenUpdatedAt).toBeInstanceOf(Date);
 
     // Three server-side calls: token exchange, /user and /user/emails.
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -552,6 +561,12 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
       githubId: String(githubId),
       login: 'octocat',
     });
+    expect(links[0].accessTokenEncrypted).toMatch(/^v1\./);
+    expect(links[0].refreshTokenEncrypted).toMatch(/^v1\./);
+    expect(links[0].accessTokenEncrypted).not.toContain(ACCESS_TOKEN);
+    expect(links[0].accessTokenExpiresAt).toBeInstanceOf(Date);
+    expect(links[0].refreshTokenExpiresAt).toBeInstanceOf(Date);
+    expect(links[0].tokenUpdatedAt).toBeInstanceOf(Date);
 
     await http().post('/api/auth/login').send({ email, password }).expect(200);
   });

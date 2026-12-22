@@ -254,7 +254,7 @@ flowchart LR
 
 | Вопрос                                             | Где                                                   |
 | -------------------------------------------------- | ----------------------------------------------------- |
-| Права: схема БД, проверки в коде, приватный GitHub | [backlog/domain-model.md](./backlog/domain-model.md)  |
+| Права: схема БД и проверки в коде                  | [backlog/domain-model.md](./backlog/domain-model.md)  |
 | Архивные каналы                                    | [permissions.md](./permissions.md#4-открытые-вопросы) |
 | Схема веток релиза                                 | [backlog/release.md](./backlog/release.md)            |
 | Поиск и подготовка контекста для ИИ                | ADR, когда дойдём до поиска                           |
