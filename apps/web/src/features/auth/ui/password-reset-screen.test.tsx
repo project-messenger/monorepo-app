@@ -8,6 +8,7 @@ const { routerReplace } = vi.hoisted(() => ({ routerReplace: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: routerReplace }),
+  usePathname: () => "/reset-password",
 }));
 
 describe("PasswordResetScreen", () => {
