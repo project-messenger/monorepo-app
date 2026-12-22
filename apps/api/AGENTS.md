@@ -24,29 +24,10 @@ nodemailer puts the server's answer there, often with the recipient's address. W
 `apps/api`, never Drizzle tables; `@nestjs/swagger` builds the OpenAPI document from them for the Orval client — see
 [ADR-0009](../../docs/adr/0009-api-contract-openapi-orval.md). Authentication: server sessions in an httpOnly
 cookie via `@nestjs/authentication`, no JWT — [ADR-0013](../../docs/adr/0013-auth-server-session.md); see
-[Authentication](#authentication). GitHub integration (`src/github/`, KAN-139, ADR-0027): one repository per project
-(`github_connections`, `project_id` and `repository_id` both unique). Only a Project Admin manages settings,
-installation repositories and connect/update/disconnect; a Developer gets 403, a workspace Owner or Admin outside the
-project 404 (`findProjectMemberAccess`). Mutations lock `lockMembership()` → `findProjectMemberAccess()` → project row,
-and validate that the notification channel is a channel of the project and statuses are its statuses (composite FKs
-repeat the status/project and channel/project pairs). Repository data comes from GitHub after the user's own token
-verifies the installation (`GET /user/installations` for the list and
-`GET /user/installations/{id}/repositories` for repositories), never from the request body alone. Linked GitHub tokens
-live in `user_github_accounts` encrypted with AES-256-GCM (`GITHUB_TOKEN_ENCRYPTION_KEY`); GitHub App integration
-requires `GITHUB_CLIENT_ID/SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY` (base64 PEM),
-`GITHUB_TOKEN_ENCRYPTION_KEY` and `GITHUB_WEBHOOK_SECRET`, otherwise integration actions answer
-`503 github_not_configured` while GitHub sign-in still works. `GithubUserTokensService.withValidToken()` refreshes
-expired tokens or retries once after 401 under a row lock, clears tokens on `bad_refresh_token`, and returns `null`
-for no usable authorization (callers answer `403 github_authorization_required`); never log/return tokens or
-ciphertext. `GET /api/auth/github/link` and `/link/callback` connect GitHub to an already signed-in user with
-`scope=offline_access`, a user-bound one-time Redis state and a separate state cookie; the session stays the same.
-`GithubAppClient` signs the app JWT and obtains short-lived installation tokens only server-side.
-`GithubRepositoryAccessService` checks a private repository with the user's token and verifies the immutable
-repository id (public is readable by project members); GitHub rate limits and failures other than plain 403/404 are
-rethrown so endpoints answer `503 github_unavailable`. Auto-transition settings are stored per connection:
-`opened_status_id`, `reopened_status_id`, `merged_status_id`, `closed_status_id` (defaults from columns «На проверке»
-and «Готово», else «Не менять»); deleting a board column clears matching connection settings to «Не менять» in the
-same transaction.
+[Authentication](#authentication). GitHub integration (`src/github/`, KAN-139, ADR-0027): only a Project Admin
+manages one repository connection per project; Developer gets 403, a non-member 404. Repository data is verified with
+the user's GitHub token, never trusted from the body; linked tokens are encrypted and never logged or returned.
+Rules and invariants — [`docs/github.md`](./docs/github.md).
 Workspaces (`src/workspaces/`): the workspace itself (KAN-75) and its members — list,
 role change, removal, leave, ownership transfer (KAN-79) — are implemented. Who may do what is in
 `workspace-permissions.ts` (the matrix of [docs/permissions.md](../../docs/permissions.md)); a stranger gets the same

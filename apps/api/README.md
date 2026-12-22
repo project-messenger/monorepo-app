@@ -197,38 +197,16 @@ callback URL, когда браузерный хост запроса не со�
 
 ### GitHub-интеграция (KAN-139)
 
-Один GitHub App используется для входа и для подключения репозитория проекта (ADR-0027). Для работы интеграции
-нужны все переменные `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
-`GITHUB_APP_PRIVATE_KEY`, `GITHUB_TOKEN_ENCRYPTION_KEY`, `GITHUB_WEBHOOK_SECRET`; пока заданы не все, настройки
-отвечают `configured: false`, а действия интеграции — `503 github_not_configured`. Приватный ключ и ключ шифрования
-хранятся только в окружении/секретах, не в git и не в образе.
+Один GitHub App используется для входа и для подключения репозитория проекта ([ADR-0027](../../docs/adr/0027-github-integration.md)).
+Для работы интеграции нужны `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
+`GITHUB_APP_PRIVATE_KEY`, `GITHUB_TOKEN_ENCRYPTION_KEY` и `GITHUB_WEBHOOK_SECRET`; пока заданы не все, настройки
+отвечают `configured: false`, а действия интеграции — `503 github_not_configured` (вход через GitHub продолжает
+работать). Приватный ключ и ключ шифрования хранятся только в окружении/секретах, не в git и не в образе.
 
-- `GET /api/workspaces/{id}/projects/{projectId}/github` — настройки проекта для Project Admin: `configured`,
-  `installUrl`, логин связанного GitHub текущего пользователя и подключение (репозиторий, канал, авто-переходы).
-- `GET .../github/installations` — установки GitHub App, доступные пользователю через его GitHub-токен
-  (`GET /user/installations`); по ним UI выбирает установку без ручного ввода ID.
-- `GET .../github/installations/{installationId}/repositories` — репозитории установки, доступные пользователю
-  через его GitHub-токен; `installation_id` из Setup URL или выбранной установки проверяется в GitHub, а не
-  принимается на веру.
-- `POST/PATCH/DELETE .../github/connection` — подключение репозитория (только из проверенной установки и с
-  уникальностью репозитория глобально), настройка канала и авто-переходов, отключение.
-  По умолчанию открытый или переоткрытый PR переводится в колонку «На проверке», merge — в «Готово», закрытие без
-  merge ничего не меняет; если колонок с этими названиями нет, правило остаётся «Не менять».
-- `GET /api/auth/github/link?returnTo=/path` и `GET /api/auth/github/link/callback` — подключение GitHub-аккаунта к
-  уже вошедшему пользователю без смены сессии: `scope=offline_access`, одноразовый `state` привязан в Redis к
-  пользователю (`github_link_oauth_state` cookie), токены шифруются AES-256-GCM. Ответ — редирект на `returnTo` с
-  `?github=connected`, `access_denied` или `oauth_failed`.
-- `GithubUserTokensService` расшифровывает access token, обновляет пару по refresh token под блокировкой строки (с
-  ротацией refresh token), а после 401 повторяет запрос один раз: если под блокировкой уже лежит другой токен,
-  сохранённый другим запросом, он переиспользуется без нового refresh; при недействительном refresh-токене
-  сохранённые токены очищаются. `GithubRepositoryAccessService` проверяет доступ пользователя к приватному
-  репозиторию его токеном.
-- `GithubAppClient` подписывает RS256 JWT приложения и получает часовой installation access token только на сервере,
-  ограниченный `repository_ids: [repositoryId]` подключённого репозитория.
-
-В GitHub App должны быть прописаны callback URL входа и подключения аккаунта (`.../api/auth/github/callback` и
-`.../api/auth/github/link/callback` для каждого адреса фронтенда/стенда), Setup URL фронтенда `/github/setup`,
-права `Metadata`, `Email addresses` (read-only). Секреты и токены не выводятся в ответы и не пишутся в логи.
+Настройки GitHub App (callback URL, Setup URL `/github/setup`, webhook URL, права и события), контракт маршрутов
+`/api/workspaces/{id}/projects/{projectId}/github*` и `/api/auth/github/link*`, коды ошибок и правила реализации —
+в [ADR-0027](../../docs/adr/0027-github-integration.md), Swagger `/api/docs` и [docs/github.md](./docs/github.md).
+Поток для фронтенда — в [docs/auth-flows.md](../../docs/auth-flows.md#подключение-github-к-уже-вошедшему-пользователю-kan-139).
 
 ## Ограничение частоты запросов
 
