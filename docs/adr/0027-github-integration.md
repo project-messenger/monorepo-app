@@ -56,7 +56,8 @@
 - Setup URL фронтенда `/github/setup` — GitHub перенаправляет туда после установки или изменения доступа приложения;
 - webhook URL `https://<api>/api/github/webhooks`;
 - минимальные права: `Metadata: read`, `Pull requests: read`, `Checks: read`, `Commit statuses: read`,
-  `Email addresses: read` (последнее нужно для входа); подписка на события `pull_request`, `check_suite`, `status`.
+  `Email addresses: read` (последнее нужно для входа); подписка на события `pull_request`, `check_suite`, `status`,
+  `repository`.
 
 Новые переменные окружения API: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (PEM в base64), `GITHUB_APP_SLUG`,
 `GITHUB_WEBHOOK_SECRET`, `GITHUB_TOKEN_ENCRYPTION_KEY` (32 байта в base64). Существующие `GITHUB_CLIENT_ID`,
@@ -161,7 +162,8 @@ webhook с тем же ключом не вернул её сам, а ручна
 правило только если оно задано и задача ещё не в этом статусе; изменение пишется в историю задачи с
 `author = null` тем же механизмом, что автоматическое снятие исполнителя, и рассылает существующее `task:updated`.
 Если у задачи несколько PR, каждое событие применяет своё правило; merge любого связанного PR переводит в колонку
-для merge — одного влитого PR достаточно. Закрытие без merge и результат CI статус не меняют.
+для merge — одного влитого PR достаточно. Закрытие без merge меняет статус только при заданном правиле
+`closedStatusId` (если правило не задано — не меняет); результат CI статус не меняет.
 
 ### Приватность данных PR
 
