@@ -121,8 +121,9 @@ AES-256-GCM с ключом `GITHUB_TOKEN_ENCRYPTION_KEY`; в БД лежат в
 
 ### Webhook, подпись и идемпотентность
 
-`POST /api/github/webhooks` — публичный маршрут без сессии, которому нужно сырое тело запроса. Подпись
-`X-Hub-Signature-256` проверяется всегда: HMAC-SHA256 по сырым байтам тела с `GITHUB_WEBHOOK_SECRET`,
+`POST /api/github/webhooks` — публичный маршрут без сессии, которому нужно сырое тело запроса. Оно читается
+только на этом маршруте с лимитом 2 МБ (длинное описание PR); остальные JSON-маршруты сохраняют стандартный лимит
+100 КБ и не хранят сырые байты. Подпись `X-Hub-Signature-256` проверяется всегда: HMAC-SHA256 по сырым байтам тела с `GITHUB_WEBHOOK_SECRET`,
 сравнение с заголовком constant-time; отсутствие или несовпадение подписи — `401` без деталей. Проверка следует
 [Validating webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries).
 Полезная нагрузка и токены не логируются; в логах допустимы имя события, `delivery` и id репозитория.

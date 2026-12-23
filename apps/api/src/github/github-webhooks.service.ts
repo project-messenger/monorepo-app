@@ -502,7 +502,11 @@ export class GithubWebhooksService {
             pullRequest,
           )),
         );
-        if (connection.openedStatusId) {
+        if (
+          connection.openedStatusId &&
+          pullRequest.mergeProcessedAt === null &&
+          pullRequest.state !== 'merged'
+        ) {
           effects.taskUpdates.push(
             ...(await this.applyTransition(
               tx,
@@ -833,7 +837,8 @@ export class GithubWebhooksService {
     // A delayed rename can still be newer than the last applied metadata even
     // when a newer PR or check payload already advanced the visibility
     // watermark, so the two watermarks are checked independently.
-    if (eventTime >= metadataBaseline.getTime()) {
+    const metadataApplied = eventTime >= metadataBaseline.getTime();
+    if (metadataApplied) {
       repositoryFullName = metadata.fullName;
       repositoryDefaultBranch = metadata.defaultBranch;
       repositoryHtmlUrl = metadata.htmlUrl;
@@ -849,7 +854,10 @@ export class GithubWebhooksService {
       repositoryVisibilityUpdatedAt = metadata.updatedAt;
     }
 
+    // The installation id is part of the repository metadata: a delayed
+    // repository event rejected by the metadata watermark must not roll it back.
     const installationChanged =
+      metadataApplied &&
       installationId !== undefined &&
       installationId !== connection.installationId;
     const changed =

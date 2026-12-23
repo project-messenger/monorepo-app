@@ -190,7 +190,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    app = moduleRef.createNestApplication({ rawBody: true });
+    app = moduleRef.createNestApplication();
     setupApp(app);
     await app.init();
     db = app.get<Database>(getDrizzleToken());
@@ -2169,6 +2169,52 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     ]);
   });
 
+  it('keeps the merged status when a delayed opened arrives after merge', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    const task = await createTask(project, 'Merged before opened');
+    const title = `Merged before opened ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: true,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+    const page = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    expect(page.body.messages).toHaveLength(1);
+    const root = page.body.messages[0] as { id: string; text: string };
+    expect(root.text).toBe(`PR по задаче ${task.key} влит.`);
+
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.doneStatusId);
+    const thread = await signedIn()
+      .get(
+        `/api/conversations/${project.channelId}/messages/${root.id}/replies`,
+      )
+      .expect(200);
+    expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual([
+      `PR по задаче ${task.key} открыт.`,
+    ]);
+  });
+
   it('does not let an equal-time reopened snapshot undo a merge', async () => {
     const project = await createProject();
     await connectGithub(project);
@@ -2277,6 +2323,59 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(nowPublic.body.connection.repository).toMatchObject({
       isPrivate: false,
     });
+  });
+
+  it('does not roll back the installation from a stale repository event', async () => {
+    const project = await createProject();
+    const publicRepo = repositoryBody(
+      REPOSITORY_ID,
+      'octo/messenger',
+      false,
+      '2026-12-22T10:00:00Z',
+    );
+    await linkGithub(adminCookie, defaultHandlerWithRepos([publicRepo]));
+    mockGithub(defaultHandlerWithRepos([publicRepo]));
+    await signedIn()
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+    const connectionInstallation = async () => {
+      const [connection] = await db
+        .select({ installationId: githubConnections.installationId })
+        .from(githubConnections)
+        .where(eq(githubConnections.projectId, project.projectId));
+      return connection.installationId;
+    };
+    expect(await connectionInstallation()).toBe(INSTALLATION_ID);
+
+    const movedInstallationId = '222222222';
+    await sendWebhook('repository', {
+      action: 'transferred',
+      installation: { id: Number(movedInstallationId) },
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        false,
+        '2026-12-22T12:00:00Z',
+      ),
+    }).expect(200);
+    expect(await connectionInstallation()).toBe(movedInstallationId);
+
+    await sendWebhook('repository', {
+      action: 'renamed',
+      installation: { id: Number(INSTALLATION_ID) },
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        false,
+        '2026-12-22T11:00:00Z',
+      ),
+    }).expect(200);
+    expect(await connectionInstallation()).toBe(movedInstallationId);
   });
 
   it('applies a delayed rename independently of a newer visibility watermark', async () => {

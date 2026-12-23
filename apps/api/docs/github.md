@@ -52,18 +52,21 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
 
 ## Webhooks and PR links
 
-- `POST /api/github/webhooks` is `@Public`, hidden from OpenAPI, and needs `rawBody: true` (set in `main.ts` and the
-  webhook e2e). It verifies `X-Hub-Signature-256` over the raw bytes in constant time and records
+- `POST /api/github/webhooks` is `@Public`, hidden from OpenAPI, and captures the request body as raw bytes only on
+  this route (`app.setup.ts`, up to 2 MB for long PR payloads); other JSON routes keep Nest's 100 KB default and do
+  not retain raw bytes. It verifies `X-Hub-Signature-256` over the raw bytes in constant time and records
   `X-GitHub-Delivery` in `github_webhook_deliveries` in the same transaction as its effects: a duplicate delivery is a
   no-op and a failure rolls back both the delivery and its changes. It answers `200` even for ignored events and
   never exposes whether the connection exists; never log payloads or tokens.
 - It handles `pull_request`, `check_suite`, `status`, `repository` and `github_app_authorization`: upserts
-  `github_pull_requests` and `github_checks`, updates connection metadata on `repository` events
-  (privatized/publicized/renamed/transferred), clears tokens by GitHub user id on authorization revocation,
-  recomputes checks when a new head arrives (including checks that came before `synchronize`), and ignores stale
-  snapshots/checks by payload timestamps. PR and check events may tighten a public repository to private but never
-  make it public again or overwrite authoritative metadata. A stale snapshot does not overwrite PR fields or links,
-  but an unprocessed merge (`merge_processed_at IS NULL`) is applied once.
+  `github_pull_requests` and `github_checks`, updates connection metadata/visibility and installation on
+  `repository` events (privatized/publicized/renamed/transferred) with separate watermarks for metadata and
+  visibility, clears tokens by GitHub user id on authorization revocation, recomputes checks when a new head arrives
+  (including checks that came before `synchronize`), and ignores stale snapshots/checks by payload timestamps. PR and
+  check events may tighten a public repository to private but never make it public again or overwrite authoritative
+  metadata. A stale snapshot does not overwrite PR fields or links, but an unprocessed merge
+  (`merge_processed_at IS NULL`) is applied once, and an unprocessed opened (`opened_processed_at IS NULL`) is
+  applied once unless the PR is already merged.
 - Non-archived tasks are auto-linked by `<project.key>-<number>` in the PR title/body; edits remove non-matching auto
   links (`task_pull_requests`), while manual and dismissed links stay untouched. Linked active tasks move by the
   connection's status ids after `lockProject()`, recording `task_history` with `author = null` and emitting
