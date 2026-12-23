@@ -10,6 +10,7 @@ import { Toaster } from "@/shared/ui/sonner";
 import { AuthProvider } from "@/features/auth";
 import { InviteNotificationListener } from "../api/invite-notification-listener";
 import { QueryProvider } from "../api/query-provider";
+import { RealtimeConnection } from "../api/realtime/realtime-connection";
 
 const inter = Inter({
   subsets: ["latin", "cyrillic"],
@@ -56,6 +57,7 @@ export function RootLayout({ children }: LayoutProps<"/">) {
           <NuqsAdapter>
             <QueryProvider>
               <AuthProvider>
+                <RealtimeConnection />
                 <Suspense fallback={null}>
                   <InviteNotificationListener />
                 </Suspense>

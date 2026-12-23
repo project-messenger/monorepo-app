@@ -3,13 +3,8 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient, type QueryFilters } from "@tanstack/react-query";
-import { io, type Socket } from "socket.io-client";
 import { toast } from "sonner";
-import type {
-  ClientToServerEvents,
-  NotificationChanged,
-  ServerToClientEvents,
-} from "@app/shared";
+import type { NotificationChanged } from "@app/shared";
 
 import { useAuth } from "@/features/auth";
 import {
@@ -19,11 +14,15 @@ import {
   getNotificationsControllerFindMineQueryOptions,
   notificationsControllerFindMine,
   notificationsControllerMarkRead,
-  sessionQueryKey,
   type Notification,
   type NotificationRead,
 } from "@/shared/api";
-import { API_URL, ROUTES } from "@/shared/config";
+import { ROUTES } from "@/shared/config";
+import {
+  getActiveConnection,
+  getSocket,
+  type ActiveRealtimeConnection,
+} from "@/shared/realtime";
 
 export function InviteNotificationListener() {
   const { data: user } = useAuth();
@@ -43,10 +42,7 @@ export function InviteNotificationListener() {
   useEffect(() => {
     if (!userId) return;
 
-    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(
-      API_URL,
-      { transports: ["websocket"], autoConnect: false },
-    );
+    const socket = getSocket();
     const invitations = {
       queryKey: getInvitationsControllerFindMineQueryKey(),
     };
@@ -56,14 +52,14 @@ export function InviteNotificationListener() {
     const pending = new Map<string, AbortController>();
     const displayed = new Set<string>();
     let stopped = false;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
     async function refreshLists(
+      connection: ActiveRealtimeConnection,
       lists: QueryFilters[] = [invitations, notificationList],
     ) {
       // Invalidation can reuse the first in-flight request if the cache is empty.
       await Promise.all(lists.map((list) => queryClient.cancelQueries(list)));
-      if (stopped) return;
+      if (stopped || !connection.isCurrent()) return;
       await Promise.all(
         lists.map((list) => queryClient.invalidateQueries(list)),
       );
@@ -104,7 +100,10 @@ export function InviteNotificationListener() {
     }
     resetToastsRef.current = resetToasts;
 
-    async function showInvitation(invitationId: string) {
+    async function showInvitation(
+      connection: ActiveRealtimeConnection,
+      invitationId: string,
+    ) {
       if (
         !canShowToast() ||
         pending.has(invitationId) ||
@@ -121,7 +120,13 @@ export function InviteNotificationListener() {
         const notification = notifications.find(
           (item) => item.data.invitationId === invitationId && !item.readAt,
         );
-        if (!notification || request.signal.aborted || !canShowToast()) return;
+        if (
+          !notification ||
+          request.signal.aborted ||
+          !connection.isCurrent() ||
+          !canShowToast()
+        )
+          return;
 
         displayed.add(invitationId);
         toast(`Вас пригласили в «${notification.data.workspace.name}»`, {
@@ -155,47 +160,36 @@ export function InviteNotificationListener() {
     }
 
     function onChange({ kind, invitationId }: NotificationChanged) {
-      void refreshLists(kind === "read" ? [notificationList] : undefined);
+      const connection = getActiveConnection();
+      if (connection?.socket !== socket) return;
+
+      void refreshLists(
+        connection,
+        kind === "read" ? [notificationList] : undefined,
+      );
       if (kind === "created") {
-        void showInvitation(invitationId);
+        void showInvitation(connection, invitationId);
       } else {
         dismiss(invitationId);
       }
     }
 
-    function reconnectIfRefused() {
-      if (socket.active || stopped || retryTimer !== undefined) return;
-      retryTimer = setTimeout(() => {
-        retryTimer = undefined;
-        void queryClient
-          .refetchQueries({ queryKey: sessionQueryKey })
-          .then(() => {
-            if (
-              !stopped &&
-              queryClient.getQueryData<{ id: string }>(sessionQueryKey)?.id ===
-                userId
-            ) {
-              socket.connect();
-            }
-          });
-      }, 3000);
+    function onConnect() {
+      const connection = getActiveConnection();
+      if (connection?.socket === socket) void refreshLists(connection);
     }
 
     socket.on("notification:changed", onChange);
-    socket.on("connect", refreshLists);
-    socket.on("connect_error", reconnectIfRefused);
-    socket.on("disconnect", () => {
-      resetToasts();
-      reconnectIfRefused();
-    });
-    socket.connect();
+    socket.on("connect", onConnect);
+    socket.on("disconnect", resetToasts);
+    onConnect();
 
     return () => {
       stopped = true;
       resetToastsRef.current = null;
-      clearTimeout(retryTimer);
-      socket.removeAllListeners();
-      socket.disconnect();
+      socket.off("notification:changed", onChange);
+      socket.off("connect", onConnect);
+      socket.off("disconnect", resetToasts);
       resetToasts();
     };
   }, [queryClient, router, userId]);

@@ -21,6 +21,14 @@ export default defineConfig([
     },
   },
   {
+    // KAN-111: временное исключение до согласования архитектуры с командой.
+    // Открытие личной переписки — самостоятельное пользовательское действие.
+    files: ["./src/features/open-direct-message/**"],
+    rules: {
+      "fsd/insignificant-slice": "off",
+    },
+  },
+  {
     ignores: ["./src/shared/api/generated/**"],
   },
 ]);

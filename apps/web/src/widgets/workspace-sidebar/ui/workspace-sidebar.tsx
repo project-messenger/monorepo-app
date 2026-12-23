@@ -13,15 +13,18 @@ import { SidebarFooter } from "./sidebar-footer";
 import { SidebarNav } from "./sidebar-nav";
 import { WorkspaceSwitcherMenu } from "./workspace-switcher-menu";
 
-type WorkspaceSidebarContentProps =
+type WorkspaceSidebarContentProps = (
   | { mode?: "workspace"; workspaceId: string }
-  | { mode: "overview"; workspaceId?: never };
+  | { mode: "overview"; workspaceId?: never }
+) & {
+  onNavigate?: () => void;
+};
 
 const sidebarContentVariants = cva("flex h-full min-h-0 flex-col bg-sidebar", {
   variants: { mode: { workspace: "gap-4 p-3", overview: "gap-6 px-4 py-6" } },
 });
 const sidebarVariants = cva("sticky top-0 hidden h-svh shrink-0 lg:block", {
-  variants: { mode: { workspace: "w-[15.625rem]", overview: "w-[15rem]" } },
+  variants: { mode: { workspace: "w-62.5", overview: "w-60" } },
   defaultVariants: { mode: "workspace" },
 });
 
@@ -30,10 +33,11 @@ const sidebarVariants = cva("sticky top-0 hidden h-svh shrink-0 lg:block", {
  * на узких экранах.
  */
 function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
-  const { workspaceId, mode = "workspace" } = props;
+  const { workspaceId, mode = "workspace", onNavigate } = props;
   const overview = mode === "overview";
 
   const {
+    hasSession,
     userName,
     workspaces,
     isLoading,
@@ -44,6 +48,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
     refetch,
   } = useWorkspaceSidebarData(workspaceId, overview);
   const canCreate = canCreateProject(currentWorkspace?.role);
+  const canViewDirectMessages = hasSession && currentWorkspace !== undefined;
   const logoLinkClassName = cn(
     "inline-flex w-fit rounded-sm text-sidebar-foreground outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring",
     overview ? "ml-1.5" : "px-2",
@@ -64,9 +69,14 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
         onRetry={() => void refetch()}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 scrollbar-thin scrollbar-thumb-sidebar-muted-foreground scrollbar-track-transparent overflow-y-auto">
         {!overview && workspaceId !== undefined && (
-          <SidebarNav workspaceId={workspaceId} canCreate={canCreate} />
+          <SidebarNav
+            workspaceId={workspaceId}
+            canCreate={canCreate}
+            canViewDirectMessages={canViewDirectMessages}
+            onNavigate={onNavigate}
+          />
         )}
       </div>
 

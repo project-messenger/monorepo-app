@@ -10,22 +10,29 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function mockInvitationSocket(page: Page) {
-  const ready = Promise.withResolvers<(invitationId: string) => void>();
+  const ready = Promise.withResolvers<{
+    notify: (invitationId: string) => void;
+    close: () => Promise<void>;
+  }>();
+  let connectionCount = 0;
   await page.routeWebSocket("**/socket.io/**", (socket) => {
+    connectionCount++;
     socket.send(
       '0{"sid":"engine","upgrades":[],"pingInterval":25000,"pingTimeout":20000}',
     );
     socket.onMessage((packet) => {
       if (packet !== "40") return;
       socket.send('40{"sid":"recipient"}');
-      ready.resolve((invitationId) =>
-        socket.send(
-          `42${JSON.stringify(["notification:changed", { kind: "created", invitationId }])}`,
-        ),
-      );
+      ready.resolve({
+        notify: (invitationId) =>
+          socket.send(
+            `42${JSON.stringify(["notification:changed", { kind: "created", invitationId }])}`,
+          ),
+        close: () => socket.close({ code: 1001 }),
+      });
     });
   });
-  return { ready: ready.promise };
+  return { ready: ready.promise, getConnectionCount: () => connectionCount };
 }
 
 test("the invitation toast can be deferred or opened from a workspace", async ({
@@ -95,7 +102,7 @@ test("the invitation toast can be deferred or opened from a workspace", async ({
   ).toBeVisible();
   await expect(page.getByRole("tab", { name: /Участники\s*1/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Дизайн" })).toBeVisible();
-  const notify = await socket.ready;
+  const { notify } = await socket.ready;
 
   function invite(id: string, name: string) {
     invitations.push({
@@ -125,6 +132,7 @@ test("the invitation toast can be deferred or opened from a workspace", async ({
   await expect(
     page.getByRole("button", { name: "Принять приглашение в Orbital" }),
   ).toBeVisible();
+  expect(socket.getConnectionCount()).toBe(1);
 });
 
 test("an invitation received during the first overview request appears without a toast", async ({
@@ -168,7 +176,7 @@ test("an invitation received during the first overview request appears without a
   await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
   try {
     await started.promise;
-    const notify = await socket.ready;
+    const { notify } = await socket.ready;
     created = true;
     notify(first);
     await expect(
@@ -182,4 +190,33 @@ test("an invitation received during the first overview request appears without a
   } finally {
     release.resolve();
   }
+});
+
+test("the overview fetches invitations missed while the shared socket reconnects", async ({
+  page,
+}) => {
+  const socket = await mockInvitationSocket(page);
+  const invitation = {
+    id: first,
+    workspace: { id: "studio", name: "Studio" },
+    role: "member",
+    createdAt: "2026-12-21T18:00:00Z",
+  };
+  await page.route("**/api/invitations", (route) =>
+    route.fulfill({
+      json: socket.getConnectionCount() > 1 ? [invitation] : [],
+    }),
+  );
+
+  await page.goto("/overview");
+  const { close } = await socket.ready;
+  await expect(page.getByText(/Пока нет пространств/)).toBeVisible();
+  expect(socket.getConnectionCount()).toBe(1);
+  await close();
+
+  await expect(
+    page.getByRole("button", { name: "Принять приглашение в Studio" }),
+  ).toBeVisible();
+  expect(socket.getConnectionCount()).toBe(2);
+  await expect(page.getByText("Вас пригласили в «Studio»")).toHaveCount(0);
 });

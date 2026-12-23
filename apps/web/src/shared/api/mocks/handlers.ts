@@ -42,9 +42,6 @@ const workspaceHandlers: RequestHandler[] = [
   http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
     HttpResponse.json([]),
   ),
-  http.get(`${API_URL}/api/workspaces/:workspaceId/direct-messages`, () =>
-    HttpResponse.json([]),
-  ),
 ];
 
 // Обработчики MSW по умолчанию для тестов и Storybook.
