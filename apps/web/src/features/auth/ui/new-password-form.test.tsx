@@ -173,6 +173,40 @@ describe("NewPasswordForm", () => {
     ]);
   });
 
+  it("offers an explicit login action when the session check fails", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    renderForm(
+      "account-reset-token",
+      queryClient,
+      http.get(meUrl, () =>
+        HttpResponse.json({ message: "Internal error" }, { status: 500 }),
+      ),
+    );
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Пароль изменён. Продолжите в приложение или войдите снова.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Вернуться в приложение" }),
+    ).toHaveAttribute("href", "/overview");
+    expect(
+      screen.getByRole("link", { name: "Вернуться ко входу" }),
+    ).toHaveAttribute("href", "/login");
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+
   it("disables the password field and submit button while the request is pending", async () => {
     const user = userEvent.setup();
     let releaseRequest: () => void = () => {};

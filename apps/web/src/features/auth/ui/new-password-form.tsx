@@ -44,6 +44,7 @@ export function NewPasswordForm({ token }: { token: string }) {
           {passwordResetCopy.reset.returnToApp}
           <ArrowRight data-icon="inline-end" aria-hidden="true" />
         </Button>
+        {completionState === "session-check-failed" && <ReturnToLoginLink />}
       </>
     );
   }
