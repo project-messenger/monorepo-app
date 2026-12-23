@@ -151,13 +151,46 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
 Долгую миграцию сначала проверьте отдельно и согласуйте изменение лимита; таймаут не откатывает
 уже применённые предыдущими деплоями миграции.
 
+### Резервная сверка на VDS
+
+Таймер systemd запускает ту же доверенную команду примерно через две минуты после загрузки VDS и
+каждые 15 минут. Для этого нужны исходящие подключения к GitHub и GHCR. Если образ для зелёного CI
+ещё публикуется, следующая сверка повторит попытку. `flock` сериализует вызовы таймера и Actions,
+а `/etc/messenger-dev/deploy-paused` приостанавливает оба способа доставки.
+
+Обновите доверенную команду из проверенного `main`, затем доставьте оба файла из
+[`deploy/dev/systemd/`](./dev/systemd/) на VDS. Из каталога с этими файлами выполните:
+
+```sh
+sudo systemd-analyze verify ./messenger-dev-deploy.service ./messenger-dev-deploy.timer
+sudo install -o root -g root -m 644 messenger-dev-deploy.service messenger-dev-deploy.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now messenger-dev-deploy.timer
+systemctl list-timers messenger-dev-deploy.timer
+```
+
+Если VDS уже загрузился больше двух минут назад, первая сверка может начаться сразу после включения.
+После запуска от таймера проверьте, что при актуальном здоровом релизе выведен `UNCHANGED_SHA`,
+а при доставке новой версии `current.json` содержит ожидаемый SHA и `/api/ready` отвечает успешно:
+
+```sh
+sudo journalctl -u messenger-dev-deploy.service -n 50 --no-pager
+sudo cat /var/lib/messenger-dev/current.json
+curl --fail https://95.182.102.76/api/ready
+```
+
+Плановую сверку в Actions можно убрать после проверки, что таймер доставляет опубликованный образ
+самостоятельно. Запуски после успешного CI main и вручную остаются.
+Для остановки будущих сверок на VDS выполните `sudo systemctl disable --now messenger-dev-deploy.timer`.
+
 ### Лимит GitHub API на VDS
 
 Команда на VDS запускается через `env -i` и выбирает успешный CI без `GH_TOKEN`; токен Actions
 ей не передаётся. Токен входа в GHCR используется Docker отдельно. Анонимный GitHub REST API имеет
 [лимит 60 запросов в час на исходящий IP](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-unauthenticated-users).
-Один выбор версии читает от одной до десяти страниц, поэтому четыре плановые сверки в час — это
-4–40 запросов, плюс ручные запуски и другие обращения с того же IP.
+Один выбор версии читает от одной до десяти страниц, поэтому каждый источник плановых сверок
+с интервалом 15 минут добавляет 4–40 запросов в час. Пока работают оба расписания, учитывайте
+расход обоих, плюс запуски после CI, ручные запуски и другие обращения с того же IP.
 
 При исчерпании лимита выбор версии и workflow завершаются ошибкой до обновления контейнеров;
 следующая плановая сверка попробует снова. Для диагностики выполните **на VDS**:

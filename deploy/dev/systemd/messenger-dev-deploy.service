@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile the shared Messenger dev deployment
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service
+ConditionPathExists=!/etc/messenger-dev/deploy-paused
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/messenger-dev-deploy
