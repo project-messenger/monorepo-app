@@ -7,6 +7,7 @@ import {
   SyncMessagesPayloadSchema,
   type MessageError,
 } from "./schemas/message.ts";
+import { NotificationChangedSchema } from "./schemas/notification.ts";
 import {
   BoardColumnSchema,
   TaskCardSchema,
@@ -24,7 +25,7 @@ import {
  * `docs/websocket.md` by `pnpm --filter @app/shared docs:generate`.
  *
  * This is the only place where event descriptions live; names and schemas
- * still belong to `socket-events.ts` and `schemas/message.ts`. The mapped
+ * still belong to `socket-events.ts` and `schemas/`. The mapped
  * `satisfies` types below make a missing or extra event a type error, and
  * the schema types must match the event's payload and ack.
  */
@@ -184,6 +185,20 @@ export const serverToClientEventDocs = {
         replyParticipantIds:
           "Для корня — уникальные `userId` авторов ответов, от недавних к ранним; у ответа всегда `[]`.",
         createdAt: "Время создания, ISO 8601.",
+      },
+    },
+  },
+  "notification:changed": {
+    summary: "Изменилось уведомление о приглашении. Событие получают все соединения адресата.",
+    notes: [
+      "Событие отправляется после фиксации изменения в БД. Перечитайте уведомления и входящие приглашения по HTTP также после подключения и переподключения.",
+    ],
+    payload: {
+      schema: NotificationChangedSchema,
+      typeName: "NotificationChanged",
+      fields: {
+        kind: "Создано (`created`), прочитано (`read`) или удалено (`removed`).",
+        invitationId: "UUID входящего приглашения.",
       },
     },
   },

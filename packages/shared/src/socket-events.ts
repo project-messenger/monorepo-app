@@ -6,6 +6,7 @@ import type {
   SyncMessagesAck,
   SyncMessagesPayload,
 } from './schemas/message.ts';
+import type { NotificationChanged } from './schemas/notification.ts';
 import type {
   BoardColumn,
   TaskCard,
@@ -76,6 +77,7 @@ export interface ServerToClientEvents {
    * `message:sync`. An older or repeated number is not a gap.
    */
   'message:new': (message: Message) => void;
+  'notification:changed': (change: NotificationChanged) => void;
   /** A task was created in the project (KAN-121). */
   'task:created': (task: TaskCard) => void;
   /** A task changed: fields, status, assignee, due date, priority or blocking. */

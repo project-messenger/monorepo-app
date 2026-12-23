@@ -7,6 +7,7 @@ export * from "./groups/groups.ts";
 export * from "./health/health.ts";
 export * from "./invitations/invitations.ts";
 export * from "./members/members.ts";
+export * from "./notifications/notifications.ts";
 export * from "./project-members/project-members.ts";
 export * from "./projects/projects.ts";
 export * from "./readiness/readiness.ts";

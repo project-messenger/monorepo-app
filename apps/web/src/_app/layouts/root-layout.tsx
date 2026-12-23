@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
+import { Suspense } from "react";
 import "../styles/globals.css";
 import { cn } from "@/shared/lib/utils";
 import { ThemeProvider } from "next-themes";
@@ -7,6 +8,7 @@ import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { Toaster } from "@/shared/ui/sonner";
 import { AuthProvider } from "@/features/auth";
+import { InviteNotificationListener } from "../api/invite-notification-listener";
 import { QueryProvider } from "../api/query-provider";
 import { RealtimeConnection } from "../api/realtime/realtime-connection";
 
@@ -56,6 +58,9 @@ export function RootLayout({ children }: LayoutProps<"/">) {
             <QueryProvider>
               <AuthProvider>
                 <RealtimeConnection />
+                <Suspense fallback={null}>
+                  <InviteNotificationListener />
+                </Suspense>
                 {children}
               </AuthProvider>
             </QueryProvider>
