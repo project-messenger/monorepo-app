@@ -47,6 +47,7 @@ export const PR_COLUMNS = {
   checksUpdatedAt: githubPullRequests.checksUpdatedAt,
   checksNotifiedSha: githubPullRequests.checksNotifiedSha,
   checksNotifiedState: githubPullRequests.checksNotifiedState,
+  openedProcessedAt: githubPullRequests.openedProcessedAt,
   mergeProcessedAt: githubPullRequests.mergeProcessedAt,
   createdAt: githubPullRequests.createdAt,
   updatedAt: githubPullRequests.updatedAt,
@@ -74,6 +75,7 @@ export interface GithubPullRequestRow {
   checksUpdatedAt: Date | null;
   checksNotifiedSha: string | null;
   checksNotifiedState: 'pending' | 'success' | 'failure' | 'neutral' | null;
+  openedProcessedAt: Date | null;
   mergeProcessedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -243,7 +245,16 @@ export async function upsertPullRequest(
     closedAt: snapshot.closedAt,
   };
   if (existing) {
-    if (snapshot.updatedAt.getTime() < existing.updatedAt.getTime()) {
+    const snapshotTime = snapshot.updatedAt.getTime();
+    const existingTime = existing.updatedAt.getTime();
+    // Equal timestamps are common with GitHub's second precision. A stale
+    // `reopened`/`closed` snapshot must not replace an already merged PR, but
+    // a legitimate merge after an open snapshot with the same time must pass.
+    const regressesMerge = existing.state === 'merged' && !snapshot.merged;
+    if (
+      snapshotTime < existingTime ||
+      (snapshotTime === existingTime && regressesMerge)
+    ) {
       return { row: existing, stale: true, headChanged: false };
     }
     const headChanged = existing.headSha !== snapshot.headSha;

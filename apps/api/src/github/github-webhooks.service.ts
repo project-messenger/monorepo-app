@@ -75,6 +75,7 @@ const CONNECTION_COLUMNS = {
   installationId: githubConnections.installationId,
   channelId: githubConnections.channelId,
   ...CONNECTION_REPOSITORY_COLUMNS,
+  repositoryUpdatedAt: githubConnections.repositoryUpdatedAt,
   openedStatusId: githubConnections.openedStatusId,
   reopenedStatusId: githubConnections.reopenedStatusId,
   mergedStatusId: githubConnections.mergedStatusId,
@@ -85,6 +86,7 @@ type ConnectionRecord = GithubRepositorySource & {
   id: string;
   projectId: string;
   installationId: string;
+  repositoryUpdatedAt: Date | null;
   channelId: string;
   openedStatusId: string | null;
   reopenedStatusId: string | null;
@@ -210,6 +212,8 @@ interface RepositoryMetadata {
   isPrivate: boolean;
   defaultBranch: string;
   htmlUrl: string;
+  /** GitHub `repository.updated_at`: orders repository metadata events. */
+  updatedAt: Date;
 }
 
 /**
@@ -239,11 +243,13 @@ function parseRepositoryMetadata(repository: JsonObject): RepositoryMetadata {
       : '';
   const htmlUrl =
     typeof repository.html_url === 'string' ? repository.html_url : '';
+  const updatedAt = parseDate(repository.updated_at);
   if (
     !fullName ||
     typeof repository.private !== 'boolean' ||
     !defaultBranch ||
-    !htmlUrl.startsWith('https://github.com/')
+    !htmlUrl.startsWith('https://github.com/') ||
+    !updatedAt
   ) {
     throw invalidPayload();
   }
@@ -252,6 +258,7 @@ function parseRepositoryMetadata(repository: JsonObject): RepositoryMetadata {
     isPrivate: repository.private,
     defaultBranch,
     htmlUrl,
+    updatedAt,
   };
 }
 
@@ -626,6 +633,7 @@ export class GithubWebhooksService {
       headSha,
       'check_suite',
       id,
+      id,
       state,
       eventAt,
     );
@@ -649,7 +657,8 @@ export class GithubWebhooksService {
     }
     const state = checkStateFromStatus(payload.state);
     const eventAt = parseDate(payload.updated_at);
-    if (!eventAt) throw invalidPayload();
+    const statusId = parseNumericId(payload.id);
+    if (!eventAt || !statusId) throw invalidPayload();
     const context = await this.lockConnectionForRepository(tx, repositoryId);
     if (!context) return emptyEffects();
     const metadata = parseOptionalRepositoryMetadata(payload.repository);
@@ -663,6 +672,7 @@ export class GithubWebhooksService {
       headSha,
       'status',
       externalKey,
+      statusId,
       state,
       eventAt,
     );
@@ -734,17 +744,41 @@ export class GithubWebhooksService {
    * Only a `repository` event may change repository metadata or make a
    * repository public again. PR and check payloads may carry a newer privacy
    * flag, so they can tighten public → private at once, but never loosen a
-   * connection privatized by a newer event.
+   * connection privatized by a newer event. `repository.updated_at` is the
+   * GitHub event time used as a watermark; the local connection `updatedAt`
+   * only reflects a database write and cannot order GitHub deliveries.
    */
   private async tightenConnectionRepository(
     tx: Transaction,
     connection: ConnectionRecord,
     metadata: RepositoryMetadata,
   ): Promise<ConnectionRecord> {
-    if (!metadata.isPrivate || connection.repositoryPrivate) return connection;
+    if (!metadata.isPrivate) return connection;
+    const watermark = connection.repositoryUpdatedAt;
+    if (
+      watermark !== null &&
+      metadata.updatedAt.getTime() < watermark.getTime()
+    ) {
+      return connection;
+    }
+    if (
+      connection.repositoryPrivate &&
+      watermark !== null &&
+      metadata.updatedAt.getTime() === watermark.getTime()
+    ) {
+      return connection;
+    }
+    const nextWatermark =
+      watermark !== null && watermark.getTime() > metadata.updatedAt.getTime()
+        ? watermark
+        : metadata.updatedAt;
     const [updated] = await tx
       .update(githubConnections)
-      .set({ repositoryPrivate: true, updatedAt: new Date() })
+      .set({
+        repositoryPrivate: true,
+        repositoryUpdatedAt: nextWatermark,
+        updatedAt: new Date(),
+      })
       .where(eq(githubConnections.id, connection.id))
       .returning(CONNECTION_COLUMNS);
     return updated ?? connection;
@@ -756,6 +790,25 @@ export class GithubWebhooksService {
     metadata: RepositoryMetadata,
     installationId?: string,
   ): Promise<ConnectionRecord> {
+    const watermark = connection.repositoryUpdatedAt;
+    if (
+      watermark !== null &&
+      metadata.updatedAt.getTime() < watermark.getTime()
+    ) {
+      return connection;
+    }
+    const loosensPrivacy = connection.repositoryPrivate && !metadata.isPrivate;
+    if (
+      loosensPrivacy &&
+      (watermark === null ||
+        metadata.updatedAt.getTime() <= watermark.getTime())
+    ) {
+      return connection;
+    }
+    const nextWatermark =
+      watermark !== null && watermark.getTime() > metadata.updatedAt.getTime()
+        ? watermark
+        : metadata.updatedAt;
     const installationChanged =
       installationId !== undefined &&
       installationId !== connection.installationId;
@@ -763,7 +816,8 @@ export class GithubWebhooksService {
       metadata.fullName !== connection.repositoryFullName ||
       metadata.isPrivate !== connection.repositoryPrivate ||
       metadata.defaultBranch !== connection.repositoryDefaultBranch ||
-      metadata.htmlUrl !== connection.repositoryHtmlUrl;
+      metadata.htmlUrl !== connection.repositoryHtmlUrl ||
+      watermark?.getTime() !== nextWatermark.getTime();
     if (!installationChanged && !metadataChanged) return connection;
     const [updated] = await tx
       .update(githubConnections)
@@ -772,6 +826,7 @@ export class GithubWebhooksService {
         repositoryPrivate: metadata.isPrivate,
         repositoryDefaultBranch: metadata.defaultBranch,
         repositoryHtmlUrl: metadata.htmlUrl,
+        repositoryUpdatedAt: nextWatermark,
         ...(installationChanged ? { installationId } : {}),
         updatedAt: new Date(),
       })
@@ -931,11 +986,16 @@ export class GithubWebhooksService {
     headSha: string,
     kind: CheckKind,
     externalKey: string,
+    eventId: string,
     state: CheckState,
     eventAt: Date,
   ): Promise<WebhookEffects> {
     const [existing] = await tx
-      .select({ updatedAt: githubChecks.updatedAt })
+      .select({
+        updatedAt: githubChecks.updatedAt,
+        state: githubChecks.state,
+        eventId: githubChecks.eventId,
+      })
       .from(githubChecks)
       .where(
         and(
@@ -946,7 +1006,10 @@ export class GithubWebhooksService {
         ),
       )
       .limit(1);
-    if (existing && eventAt.getTime() < existing.updatedAt.getTime()) {
+    if (
+      existing &&
+      !shouldReplaceCheck(existing, { updatedAt: eventAt, state, eventId })
+    ) {
       return emptyEffects();
     }
     await tx
@@ -956,6 +1019,7 @@ export class GithubWebhooksService {
         headSha,
         kind,
         externalKey,
+        eventId,
         state,
         updatedAt: eventAt,
       })
@@ -966,7 +1030,7 @@ export class GithubWebhooksService {
           githubChecks.kind,
           githubChecks.externalKey,
         ],
-        set: { state, updatedAt: eventAt },
+        set: { eventId, state, updatedAt: eventAt },
       });
     const summary = await recomputeChecksSummary(tx, connection.id, headSha);
     if (!summary) return emptyEffects();
@@ -1019,6 +1083,37 @@ export class GithubWebhooksService {
     }
     return effects;
   }
+}
+
+interface StoredCheckOrder {
+  updatedAt: Date;
+  state: CheckState;
+  eventId: string | null;
+}
+
+/**
+ * Orders check events. `updated_at` wins when it differs. At GitHub's
+ * second-precision equal timestamp, a newer run id (`status.id`; for a check
+ * suite the same suite id is its run) wins, so a legitimate rerun is not
+ * blocked. For the same run, a final conclusion beats a delayed `pending`.
+ */
+function shouldReplaceCheck(
+  existing: StoredCheckOrder,
+  incoming: StoredCheckOrder,
+): boolean {
+  const timeDiff = incoming.updatedAt.getTime() - existing.updatedAt.getTime();
+  if (timeDiff !== 0) return timeDiff > 0;
+  if (
+    incoming.eventId !== null &&
+    existing.eventId !== null &&
+    incoming.eventId !== existing.eventId
+  ) {
+    return BigInt(incoming.eventId) > BigInt(existing.eventId);
+  }
+  const existingFinal = existing.state !== 'pending';
+  const incomingFinal = incoming.state !== 'pending';
+  if (existingFinal !== incomingFinal) return incomingFinal;
+  return false;
 }
 
 async function nextTaskPosition(

@@ -27,6 +27,7 @@ function pr(
     checksUpdatedAt: null,
     checksNotifiedSha: null,
     checksNotifiedState: null,
+    openedProcessedAt: null,
     mergeProcessedAt: null,
     createdAt: new Date('2026-12-22T10:00:00Z'),
     updatedAt: new Date('2026-12-22T11:00:00Z'),
@@ -70,7 +71,7 @@ const publicConnection = {
 
 describe('GithubNotificationsService', () => {
   it('posts a safe private PR opened root and remembers the thread root', async () => {
-    const fake = fakeDatabase([[{ number: 1 }, { number: 2 }], [], []]);
+    const fake = fakeDatabase([[{ number: 1 }, { number: 2 }], [], [], []]);
     const root = message({ text: 'PR по задаче GIT-1, GIT-2 открыт.' });
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) =>
@@ -107,6 +108,73 @@ describe('GithubNotificationsService', () => {
             ?.rootMessageId === root.id,
       ),
     ).toBe(true);
+    expect(
+      fake.queries.find((query) => query.kind === 'update')?.args.set,
+    ).toEqual({ openedProcessedAt: expect.any(Date) });
+  });
+
+  it('posts a delayed opened event in the existing thread instead of dropping it', async () => {
+    const fake = fakeDatabase([
+      [{ number: 7 }],
+      [{ rootMessageId: 'm-1' }],
+      [],
+    ]);
+    const addIntegrationMessage = vi.fn(
+      async (
+        _tx: unknown,
+        conversationId: string,
+        text: string,
+        parentId?: string,
+      ) => message({ conversationId, text, parentId }),
+    );
+    const service = new GithubNotificationsService({
+      addIntegrationMessage,
+    } as unknown as MessagesService);
+
+    const messages = await service.notifyOpened(
+      fake.db as never,
+      project,
+      privateConnection,
+      pr(),
+    );
+
+    expect(messages).toHaveLength(1);
+    expect(addIntegrationMessage).toHaveBeenCalledWith(
+      fake.db,
+      'channel-1',
+      'PR по задаче GIT-7 открыт.',
+      'm-1',
+    );
+    expect(
+      fake.queries.some(
+        (query) =>
+          query.kind === 'insert' &&
+          (query.args.values as { rootMessageId?: string } | undefined)
+            ?.rootMessageId !== undefined,
+      ),
+    ).toBe(false);
+    expect(
+      fake.queries.find((query) => query.kind === 'update')?.args.set,
+    ).toEqual({ openedProcessedAt: expect.any(Date) });
+  });
+
+  it('does not post opened again after it was processed', async () => {
+    const fake = fakeDatabase([]);
+    const addIntegrationMessage = vi.fn();
+    const service = new GithubNotificationsService({
+      addIntegrationMessage,
+    } as unknown as MessagesService);
+
+    await expect(
+      service.notifyOpened(
+        fake.db as never,
+        project,
+        privateConnection,
+        pr({ openedProcessedAt: new Date() }),
+      ),
+    ).resolves.toEqual([]);
+    expect(addIntegrationMessage).not.toHaveBeenCalled();
+    expect(fake.queries).toEqual([]);
   });
 
   it('posts a public PR reply under the existing root with title, author and checks', async () => {

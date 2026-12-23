@@ -44,6 +44,12 @@ export const githubConnections = pgTable(
     repositoryPrivate: boolean('repository_private').notNull(),
     repositoryDefaultBranch: text('repository_default_branch').notNull(),
     repositoryHtmlUrl: text('repository_html_url').notNull(),
+    // GitHub `repository.updated_at` of the newest repository metadata applied
+    // to this connection, so a delayed `repository` webhook cannot loosen
+    // visibility or roll metadata back.
+    repositoryUpdatedAt: timestamp('repository_updated_at', {
+      withTimezone: true,
+    }),
     channelId: uuid('channel_id').notNull(),
     // A column of this project, or null for "do not change the task status".
     openedStatusId: uuid('opened_status_id'),
@@ -159,6 +165,9 @@ export const githubPullRequests = pgTable(
     // earlier success must still reach the PR thread).
     checksNotifiedSha: text('checks_notified_sha'),
     checksNotifiedState: githubChecksState('checks_notified_state'),
+    // When the opened notification was posted; a late `opened` still reaches
+    // the thread if another event created its root first.
+    openedProcessedAt: timestamp('opened_processed_at', { withTimezone: true }),
     // When the merge outcome (message and automatic status transition) was
     // processed; a late stale webhook still applies a merge not yet handled.
     mergeProcessedAt: timestamp('merge_processed_at', { withTimezone: true }),
@@ -224,6 +233,9 @@ export const githubChecks = pgTable(
     headSha: text('head_sha').notNull(),
     kind: githubCheckKind('kind').notNull(),
     externalKey: text('external_key').notNull(),
+    // GitHub id of the event/run (`check_suite.id` or `status.id`), used to
+    // order two events that share the same second-precision `updated_at`.
+    eventId: bigint('event_id', { mode: 'string' }),
     state: githubChecksState('state').notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -248,6 +260,10 @@ export const githubChecks = pgTable(
     check(
       'github_checks_head_sha_length',
       sql`char_length(${t.headSha}) BETWEEN 40 AND 64`,
+    ),
+    check(
+      'github_checks_event_id_positive',
+      sql`${t.eventId} IS NULL OR ${t.eventId} > 0`,
     ),
   ],
 );
