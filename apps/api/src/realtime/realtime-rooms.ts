@@ -1,6 +1,7 @@
 import type {
   BoardColumn,
   Message,
+  NotificationChanged,
   TaskCard,
   TaskDeletedPayload,
   TaskMoveResult,
@@ -47,6 +48,11 @@ export class RealtimeRooms {
     const from = userRoom(userId);
     this.server.local.in(from).socketsLeave([...rooms]);
     this.server.in(from).socketsLeave([...rooms]);
+  }
+
+  /** Sends a notification change to all the recipient's connections. */
+  emitNotificationChanged(userId: string, change: NotificationChanged): void {
+    this.server?.to(userRoom(userId)).emit('notification:changed', change);
   }
 
   /**

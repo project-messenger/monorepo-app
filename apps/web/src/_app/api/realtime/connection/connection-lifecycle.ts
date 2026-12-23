@@ -1,0 +1,287 @@
+import type { Message, SocketException } from "@app/shared";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  updateMessageHistory,
+  updateDirectMessagesCache,
+  refreshDirectMessagesLists,
+} from "@/entities/conversation";
+
+import { sessionQueryKey, type User } from "@/shared/api";
+import {
+  disposeSocket,
+  getSocket,
+  getActiveConnection,
+  registerActiveConnection,
+  useConnectionStore,
+} from "@/shared/realtime";
+
+import { recoverSession } from "./session-recovery";
+import { createMessageSyncManager } from "../sync/message-sync-manager";
+
+const RETRY_DELAY_MS = 3_000;
+const DISCONNECT_TIMEOUT_MS = 3_000;
+
+type SetupRealtimeConnectionOptions = {
+  userId: string;
+  queryClient: QueryClient;
+};
+
+/** Управляет жизненным циклом Socket.IO-соединения. */
+function setupRealtimeConnection(
+  options: SetupRealtimeConnectionOptions,
+): () => void {
+  const { userId, queryClient } = options;
+
+  const socket = getSocket();
+  const { setStatus } = useConnectionStore.getState();
+
+  const abortController = new AbortController();
+  const { signal } = abortController;
+
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let isRecovering = false;
+  let unregisterActiveConnection: (() => void) | undefined;
+
+  function isCurrentSession() {
+    return (
+      !signal.aborted &&
+      queryClient.getQueryData<User | null>(sessionQueryKey)?.id === userId
+    );
+  }
+
+  const messageSyncManager = createMessageSyncManager({
+    socket,
+    queryClient,
+    isCurrentSession: () => !isRecovering && isCurrentSession(),
+  });
+
+  function clearRetryTimer() {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+
+  function clearDisconnectTimer() {
+    clearTimeout(disconnectTimer);
+    disconnectTimer = undefined;
+  }
+
+  function clearActiveConnection() {
+    unregisterActiveConnection?.();
+    unregisterActiveConnection = undefined;
+  }
+
+  function scheduleReconnect() {
+    if (
+      !isCurrentSession() ||
+      isRecovering ||
+      retryTimer !== undefined ||
+      socket.active ||
+      socket.connected
+    ) {
+      return;
+    }
+
+    setStatus("reconnecting");
+
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+
+      if (isCurrentSession() && !socket.active && !socket.connected) {
+        socket.connect();
+      }
+    }, RETRY_DELAY_MS);
+  }
+
+  function finishRecovery() {
+    clearDisconnectTimer();
+    isRecovering = false;
+
+    if (isCurrentSession() && !socket.active && !socket.connected) {
+      socket.connect();
+    }
+  }
+
+  async function checkSession() {
+    const result = await recoverSession(queryClient, userId, signal);
+
+    if (signal.aborted) {
+      return;
+    }
+
+    switch (result) {
+      case "valid":
+        if (socket.connected) {
+          disconnectTimer = setTimeout(() => {
+            disconnectTimer = undefined;
+
+            socket.disconnect();
+            finishRecovery();
+          }, DISCONNECT_TIMEOUT_MS);
+        } else {
+          finishRecovery();
+        }
+        break;
+
+      case "unavailable":
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          void checkSession();
+        }, RETRY_DELAY_MS);
+        break;
+
+      case "expired":
+      case "changed":
+      case "cancelled":
+        socket.disconnect();
+        setStatus("offline");
+        break;
+    }
+  }
+
+  function startRecovery() {
+    if (isRecovering || !isCurrentSession()) {
+      return;
+    }
+
+    isRecovering = true;
+    clearActiveConnection();
+    messageSyncManager.onDisconnect();
+    clearRetryTimer();
+
+    setStatus("reconnecting");
+
+    if (!socket.connected && socket.active) {
+      socket.disconnect();
+    }
+
+    void checkSession();
+  }
+
+  function handleConnect() {
+    if (isRecovering || !isCurrentSession()) {
+      socket.disconnect();
+      return;
+    }
+
+    clearRetryTimer();
+    unregisterActiveConnection = registerActiveConnection(
+      socket,
+      () => !isRecovering && isCurrentSession(),
+    );
+    setStatus("connected");
+
+    messageSyncManager.onConnect();
+    const connection = getActiveConnection();
+
+    if (connection) {
+      refreshDirectMessagesLists(queryClient, connection.isCurrent);
+    }
+  }
+
+  function handleDisconnect(reason: string) {
+    if (signal.aborted) {
+      return;
+    }
+    clearActiveConnection();
+    messageSyncManager.onDisconnect();
+
+    if (isRecovering) {
+      if (socket.active) {
+        socket.disconnect();
+      }
+
+      if (disconnectTimer !== undefined) {
+        finishRecovery();
+      }
+
+      return;
+    }
+
+    if (reason === "io server disconnect") {
+      startRecovery();
+      return;
+    }
+
+    setStatus(socket.active ? "reconnecting" : "offline");
+  }
+
+  function handleConnectError(error: Error) {
+    if (isRecovering) {
+      return;
+    }
+
+    if (error.message === "unauthorized") {
+      startRecovery();
+      return;
+    }
+
+    if (socket.active) {
+      setStatus("reconnecting");
+      return;
+    }
+
+    if (error.message === "unavailable") {
+      scheduleReconnect();
+      return;
+    }
+
+    setStatus("offline");
+  }
+
+  function handleException(error: SocketException) {
+    if (error.statusCode === 401) {
+      startRecovery();
+    }
+  }
+
+  function handleNewMessage(message: Message) {
+    if (isRecovering || !isCurrentSession()) {
+      return;
+    }
+
+    const connection = getActiveConnection();
+
+    if (!connection || connection.socket !== socket) {
+      return;
+    }
+
+    void updateMessageHistory(
+      queryClient,
+      message.conversationId,
+      [message],
+      connection.isCurrent,
+    );
+
+    updateDirectMessagesCache(queryClient, message, connection.isCurrent);
+  }
+
+  socket.on("connect", handleConnect);
+  socket.on("disconnect", handleDisconnect);
+  socket.on("connect_error", handleConnectError);
+  socket.on("exception", handleException);
+  socket.on("message:new", handleNewMessage);
+
+  setStatus("connecting");
+  socket.connect();
+
+  return () => {
+    abortController.abort();
+    clearActiveConnection();
+    messageSyncManager.dispose();
+
+    clearRetryTimer();
+    clearDisconnectTimer();
+
+    socket.off("connect", handleConnect);
+    socket.off("disconnect", handleDisconnect);
+    socket.off("connect_error", handleConnectError);
+    socket.off("exception", handleException);
+    socket.off("message:new", handleNewMessage);
+
+    disposeSocket();
+    setStatus("offline");
+  };
+}
+
+export { setupRealtimeConnection };

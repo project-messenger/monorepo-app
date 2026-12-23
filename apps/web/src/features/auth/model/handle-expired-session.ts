@@ -9,7 +9,7 @@ import { bumpSessionVersion } from "./session-version";
 
 type SessionRouter = Pick<ReturnType<typeof useRouter>, "replace">;
 
-function isPrivateQuery(query: Query): boolean {
+export function isPrivateQuery(query: Query): boolean {
   return (
     query.queryKey[0] !== sessionQueryKey[0] &&
     query.meta?.visibility !== "public"
