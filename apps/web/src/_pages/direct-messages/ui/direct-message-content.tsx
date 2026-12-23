@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { ApiError, useWorkspacesControllerFindMine } from "@/shared/api";
 import { Typography } from "@/shared/ui/typography";
@@ -11,7 +11,6 @@ import { useDirectMessage } from "../model/queries/use-direct-message";
 import { DirectMessageHeader } from "./header/direct-message-header";
 import { DirectMessageBody } from "./body/direct-message-body";
 import { DirectMessagePanel } from "./body/direct-message-panel";
-import { ThreadPanel } from "./thread/thread-panel";
 import { DirectMessageQueryError } from "./errors/direct-message-query-error";
 import { useAvailableHeight } from "../model/layout/use-available-height";
 
@@ -22,7 +21,6 @@ type DirectMessageContentProps = {
 
 function DirectMessageContent(props: DirectMessageContentProps) {
   const { workspaceId, conversationId } = props;
-  const [isThreadOpen, setIsThreadOpen] = useState(true);
   const { containerRef, height } = useAvailableHeight();
 
   const conversationQuery = useDirectMessage(workspaceId, conversationId);
@@ -83,13 +81,7 @@ function DirectMessageContent(props: DirectMessageContentProps) {
             otherUser={conversation.otherUser}
           />
 
-          <DirectMessageBody
-            thread={
-              isThreadOpen ? (
-                <ThreadPanel onClose={() => setIsThreadOpen(false)} />
-              ) : null
-            }
-          >
+          <DirectMessageBody>
             <DirectMessagePanel
               key={conversation.id}
               conversationId={conversation.id}

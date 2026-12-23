@@ -5,7 +5,6 @@ import { Typography } from "@/shared/ui/typography";
 import { Button } from "@/shared/ui/button";
 
 import { MessageList } from "../messages/message-list";
-import { TypingIndicator } from "./typing-indicator";
 import { MessageComposer } from "../message-composer/message-composer";
 import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
@@ -170,40 +169,37 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
       )}
 
       {currentUser && !hasAccessError && (
-        <>
-          <TypingIndicator name={otherUser.name} />
-          <div className="flex flex-col gap-2">
-            <DirectMessageConnectionStatus />
-            {!otherUser.isMember && (
-              <Typography
-                variant="body-small"
-                className="text-muted-foreground"
-              >
-                Переписка доступна только для чтения.
-              </Typography>
-            )}
-            {sendError && (
-              <DirectMessageSendError
-                message={sendError}
-                pendingText={composer.pendingMessage?.payload.text}
-                canRetry={composer.canRetry}
-                onRetry={() => void composer.handleRetry()}
-              />
-            )}
-            <MessageComposer
-              placeholder="Сообщение…"
-              value={composer.draft}
-              onValueChange={composer.handleDraftChange}
-              onSend={() => void composer.handleSend()}
-              canSend={composer.canSend}
-              disabled={
-                !composer.isReady || composer.isSending || !otherUser.isMember
-              }
-              isSending={composer.isSending}
-              validationError={composer.validationError}
+        <div className="flex flex-col gap-2">
+          <DirectMessageConnectionStatus />
+
+          {!otherUser.isMember && (
+            <Typography variant="body-small" className="text-muted-foreground">
+              Переписка доступна только для чтения.
+            </Typography>
+          )}
+
+          {sendError && (
+            <DirectMessageSendError
+              message={sendError}
+              pendingText={composer.pendingMessage?.payload.text}
+              canRetry={composer.canRetry}
+              onRetry={() => void composer.handleRetry()}
             />
-          </div>
-        </>
+          )}
+
+          <MessageComposer
+            placeholder="Сообщение…"
+            value={composer.draft}
+            onValueChange={composer.handleDraftChange}
+            onSend={() => void composer.handleSend()}
+            canSend={composer.canSend}
+            disabled={
+              !composer.isReady || composer.isSending || !otherUser.isMember
+            }
+            isSending={composer.isSending}
+            validationError={composer.validationError}
+          />
+        </div>
       )}
     </div>
   );

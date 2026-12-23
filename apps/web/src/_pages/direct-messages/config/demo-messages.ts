@@ -11,6 +11,7 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
     type: "message",
     id: "message-1",
     item: {
+      variant: "incoming-message",
       authorName: "Максим Волков",
       message: {
         text: "Привет! Посмотрел макет лички — предлагаю открывать ветку панелью справа, как в каналах.",
@@ -22,6 +23,7 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
     type: "message",
     id: "message-2",
     item: {
+      variant: "outgoing-message",
       authorName: "Анна Смирнова",
       message: {
         text: "Согласна. Зафиксировала правила:\n• ответы — внутри ветки;\n• основная переписка остаётся на экране.",
@@ -39,6 +41,7 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
     type: "message",
     id: "message-3",
     item: {
+      variant: "incoming-message",
       authorName: "Максим Волков",
       message: {
         text: "@Анна, в сайдбаре непрочитанные лички подсвечиваем бейджем. Ветка — только для участников диалога.",
@@ -54,6 +57,7 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
     type: "message",
     id: "message-4",
     item: {
+      variant: "outgoing-message",
       authorName: "Анна Смирнова",
       message: {
         text: "Ок, добавлю статус «В сети» и «печатает…».\nОсновная переписка остаётся видимой.",

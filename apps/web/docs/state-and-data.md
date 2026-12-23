@@ -338,7 +338,7 @@ flowchart LR
 ### Отправка сообщений в личных переписках
 
 - Управление полем ввода реализовано в `useDirectMessageComposer`
-  (`src/_pages/direct-messages/model/use-direct-message-composer.ts`).
+  (`src/_pages/direct-messages/model/composer/use-direct-message-composer.ts`).
 - Текст проверяется через `MessageTextSchema` из `@app/shared`.
   Enter отправляет сообщение, Shift+Enter добавляет перенос строки.
 - Отправка доступна при валидном тексте, активном WebSocket-соединении

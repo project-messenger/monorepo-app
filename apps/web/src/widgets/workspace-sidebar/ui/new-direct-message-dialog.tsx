@@ -1,7 +1,7 @@
 "use client";
 
 import { PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Avatar, AvatarFallback } from "@/shared/ui/avatar";
 import { Button } from "@/shared/ui/button";
@@ -47,6 +47,67 @@ function NewDirectMessageDialog(props: NewDirectMessageDialogProps) {
     onOpenChange(next);
   }
 
+  let membersContent: ReactNode;
+
+  if (isLoading) {
+    membersContent = (
+      <Typography
+        role="status"
+        variant="body-small"
+        className="text-muted-foreground"
+      >
+        Загрузка участников...
+      </Typography>
+    );
+  } else if (isError) {
+    membersContent = (
+      <div className="flex flex-col items-start gap-2">
+        <Typography
+          role="alert"
+          variant="body-small"
+          className="text-destructive"
+        >
+          Не удалось загрузить участников
+        </Typography>
+
+        <Button type="button" variant="link" size="sm" onClick={refetch}>
+          Повторить
+        </Button>
+      </div>
+    );
+  } else if (!hasMembers) {
+    membersContent = (
+      <Typography variant="body-small" className="text-muted-foreground">
+        Нет доступных собеседников
+      </Typography>
+    );
+  } else if (filteredMembers.length === 0) {
+    membersContent = (
+      <Typography variant="body-small" className="text-muted-foreground">
+        Никого не найдено
+      </Typography>
+    );
+  } else {
+    membersContent = filteredMembers.map((member) => (
+      <Button
+        key={member.userId}
+        type="button"
+        variant="ghost"
+        disabled={isOpening}
+        className="h-auto min-h-12 w-full justify-start gap-3 px-2 py-2 text-left"
+        onClick={() => onSelect(member.userId)}
+      >
+        <Avatar aria-hidden>
+          <AvatarFallback>{getInitials(member.name)}</AvatarFallback>
+        </Avatar>
+
+        <Typography as="span" className="min-w-0 truncate">
+          {member.name}
+        </Typography>
+      </Button>
+    ));
+  }
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger
@@ -82,56 +143,7 @@ function NewDirectMessageDialog(props: NewDirectMessageDialogProps) {
         />
 
         <div className="flex max-h-[min(22rem,40dvh)] scrollbar-thin scrollbar-thumb-muted-foreground scrollbar-track-transparent flex-col gap-1 overflow-y-auto">
-          {isLoading ? (
-            <Typography
-              role="status"
-              variant="body-small"
-              className="text-muted-foreground"
-            >
-              Загрузка участников...
-            </Typography>
-          ) : isError ? (
-            <div className="flex flex-col items-start gap-2">
-              <Typography
-                role="alert"
-                variant="body-small"
-                className="text-destructive"
-              >
-                Не удалось загрузить участников
-              </Typography>
-
-              <Button type="button" variant="link" size="sm" onClick={refetch}>
-                Повторить
-              </Button>
-            </div>
-          ) : !hasMembers ? (
-            <Typography variant="body-small" className="text-muted-foreground">
-              Нет доступных собеседников
-            </Typography>
-          ) : filteredMembers.length === 0 ? (
-            <Typography variant="body-small" className="text-muted-foreground">
-              Никого не найдено
-            </Typography>
-          ) : (
-            filteredMembers.map((member) => (
-              <Button
-                key={member.userId}
-                type="button"
-                variant="ghost"
-                disabled={isOpening}
-                className="h-auto min-h-12 w-full justify-start gap-3 px-2 py-2 text-left"
-                onClick={() => onSelect(member.userId)}
-              >
-                <Avatar aria-hidden>
-                  <AvatarFallback>{getInitials(member.name)}</AvatarFallback>
-                </Avatar>
-
-                <Typography as="span" className="min-w-0 truncate">
-                  {member.name}
-                </Typography>
-              </Button>
-            ))
-          )}
+          {membersContent}
         </div>
 
         {isOpening && (

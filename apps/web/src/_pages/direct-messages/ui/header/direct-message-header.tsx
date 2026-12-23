@@ -23,16 +23,15 @@ function DirectMessageHeader(props: DirectMessageHeaderProps) {
         <DirectMessageBreadcrumbs workspaceName={workspaceName} />
 
         <UserIdentity name={otherUser.name} variant="header">
-          <div className="flex items-center gap-1">
-            <span
-              aria-hidden
-              className="size-2 shrink-0 rounded-full bg-primary"
-            />
-
-            <Typography as="span" variant="caption" className="text-primary">
-              {otherUser.isMember ? "В сети" : "Не состоит в пространстве"}
+          {!otherUser.isMember && (
+            <Typography
+              as="span"
+              variant="caption"
+              className="text-muted-foreground"
+            >
+              Не состоит в пространстве
             </Typography>
-          </div>
+          )}
         </UserIdentity>
       </div>
 
