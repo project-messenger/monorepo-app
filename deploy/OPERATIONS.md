@@ -17,9 +17,15 @@
 
 Секреты находятся вне Git и образов. Каталог `/etc/messenger-dev` — root, `700`;
 `deploy.json` не может быть symlink. Дополнительные секреты API — в `api.env` из
-[шаблона окружения](./dev/.env.example). Для входа через GitHub положите туда `GITHUB_CLIENT_ID` и
+[шаблона окружения](./dev/.env.example). Для входа через GitHub положите в `api.env` `GITHUB_CLIENT_ID` и
 `GITHUB_CLIENT_SECRET` (и при необходимости `GITHUB_OAUTH_CALLBACK_URL=https://95.182.102.76/api/auth/github/callback`),
 проверьте callback URL в GitHub App и право `Email addresses: Read-only`.
+Для GitHub-интеграции (KAN-139, ADR-0027) добавьте туда же `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
+`GITHUB_APP_PRIVATE_KEY` (PEM в base64 одной строкой), `GITHUB_TOKEN_ENCRYPTION_KEY` (`openssl rand -base64 32`),
+`GITHUB_WEBHOOK_SECRET` и при необходимости
+`GITHUB_LINK_CALLBACK_URL=https://95.182.102.76/api/auth/github/link/callback`. Настройки GitHub App, права,
+события и webhook URL — в [ADR-0027](../docs/adr/0027-github-integration.md#github-app-и-секреты). Без полного набора
+настройки интеграции отвечают `configured: false`, а вход через GitHub продолжает работать.
 Не печатайте `docker compose config` без `--quiet`: там пароль БД и секреты API.
 Переменные терминала имеют приоритет над env-файлом.
 
@@ -365,7 +371,7 @@ Loki: хранение `168h` с Compactor, ограничение поиска 
 Для проверки коллегой запросите уникальный путь `/KAN50-probe-<дата-время>` и найдите 404:
 `{service="nginx"} |= "KAN50-probe-<дата-время>"`. Не используйте в нём секреты.
 В целевой конфигурации Nginx маскирует токены приглашений и исключает query string из access log.
-Error log выключен для маршрутов приглашений и входа через GitHub (OAuth callback с `code` и `state`);
+Error log выключен для маршрутов приглашений и входа/подключения GitHub (OAuth callback с `code` и `state`);
 другие error logs могут содержать исходный URI.
 Статус доставки этой конфигурации — в [README](./README.md#текущий-статус).
 

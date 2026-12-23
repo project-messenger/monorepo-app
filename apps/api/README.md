@@ -60,6 +60,12 @@ API командного мессенджера на **NestJS 12** (ESM, Vitest)
 | `GITHUB_CLIENT_ID`          | —                                    | Client ID GitHub App для входа через GitHub; задаётся вместе с `GITHUB_CLIENT_SECRET` или не задаётся                                                                  |
 | `GITHUB_CLIENT_SECRET`      | —                                    | Client secret GitHub App; секрет, в `.env.example` не пишется                                                                                                          |
 | `GITHUB_OAUTH_CALLBACK_URL` | —                                    | Callback URL для GitHub App, когда адрес не выводится из запроса; если браузерный хост из `X-Forwarded-Host`/`Host` совпадает с хостом `CORS_ORIGIN`, берётся `{CORS_ORIGIN}/api/auth/github/callback`, иначе это значение, а без него — `{protocol}://{host}/api/auth/github/callback` |
+| `GITHUB_APP_ID` | — | Числовой App ID GitHub App для интеграции; нужен вместе с остальными `GITHUB_APP_*` и ключом шифрования |
+| `GITHUB_APP_SLUG` | — | Slug GitHub App в URL установки `https://github.com/apps/{slug}/installations/new` |
+| `GITHUB_APP_PRIVATE_KEY` | — | Приватный ключ GitHub App в base64 (PEM, одной строкой); секрет, в `.env.example` не пишется |
+| `GITHUB_TOKEN_ENCRYPTION_KEY` | — | Base64 ровно 32 байт для AES-256-GCM шифрования user-токенов GitHub; секрет |
+| `GITHUB_WEBHOOK_SECRET` | — | Секрет webhook GitHub App; пока обязателен для `configured: true` интеграции |
+| `GITHUB_LINK_CALLBACK_URL` | — | Запасной callback URL подключения GitHub к аккаунту; если не задан, строится как `/api/auth/github/link/callback` по тому же правилу, что `GITHUB_OAUTH_CALLBACK_URL` |
 
 Локальный Redis работает без аутентификации. Запуск сервисов, смена портов и работа с существующими данными —
 в [инструкции Docker Compose](../../README.md#локальные-postgresql-и-redis).
@@ -162,8 +168,10 @@ curl -b /tmp/jar localhost:3001/api/auth/me
 настроен или Redis недоступен, вход не начинается (fail-closed) — редирект на `/login?error=oauth_failed` без cookie
 (с проверенным `returnTo`, если он не `/`).
 `GET /api/auth/github/callback` сверяет `state` с cookie, атомарно изымает его в Redis (`consume` до разбора `error` и
-`code`: повтор и отмена `access_denied` тоже расходуют `state`), меняет `code` на токен GitHub только на сервере (токен
-не хранится, не отдаётся и не логируется), читает `/user` и `/user/emails`, берёт **подтверждённый основной** email и
+`code`: повтор и отмена `access_denied` тоже расходуют `state`), меняет `code` на токены GitHub только на сервере
+(запрос идёт с `scope=offline_access`; если задан `GITHUB_TOKEN_ENCRYPTION_KEY`, access и refresh-токены сохраняются
+в `user_github_accounts` в зашифрованном виде, иначе вход работает без сохранения токенов; сами токены не отдаются и
+не логируются), читает `/user` и `/user/emails`, берёт **подтверждённый основной** email и
 через `SignInService` ставит обычную cookie сессии, после чего отвечает 302 на `{CORS_ORIGIN}{returnTo}`. Ошибки
 (отказ `access_denied`, сбой GitHub, несовпадение/повтор/отсутствие `state`, недоступный Redis, нет подтверждённого
 основного email или у пользователя уже привязан другой GitHub-аккаунт) — 302 на `{CORS_ORIGIN}/login?error=<код>`; если
@@ -187,6 +195,22 @@ callback URL, когда браузерный хост запроса не со�
 фронтенда должен быть в `CORS_ORIGIN`, а callback на этом домене — в GitHub App; иначе `state`-cookie не вернётся на
 бэкенд.
 
+### GitHub-интеграция (KAN-139)
+
+Один GitHub App используется для входа и для подключения репозитория проекта ([ADR-0027](../../docs/adr/0027-github-integration.md)).
+Вход через GitHub работает, когда заданы `GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET`; без них `/api/auth/github*`
+отвечает редиректом с `error=oauth_failed`. Для работы интеграции дополнительно нужны `GITHUB_APP_ID`,
+`GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_TOKEN_ENCRYPTION_KEY` и `GITHUB_WEBHOOK_SECRET`. Пока заданы
+не все переменные интеграции, настройки отвечают `configured: false`, получение установок, репозиториев установки и
+создание подключения — `503 github_not_configured`, а `/api/auth/github/link*` перенаправляет с
+`github=oauth_failed`; изменение и удаление уже созданного подключения конфигурацию не проверяют. Приватный ключ и
+ключ шифрования хранятся только в окружении/секретах, не в git и не в образе.
+
+Настройки GitHub App (callback URL, Setup URL `/github/setup`, webhook URL, права и события), контракт маршрутов
+`/api/workspaces/{id}/projects/{projectId}/github*` и `/api/auth/github/link*`, коды ошибок и правила реализации —
+в [ADR-0027](../../docs/adr/0027-github-integration.md), Swagger `/api/docs` и [docs/github.md](./docs/github.md).
+Поток для фронтенда — в [docs/auth-flows.md](../../docs/auth-flows.md#подключение-github-к-уже-вошедшему-пользователю-kan-139).
+
 ## Ограничение частоты запросов
 
 Публичные маршруты авторизации и регистрации по ссылке приглашения ограничены ([`src/rate-limit/`](./src/rate-limit/),
@@ -206,6 +230,8 @@ email») хранится только как SHA-256, сами IP и email в R
 | `POST /api/invitations/by-token/{token}/register` | 10 за 1 ч    | —                   |
 | `GET /api/auth/github`                            | 20 за 15 мин | —                   |
 | `GET /api/auth/github/callback`                   | 30 за 15 мин | —                   |
+| `GET /api/auth/github/link`                       | 20 за 15 мин | —                   |
+| `GET /api/auth/github/link/callback`              | 30 за 15 мин | —                   |
 
 Каждый запрос увеличивает счётчик IP и, если у политики есть лимит по email и в теле есть корректный email (после
 trim, NFC и нижнего регистра), счётчик пары IP + email. Один и тот же email с другого IP имеет отдельный счётчик

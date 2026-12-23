@@ -84,6 +84,7 @@ Read the relevant backend behavior before changing one of these areas:
   [groups](./docs/domain-behavior.md#groups), [self chats](./docs/domain-behavior.md#self-chats) and
   [threads](./docs/domain-behavior.md#threads)
 - [Rate limiting](./docs/domain-behavior.md#rate-limiting)
+- [GitHub integration](./docs/github.md)
 
 ## Database
 

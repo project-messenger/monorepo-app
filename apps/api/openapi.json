@@ -6230,6 +6230,670 @@
           "Board"
         ]
       }
+    },
+    "/api/workspaces/{id}/projects/{projectId}/github": {
+      "get": {
+        "operationId": "GithubController_findSettings",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Project GitHub settings for a Project Admin. `configured` is false when the server lacks the GitHub App settings (`installUrl` is then `null`). `viewer.githubLogin` is the current user’s linked GitHub login or `null`. `connection` is `null` until a repository is connected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Github"
+        ]
+      }
+    },
+    "/api/workspaces/{id}/projects/{projectId}/github/installations": {
+      "get": {
+        "operationId": "GithubController_listInstallations",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GitHub App installations the current user can access through their linked GitHub token, so the UI can choose an installation without copying its id from the Setup URL. Only a Project Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GithubInstallation"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The GitHub App is not configured on the server: `errorCode: github_not_configured`. Or: GitHub API is unreachable, timed out or rate-limited: `errorCode: github_unavailable`. Retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Github"
+        ]
+      }
+    },
+    "/api/workspaces/{id}/projects/{projectId}/github/installations/{installationId}/repositories": {
+      "get": {
+        "operationId": "GithubController_listInstallationRepositories",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "installationId",
+            "required": true,
+            "in": "path",
+            "description": "A positive GitHub numeric id as a decimal string, at most 9223372036854775807 (bigint max).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$",
+              "description": "A positive GitHub numeric id as a decimal string, at most 9223372036854775807 (bigint max)."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Repositories of the GitHub App installation accessible to the current user through their GitHub token. The `installationId` from the setup URL is verified with GitHub, not trusted as is. Only a Project Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GithubRepository"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: `installationId` is not a positive decimal GitHub id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry. Or: GitHub refused the current user’s GitHub account access to this installation: `errorCode: github_installation_access_denied`. Check the GitHub App installation access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: no installation with this id is accessible to the current user through this GitHub App: `errorCode: github_installation_not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The GitHub App is not configured on the server: `errorCode: github_not_configured`. Or: GitHub API is unreachable, timed out or rate-limited: `errorCode: github_unavailable`. Retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Github"
+        ]
+      }
+    },
+    "/api/workspaces/{id}/projects/{projectId}/github/connection": {
+      "post": {
+        "operationId": "GithubController_createConnection",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGithubConnectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The repository is connected and the channel and auto-transitions are saved. The repository is read from GitHub by the verified installation; one repository can be connected to only one project. Omitted auto-transition fields use the defaults: an existing column named «На проверке» for opened, «Готово» for merged, and no change for closed without merge; a missing or renamed column leaves that rule as no change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: `channelId` is not a channel of this project, or an auto-transition status is not a status of this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry. Or: GitHub refused the current user’s GitHub account access to this installation: `errorCode: github_installation_access_denied`. Check the GitHub App installation access. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: the installation is not accessible to the current user with this GitHub App (`errorCode: github_installation_not_found`), or the repository is not in the installation or not accessible (`errorCode: github_repository_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project already has a connected repository: `errorCode: github_already_connected`. Or another project has this repository: `errorCode: github_repository_taken`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The GitHub App is not configured on the server: `errorCode: github_not_configured`. Or: GitHub API is unreachable, timed out or rate-limited: `errorCode: github_unavailable`. Retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Github"
+        ]
+      },
+      "patch": {
+        "operationId": "GithubController_updateConnection",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGithubConnectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The channel and/or auto-transitions are changed. Absent fields keep their value; `null` for a status disables that transition. The repository itself is changed only by disconnecting and connecting another one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: neither `channelId` nor an auto-transition field is given, `channelId` is not a channel of this project, or a status is not a status of this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: the project has no connected GitHub repository: `errorCode: github_not_connected`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Github"
+        ]
+      },
+      "delete": {
+        "operationId": "GithubController_removeConnection",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "projectId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The repository is disconnected. Stored pull request data and task-PR links of this project are deleted with it; already posted channel messages and task history stay."
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: the project has no connected GitHub repository: `errorCode: github_not_connected`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Github"
+        ]
+      }
+    },
+    "/api/auth/github/link": {
+      "get": {
+        "operationId": "GithubAuthLinkController_start",
+        "parameters": [
+          {
+            "name": "returnTo",
+            "required": false,
+            "in": "query",
+            "description": "Frontend path to return to after connecting GitHub, e.g. project settings; only a relative path is kept, anything else becomes `/`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Browser redirect to GitHub OAuth with `scope=offline_access`, which makes GitHub issue an expiring user access token and a refresh token. Sets a short-lived httpOnly state cookie (`__Host-github_link_oauth_state` (`Path=/`, `Secure`) when `CORS_ORIGIN` is HTTPS, or `github_link_oauth_state` (`Path=/api/auth/github`, `Secure` on HTTPS requests) on plain HTTP localhost, `SameSite=Lax`, 10 minutes) bound to the current user and stores the one-time state in Redis for 10 minutes. When GitHub is not configured or Redis cannot save the state: redirect to `{CORS_ORIGIN}{returnTo}` with `github=oauth_failed` and no cookie."
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password, invitation registration and the GitHub sign-in routes count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GithubAuthLink"
+        ]
+      }
+    },
+    "/api/auth/github/link/callback": {
+      "get": {
+        "operationId": "GithubAuthLinkController_callback",
+        "parameters": [
+          {
+            "name": "error",
+            "required": false,
+            "in": "query",
+            "description": "GitHub sends `access_denied` when the person cancels.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "required": false,
+            "in": "query",
+            "description": "Must match the state in the state cookie and the unused state saved at start for this user.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "required": false,
+            "in": "query",
+            "description": "One-time authorization code from GitHub.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Browser redirect. Success: `{CORS_ORIGIN}{returnTo}` with `github=connected`; the current session stays signed in as the same user. Failure: `{CORS_ORIGIN}{returnTo}` with `github=access_denied` (the person refused) or `github=oauth_failed` (GitHub is not configured, the OAuth state is missing/mismatched/already used, Redis is unavailable, GitHub failed, or this GitHub account is already linked to another user / this user has another GitHub account linked). No session is changed on failure. The state cookie is cleared on every callback answer."
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: `ErrorResponse` with `errorCode: rate_limited`. Every fixed window counts requests per client IP. On routes with an email limit (login, register, verify-email, verify-email/resend, forgot-password) a valid email in the body also counts against the per-IP-and-email counter; reset-password, invitation registration and the GitHub sign-in routes count only the IP. `Retry-After` (seconds), `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` describe the counter that ran out. No cookie is set and the handler does not run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GithubAuthLink"
+        ]
+      }
     }
   },
   "info": {
@@ -6294,7 +6958,20 @@
           "already_group_member",
           "group_member_limit",
           "invalid_reset_token",
-          "rate_limited"
+          "rate_limited",
+          "github_not_configured",
+          "github_unavailable",
+          "github_authorization_required",
+          "github_repository_access_denied",
+          "github_not_connected",
+          "github_already_connected",
+          "github_repository_taken",
+          "github_installation_not_found",
+          "github_installation_access_denied",
+          "github_repository_not_found",
+          "github_pull_request_not_found",
+          "github_pull_request_url_invalid",
+          "github_pull_request_already_linked"
         ]
       },
       "Notification": {
@@ -8287,6 +8964,272 @@
         "required": [
           "name"
         ]
+      },
+      "GithubSettings": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "installUrl": {
+            "nullable": true,
+            "description": "GitHub App installation URL (`https://github.com/apps/{slug}/installations/new`), or `null` when the app is not configured.",
+            "type": "string",
+            "format": "uri"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/GithubViewer"
+          },
+          "connection": {
+            "nullable": true,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GithubConnection"
+              },
+              {
+                "enum": [
+                  null
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "configured",
+          "installUrl",
+          "viewer",
+          "connection"
+        ],
+        "additionalProperties": false
+      },
+      "GithubViewer": {
+        "type": "object",
+        "properties": {
+          "githubLogin": {
+            "nullable": true,
+            "description": "GitHub login linked to the current user, or `null` when none is linked.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "githubLogin"
+        ],
+        "additionalProperties": false
+      },
+      "GithubConnection": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "$ref": "#/components/schemas/GithubRepository"
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "autoTransitions": {
+            "$ref": "#/components/schemas/GithubAutoTransitions"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "repository",
+          "channelId",
+          "autoTransitions",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "GithubRepository": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "A positive GitHub numeric id as a decimal string, at most 9223372036854775807 (bigint max)."
+          },
+          "fullName": {
+            "type": "string",
+            "description": "`owner/repo` as GitHub returns it."
+          },
+          "isPrivate": {
+            "type": "boolean"
+          },
+          "defaultBranch": {
+            "type": "string"
+          },
+          "htmlUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "id",
+          "fullName",
+          "isPrivate",
+          "defaultBranch",
+          "htmlUrl"
+        ],
+        "additionalProperties": false
+      },
+      "GithubAutoTransitions": {
+        "type": "object",
+        "properties": {
+          "openedStatusId": {
+            "nullable": true,
+            "description": "Column for an opened PR; `null` means do not change the task status.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reopenedStatusId": {
+            "nullable": true,
+            "description": "Column for a reopened PR; `null` means do not change the task status.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "mergedStatusId": {
+            "nullable": true,
+            "description": "Column for a merged PR; `null` means do not change the task status.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "closedStatusId": {
+            "nullable": true,
+            "description": "Column for a PR closed without merge; `null` means do not change the task status.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "openedStatusId",
+          "reopenedStatusId",
+          "mergedStatusId",
+          "closedStatusId"
+        ],
+        "additionalProperties": false
+      },
+      "GithubInstallation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "A positive GitHub numeric id as a decimal string, at most 9223372036854775807 (bigint max)."
+          },
+          "accountLogin": {
+            "type": "string",
+            "description": "GitHub account (user or organization) the App is installed on."
+          },
+          "accountType": {
+            "type": "string",
+            "description": "GitHub account type as GitHub returns it, e.g. `User` or `Organization`."
+          }
+        },
+        "required": [
+          "id",
+          "accountLogin",
+          "accountType"
+        ],
+        "additionalProperties": false
+      },
+      "CreateGithubConnectionRequest": {
+        "type": "object",
+        "properties": {
+          "installationId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "A positive GitHub numeric id as a decimal string, at most 9223372036854775807 (bigint max)."
+          },
+          "repositoryId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "A positive GitHub numeric id as a decimal string, at most 9223372036854775807 (bigint max)."
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "A channel of this project that receives PR notifications."
+          },
+          "autoTransitions": {
+            "description": "Omitted fields use the defaults: an existing column named «На проверке» for opened and reopened PRs, «Готово» for merged PRs, and no change for closed without merge.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GithubAutoTransitionsUpdate"
+              }
+            ]
+          }
+        },
+        "required": [
+          "installationId",
+          "repositoryId",
+          "channelId"
+        ]
+      },
+      "GithubAutoTransitionsUpdate": {
+        "type": "object",
+        "properties": {
+          "openedStatusId": {
+            "description": "Column for an opened PR; `null` means do not change the task status.",
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reopenedStatusId": {
+            "description": "Column for a reopened PR; `null` means do not change the task status.",
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "mergedStatusId": {
+            "description": "Column for a merged PR; `null` means do not change the task status.",
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "closedStatusId": {
+            "description": "Column for a PR closed without merge; `null` means do not change the task status.",
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        }
+      },
+      "UpdateGithubConnectionRequest": {
+        "type": "object",
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "A channel of this project that receives PR notifications."
+          },
+          "autoTransitions": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GithubAutoTransitionsUpdate"
+              }
+            ]
+          }
+        }
       }
     }
   }

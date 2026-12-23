@@ -12,6 +12,8 @@ import { GithubAuthController } from './github-auth.controller.js';
 import { GithubAuthService } from './github-auth.service.js';
 import { GithubOAuthStateStore } from './github-oauth-state.store.js';
 import { GithubOAuthClient } from './github.client.js';
+import { GithubTokenCipher } from './github-token-cipher.js';
+import { GithubUserTokensService } from './github-user-tokens.service.js';
 import {
   PASSWORD_RESET_TTL_MINUTES,
   PasswordResetAccountHandler,
@@ -70,6 +72,8 @@ import { VerificationCodeService } from './verification-code.service.js';
     PasswordResetAccountHandler,
     SessionEndings,
     GithubOAuthClient,
+    GithubTokenCipher,
+    GithubUserTokensService,
     GithubAccountsService,
     GithubAuthService,
     {
@@ -84,7 +88,15 @@ import { VerificationCodeService } from './verification-code.service.js';
     },
   ],
   // For the WebSocket gateway (src/realtime/): it reads sessions and closes
-  // sockets of ended ones.
-  exports: [DrizzleSessionStore, SessionEndings],
+  // sockets of ended ones. GitHub services are also used by GithubModule.
+  exports: [
+    DrizzleSessionStore,
+    SessionEndings,
+    GithubOAuthClient,
+    GithubOAuthStateStore,
+    GithubTokenCipher,
+    GithubUserTokensService,
+    GithubAccountsService,
+  ],
 })
 export class AuthModule {}

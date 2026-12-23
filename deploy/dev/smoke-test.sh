@@ -230,14 +230,19 @@ if [[ "$logs" == *"$log_token"* ]]; then
   printf '%s\n' "$logs" | grep -F "$log_token" | sed "s/$log_token/[redacted-probe]/g" >&2
   exit 1
 fi
-# The GitHub OAuth callback carries the one-time code and state in the query.
+# The GitHub OAuth callbacks carry the one-time code and state in the query.
 oauth_code=$(openssl rand -hex 24)
 oauth_state=$(openssl rand -hex 24)
-test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' \
-  "http://localhost:$http_port/api/auth/github/callback?code=$oauth_code&state=$oauth_state")" = 308
+for callback in api/auth/github/callback api/auth/github/link/callback; do
+  test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' \
+    "http://localhost:$http_port/$callback?code=$oauth_code&state=$oauth_state")" = 308
+done
 test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
   -o /dev/null -w '%{http_code}' \
   "https://localhost:$https_port/api/auth/github/callback?code=$oauth_code&state=$oauth_state")" = 302
+test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+  -o /dev/null -w '%{http_code}' \
+  "https://localhost:$https_port/api/auth/github/link/callback?code=$oauth_code&state=$oauth_state")" = 401
 # A closed port on the running API produces a deterministic connection-refused error.
 stack exec -T nginx sh -c "sed -i 's/api:3001/api:3999/' /etc/nginx/conf.d/default.conf && nginx -s reload"
 for attempt in {1..15}; do
@@ -247,9 +252,11 @@ for attempt in {1..15}; do
   sleep 1
 done
 test "$status" = 502
-test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
-  -o /dev/null -w '%{http_code}' \
-  "https://localhost:$https_port/api/auth/github/callback?code=$oauth_code&state=$oauth_state")" = 502
+for callback in api/auth/github/callback api/auth/github/link/callback; do
+  test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+    -o /dev/null -w '%{http_code}' \
+    "https://localhost:$https_port/$callback?code=$oauth_code&state=$oauth_state")" = 502
+done
 stack exec -T nginx sh -c "sed -i 's/api:3999/api:3001/' /etc/nginx/conf.d/default.conf && nginx -s reload"
 logs=$(stack logs --no-color)
 if [[ "$logs" == *"$log_token"* ]]; then
@@ -268,6 +275,8 @@ done
 [[ "$logs" == *'/api/invitations/by-token/[redacted] 502'* ]]
 [[ "$logs" == *'/api/auth/github/callback 302'* ]]
 [[ "$logs" == *'/api/auth/github/callback 502'* ]]
+[[ "$logs" == *'/api/auth/github/link/callback 401'* ]]
+[[ "$logs" == *'/api/auth/github/link/callback 502'* ]]
 echo 'PASS: invitation tokens and OAuth code/state stay out of logs for redirects, 404 and upstream 502 responses'
 stack ps -a
 echo 'KAN-47/48/50/56 smoke test passed'

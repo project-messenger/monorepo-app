@@ -39,7 +39,8 @@ API_PROXY_TARGET=https://95.182.102.76
 Для входа через GitHub в этом режиме в GitHub App должен быть зарегистрирован callback URL
 `http://localhost:3000/api/auth/github/callback` (его подставляет API по `X-Forwarded-Host` прокси Next.js, если
 хост совпадает с `CORS_ORIGIN` стенда — `http://localhost:3000`). На стенде в `/etc/messenger-dev/api.env` должны
-быть заданы `GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET` — см. [OPERATIONS.md](./OPERATIONS.md).
+быть заданы `GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET`, а для GitHub-интеграции — остальные секреты и настройки
+GitHub App из [OPERATIONS.md](./OPERATIONS.md#файлы-и-доступ).
 
 Письма наружу не отправляются: коды регистрации и ссылки ищите в общем Mailpit.
 При открытии Mailpit браузер запросит общий логин и пароль. Сохраните их в менеджере паролей;
