@@ -56,8 +56,10 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   this route (`app.setup.ts`, up to 2 MB for long PR payloads); other JSON routes keep Nest's 100 KB default and do
   not retain raw bytes. It verifies `X-Hub-Signature-256` over the raw bytes in constant time and records
   `X-GitHub-Delivery` in `github_webhook_deliveries` in the same transaction as its effects: a duplicate delivery is a
-  no-op and a failure rolls back both the delivery and its changes. It answers `200` even for ignored events and
-  never exposes whether the connection exists; never log payloads or tokens.
+  no-op and a failure rolls back both the delivery and its changes, so a later redelivery is processed again. GitHub
+  does not automatically redeliver failed deliveries, so recovery requires a manual redelivery (or another retry
+  mechanism). It answers `200` even for ignored events and never exposes whether the connection exists; never log
+  payloads or tokens.
 - It handles `pull_request`, `check_suite`, `status`, `repository` and `github_app_authorization`: upserts
   `github_pull_requests` and `github_checks`, updates connection metadata/visibility and installation on
   `repository` events (privatized/publicized/renamed/transferred) with separate watermarks for metadata and
@@ -74,7 +76,9 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   the PR is open or closed-without-merge respectively. When a snapshot has the same `updated_at` as the stored PR
   but a different state (open vs closed/merged), GitHub's current PR state is checked with a repository-scoped
   installation token: a snapshot that differs from GitHub's state is stale and does not overwrite the PR or move
-  tasks. If GitHub is unavailable, the webhook answers `503` and the delivery rolls back so GitHub can retry it.
+  tasks. If GitHub is unavailable, the webhook answers `503` and the transaction rolls back the delivery and its
+  changes; GitHub does not retry failed deliveries automatically, so the delivery must be redelivered manually (or by
+  another retry mechanism), and the rollback makes that redelivery safe.
 - Non-archived tasks are auto-linked by `<project.key>-<number>` in the PR title/body; edits remove non-matching auto
   links (`task_pull_requests`), while manual and dismissed links stay untouched. Linked active tasks move by the
   connection's status ids after `lockProject()`, recording `task_history` with `author = null` and emitting
