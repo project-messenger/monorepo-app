@@ -184,6 +184,8 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
               pendingText={composer.pendingMessage?.payload.text}
               canRetry={composer.canRetry}
               onRetry={() => void composer.handleRetry()}
+              canDiscard={composer.canDiscard}
+              onDiscard={composer.handleDiscard}
             />
           )}
 

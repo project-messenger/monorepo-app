@@ -156,4 +156,35 @@ describe("DirectMessageDraftStore — отправка сообщений", () =
 
     expect(store.getState().sendStates).toEqual({});
   });
+
+  it("отказывается от повтора и сохраняет новый черновик", () => {
+    store.getState().startSend(USER_ID, payload);
+
+    store.getState().finishSend(USER_ID, payload, {
+      status: "retry",
+      reason: "ack_failed",
+    });
+
+    store.getState().setDraft(USER_ID, CONVERSATION_ID, "Новый черновик");
+
+    store.getState().discardPendingSend(USER_ID, CONVERSATION_ID);
+
+    expect(store.getState().pendingMessages).toEqual({});
+    expect(store.getState().sendStates).toEqual({});
+    expect(store.getState().drafts[CONVERSATION_ID]).toBe("Новый черновик");
+  });
+
+  it("не позволяет отказаться от повтора во время отправки", () => {
+    store.getState().startSend(USER_ID, payload);
+
+    store.getState().discardPendingSend(USER_ID, CONVERSATION_ID);
+
+    expect(store.getState().pendingMessages[CONVERSATION_ID]?.payload).toEqual(
+      payload,
+    );
+
+    expect(store.getState().sendStates[CONVERSATION_ID]).toEqual({
+      status: "sending",
+    });
+  });
 });

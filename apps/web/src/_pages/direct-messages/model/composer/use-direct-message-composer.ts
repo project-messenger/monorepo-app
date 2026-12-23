@@ -64,6 +64,7 @@ function useDirectMessageComposer(
   const canSend = canTransmit && validation.success && !pendingMessage;
 
   const canRetry = canTransmit && !!pendingMessage;
+  const canDiscard = isReady && !!pendingMessage && !isSending;
 
   useEffect(() => {
     if (!userId || !pendingMessage || !historyPages) {
@@ -166,7 +167,6 @@ function useDirectMessageComposer(
     if (!state.startSend(userId, payload)) {
       return;
     }
-
     await sendPayload(userId, payload);
   }
 
@@ -186,18 +186,34 @@ function useDirectMessageComposer(
     await sendPayload(userId, payload);
   }
 
+  function handleDiscard() {
+    if (
+      !userId ||
+      !canDiscard ||
+      queryClient.getQueryData<User | null>(sessionQueryKey)?.id !== userId
+    ) {
+      return;
+    }
+
+    useDirectMessageDraftStore
+      .getState()
+      .discardPendingSend(userId, conversationId);
+  }
+
   return {
     draft,
     isReady,
     isSending,
     canSend,
     canRetry,
+    canDiscard,
     sendState,
     pendingMessage,
     validationError,
     handleDraftChange,
     handleSend,
     handleRetry,
+    handleDiscard,
   };
 }
 

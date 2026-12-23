@@ -169,6 +169,41 @@ describe("useDirectMessageComposer — повторная отправка", () 
     expect(store.getState().pendingMessages).toEqual({});
   });
 
+  it("отказывается от повтора без соединения и сохраняет новый черновик", () => {
+    preparePendingMessage();
+
+    const { result } = renderComposer();
+
+    act(() => {
+      result.current.handleDraftChange("Новый черновик");
+    });
+
+    expect(result.current.canSend).toBe(false);
+    expect(result.current.canDiscard).toBe(true);
+
+    act(() => {
+      useConnectionStore.getState().setStatus("offline");
+    });
+
+    expect(result.current.canDiscard).toBe(true);
+
+    act(() => {
+      result.current.handleDiscard();
+    });
+
+    expect(result.current.pendingMessage).toBeUndefined();
+    expect(result.current.canDiscard).toBe(false);
+    expect(result.current.canRetry).toBe(false);
+    expect(result.current.draft).toBe("Новый черновик");
+    expect(sendMessageMock).not.toHaveBeenCalled();
+
+    act(() => {
+      useConnectionStore.getState().setStatus("connected");
+    });
+
+    expect(result.current.canSend).toBe(true);
+  });
+
   it("защищает от двойной повторной отправки", async () => {
     preparePendingMessage();
 

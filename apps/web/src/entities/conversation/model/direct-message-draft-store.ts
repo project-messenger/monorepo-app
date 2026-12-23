@@ -27,6 +27,7 @@ type DirectMessageDraftStore = {
     userId: string,
     conversationId: string,
   ) => SendMessagePayload | undefined;
+  discardPendingSend: (userId: string, conversationId: string) => void;
   finishSend: (
     userId: string,
     payload: SendMessagePayload,
@@ -145,7 +146,22 @@ const useDirectMessageDraftStore = create<DirectMessageDraftStore>()(
 
         return pendingMessage.payload;
       },
-
+      discardPendingSend: (userId, conversationId) => {
+        const state = get();
+        if (
+          !state.isInitialized ||
+          state.userId !== userId ||
+          !state.pendingMessages[conversationId] ||
+          state.sendStates[conversationId]?.status === "sending"
+        ) {
+          return;
+        }
+        const pendingMessages = { ...state.pendingMessages };
+        const sendStates = { ...state.sendStates };
+        delete pendingMessages[conversationId];
+        delete sendStates[conversationId];
+        set({ pendingMessages, sendStates });
+      },
       finishSend: (userId, payload, result) => {
         const state = get();
         const { conversationId, clientId } = payload;
