@@ -48,23 +48,31 @@ export function useAuthGuard(
   useEffect(() => {
     if (session.isPending || (session.error && session.data == null)) return;
     if (mode === "protected") {
-      // Нет сессии: на вход — после явного выхода на чистый /login, иначе на
-      // /login?returnTo=<текущий путь с query-параметрами>; адрес решает
-      // loginRedirectTarget.
-      if (session.data == null) {
-        if (redirectedRef.current) return;
-        redirectedRef.current = true;
-        const search = searchParams.toString();
-        const currentPath =
-          search.length > 0 ? `${pathname}?${search}` : pathname;
-        router.replace(loginRedirectTarget(queryClient, currentPath));
+      // После восстановления сессии разрешаем переход при следующем выходе.
+      if (session.data != null) {
+        redirectedRef.current = false;
+        return;
       }
+      // Нет сессии: на вход — после явного выхода на чистый /login, иначе
+      // на /login?returnTo=<текущий путь с query-параметрами>; адрес решает
+      // loginRedirectTarget.
+      if (redirectedRef.current) return;
+      redirectedRef.current = true;
+      const search = searchParams.toString();
+      const currentPath =
+        search.length > 0 ? `${pathname}?${search}` : pathname;
+      router.replace(loginRedirectTarget(queryClient, currentPath));
       return;
     }
     // Гость с сессией: при валидном returnTo возвращаем на исходный адрес без
     // запроса списка пространств, иначе — прежнее поведение: в первое
     // пространство, списка нет — на экран создания пространства (/create-workspace).
-    if (session.data == null || redirectedRef.current) return;
+    if (session.data == null) {
+      redirectedRef.current = false;
+      return;
+    }
+
+    if (redirectedRef.current) return;
     redirectedRef.current = true;
     let cancelled = false;
     const returnTo = safeRelativePath(searchParams.get("returnTo"));
@@ -75,7 +83,7 @@ export function useAuthGuard(
       return;
     }
     queryClient
-      .fetchQuery(getWorkspacesControllerFindMineQueryOptions())
+      .query(getWorkspacesControllerFindMineQueryOptions())
       .then((workspaces) => {
         if (cancelled) return;
         router.replace(getAuthDestination(workspaces));

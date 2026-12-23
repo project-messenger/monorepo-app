@@ -138,7 +138,7 @@ export class UsersService {
 Решение, контракт `/api/auth/*`, срок сессии и коды ошибок — [ADR-0013](../../docs/adr/0013-auth-server-session.md),
 сами эндпоинты — в Swagger UI. Код — [`src/auth/`](./src/auth/) и [`src/users/`](./src/users/), остальное делает пакет
 `@nestjs/authentication`. Как писать код рядом с ним (пути по умолчанию требуют сессию, `@Public()`, `@CurrentUser()`) —
-[`docs/auth.md`](./docs/auth.md).
+[`AGENTS.md`](./AGENTS.md#authentication).
 
 Регистрация не входит: сессия появляется только после кода из письма
 ([ADR-0017](../../docs/adr/0017-email-verification-code.md)). Локально письма ловит Mailpit — http://localhost:8025.

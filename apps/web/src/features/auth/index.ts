@@ -4,6 +4,7 @@ export { loginHrefWithReturnTo, safeRelativePath } from "./lib/return-path";
 export {
   clearSession,
   handleExpiredSession,
+  isPrivateQuery,
 } from "./model/handle-expired-session";
 export {
   loginRedirectTarget,

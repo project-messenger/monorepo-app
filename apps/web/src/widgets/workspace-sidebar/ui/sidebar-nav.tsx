@@ -9,10 +9,8 @@ import type {
   SidebarNavSection,
   SidebarSectionAction,
 } from "../config/nav-sections";
-import {
-  useSidebarNavData,
-  type SidebarNavSectionData,
-} from "../model/use-sidebar-nav-data";
+import { useSidebarNavData } from "../model/use-sidebar-nav-data";
+import { SidebarDirectMessages } from "./sidebar-direct-messages";
 
 const LOADING_TEXT = "Загрузка…";
 const ERROR_TEXT = "Не удалось загрузить";
@@ -84,15 +82,17 @@ type SidebarNavProps = {
   workspaceId: string;
   /** Текущий пользователь может создавать проекты в пространстве. */
   canCreate: boolean;
+  /** Текущий пользователь имеет доступ к пространству. */
+  canViewDirectMessages: boolean;
+  /** Обработчик программной навигации из сайдбара. */
+  onNavigate?: () => void;
 };
 
-/** Разделы сайдбара из API: проекты и личные сообщения. */
+/** Разделы сайдбара: проекты и личные переписки. */
 function SidebarNav(props: SidebarNavProps) {
-  const { workspaceId, canCreate } = props;
-  const { projects, directMessages } = useSidebarNavData(workspaceId);
-  const sections = [projects, directMessages].filter(
-    (data): data is SidebarNavSectionData => data !== null,
-  );
+  const { workspaceId, canCreate, canViewDirectMessages, onNavigate } = props;
+  const { projects } = useSidebarNavData(workspaceId);
+  const sections = [projects];
 
   return (
     <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
@@ -153,6 +153,12 @@ function SidebarNav(props: SidebarNavProps) {
           </div>
         );
       })}
+      {canViewDirectMessages && (
+        <SidebarDirectMessages
+          workspaceId={workspaceId}
+          onNavigate={onNavigate}
+        />
+      )}
     </nav>
   );
 }

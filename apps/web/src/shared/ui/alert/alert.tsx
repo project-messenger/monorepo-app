@@ -12,9 +12,9 @@ const alertVariants = cva(
         success:
           "min-h-12 rounded-lg border-transparent bg-success-background px-4 py-3 text-body text-primary",
         destructive:
-          "min-h-[45px] rounded-sm border-transparent bg-destructive-background px-3 py-3 text-body-small text-destructive *:data-[slot=alert-description]:text-destructive/90",
+          "min-h-11.25 rounded-sm border-transparent bg-destructive-background px-3 py-3 text-body-small text-destructive *:data-[slot=alert-description]:text-destructive/90",
         warning:
-          "min-h-[72px] gap-y-[9px] rounded-md border-transparent bg-warning-background px-3.5 py-3 text-body-small text-warning-heading *:data-[slot=alert-description]:text-warning-body",
+          "min-h-18 gap-y-2.25 rounded-md border-transparent bg-warning-background px-3.5 py-3 text-body-small text-warning-heading *:data-[slot=alert-description]:text-warning-body",
       },
     },
     defaultVariants: {
