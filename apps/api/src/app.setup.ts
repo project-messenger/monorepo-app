@@ -31,7 +31,7 @@ function captureGithubWebhookBody(
   res: Response,
   next: NextFunction,
 ): void {
-  if (req.method !== 'POST') {
+  if (req.method !== 'POST' || req.path !== '/') {
     next();
     return;
   }

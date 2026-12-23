@@ -111,6 +111,25 @@ function emptyEffects(): WebhookEffects {
   return { taskUpdates: [], pullRequestUpdates: [], messages: [] };
 }
 
+function addPullRequestUpdate(
+  effects: WebhookEffects,
+  projectId: string,
+  taskIds: readonly string[],
+): void {
+  if (taskIds.length === 0) return;
+  const existing = effects.pullRequestUpdates.find(
+    (update) => update.projectId === projectId,
+  );
+  if (existing) {
+    existing.taskIds = [...new Set([...existing.taskIds, ...taskIds])];
+  } else {
+    effects.pullRequestUpdates.push({
+      projectId,
+      taskIds: [...new Set(taskIds)],
+    });
+  }
+}
+
 function invalidPayload(): BadRequestException {
   return new BadRequestException('Invalid GitHub webhook payload');
 }
@@ -287,8 +306,18 @@ export function extractTaskNumbers(projectKey: string, text: string): number[] {
   return [...numbers];
 }
 
-function isNewTransition(processedAt: Date | null, eventAt: Date): boolean {
-  return processedAt === null || eventAt.getTime() > processedAt.getTime();
+function isNewTransition(
+  processedAt: Date | null,
+  processedDeliveryId: string | null,
+  eventAt: Date,
+  deliveryId: string,
+): boolean {
+  if (processedAt === null) return true;
+  const timeDiff = eventAt.getTime() - processedAt.getTime();
+  if (timeDiff !== 0) return timeDiff > 0;
+  // GitHub timestamps have second precision; distinct transitions may share
+  // updated_at, so an equal timestamp is still new for another delivery.
+  return processedDeliveryId !== deliveryId;
 }
 
 function checkStateFromSuite(status: unknown, conclusion: unknown): CheckState {
@@ -438,7 +467,7 @@ export class GithubWebhooksService {
       .returning({ deliveryId: githubWebhookDeliveries.deliveryId });
     if (!delivery) return null;
     if (event === 'pull_request') {
-      return this.processPullRequest(tx, payload);
+      return this.processPullRequest(tx, payload, deliveryId);
     }
     if (event === 'check_suite') {
       return this.processCheckSuite(tx, payload);
@@ -458,6 +487,7 @@ export class GithubWebhooksService {
   private async processPullRequest(
     tx: Transaction,
     payload: JsonObject,
+    deliveryId: string,
   ): Promise<WebhookEffects> {
     const action = typeof payload.action === 'string' ? payload.action : null;
     if (!action) throw invalidPayload();
@@ -492,6 +522,13 @@ export class GithubWebhooksService {
       channelId: connection.channelId,
       repositoryPrivate: connection.repositoryPrivate,
     };
+    if (!initialConnection.repositoryPrivate && connection.repositoryPrivate) {
+      addPullRequestUpdate(
+        effects,
+        project.id,
+        await this.connectionLinkedTaskIds(tx, connection.id),
+      );
+    }
 
     if (upsert.stale) {
       // A stale snapshot must not change PR fields or links, but events that
@@ -525,7 +562,12 @@ export class GithubWebhooksService {
       if (
         action === 'reopened' &&
         pullRequest.state === 'open' &&
-        isNewTransition(pullRequest.reopenedProcessedAt, snapshot.updatedAt)
+        isNewTransition(
+          pullRequest.reopenedProcessedAt,
+          pullRequest.reopenedProcessedDeliveryId,
+          snapshot.updatedAt,
+          deliveryId,
+        )
       ) {
         effects.messages.push(
           ...(await this.notifications.notifyEvent(
@@ -541,6 +583,7 @@ export class GithubWebhooksService {
           pullRequest.id,
           'reopened',
           snapshot.updatedAt,
+          deliveryId,
         );
         if (connection.reopenedStatusId) {
           effects.taskUpdates.push(
@@ -557,7 +600,12 @@ export class GithubWebhooksService {
         action === 'closed' &&
         !snapshot.merged &&
         pullRequest.state === 'closed' &&
-        isNewTransition(pullRequest.closedProcessedAt, snapshot.updatedAt)
+        isNewTransition(
+          pullRequest.closedProcessedAt,
+          pullRequest.closedProcessedDeliveryId,
+          snapshot.updatedAt,
+          deliveryId,
+        )
       ) {
         effects.messages.push(
           ...(await this.notifications.notifyEvent(
@@ -573,6 +621,7 @@ export class GithubWebhooksService {
           pullRequest.id,
           'closed',
           snapshot.updatedAt,
+          deliveryId,
         );
         if (connection.closedStatusId) {
           effects.taskUpdates.push(
@@ -613,10 +662,10 @@ export class GithubWebhooksService {
         );
       }
       const currentTaskIds = await activeLinkedTaskIds(tx, pullRequest.id);
-      const taskIds = [...new Set([...previousTaskIds, ...currentTaskIds])];
-      if (taskIds.length > 0) {
-        effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
-      }
+      addPullRequestUpdate(effects, project.id, [
+        ...previousTaskIds,
+        ...currentTaskIds,
+      ]);
       return effects;
     }
 
@@ -648,7 +697,12 @@ export class GithubWebhooksService {
       targetStatusId = connection.openedStatusId;
     } else if (action === 'reopened') {
       if (
-        isNewTransition(pullRequest.reopenedProcessedAt, snapshot.updatedAt)
+        isNewTransition(
+          pullRequest.reopenedProcessedAt,
+          pullRequest.reopenedProcessedDeliveryId,
+          snapshot.updatedAt,
+          deliveryId,
+        )
       ) {
         effects.messages.push(
           ...(await this.notifications.notifyEvent(
@@ -664,11 +718,19 @@ export class GithubWebhooksService {
           pullRequest.id,
           'reopened',
           snapshot.updatedAt,
+          deliveryId,
         );
         targetStatusId = connection.reopenedStatusId;
       }
     } else if (action === 'closed') {
-      if (isNewTransition(pullRequest.closedProcessedAt, snapshot.updatedAt)) {
+      if (
+        isNewTransition(
+          pullRequest.closedProcessedAt,
+          pullRequest.closedProcessedDeliveryId,
+          snapshot.updatedAt,
+          deliveryId,
+        )
+      ) {
         effects.messages.push(
           ...(await this.notifications.notifyEvent(
             tx,
@@ -683,6 +745,7 @@ export class GithubWebhooksService {
           pullRequest.id,
           'closed',
           snapshot.updatedAt,
+          deliveryId,
         );
         targetStatusId = connection.closedStatusId;
       }
@@ -716,10 +779,10 @@ export class GithubWebhooksService {
       );
     }
     const currentTaskIds = await activeLinkedTaskIds(tx, pullRequest.id);
-    const taskIds = [...new Set([...previousTaskIds, ...currentTaskIds])];
-    if (taskIds.length > 0) {
-      effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
-    }
+    addPullRequestUpdate(effects, project.id, [
+      ...previousTaskIds,
+      ...currentTaskIds,
+    ]);
     return effects;
   }
 
@@ -750,6 +813,7 @@ export class GithubWebhooksService {
       tx,
       context.project,
       connection,
+      !context.connection.repositoryPrivate && connection.repositoryPrivate,
       headSha,
       'check_suite',
       id,
@@ -789,6 +853,7 @@ export class GithubWebhooksService {
       tx,
       context.project,
       connection,
+      !context.connection.repositoryPrivate && connection.repositoryPrivate,
       headSha,
       'status',
       externalKey,
@@ -819,28 +884,10 @@ export class GithubWebhooksService {
       metadata,
       installation,
     );
-    const linked = await tx
-      .selectDistinct({ taskId: taskPullRequests.taskId })
-      .from(taskPullRequests)
-      .innerJoin(
-        githubPullRequests,
-        eq(taskPullRequests.pullRequestId, githubPullRequests.id),
-      )
-      .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
-      .where(
-        and(
-          eq(githubPullRequests.connectionId, connection.id),
-          isNull(taskPullRequests.dismissedAt),
-          isNull(tasks.archivedAt),
-        ),
-      );
-    const taskIds = linked.map((row) => row.taskId);
-    return {
-      taskUpdates: [],
-      pullRequestUpdates:
-        taskIds.length > 0 ? [{ projectId: context.project.id, taskIds }] : [],
-      messages: [],
-    };
+    const taskIds = await this.connectionLinkedTaskIds(tx, connection.id);
+    const effects = emptyEffects();
+    addPullRequestUpdate(effects, context.project.id, taskIds);
+    return effects;
   }
 
   private async processAppAuthorization(
@@ -1076,15 +1123,48 @@ export class GithubWebhooksService {
     pullRequestId: string,
     transition: 'reopened' | 'closed',
     eventAt: Date,
+    deliveryId: string,
   ): Promise<void> {
     await tx
       .update(githubPullRequests)
       .set(
         transition === 'reopened'
-          ? { reopenedProcessedAt: eventAt, closedProcessedAt: null }
-          : { closedProcessedAt: eventAt, reopenedProcessedAt: null },
+          ? {
+              reopenedProcessedAt: eventAt,
+              reopenedProcessedDeliveryId: deliveryId,
+              closedProcessedAt: null,
+              closedProcessedDeliveryId: null,
+            }
+          : {
+              closedProcessedAt: eventAt,
+              closedProcessedDeliveryId: deliveryId,
+              reopenedProcessedAt: null,
+              reopenedProcessedDeliveryId: null,
+            },
       )
       .where(eq(githubPullRequests.id, pullRequestId));
+  }
+
+  private async connectionLinkedTaskIds(
+    tx: Transaction,
+    connectionId: string,
+  ): Promise<string[]> {
+    const linked = await tx
+      .selectDistinct({ taskId: taskPullRequests.taskId })
+      .from(taskPullRequests)
+      .innerJoin(
+        githubPullRequests,
+        eq(taskPullRequests.pullRequestId, githubPullRequests.id),
+      )
+      .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
+      .where(
+        and(
+          eq(githubPullRequests.connectionId, connectionId),
+          isNull(taskPullRequests.dismissedAt),
+          isNull(tasks.archivedAt),
+        ),
+      );
+    return linked.map((row) => row.taskId);
   }
 
   private async applyTransition(
@@ -1143,6 +1223,7 @@ export class GithubWebhooksService {
     tx: Transaction,
     project: ProjectRecord,
     connection: ConnectionRecord,
+    privacyTightened: boolean,
     headSha: string,
     kind: CheckKind,
     externalKey: string,
@@ -1150,6 +1231,14 @@ export class GithubWebhooksService {
     state: CheckState,
     eventAt: Date,
   ): Promise<WebhookEffects> {
+    const effects = emptyEffects();
+    if (privacyTightened) {
+      addPullRequestUpdate(
+        effects,
+        project.id,
+        await this.connectionLinkedTaskIds(tx, connection.id),
+      );
+    }
     const [existing] = await tx
       .select({
         updatedAt: githubChecks.updatedAt,
@@ -1170,7 +1259,7 @@ export class GithubWebhooksService {
       existing &&
       !shouldReplaceCheck(existing, { updatedAt: eventAt, state, eventId })
     ) {
-      return emptyEffects();
+      return effects;
     }
     await tx
       .insert(githubChecks)
@@ -1193,7 +1282,7 @@ export class GithubWebhooksService {
         set: { eventId, state, updatedAt: eventAt },
       });
     const summary = await recomputeChecksSummary(tx, connection.id, headSha);
-    if (!summary) return emptyEffects();
+    if (!summary) return effects;
     const updatedPullRequests = await tx
       .update(githubPullRequests)
       .set(checksColumns(summary))
@@ -1204,8 +1293,7 @@ export class GithubWebhooksService {
         ),
       )
       .returning(PR_COLUMNS);
-    if (updatedPullRequests.length === 0) return emptyEffects();
-    const effects = emptyEffects();
+    if (updatedPullRequests.length === 0) return effects;
     const notificationContext = {
       id: connection.id,
       channelId: connection.channelId,
@@ -1238,9 +1326,7 @@ export class GithubWebhooksService {
         ),
       );
     const taskIds = linked.map((row) => row.taskId);
-    if (taskIds.length > 0) {
-      effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
-    }
+    addPullRequestUpdate(effects, project.id, taskIds);
     return effects;
   }
 }

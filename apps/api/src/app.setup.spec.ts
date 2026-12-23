@@ -96,6 +96,18 @@ describe('setupApp', () => {
     }
   });
 
+  it('captures the webhook body only on the exact webhook path', async () => {
+    const app = await createApp(0);
+    try {
+      await request(app.getHttpServer())
+        .post('/api/github/webhooks/extra')
+        .send({ value: 'x'.repeat(150_000) })
+        .expect(413);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('exposes the rate-limit headers through CORS', async () => {
     const app = await createApp(0);
     try {

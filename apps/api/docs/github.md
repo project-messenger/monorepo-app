@@ -67,8 +67,10 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   metadata. A stale snapshot does not overwrite PR fields or links, but an unprocessed transition still applies when it
   matches the stored PR state: a merge (`merge_processed_at IS NULL`, state `merged`), `opened`
   (`opened_processed_at IS NULL`; status only if the PR is not merged), and `reopened` or closed-without-merge
-  (`reopened_processed_at`/`closed_processed_at` store the snapshot `updated_at` and reset on the next transition of
-  the other kind) while the snapshot is newer than the marker and the PR is open or closed-without-merge respectively.
+  (`reopened_processed_at`/`closed_processed_at` and the delivery id store the snapshot `updated_at` and
+  `X-GitHub-Delivery` and reset on the next transition of the other kind; equal `updated_at` with another delivery
+  id is a distinct transition) while the snapshot is newer than the marker or equal with another delivery id, and
+  the PR is open or closed-without-merge respectively.
 - Non-archived tasks are auto-linked by `<project.key>-<number>` in the PR title/body; edits remove non-matching auto
   links (`task_pull_requests`), while manual and dismissed links stay untouched. Linked active tasks move by the
   connection's status ids after `lockProject()`, recording `task_history` with `author = null` and emitting
@@ -78,7 +80,9 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   `repository_access_denied` with an empty list), uses an installation token scoped to the connected repository and
   verifies the GitHub response repository id. Unlinking marks the link dismissed so auto-link does not restore it.
   After PR data/link changes or disconnecting a repository, `project:<projectId>` receives
-  `github:pull_requests_updated { taskIds }` without PR details; clients refetch HTTP where access is checked.
+  `github:pull_requests_updated { taskIds }` without PR details; clients refetch HTTP where access is checked. If a
+  PR or check event tightens the repository to private, the event includes every active task linked to the
+  connection's PRs, not only the processed PR or head commit.
 
 ## Notifications
 

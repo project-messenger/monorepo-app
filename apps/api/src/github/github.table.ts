@@ -177,7 +177,11 @@ export const githubPullRequests = pgTable(
     reopenedProcessedAt: timestamp('reopened_processed_at', {
       withTimezone: true,
     }),
+    // Delivery id distinguishes separate transitions with the same
+    // second-precision GitHub `updated_at`.
+    reopenedProcessedDeliveryId: text('reopened_processed_delivery_id'),
     closedProcessedAt: timestamp('closed_processed_at', { withTimezone: true }),
+    closedProcessedDeliveryId: text('closed_processed_delivery_id'),
     // When the merge outcome (message and automatic status transition) was
     // processed; a late stale webhook still applies a merge not yet handled.
     mergeProcessedAt: timestamp('merge_processed_at', { withTimezone: true }),
@@ -222,6 +226,16 @@ export const githubPullRequests = pgTable(
         OR (${t.checksTotal} >= 0 AND ${t.checksPassed} >= 0
           AND ${t.checksFailed} >= 0 AND ${t.checksPending} >= 0
           AND ${t.checksPassed} + ${t.checksFailed} + ${t.checksPending} <= ${t.checksTotal})`,
+    ),
+    check(
+      'github_pull_requests_reopened_delivery_id_length',
+      sql`${t.reopenedProcessedDeliveryId} IS NULL
+        OR char_length(${t.reopenedProcessedDeliveryId}) BETWEEN 1 AND 255`,
+    ),
+    check(
+      'github_pull_requests_closed_delivery_id_length',
+      sql`${t.closedProcessedDeliveryId} IS NULL
+        OR char_length(${t.closedProcessedDeliveryId}) BETWEEN 1 AND 255`,
     ),
   ],
 );

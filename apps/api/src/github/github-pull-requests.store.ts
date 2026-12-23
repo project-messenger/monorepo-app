@@ -47,7 +47,9 @@ export const PR_COLUMNS = {
   checksUpdatedAt: githubPullRequests.checksUpdatedAt,
   openedProcessedAt: githubPullRequests.openedProcessedAt,
   reopenedProcessedAt: githubPullRequests.reopenedProcessedAt,
+  reopenedProcessedDeliveryId: githubPullRequests.reopenedProcessedDeliveryId,
   closedProcessedAt: githubPullRequests.closedProcessedAt,
+  closedProcessedDeliveryId: githubPullRequests.closedProcessedDeliveryId,
   mergeProcessedAt: githubPullRequests.mergeProcessedAt,
   createdAt: githubPullRequests.createdAt,
   updatedAt: githubPullRequests.updatedAt,
@@ -75,7 +77,9 @@ export interface GithubPullRequestRow {
   checksUpdatedAt: Date | null;
   openedProcessedAt: Date | null;
   reopenedProcessedAt: Date | null;
+  reopenedProcessedDeliveryId: string | null;
   closedProcessedAt: Date | null;
+  closedProcessedDeliveryId: string | null;
   mergeProcessedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
