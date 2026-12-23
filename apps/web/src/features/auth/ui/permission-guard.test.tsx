@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ERROR_TEXT } from "../config/guard-messages";
@@ -289,6 +289,51 @@ describe("PermissionGuard", () => {
     );
 
     renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("показывает загрузку, а не старую ошибку, пока свежая перепроверка недостаточной роли ещё идёт", async () => {
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "member" },
+    );
+
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    const first = renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+    await screen.findByRole("alert");
+    first.unmount();
+
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), async () => {
+        await delay(100);
+        return HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        );
+      }),
+    );
+
+    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+
+    expect(
+      screen.getByRole("status", { name: "Загрузка" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(ERROR_TEXT);

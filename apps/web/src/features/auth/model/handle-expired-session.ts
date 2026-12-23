@@ -27,7 +27,7 @@ export async function clearPrivateQueries(
   queryClient.removeQueries({ predicate: isPrivateQuery });
 }
 
-function clearSessionStorage(): void {
+export function clearSessionStorage(): void {
   if (typeof window === "undefined") {
     return;
   }

@@ -56,6 +56,37 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="loader-square"]:nth-child(1) {
+    left: 0;
+    top: 0;
+  }
+  [data-slot="loader-square"]:nth-child(2) {
+    left: calc(var(--loader-unit) * 1);
+    top: 0;
+  }
+  [data-slot="loader-square"]:nth-child(3) {
+    left: calc(var(--loader-unit) * 2);
+    top: 0;
+  }
+  [data-slot="loader-square"]:nth-child(4) {
+    left: calc(var(--loader-unit) * 2);
+    top: calc(var(--loader-unit) * 1);
+  }
+  [data-slot="loader-square"]:nth-child(5) {
+    left: calc(var(--loader-unit) * 1);
+    top: calc(var(--loader-unit) * 1);
+  }
+  [data-slot="loader-square"]:nth-child(6) {
+    left: calc(var(--loader-unit) * 1);
+    top: calc(var(--loader-unit) * 2);
+  }
+  [data-slot="loader-square"]:nth-child(7) {
+    left: 0;
+    top: calc(var(--loader-unit) * 2);
+  }
+}
+
 @theme inline {
   --container-page: 90rem;
   --color-background: var(--background);

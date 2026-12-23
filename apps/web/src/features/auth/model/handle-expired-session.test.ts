@@ -106,6 +106,34 @@ describe("handleExpiredSession", () => {
     expect(window.sessionStorage.getItem(draftKey)).toBeNull();
   });
 
+  it("storeSessionUser очищает sessionStorage с черновиками при новом входе", async () => {
+    const queryClient = new QueryClient();
+    const draftKey =
+      "create-project-draft:6f1c1c3e-0000-4000-8000-000000000000:workspace";
+    window.sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({
+        key: "SITE",
+        name: "Черновик",
+        description: "",
+        members: [],
+      }),
+    );
+
+    await storeSessionUser(queryClient, {
+      id: "6f1c1c3e-0000-4000-8000-000000000000",
+      email: "you@company.ru",
+      name: "Иван",
+    });
+
+    expect(window.sessionStorage.getItem(draftKey)).toBeNull();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual({
+      id: "6f1c1c3e-0000-4000-8000-000000000000",
+      email: "you@company.ru",
+      name: "Иван",
+    });
+  });
+
   it("следующий вход удаляет устаревший признак явного выхода", async () => {
     const queryClient = new QueryClient();
     await clearSession(queryClient, { explicitLogout: true });

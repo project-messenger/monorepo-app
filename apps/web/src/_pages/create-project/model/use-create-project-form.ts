@@ -58,6 +58,10 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
     compute: (formValues) => formValues,
   });
   const loadedKeyRef = useRef<string | null>(null);
+  const loadedDraftIdentityRef = useRef<{
+    userId: string;
+    workspaceId: string;
+  } | null>(null);
   const skipEmptyDraftSaveRef = useRef(false);
 
   useEffect(() => {
@@ -66,6 +70,14 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
       // Сессия завершена/заменена — даже скрытая форма Activity не должна
       // сохранить старые значения и восстановить их после повторного входа;
       // первый рендер без сессии ранний ввод не сбрасывает.
+      const loadedDraftIdentity = loadedDraftIdentityRef.current;
+      if (loadedDraftIdentity !== null) {
+        clearProjectDraft(
+          loadedDraftIdentity.userId,
+          loadedDraftIdentity.workspaceId,
+        );
+      }
+      loadedDraftIdentityRef.current = null;
       loadedKeyRef.current = null;
       skipEmptyDraftSaveRef.current = true;
       form.reset(defaultProjectValues);
@@ -76,6 +88,7 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
     if (loadedKeyRef.current !== key) {
       const hadKey = loadedKeyRef.current !== null;
       loadedKeyRef.current = key;
+      loadedDraftIdentityRef.current = { userId, workspaceId };
       const draft = readProjectDraft(userId, workspaceId);
       if (draft !== undefined) {
         form.reset(draft);
@@ -114,6 +127,7 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
     }
     skipEmptyDraftSaveRef.current = true;
     loadedKeyRef.current = null;
+    loadedDraftIdentityRef.current = null;
     form.reset(defaultProjectValues);
     toast.success(CREATE_PROJECT_SUCCESS_MESSAGE);
     router.push(afterCreateRoute(workspaceId));
@@ -132,6 +146,7 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
     }
     skipEmptyDraftSaveRef.current = true;
     loadedKeyRef.current = null;
+    loadedDraftIdentityRef.current = null;
     form.reset(defaultProjectValues);
     router.push(afterCreateRoute(workspaceId));
   }

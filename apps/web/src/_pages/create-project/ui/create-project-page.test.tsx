@@ -635,6 +635,44 @@ describe("CreateProjectPage", () => {
     expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
   });
 
+  it("не восстанавливает черновик после истечения сессии на защищённой странице и повторного входа", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { queryClient } = renderPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    await act(async () => {
+      queryClient.setQueryData(sessionQueryKey, null);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+
+    await act(async () => {
+      await storeSessionUser(queryClient, {
+        id: creatorId,
+        name: creatorName,
+        email: "anna@orbital.team",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+  });
+
   it("сохраняет ранний ввод до определения сессии", async () => {
     mockApi();
     let resolveSession!: () => void;

@@ -15,15 +15,23 @@ import {
 } from "../config/messages";
 import { AccessDeniedPage } from "./access-denied-page";
 
-const { backMock } = vi.hoisted(() => ({ backMock: vi.fn() }));
+const { backMock, replaceMock } = vi.hoisted(() => ({
+  backMock: vi.fn(),
+  replaceMock: vi.fn(),
+}));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ back: backMock }),
+  useRouter: () => ({ back: backMock, replace: replaceMock }),
 }));
 
 describe("AccessDeniedPage", () => {
   beforeEach(() => {
     backMock.mockClear();
+    replaceMock.mockClear();
+    Object.defineProperty(window.history, "length", {
+      value: 1,
+      configurable: true,
+    });
   });
 
   it("renders the title, description and home link", () => {
@@ -44,7 +52,11 @@ describe("AccessDeniedPage", () => {
     ).toHaveAttribute("href", ROUTES.LANDING);
   });
 
-  it("goes back when the back button is clicked", async () => {
+  it("goes back when the back button is clicked and history exists", async () => {
+    Object.defineProperty(window.history, "length", {
+      value: 2,
+      configurable: true,
+    });
     render(<AccessDeniedPage />);
     const user = userEvent.setup();
 
@@ -53,5 +65,18 @@ describe("AccessDeniedPage", () => {
     );
 
     expect(backMock).toHaveBeenCalledTimes(1);
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("falls back to overview when there is no history", async () => {
+    render(<AccessDeniedPage />);
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole("button", { name: ACCESS_DENIED_BACK_ACTION }),
+    );
+
+    expect(replaceMock).toHaveBeenCalledWith(ROUTES.OVERVIEW);
+    expect(backMock).not.toHaveBeenCalled();
   });
 });
