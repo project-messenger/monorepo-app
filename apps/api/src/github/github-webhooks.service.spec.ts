@@ -27,12 +27,16 @@ function setup(secret: string | null = SECRET) {
     notifyFinalChecksIfNeeded: vi.fn(),
   };
   const realtimeRooms = { emitNewMessage: vi.fn() };
+  const githubApi = { fetchPullRequest: vi.fn() };
+  const appClient = { createInstallationToken: vi.fn() };
   const service = new GithubWebhooksService(
     db,
     config,
     rooms as unknown as ProjectRoomsService,
     notifications as never,
     realtimeRooms as never,
+    githubApi as never,
+    appClient as never,
   );
   return { service, queries, rooms, realtimeRooms };
 }

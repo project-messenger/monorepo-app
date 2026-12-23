@@ -66,11 +66,15 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   check events may tighten a public repository to private but never make it public again or overwrite authoritative
   metadata. A stale snapshot does not overwrite PR fields or links, but an unprocessed transition still applies when it
   matches the stored PR state: a merge (`merge_processed_at IS NULL`, state `merged`), `opened`
-  (`opened_processed_at IS NULL`; status only if the PR is not merged), and `reopened` or closed-without-merge
+  (`opened_processed_at IS NULL`; status only if the PR is open and no close, reopen or merge transition was
+  processed), and `reopened` or closed-without-merge
   (`reopened_processed_at`/`closed_processed_at` and the delivery id store the snapshot `updated_at` and
   `X-GitHub-Delivery` and reset on the next transition of the other kind; equal `updated_at` with another delivery
   id is a distinct transition) while the snapshot is newer than the marker or equal with another delivery id, and
-  the PR is open or closed-without-merge respectively.
+  the PR is open or closed-without-merge respectively. When a snapshot has the same `updated_at` as the stored PR
+  but a different state (open vs closed/merged), GitHub's current PR state is checked with a repository-scoped
+  installation token: a snapshot that differs from GitHub's state is stale and does not overwrite the PR or move
+  tasks. If GitHub is unavailable, the webhook answers `503` and the delivery rolls back so GitHub can retry it.
 - Non-archived tasks are auto-linked by `<project.key>-<number>` in the PR title/body; edits remove non-matching auto
   links (`task_pull_requests`), while manual and dismissed links stay untouched. Linked active tasks move by the
   connection's status ids after `lockProject()`, recording `task_history` with `author = null` and emitting

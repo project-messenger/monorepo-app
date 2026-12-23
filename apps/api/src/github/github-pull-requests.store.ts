@@ -160,6 +160,15 @@ export interface GithubPullRequestUpsert {
   headChanged: boolean;
 }
 
+export interface GithubPullRequestUpsertOptions {
+  /**
+   * Reads GitHub's current PR state when a snapshot with the same `updated_at`
+   * disagrees with the stored state. A snapshot that differs from GitHub's
+   * current state is stale; otherwise the timestamp has no decisive order.
+   */
+  resolveCurrentState?: () => Promise<GithubPullRequestRow['state']>;
+}
+
 export function repositoryFromConnection(
   source: GithubRepositorySource,
 ): GithubRepository {
@@ -223,6 +232,7 @@ export async function upsertPullRequest(
   tx: Database | Transaction,
   connectionId: string,
   snapshot: GithubPullRequestSnapshot,
+  options: GithubPullRequestUpsertOptions = {},
 ): Promise<GithubPullRequestUpsert> {
   const [existing] = await tx
     .select(PR_COLUMNS)
@@ -260,6 +270,16 @@ export async function upsertPullRequest(
       (snapshotTime === existingTime && regressesMerge)
     ) {
       return { row: existing, stale: true, headChanged: false };
+    }
+    if (
+      snapshotTime === existingTime &&
+      existing.state !== values.state &&
+      options.resolveCurrentState
+    ) {
+      const currentState = await options.resolveCurrentState();
+      if (currentState !== values.state) {
+        return { row: existing, stale: true, headChanged: false };
+      }
     }
     const headChanged = existing.headSha !== snapshot.headSha;
     const summary = headChanged

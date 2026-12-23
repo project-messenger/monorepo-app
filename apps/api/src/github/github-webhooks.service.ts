@@ -12,7 +12,12 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Message, TaskCard } from '@app/shared';
-import type { GithubPullRequestSnapshot } from './github-api.client.js';
+import {
+  GithubApiClient,
+  type GithubPullRequestSnapshot,
+} from './github-api.client.js';
+import { GithubAppClient, GithubAppError } from './github-app.client.js';
+import { GithubOAuthError } from './github-http.js';
 import { userGithubAccounts } from '../auth/user-github-accounts.table.js';
 import type { Env } from '../config/env.schema.js';
 import { describeDatabaseError } from '../database/database-error.js';
@@ -28,7 +33,7 @@ import {
 } from '../tasks/task-rows.js';
 import { POSITION_STEP } from '../tasks/task-statuses.js';
 import { taskHistory, tasks, taskStatuses } from '../tasks/tasks.table.js';
-import { githubNotConfigured } from './github-errors.js';
+import { githubNotConfigured, githubUnavailable } from './github-errors.js';
 import {
   activeLinkedTaskIds,
   checksColumns,
@@ -320,6 +325,18 @@ function isNewTransition(
   return processedDeliveryId !== deliveryId;
 }
 
+function canApplyOpenedStatus(pullRequest: GithubPullRequestRow): boolean {
+  // An initial `opened` snapshot must not overwrite a later transition that
+  // was already processed (close, reopen or merge), even when the stored row
+  // is open again after a newer edit snapshot.
+  return (
+    pullRequest.state === 'open' &&
+    pullRequest.mergeProcessedAt === null &&
+    pullRequest.closedProcessedAt === null &&
+    pullRequest.reopenedProcessedAt === null
+  );
+}
+
 function checkStateFromSuite(status: unknown, conclusion: unknown): CheckState {
   if (status !== 'completed') return 'pending';
   if (
@@ -366,6 +383,13 @@ export class GithubWebhooksService {
       | 'notifyFinalChecksIfNeeded'
     >,
     @Inject(RealtimeRooms) private readonly realtimeRooms: RealtimeRooms,
+    @Inject(GithubApiClient)
+    private readonly githubApi: Pick<GithubApiClient, 'fetchPullRequest'>,
+    @Inject(GithubAppClient)
+    private readonly appClient: Pick<
+      GithubAppClient,
+      'createInstallationToken'
+    >,
   ) {}
 
   async handle(input: {
@@ -514,7 +538,10 @@ export class GithubWebhooksService {
     const previousTaskIds = existingPr
       ? await activeLinkedTaskIds(tx, existingPr.id)
       : [];
-    const upsert = await upsertPullRequest(tx, connection.id, snapshot);
+    const upsert = await upsertPullRequest(tx, connection.id, snapshot, {
+      resolveCurrentState: () =>
+        this.fetchCurrentPullRequestState(connection, snapshot.number),
+    });
     const pullRequest = upsert.row;
     const effects = emptyEffects();
     const notificationContext = {
@@ -544,11 +571,7 @@ export class GithubWebhooksService {
             pullRequest,
           )),
         );
-        if (
-          connection.openedStatusId &&
-          pullRequest.mergeProcessedAt === null &&
-          pullRequest.state !== 'merged'
-        ) {
+        if (connection.openedStatusId && canApplyOpenedStatus(pullRequest)) {
           effects.taskUpdates.push(
             ...(await this.applyTransition(
               tx,
@@ -694,7 +717,9 @@ export class GithubWebhooksService {
           pullRequest,
         )),
       );
-      targetStatusId = connection.openedStatusId;
+      targetStatusId = canApplyOpenedStatus(pullRequest)
+        ? connection.openedStatusId
+        : null;
     } else if (action === 'reopened') {
       if (
         isNewTransition(
@@ -1049,6 +1074,37 @@ export class GithubWebhooksService {
       .limit(1);
     if (!connection || connection.repositoryId !== repositoryId) return null;
     return { project, connection };
+  }
+
+  private async fetchCurrentPullRequestState(
+    connection: ConnectionRecord,
+    number: number,
+  ): Promise<GithubPullRequestRow['state']> {
+    let token: string;
+    try {
+      token = (
+        await this.appClient.createInstallationToken(
+          connection.installationId,
+          [connection.repositoryId],
+        )
+      ).token;
+    } catch (error) {
+      if (error instanceof GithubAppError) throw githubUnavailable();
+      throw error;
+    }
+    let current: GithubPullRequestSnapshot;
+    try {
+      current = await this.githubApi.fetchPullRequest(
+        token,
+        connection.repositoryFullName,
+        number,
+        connection.repositoryId,
+      );
+    } catch (error) {
+      if (error instanceof GithubOAuthError) throw githubUnavailable();
+      throw error;
+    }
+    return current.merged ? 'merged' : current.state;
   }
 
   private async autoLinkTasks(
