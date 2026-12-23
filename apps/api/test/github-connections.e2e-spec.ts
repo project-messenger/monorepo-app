@@ -399,6 +399,58 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(again.body.errorCode).toBe('github_not_connected');
   });
 
+  it('maps a plain GitHub 403 to access denied and a rate-limited 403 to unavailable', async () => {
+    const project = await createFixture();
+    await linkGithubTokens(admin.id);
+    const path = `${project.github}/installations/${INSTALLATION_ID}/repositories`;
+    const repositoriesUrl = `https://api.github.com/user/installations/${INSTALLATION_ID}/repositories`;
+
+    mockGithub((url) =>
+      url.startsWith(repositoriesUrl)
+        ? new Response(
+            JSON.stringify({
+              message: 'Resource not accessible by integration',
+            }),
+            {
+              status: 403,
+              headers: {
+                'Content-Type': 'application/json',
+                'X-RateLimit-Remaining': '4999',
+              },
+            },
+          )
+        : undefined,
+    );
+    const denied = await signedIn(admin).get(path).expect(403);
+    expect(denied.body).toMatchObject({
+      statusCode: 403,
+      errorCode: 'github_installation_access_denied',
+    });
+
+    mockGithub((url) =>
+      url.startsWith(repositoriesUrl)
+        ? new Response(
+            JSON.stringify({
+              message:
+                'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
+            }),
+            {
+              status: 403,
+              headers: {
+                'Content-Type': 'application/json',
+                'X-RateLimit-Remaining': '4999',
+              },
+            },
+          )
+        : undefined,
+    );
+    const limited = await signedIn(admin).get(path).expect(503);
+    expect(limited.body).toMatchObject({
+      statusCode: 503,
+      errorCode: 'github_unavailable',
+    });
+  });
+
   it('rejects Developers with 403, non-members with 404 and invalid data with 400', async () => {
     const project = await createFixture();
     const routes = [

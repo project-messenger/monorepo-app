@@ -20,6 +20,7 @@ import { lockMembership } from '../workspaces/workspace-locks.js';
 import {
   githubAlreadyConnected,
   githubAuthorizationRequired,
+  githubInstallationAccessDenied,
   githubInstallationNotFound,
   githubNotConfigured,
   githubNotConnected,
@@ -381,6 +382,11 @@ export class GithubConnectionsService {
     } catch (error) {
       if (error instanceof GithubOAuthError) {
         if (error.status === 404) throw githubInstallationNotFound();
+        // GitHub answers 403 for an installation the user's account cannot
+        // access; rate limits keep the same status and become 503 below.
+        if (error.status === 403 && !error.rateLimited) {
+          throw githubInstallationAccessDenied();
+        }
         throw githubUnavailable();
       }
       throw error;

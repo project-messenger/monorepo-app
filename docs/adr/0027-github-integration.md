@@ -221,8 +221,9 @@ webhook и после коммита рассылается существующ
 DTO — Zod-схемы в `apps/api/src/github/github.schema.ts`; имена схем и ошибок попадают в `openapi.json` и
 Orval-клиент. Новые коды ошибок: `github_not_configured`, `github_unavailable`, `github_authorization_required`,
 `github_repository_access_denied`, `github_not_connected`, `github_already_connected`, `github_repository_taken`,
-`github_installation_not_found`, `github_repository_not_found`, `github_pull_request_not_found`,
-`github_pull_request_url_invalid`, `github_pull_request_already_linked`. Ручные действия с PR отвечают обычными
+`github_installation_not_found`, `github_installation_access_denied`, `github_repository_not_found`,
+`github_pull_request_not_found`, `github_pull_request_url_invalid`, `github_pull_request_already_linked`. Ручные
+действия с PR отвечают обычными
 ошибками задач (`task_archived`) и доступа (`404` для чужих проектов, `403` для Developer в настройках).
 
 WebSocket-событие `github:pull_requests_updated` с `{ taskIds: string[] }` отправляется в `project:<projectId>`

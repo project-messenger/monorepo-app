@@ -6373,7 +6373,7 @@
             }
           },
           "403": {
-            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry.",
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry. Or: GitHub refused the current user’s GitHub account access to this installation: `errorCode: github_installation_access_denied`. Check the GitHub App installation access.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6475,7 +6475,7 @@
             }
           },
           "403": {
-            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "description": "The current user is not a Project Admin of this project: a Developer. A workspace Owner or Admin who has not joined the project gets 404. Or: The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry. Or: GitHub refused the current user’s GitHub account access to this installation: `errorCode: github_installation_access_denied`. Check the GitHub App installation access. Or: The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6998,6 +6998,7 @@
           "github_already_connected",
           "github_repository_taken",
           "github_installation_not_found",
+          "github_installation_access_denied",
           "github_repository_not_found",
           "github_pull_request_not_found",
           "github_pull_request_url_invalid",

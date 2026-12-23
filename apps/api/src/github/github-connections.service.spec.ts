@@ -315,6 +315,59 @@ describe('GithubConnectionsService', () => {
       body: { errorCode: 'github_installation_not_found' },
     });
 
+    const denied = setup([[PROJECT_ROW]]);
+    denied.tokens.withValidToken.mockRejectedValue(
+      new GithubOAuthError('forbidden', { status: 403 }),
+    );
+    expect(
+      await errorOf(
+        denied.service.listInstallationRepositories(
+          ME,
+          WORKSPACE,
+          PROJECT,
+          '123456789',
+        ),
+      ),
+    ).toMatchObject({
+      status: 403,
+      body: { errorCode: 'github_installation_access_denied' },
+    });
+
+    const deniedCreate = setup([[PROJECT_ROW]]);
+    deniedCreate.tokens.withValidToken.mockRejectedValue(
+      new GithubOAuthError('forbidden', { status: 403 }),
+    );
+    expect(
+      await errorOf(
+        deniedCreate.service.createConnection(ME, WORKSPACE, PROJECT, {
+          installationId: '123456789',
+          repositoryId: REPOSITORY.id,
+          channelId: CHANNEL,
+        }),
+      ),
+    ).toMatchObject({
+      status: 403,
+      body: { errorCode: 'github_installation_access_denied' },
+    });
+
+    const rateLimited = setup([[PROJECT_ROW]]);
+    rateLimited.tokens.withValidToken.mockRejectedValue(
+      new GithubOAuthError('rate limit', { status: 403, rateLimited: true }),
+    );
+    expect(
+      await errorOf(
+        rateLimited.service.listInstallationRepositories(
+          ME,
+          WORKSPACE,
+          PROJECT,
+          '123456789',
+        ),
+      ),
+    ).toMatchObject({
+      status: 503,
+      body: { errorCode: 'github_unavailable' },
+    });
+
     const outage = setup([[PROJECT_ROW]]);
     outage.tokens.withValidToken.mockRejectedValue(
       new GithubOAuthError('unavailable', { status: 500 }),

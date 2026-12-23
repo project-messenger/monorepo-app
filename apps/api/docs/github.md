@@ -24,7 +24,9 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
 - Private repository access is checked with the user's own token and the immutable GitHub repository id
   (`GithubRepositoryAccessService`); public metadata stays readable by project members. Missing authorization is
   `403 github_authorization_required`; a plain GitHub 403/404 is an access result, while other GitHub failures and
-  rate limits (including a secondary rate limit answered with 403) map to `503 github_unavailable`.
+  rate limits (including a secondary rate limit answered with 403) map to `503 github_unavailable`. The same split
+  applies to `GET /user/installations/{id}/repositories`: a plain GitHub 403 is
+  `403 github_installation_access_denied`, while 404 stays `github_installation_not_found`.
 
 ## Tokens and GitHub clients
 
