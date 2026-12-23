@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AuthProvider, rateLimitedErrorMessage } from "@/features/auth";
 import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
@@ -27,6 +28,7 @@ vi.mock("sonner", () => ({
 }));
 
 const resetPasswordUrl = `${API_URL}/api/auth/reset-password`;
+const meUrl = `${API_URL}/api/auth/me`;
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -37,12 +39,21 @@ function renderForm(
   queryClient = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   }),
+  sessionHandler = http.get(meUrl, () =>
+    HttpResponse.json(
+      { statusCode: 401, message: "Unauthorized" },
+      { status: 401 },
+    ),
+  ),
 ) {
+  server.use(sessionHandler);
   return {
     queryClient,
     ...render(
       <QueryClientProvider client={queryClient}>
-        <NewPasswordForm token={token} />
+        <AuthProvider>
+          <NewPasswordForm token={token} />
+        </AuthProvider>
       </QueryClientProvider>,
     ),
   };
@@ -117,6 +128,49 @@ describe("NewPasswordForm", () => {
     );
     expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+  });
+
+  it("keeps another active account session and offers to return to the app", async () => {
+    const user = userEvent.setup();
+    const activeSessionUser = {
+      id: "user-2",
+      email: "another@example.com",
+      name: "Another User",
+    };
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, activeSessionUser);
+    queryClient.setQueryData(["private-projects"], ["private-project"]);
+    renderForm(
+      "account-a-reset-token",
+      queryClient,
+      http.get(meUrl, () => HttpResponse.json(activeSessionUser)),
+    );
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Пароль для аккаунта из письма изменён. Текущая сессия осталась активной.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Вернуться в приложение" }),
+    ).toHaveAttribute("href", "/overview");
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(
+      activeSessionUser,
+    );
+    expect(queryClient.getQueryData(["private-projects"])).toEqual([
+      "private-project",
+    ]);
   });
 
   it("disables the password field and submit button while the request is pending", async () => {
@@ -268,6 +322,38 @@ describe("NewPasswordForm", () => {
     );
     expect(toastError).not.toHaveBeenCalled();
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("shows a specific message when the server rate limit is reached", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(resetPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 429,
+            errorCode: "rate_limited",
+            message: "Internal rate limit details",
+          },
+          { status: 429 },
+        ),
+      ),
+    );
+    renderForm();
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(rateLimitedErrorMessage, {
+        duration: 5000,
+        closeButton: true,
+      }),
+    );
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalledWith(
+      "Не удалось изменить пароль. Попробуйте ещё раз",
+      { duration: 5000, closeButton: true },
+    );
   });
 
   it("shows server password validation errors next to the field", async () => {

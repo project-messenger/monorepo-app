@@ -15,6 +15,15 @@ export function PasswordResetScreen(props: PasswordResetScreenProps) {
     state === "invalid-link"
       ? passwordResetCopy.invalidLink.title
       : passwordResetCopy.reset.title;
+  const content =
+    state === "invalid-link" ? (
+      <>
+        <InvalidResetLinkContent />
+        <ReturnToLoginLink />
+      </>
+    ) : (
+      <NewPasswordForm token={props.token} />
+    );
 
   return (
     <div className="mt-10 flex flex-col">
@@ -27,13 +36,7 @@ export function PasswordResetScreen(props: PasswordResetScreenProps) {
 
       <AuthHeader title={title} />
 
-      {state === "invalid-link" ? (
-        <InvalidResetLinkContent />
-      ) : (
-        <NewPasswordForm token={props.token} />
-      )}
-
-      <ReturnToLoginLink />
+      {content}
     </div>
   );
 }

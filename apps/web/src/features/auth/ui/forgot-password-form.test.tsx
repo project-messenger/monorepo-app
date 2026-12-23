@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { rateLimitedErrorMessage } from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
@@ -114,7 +115,7 @@ describe("ForgotPasswordForm", () => {
     expect(request).toHaveBeenCalledTimes(1);
 
     const availableButton = await screen.findByRole("button", {
-      name: "Отправить ссылку",
+      name: "Отправить ещё раз",
     });
     expect(availableButton).toBeEnabled();
     await user.click(availableButton);
@@ -204,7 +205,7 @@ describe("ForgotPasswordForm", () => {
     });
 
     expect(
-      await screen.findByRole("button", { name: "Отправить ссылку" }),
+      await screen.findByRole("button", { name: "Отправить ещё раз" }),
     ).toBeEnabled();
   });
 
@@ -237,6 +238,43 @@ describe("ForgotPasswordForm", () => {
     expect(
       screen.queryByText("Не удалось отправить письмо. Попробуйте ещё раз"),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows a specific message when the server rate limit is reached", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(forgotPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 429,
+            errorCode: "rate_limited",
+            message: "Internal rate limit details",
+          },
+          { status: 429 },
+        ),
+      ),
+    );
+    renderForm();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Email" }),
+      "you@company.ru",
+    );
+    await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      rateLimitedErrorMessage,
+    );
+    expect(toastError).toHaveBeenCalledWith(rateLimitedErrorMessage, {
+      duration: 5000,
+      closeButton: true,
+    });
+    expect(
+      screen.queryByText("Internal rate limit details"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Отправить ссылку" }),
+    ).toBeEnabled();
   });
 
   it("shows the same generic toast for forbidden-origin and network failures", async () => {

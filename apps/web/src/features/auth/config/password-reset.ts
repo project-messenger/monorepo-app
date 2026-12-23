@@ -12,6 +12,7 @@ export const passwordResetCopy = {
     emailLabel: "Email",
     emailPlaceholder: "name@example.com",
     submit: "Отправить ссылку",
+    resend: "Отправить ещё раз",
     submitting: "Отправляем…",
     resendCountdown: (time: string) => `Отправить ещё раз через ${time}`,
     requestError: "Не удалось отправить письмо. Попробуйте ещё раз",
@@ -24,6 +25,11 @@ export const passwordResetCopy = {
     submitting: "Сохраняем…",
     requestError: "Не удалось изменить пароль. Попробуйте ещё раз",
     requestSuccess: "Пароль изменён. Войдите с новым паролем.",
+    activeSessionSuccess:
+      "Пароль для аккаунта из письма изменён. Текущая сессия осталась активной.",
+    sessionCheckFailedSuccess:
+      "Пароль изменён. Продолжите в приложение или войдите снова.",
+    returnToApp: "Вернуться в приложение",
   },
   invalidLink: {
     title: "Ссылка недействительна",

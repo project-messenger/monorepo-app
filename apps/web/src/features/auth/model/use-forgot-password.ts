@@ -12,7 +12,11 @@ import {
   PASSWORD_RESET_RESEND_DELAY_SECONDS,
   passwordResetCopy,
 } from "../config/password-reset";
-import { authErrorCodeOf, authServerFieldErrors } from "./auth-api-errors";
+import {
+  authErrorCodeOf,
+  authServerFieldErrors,
+  rateLimitedErrorMessage,
+} from "./auth-api-errors";
 import { forgotPasswordResolver } from "./schemas";
 import type { ForgotPasswordData, ForgotPasswordFormValues } from "./schemas";
 
@@ -66,10 +70,9 @@ export function useForgotPassword(
     };
   }, [now, nextResendAvailableAt]);
 
-  const secondsRemaining =
-    resendAvailableAt === null
-      ? 0
-      : Math.max(0, Math.ceil((resendAvailableAt - now) / 1000));
+  const remainingCooldownMs =
+    resendAvailableAt === null ? 0 : resendAvailableAt - now;
+  const secondsRemaining = Math.max(0, Math.ceil(remainingCooldownMs / 1000));
   const canRequest = !requestAccepted || secondsRemaining === 0;
   const timeLabel = formatCountdown(secondsRemaining);
 
@@ -109,8 +112,12 @@ export function useForgotPassword(
           }
         }
 
-        setStatusError(passwordResetCopy.forgot.requestError);
-        toast.error(passwordResetCopy.forgot.requestError, AUTH_TOAST_OPTIONS);
+        const requestError =
+          authErrorCodeOf(caught) === "rate_limited"
+            ? rateLimitedErrorMessage
+            : passwordResetCopy.forgot.requestError;
+        setStatusError(requestError);
+        toast.error(requestError, AUTH_TOAST_OPTIONS);
       }
     });
 

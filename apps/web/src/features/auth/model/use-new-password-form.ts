@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 
-import { useAuthControllerResetPassword } from "@/shared/api";
+import { sessionQueryKey, useAuthControllerResetPassword } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
 import { AUTH_TOAST_OPTIONS } from "../config/auth";
@@ -13,7 +13,11 @@ import { passwordResetCopy } from "../config/password-reset";
 import { clearSession } from "./handle-expired-session";
 import { newPasswordResolver } from "./schemas";
 import type { NewPasswordData, NewPasswordFormValues } from "./schemas";
-import { authErrorCodeOf, authServerFieldErrors } from "./auth-api-errors";
+import {
+  authErrorCodeOf,
+  authServerFieldErrors,
+  rateLimitedErrorMessage,
+} from "./auth-api-errors";
 import { useResetOnPageRestore } from "./use-reset-on-page-restore";
 import { toast } from "sonner";
 
@@ -35,6 +39,9 @@ export function useNewPasswordForm(token: string) {
   const requestGeneration = useRef(0);
   const currentToken = useRef(token);
   const router = useRouter();
+  const [completionState, setCompletionState] = useState<
+    "active-session" | "session-check-failed" | null
+  >(null);
 
   useEffect(() => {
     if (currentToken.current !== token) {
@@ -65,6 +72,23 @@ export function useNewPasswordForm(token: string) {
         });
         if (requestId !== requestGeneration.current) return;
 
+        // The token may belong to another account than the one signed in in
+        // this browser. Recheck /me before deciding whether to clear the local
+        // session and send the user to login.
+        await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+        if (requestId !== requestGeneration.current) return;
+
+        const sessionState = queryClient.getQueryState(sessionQueryKey);
+        const sessionUser = queryClient.getQueryData(sessionQueryKey);
+        if (sessionState?.error != null || sessionUser === undefined) {
+          setCompletionState("session-check-failed");
+          return;
+        }
+        if (sessionUser !== null) {
+          setCompletionState("active-session");
+          return;
+        }
+
         await clearSession(queryClient);
         if (requestId !== requestGeneration.current) return;
 
@@ -76,18 +100,24 @@ export function useNewPasswordForm(token: string) {
       } catch (caught) {
         if (requestId !== requestGeneration.current) return;
 
-        if (authErrorCodeOf(caught) === "validation_failed") {
+        const errorCode = authErrorCodeOf(caught);
+        if (errorCode === "validation_failed") {
           const passwordError = authServerFieldErrors(caught)?.password;
           if (passwordError) {
             setError("password", { type: "server", message: passwordError });
             return;
           }
-        } else if (authErrorCodeOf(caught) === "invalid_reset_token") {
+        } else if (errorCode === "invalid_reset_token") {
           router.replace(ROUTES.RESET_PASSWORD);
           return;
         }
 
-        toast.error(passwordResetCopy.reset.requestError, AUTH_TOAST_OPTIONS);
+        toast.error(
+          errorCode === "rate_limited"
+            ? rateLimitedErrorMessage
+            : passwordResetCopy.reset.requestError,
+          AUTH_TOAST_OPTIONS,
+        );
       }
     });
 
@@ -115,6 +145,7 @@ export function useNewPasswordForm(token: string) {
     passwordField,
     passwordError: errors.password,
     isPending: resetPassword.isPending,
+    completionState,
     onFormSubmit,
   };
 }

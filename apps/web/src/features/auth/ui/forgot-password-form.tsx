@@ -28,6 +28,17 @@ export function ForgotPasswordForm({
     statusError,
   } = useForgotPassword(resendDelaySeconds);
 
+  const submitDisabled = !canRequest;
+  const resendLabel = submitDisabled
+    ? passwordResetCopy.forgot.resendCountdown(timeLabel)
+    : passwordResetCopy.forgot.resend;
+  const submitLabel = requestAccepted
+    ? resendLabel
+    : passwordResetCopy.forgot.submit;
+  const description = requestAccepted
+    ? passwordResetCopy.forgot.acceptedDescription
+    : passwordResetCopy.forgot.initialDescription;
+
   return (
     <div className="mt-10 flex flex-col">
       <Typography
@@ -39,11 +50,7 @@ export function ForgotPasswordForm({
 
       <AuthHeader
         title={passwordResetCopy.forgot.title}
-        description={
-          requestAccepted
-            ? passwordResetCopy.forgot.acceptedDescription
-            : passwordResetCopy.forgot.initialDescription
-        }
+        description={description}
       />
 
       <form noValidate onSubmit={onFormSubmit}>
@@ -61,12 +68,8 @@ export function ForgotPasswordForm({
 
           <AuthSubmitButton
             isPending={isPending}
-            disabled={!canRequest}
-            label={
-              canRequest
-                ? passwordResetCopy.forgot.submit
-                : passwordResetCopy.forgot.resendCountdown(timeLabel)
-            }
+            disabled={submitDisabled}
+            label={submitLabel}
             pendingLabel={passwordResetCopy.forgot.submitting}
           />
           {statusError && (

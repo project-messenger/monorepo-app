@@ -38,6 +38,7 @@ function setup(
     session?: typeof user;
     strictMode?: boolean;
     fullHeight?: boolean;
+    allowAuthenticatedOnPath?: string;
   },
 ) {
   const queryClient = new QueryClient({
@@ -50,7 +51,11 @@ function setup(
   const tree = (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <AuthGuard mode={mode} fullHeight={options?.fullHeight}>
+        <AuthGuard
+          mode={mode}
+          fullHeight={options?.fullHeight}
+          allowAuthenticatedOnPath={options?.allowAuthenticatedOnPath}
+        >
           <p>контент</p>
         </AuthGuard>
       </AuthProvider>
@@ -70,6 +75,17 @@ beforeEach(() => {
 });
 
 describe("AuthGuard", () => {
+  it("guest guard allows an authenticated user on the password reset route", () => {
+    pathname = ROUTES.RESET_PASSWORD;
+    setup("guest", {
+      session: user,
+      allowAuthenticatedOnPath: ROUTES.RESET_PASSWORD,
+    });
+
+    expect(screen.getByText("контент")).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it("protected с гостем уводит на вход и не рендерит children", async () => {
     server.use(
       http.get(meUrl, () =>

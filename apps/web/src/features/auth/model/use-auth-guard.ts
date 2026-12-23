@@ -38,14 +38,18 @@ export type AuthGuardState =
 export function useAuthGuard(
   mode: AuthGuardMode,
   session: ReturnType<typeof useSession>,
+  options: { allowAuthenticatedOnPath?: string } = {},
 ): AuthGuardState {
   const router = useRouter();
   const queryClient = useQueryClient();
   const redirectedRef = useRef(false);
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const allowAuthenticatedOnPath =
+    mode === "guest" && pathname === options.allowAuthenticatedOnPath;
 
   useEffect(() => {
+    if (allowAuthenticatedOnPath) return;
     if (session.isPending || (session.error && session.data == null)) return;
     if (mode === "protected") {
       // Нет сессии: на вход — после явного выхода на чистый /login, иначе на
@@ -100,8 +104,10 @@ export function useAuthGuard(
     searchParams,
     router,
     queryClient,
+    allowAuthenticatedOnPath,
   ]);
 
+  if (allowAuthenticatedOnPath) return { kind: "allowed" };
   if (session.isPending) return { kind: "pending" };
   if (session.error && session.data == null) {
     return { kind: "error", retry: () => void session.refetch() };

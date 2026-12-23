@@ -4,13 +4,14 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { LogoLink } from "@/shared/ui/logo-link";
 import { AuthGuard } from "@/features/auth";
+import { ROUTES } from "@/shared/config";
 import { ThemeToggle } from "@/features/theme-toggle";
 import { AuthStory, authStoryContent } from "@/widgets/auth-story";
 
 type AuthLayoutProps = LayoutProps<"/"> & {
   // Страница-приглашение /invite/[token] рендерит AuthLayout с
-  // withGuestGuard={false}: вошедшему пользователю нужно остаться на
-  // странице, чтобы принять приглашение, а не уходить в пространство.
+  // withGuestGuard={false}: вошедшему пользователю нужно остаться на ней,
+  // чтобы принять приглашение, а не уходить в пространство.
   withGuestGuard?: boolean;
 };
 
@@ -38,7 +39,12 @@ export function AuthLayout({
         <main className="flex flex-1 items-center justify-center py-6 lg:items-start lg:pb-5">
           <div className="w-full max-w-120">
             {withGuestGuard ? (
-              <AuthGuard mode="guest">{children}</AuthGuard>
+              <AuthGuard
+                mode="guest"
+                allowAuthenticatedOnPath={ROUTES.RESET_PASSWORD}
+              >
+                {children}
+              </AuthGuard>
             ) : (
               children
             )}
