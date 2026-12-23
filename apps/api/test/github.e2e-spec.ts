@@ -2114,6 +2114,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     await connectGithub(project);
     const task = await createTask(project, 'Stale opened');
     const title = `Stale opened ${task.key}`;
+    const settings = await signedIn().get(project.github).expect(200);
+    expect(settings.body.connection.autoTransitions.openedStatusId).toBe(
+      project.openedStatusId,
+    );
     await sendWebhook(
       'pull_request',
       pullRequestPayload('edited', {
@@ -2138,6 +2142,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       .query({ limit: 50 })
       .expect(200);
     const rootId = page.body.messages[0].id as string;
+    const beforeOpen = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(beforeOpen.body.status.id).not.toBe(project.openedStatusId);
 
     await sendWebhook(
       'pull_request',
@@ -2148,6 +2156,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       }),
     ).expect(200);
 
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.openedStatusId);
     const thread = await signedIn()
       .get(`/api/conversations/${project.channelId}/messages/${rootId}/replies`)
       .expect(200);
@@ -2263,6 +2275,80 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     }).expect(200);
     const nowPublic = await signedIn().get(project.github).expect(200);
     expect(nowPublic.body.connection.repository).toMatchObject({
+      isPrivate: false,
+    });
+  });
+
+  it('applies a delayed rename independently of a newer visibility watermark', async () => {
+    const project = await createProject();
+    const publicRepo = repositoryBody(
+      REPOSITORY_ID,
+      'octo/messenger',
+      false,
+      '2026-12-22T10:00:00Z',
+    );
+    await linkGithub(adminCookie, defaultHandlerWithRepos([publicRepo]));
+    mockGithub(defaultHandlerWithRepos([publicRepo]));
+    await signedIn()
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+
+    await sendWebhook('check_suite', {
+      action: 'completed',
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        true,
+        '2026-12-22T12:00:00Z',
+      ),
+      check_suite: {
+        id: 8800,
+        head_sha: HEAD_SHA,
+        status: 'completed',
+        conclusion: 'success',
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    }).expect(200);
+    const privatized = await signedIn().get(project.github).expect(200);
+    expect(privatized.body.connection.repository).toMatchObject({
+      fullName: 'octo/messenger',
+      isPrivate: true,
+    });
+
+    // The rename happened before the privatization but arrived later: it must
+    // update the name, while the stale `private: false` must not open access.
+    await sendWebhook('repository', {
+      action: 'renamed',
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/renamed',
+        false,
+        '2026-12-22T11:00:00Z',
+      ),
+    }).expect(200);
+    const renamed = await signedIn().get(project.github).expect(200);
+    expect(renamed.body.connection.repository).toMatchObject({
+      fullName: 'octo/renamed',
+      isPrivate: true,
+    });
+
+    await sendWebhook('repository', {
+      action: 'publicized',
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/renamed',
+        false,
+        '2026-12-22T13:00:00Z',
+      ),
+    }).expect(200);
+    const nowPublic = await signedIn().get(project.github).expect(200);
+    expect(nowPublic.body.connection.repository).toMatchObject({
+      fullName: 'octo/renamed',
       isPrivate: false,
     });
   });

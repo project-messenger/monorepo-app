@@ -45,11 +45,18 @@ export const githubConnections = pgTable(
     repositoryDefaultBranch: text('repository_default_branch').notNull(),
     repositoryHtmlUrl: text('repository_html_url').notNull(),
     // GitHub `repository.updated_at` of the newest repository metadata applied
-    // to this connection, so a delayed `repository` webhook cannot loosen
-    // visibility or roll metadata back.
-    repositoryUpdatedAt: timestamp('repository_updated_at', {
+    // to this connection, so a delayed `repository` webhook cannot roll name,
+    // branch or link back.
+    repositoryMetadataUpdatedAt: timestamp('repository_metadata_updated_at', {
       withTimezone: true,
     }),
+    // GitHub `repository.updated_at` of the newest visibility decision (from
+    // `repository` or tightened by a PR/check payload), so a delayed event
+    // cannot make a private repository public again.
+    repositoryVisibilityUpdatedAt: timestamp(
+      'repository_visibility_updated_at',
+      { withTimezone: true },
+    ),
     channelId: uuid('channel_id').notNull(),
     // A column of this project, or null for "do not change the task status".
     openedStatusId: uuid('opened_status_id'),

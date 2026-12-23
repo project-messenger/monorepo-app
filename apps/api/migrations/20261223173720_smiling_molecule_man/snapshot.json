@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "5f15e469-4178-487b-95f0-2594b773c692",
+  "id": "5af8727f-2c09-4e00-9b92-04230bc29361",
   "prevIds": [
     "15ed1036-004d-47a3-85e5-1ee75423b402",
     "e4ed6763-7f6b-438a-80cb-0704ee8afad0"
@@ -32,12 +32,30 @@
         "column",
         "public",
         "github_connections",
-        "repository_updated_at"
+        "repository_metadata_updated_at"
       ],
       "writes": [
-        "s|col|public.github_connections.repository_updated_at",
-        "n|col|public.github_connections.repository_updated_at",
-        "e|col|public.github_connections.repository_updated_at"
+        "s|col|public.github_connections.repository_metadata_updated_at",
+        "n|col|public.github_connections.repository_metadata_updated_at",
+        "e|col|public.github_connections.repository_metadata_updated_at"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_connections",
+        "repository_visibility_updated_at"
+      ],
+      "writes": [
+        "s|col|public.github_connections.repository_visibility_updated_at",
+        "n|col|public.github_connections.repository_visibility_updated_at",
+        "e|col|public.github_connections.repository_visibility_updated_at"
       ],
       "reads": [
         "n|tbl|public.github_connections",
@@ -104,7 +122,23 @@
       "row": {
         "schema": "public",
         "table": "github_connections",
-        "name": "repository_updated_at",
+        "name": "repository_metadata_updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "repository_visibility_updated_at",
         "type": "timestamp with time zone",
         "typeSchema": null,
         "notNull": false,

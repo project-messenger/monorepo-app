@@ -55,7 +55,9 @@ const CONNECTION_COLUMNS = {
   repositoryPrivate: githubConnections.repositoryPrivate,
   repositoryDefaultBranch: githubConnections.repositoryDefaultBranch,
   repositoryHtmlUrl: githubConnections.repositoryHtmlUrl,
-  repositoryUpdatedAt: githubConnections.repositoryUpdatedAt,
+  repositoryMetadataUpdatedAt: githubConnections.repositoryMetadataUpdatedAt,
+  repositoryVisibilityUpdatedAt:
+    githubConnections.repositoryVisibilityUpdatedAt,
   channelId: githubConnections.channelId,
   openedStatusId: githubConnections.openedStatusId,
   reopenedStatusId: githubConnections.reopenedStatusId,
@@ -71,7 +73,8 @@ interface ConnectionRecord {
   repositoryPrivate: boolean;
   repositoryDefaultBranch: string;
   repositoryHtmlUrl: string;
-  repositoryUpdatedAt: Date | null;
+  repositoryMetadataUpdatedAt: Date | null;
+  repositoryVisibilityUpdatedAt: Date | null;
   channelId: string;
   openedStatusId: string | null;
   reopenedStatusId: string | null;
@@ -295,7 +298,8 @@ export class GithubConnectionsService {
             repositoryPrivate: repository.isPrivate,
             repositoryDefaultBranch: repository.defaultBranch,
             repositoryHtmlUrl: repository.htmlUrl,
-            repositoryUpdatedAt: repository.updatedAt ?? null,
+            repositoryMetadataUpdatedAt: repository.updatedAt ?? null,
+            repositoryVisibilityUpdatedAt: repository.updatedAt ?? null,
             channelId: body.channelId,
             ...transitions,
             createdBy: userId,

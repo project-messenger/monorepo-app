@@ -75,7 +75,9 @@ const CONNECTION_COLUMNS = {
   installationId: githubConnections.installationId,
   channelId: githubConnections.channelId,
   ...CONNECTION_REPOSITORY_COLUMNS,
-  repositoryUpdatedAt: githubConnections.repositoryUpdatedAt,
+  repositoryMetadataUpdatedAt: githubConnections.repositoryMetadataUpdatedAt,
+  repositoryVisibilityUpdatedAt:
+    githubConnections.repositoryVisibilityUpdatedAt,
   createdAt: githubConnections.createdAt,
   openedStatusId: githubConnections.openedStatusId,
   reopenedStatusId: githubConnections.reopenedStatusId,
@@ -87,7 +89,8 @@ type ConnectionRecord = GithubRepositorySource & {
   id: string;
   projectId: string;
   installationId: string;
-  repositoryUpdatedAt: Date | null;
+  repositoryMetadataUpdatedAt: Date | null;
+  repositoryVisibilityUpdatedAt: Date | null;
   createdAt: Date;
   channelId: string;
   openedStatusId: string | null;
@@ -499,6 +502,16 @@ export class GithubWebhooksService {
             pullRequest,
           )),
         );
+        if (connection.openedStatusId) {
+          effects.taskUpdates.push(
+            ...(await this.applyTransition(
+              tx,
+              project,
+              pullRequest.id,
+              connection.openedStatusId,
+            )),
+          );
+        }
       }
       if (
         action !== 'closed' ||
@@ -757,8 +770,9 @@ export class GithubWebhooksService {
    * repository public again. PR and check payloads may carry a newer privacy
    * flag, so they can tighten public → private at once, but never loosen a
    * connection privatized by a newer event. `repository.updated_at` is the
-   * GitHub event time used as a watermark; the local connection `updatedAt`
-   * only reflects a database write and cannot order GitHub deliveries.
+   * GitHub event time used as separate watermarks for visibility and the
+   * remaining metadata; the local connection `updatedAt` only reflects a
+   * database write and cannot order GitHub deliveries.
    */
   private async tightenConnectionRepository(
     tx: Transaction,
@@ -766,8 +780,8 @@ export class GithubWebhooksService {
     metadata: RepositoryMetadata,
   ): Promise<ConnectionRecord> {
     if (!metadata.isPrivate) return connection;
-    const watermark = connection.repositoryUpdatedAt;
-    // Connections created before the watermark column existed have `null`;
+    const watermark = connection.repositoryVisibilityUpdatedAt;
+    // Connections created before the watermark columns existed have `null`;
     // use their creation time as a conservative baseline so a delayed event
     // cannot loosen them, while a future repository event still can.
     const baseline = watermark ?? connection.createdAt;
@@ -788,7 +802,7 @@ export class GithubWebhooksService {
       .update(githubConnections)
       .set({
         repositoryPrivate: true,
-        repositoryUpdatedAt: nextWatermark,
+        repositoryVisibilityUpdatedAt: nextWatermark,
         updatedAt: new Date(),
       })
       .where(eq(githubConnections.id, connection.id))
@@ -802,37 +816,62 @@ export class GithubWebhooksService {
     metadata: RepositoryMetadata,
     installationId?: string,
   ): Promise<ConnectionRecord> {
-    const watermark = connection.repositoryUpdatedAt;
-    const baseline = watermark ?? connection.createdAt;
-    if (metadata.updatedAt.getTime() < baseline.getTime()) {
-      return connection;
+    const eventTime = metadata.updatedAt.getTime();
+    const metadataBaseline =
+      connection.repositoryMetadataUpdatedAt ?? connection.createdAt;
+    const visibilityBaseline =
+      connection.repositoryVisibilityUpdatedAt ?? connection.createdAt;
+
+    let repositoryFullName = connection.repositoryFullName;
+    let repositoryPrivate = connection.repositoryPrivate;
+    let repositoryDefaultBranch = connection.repositoryDefaultBranch;
+    let repositoryHtmlUrl = connection.repositoryHtmlUrl;
+    let repositoryMetadataUpdatedAt = connection.repositoryMetadataUpdatedAt;
+    let repositoryVisibilityUpdatedAt =
+      connection.repositoryVisibilityUpdatedAt;
+
+    // A delayed rename can still be newer than the last applied metadata even
+    // when a newer PR or check payload already advanced the visibility
+    // watermark, so the two watermarks are checked independently.
+    if (eventTime >= metadataBaseline.getTime()) {
+      repositoryFullName = metadata.fullName;
+      repositoryDefaultBranch = metadata.defaultBranch;
+      repositoryHtmlUrl = metadata.htmlUrl;
+      repositoryMetadataUpdatedAt = metadata.updatedAt;
     }
+
     const loosensPrivacy = connection.repositoryPrivate && !metadata.isPrivate;
-    if (loosensPrivacy && metadata.updatedAt.getTime() <= baseline.getTime()) {
-      return connection;
+    if (
+      eventTime >= visibilityBaseline.getTime() &&
+      !(loosensPrivacy && eventTime <= visibilityBaseline.getTime())
+    ) {
+      repositoryPrivate = metadata.isPrivate;
+      repositoryVisibilityUpdatedAt = metadata.updatedAt;
     }
-    const nextWatermark =
-      baseline.getTime() > metadata.updatedAt.getTime()
-        ? baseline
-        : metadata.updatedAt;
+
     const installationChanged =
       installationId !== undefined &&
       installationId !== connection.installationId;
-    const metadataChanged =
-      metadata.fullName !== connection.repositoryFullName ||
-      metadata.isPrivate !== connection.repositoryPrivate ||
-      metadata.defaultBranch !== connection.repositoryDefaultBranch ||
-      metadata.htmlUrl !== connection.repositoryHtmlUrl ||
-      watermark?.getTime() !== nextWatermark.getTime();
-    if (!installationChanged && !metadataChanged) return connection;
+    const changed =
+      installationChanged ||
+      repositoryFullName !== connection.repositoryFullName ||
+      repositoryPrivate !== connection.repositoryPrivate ||
+      repositoryDefaultBranch !== connection.repositoryDefaultBranch ||
+      repositoryHtmlUrl !== connection.repositoryHtmlUrl ||
+      repositoryMetadataUpdatedAt?.getTime() !==
+        connection.repositoryMetadataUpdatedAt?.getTime() ||
+      repositoryVisibilityUpdatedAt?.getTime() !==
+        connection.repositoryVisibilityUpdatedAt?.getTime();
+    if (!changed) return connection;
     const [updated] = await tx
       .update(githubConnections)
       .set({
-        repositoryFullName: metadata.fullName,
-        repositoryPrivate: metadata.isPrivate,
-        repositoryDefaultBranch: metadata.defaultBranch,
-        repositoryHtmlUrl: metadata.htmlUrl,
-        repositoryUpdatedAt: nextWatermark,
+        repositoryFullName,
+        repositoryPrivate,
+        repositoryDefaultBranch,
+        repositoryHtmlUrl,
+        repositoryMetadataUpdatedAt,
+        repositoryVisibilityUpdatedAt,
         ...(installationChanged ? { installationId } : {}),
         updatedAt: new Date(),
       })
