@@ -9,7 +9,12 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearSession, storeSessionUser } from "@/features/auth";
+import {
+  AuthGuard,
+  AuthProvider,
+  clearSession,
+  storeSessionUser,
+} from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
 import {
   type Project,
@@ -32,10 +37,13 @@ import {
 import { CreateProjectPage } from "./create-project-page";
 
 const push = vi.fn();
+const replace = vi.fn();
+const emptySearchParams = new URLSearchParams();
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push, back: vi.fn() }),
+  useRouter: () => ({ push, replace, back: vi.fn() }),
   usePathname: () => "/",
+  useSearchParams: () => emptySearchParams,
 }));
 
 const { toastSuccess, toastError } = vi.hoisted(() => ({
@@ -102,6 +110,24 @@ function renderPage() {
   return { ...view, queryClient };
 }
 
+function renderGuardedPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <AuthGuard mode="protected">
+          <CreateProjectPage workspaceId={workspaceId} />
+        </AuthGuard>
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...view, queryClient };
+}
+
 function renderActivityPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -144,6 +170,7 @@ async function fillProjectFields(
 
 beforeEach(() => {
   push.mockClear();
+  replace.mockClear();
   toastSuccess.mockClear();
   toastError.mockClear();
   window.sessionStorage.clear();
@@ -671,6 +698,54 @@ describe("CreateProjectPage", () => {
       expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
       expect(screen.getByLabelText("Название проекта")).toHaveValue("");
     });
+  });
+
+  it("очищает черновик при пассивном истечении сессии под защищённым AuthGuard", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { queryClient } = renderGuardedPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: sessionQueryKey });
+    });
+
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+    expect(screen.queryByLabelText("Название проекта")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await storeSessionUser(queryClient, {
+        id: creatorId,
+        name: creatorName,
+        email: "anna@orbital.team",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    const draftAfterRelogin = readProjectDraft(creatorId, workspaceId);
+    expect(draftAfterRelogin?.key ?? "").toBe("");
+    expect(draftAfterRelogin?.name ?? "").toBe("");
   });
 
   it("сохраняет ранний ввод до определения сессии", async () => {

@@ -9,8 +9,10 @@ import { clearSession, getSessionVersion } from "@/features/auth";
 import {
   ApiError,
   getWorkspacesControllerFindMineQueryKey,
+  sessionQueryKey,
   useInvitationsControllerFindMine,
   useWorkspacesControllerCreate,
+  type User,
 } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
@@ -41,6 +43,9 @@ function useCreateWorkspaceForm() {
     // вошёл заново (даже тем же пользователем), поздний 401 не должен
     // сбрасывать новую сессию.
     const sessionVersionAtSubmit = getSessionVersion(queryClient);
+    const userIdAtSubmit = queryClient.getQueryData<User | null>(
+      sessionQueryKey,
+    )?.id;
     try {
       const workspace = await createWorkspace.mutateAsync({ data: values });
       reset();
@@ -52,10 +57,19 @@ function useCreateWorkspaceForm() {
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         const currentSessionVersion = getSessionVersion(queryClient);
-        // Сессия изменилась, пока запрос был в полёте (вход, выход или
-        // повторный вход тем же пользователем): 401 относится к старой
-        // сессии — тихо выходим.
-        if (currentSessionVersion !== sessionVersionAtSubmit) return;
+        const currentUserId = queryClient.getQueryData<User | null>(
+          sessionQueryKey,
+        )?.id;
+        // Версия ловит выход/повторный вход в этой вкладке (включая того же
+        // пользователя), userId — замену кэшированного пользователя сессии
+        // без увеличения версии (например, вход в другой вкладке выставил
+        // cookie, а рефетч `/me` в этой вкладке вернул другого пользователя):
+        // 401 относится к старой сессии — тихо выходим.
+        if (
+          currentSessionVersion !== sessionVersionAtSubmit ||
+          currentUserId !== userIdAtSubmit
+        )
+          return;
 
         toast.error("Войдите в аккаунт, чтобы создать пространство.");
         // Protected AuthGuard владеет переходом и сохраняет текущие pathname и

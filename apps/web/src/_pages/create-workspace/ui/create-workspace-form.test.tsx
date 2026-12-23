@@ -451,4 +451,66 @@ describe("CreateWorkspaceForm", () => {
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sameUser);
     expect(window.sessionStorage.getItem(draftKey)).toEqual(newerDraft);
   });
+
+  it("ответ 401 по старой сессии не очищает кэш сессии другого пользователя без смены версии", async () => {
+    let notifyRequestStarted!: () => void;
+    let releaseResponse!: () => void;
+    const requestStarted = new Promise<void>((resolve) => {
+      notifyRequestStarted = resolve;
+    });
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    server.use(
+      http.post(createWorkspaceUrl, async () => {
+        notifyRequestStarted();
+        await responseGate;
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+    const queryClient = renderForm();
+    const oldSessionUser: User = {
+      id: "6f1c1c3e-0000-4000-8000-00000000000d",
+      email: "old@company.ru",
+      name: "Старый пользователь",
+    };
+    await act(async () => {
+      await storeSessionUser(queryClient, oldSessionUser);
+    });
+    const user = await fillWorkspaceName();
+
+    await user.click(
+      screen.getByRole("button", { name: "Создать пространство" }),
+    );
+    await requestStarted;
+
+    // Пока запрос в полёте, кэш сессии заменили на другого пользователя
+    // без смены версии (как при входе в другой вкладке или обновлении /me).
+    const newSessionUser: User = {
+      id: "6f1c1c3e-0000-4000-8000-00000000000e",
+      email: "new@company.ru",
+      name: "Новый пользователь",
+    };
+    await act(async () => {
+      queryClient.setQueryData(sessionQueryKey, newSessionUser);
+    });
+    releaseResponse();
+
+    // Дожидаемся, пока отправка завершится (кнопка снова активна),
+    // и только потом проверяем, что 401 не сработал.
+    await screen.findByRole("button", { name: "Создать пространство" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Создать пространство" }),
+      ).toBeEnabled();
+    });
+
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSessionUser);
+  });
 });
