@@ -56,7 +56,7 @@ function setup(
   };
   const signInService = { signIn: vi.fn(async () => ({})) };
   const tokenCipher = {
-    encryptTokenSet: vi.fn(() => TOKEN_COLUMNS),
+    encryptTokenSet: vi.fn((): typeof TOKEN_COLUMNS | null => TOKEN_COLUMNS),
   };
   const states = {
     save: vi.fn(async () => true),

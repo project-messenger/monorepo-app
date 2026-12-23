@@ -100,6 +100,11 @@ export const ErrorCodeSchema = z
     // is not accessible to the current user through their GitHub token
     // (ADR-0027).
     'github_installation_not_found',
+    // 403 on listing installation repositories or connecting a repository:
+    // GitHub refused the current user's GitHub account access to this
+    // installation (ADR-0027). An ordinary 403 is not an outage or a rate
+    // limit; those stay 503 `github_unavailable`.
+    'github_installation_access_denied',
     // 404 on connecting a repository: it is not in the installation or not
     // accessible to the current user (ADR-0027).
     'github_repository_not_found',

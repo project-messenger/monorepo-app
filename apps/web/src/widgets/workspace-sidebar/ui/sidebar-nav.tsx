@@ -18,6 +18,7 @@ import {
   useSidebarNavData,
   type SidebarNavSectionData,
 } from "../model/use-sidebar-nav-data";
+import { SidebarDirectMessages } from "./sidebar-direct-messages";
 
 const LOADING_TEXT = "Загрузка…";
 const ERROR_TEXT = "Не удалось загрузить";
@@ -148,94 +149,6 @@ function ProjectNavItem(props: ProjectNavItemProps) {
   );
 }
 
-type DirectMessagesSectionProps = {
-  workspaceId: string;
-  pathname: string | null;
-  data: SidebarNavSectionData;
-};
-
-function DirectMessagesSection(props: DirectMessagesSectionProps) {
-  const { workspaceId, pathname, data } = props;
-  const { section, status } = data;
-  const isLoading = status === "loading";
-  const isError = status === "error";
-  const isReady = status === "ready";
-  const actionHref = visibleActionHref(section, workspaceId, false);
-  const hasItems = isReady && section.items.length > 0;
-
-  return (
-    <div className="flex flex-col">
-      {section.label !== undefined && (
-        <NavSectionLabel section={section} actionHref={actionHref} />
-      )}
-      {isLoading && (
-        <Typography
-          role="status"
-          variant="body-small"
-          className={`${STATUS_ROW_CLASSNAME} text-sidebar-muted-foreground`}
-        >
-          {LOADING_TEXT}
-        </Typography>
-      )}
-      {isError && (
-        <Typography
-          role="alert"
-          variant="body-small"
-          className={`${STATUS_ROW_CLASSNAME} text-destructive`}
-        >
-          {ERROR_TEXT}
-        </Typography>
-      )}
-      {hasItems && (
-        <ul className="flex flex-col gap-0.5">
-          {section.items.map((item) => (
-            <li key={item.id}>
-              <NavLink
-                href={item.href}
-                isCurrent={isSamePath(pathname, item.href)}
-                className={TOP_LEVEL_LINK_CLASSNAME}
-              >
-                {item.label}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-type SidebarNavProps = {
-  workspaceId: string;
-  /** Текущий пользователь может создавать проекты в пространстве. */
-  canCreate: boolean;
-};
-
-/** Разделы сайдбара из API: проекты с вложенными пунктами и личные сообщения. */
-function SidebarNav(props: SidebarNavProps) {
-  const { workspaceId, canCreate } = props;
-  const pathname = usePathname();
-  const { projects, directMessages } = useSidebarNavData(workspaceId);
-
-  return (
-    <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
-      <ProjectSection
-        workspaceId={workspaceId}
-        pathname={pathname}
-        projects={projects}
-        canShowAction={canCreate}
-      />
-      {directMessages !== null && (
-        <DirectMessagesSection
-          workspaceId={workspaceId}
-          pathname={pathname}
-          data={directMessages}
-        />
-      )}
-    </nav>
-  );
-}
-
 type ProjectSectionProps = {
   workspaceId: string;
   pathname: string | null;
@@ -288,6 +201,40 @@ function ProjectSection(props: ProjectSectionProps) {
         </ul>
       )}
     </div>
+  );
+}
+
+type SidebarNavProps = {
+  workspaceId: string;
+  /** Текущий пользователь может создавать проекты в пространстве. */
+  canCreate: boolean;
+  /** Текущий пользователь имеет доступ к пространству. */
+  canViewDirectMessages: boolean;
+  /** Обработчик программной навигации из сайдбара. */
+  onNavigate?: () => void;
+};
+
+/** Разделы сайдбара из API: проекты с вложенными пунктами и личные переписки. */
+function SidebarNav(props: SidebarNavProps) {
+  const { workspaceId, canCreate, canViewDirectMessages, onNavigate } = props;
+  const pathname = usePathname();
+  const { projects } = useSidebarNavData(workspaceId);
+
+  return (
+    <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
+      <ProjectSection
+        workspaceId={workspaceId}
+        pathname={pathname}
+        projects={projects}
+        canShowAction={canCreate}
+      />
+      {canViewDirectMessages && (
+        <SidebarDirectMessages
+          workspaceId={workspaceId}
+          onNavigate={onNavigate}
+        />
+      )}
+    </nav>
   );
 }
 

@@ -39,6 +39,7 @@ export const ErrorCode = zod.enum([
   "github_already_connected",
   "github_repository_taken",
   "github_installation_not_found",
+  "github_installation_access_denied",
   "github_repository_not_found",
   "github_pull_request_not_found",
   "github_pull_request_url_invalid",

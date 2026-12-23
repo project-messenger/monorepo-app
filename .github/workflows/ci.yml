@@ -165,8 +165,33 @@ jobs:
 
       - name: Verify dev deployment lifecycle
         if: steps.deployment-lifecycle.outputs.required == 'true'
+        shell: bash
         env:
           KAN49_TEST_IMAGE: messenger-api:kan49-test
         run: |
-          KAN47_TEST_IMAGE="$KAN49_TEST_IMAGE" bash deploy/dev/smoke-test.sh
-          node deploy/dev/integration-test.mts
+          logs=$(mktemp -d)
+          trap 'rm -rf "$logs"' EXIT
+          run_check() {
+            local name=$1 start=$SECONDS status=0
+            shift
+            "$@" >"$logs/$name.log" 2>&1 || status=$?
+            printf '\n%s took %ss (exit %s)\n' "$name" "$((SECONDS - start))" "$status" >>"$logs/$name.log"
+            return "$status"
+          }
+
+          start=$SECONDS
+          KAN47_TEST_IMAGE="$KAN49_TEST_IMAGE" run_check smoke bash deploy/dev/smoke-test.sh &
+          smoke_pid=$!
+          run_check integration node deploy/dev/integration-test.mts &
+          integration_pid=$!
+
+          smoke_status=0 integration_status=0
+          wait "$smoke_pid" || smoke_status=$?
+          wait "$integration_pid" || integration_status=$?
+          for name in smoke integration; do
+            echo "::group::$name"
+            cat "$logs/$name.log"
+            echo '::endgroup::'
+          done
+          printf 'Deployment lifecycle checks took %ss\n' "$((SECONDS - start))"
+          (( smoke_status == 0 && integration_status == 0 ))

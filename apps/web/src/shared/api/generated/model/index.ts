@@ -83,6 +83,8 @@ export * from "./membersControllerUpdateRoleBody.zod.ts";
 export * from "./message.zod.ts";
 export * from "./messagePage.zod.ts";
 export * from "./moveTaskRequest.zod.ts";
+export * from "./notification.zod.ts";
+export * from "./notificationRead.zod.ts";
 export * from "./openDirectMessageRequest.zod.ts";
 export * from "./project.zod.ts";
 export * from "./projectMember.zod.ts";

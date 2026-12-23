@@ -18,6 +18,9 @@ export const GITHUB_UNAVAILABLE =
 export const GITHUB_AUTHORIZATION_REQUIRED =
   'The current user has no linked GitHub account, or its token cannot be refreshed: `errorCode: github_authorization_required`. Connect GitHub and retry.';
 
+export const GITHUB_INSTALLATION_ACCESS_DENIED =
+  'GitHub refused the current user’s GitHub account access to this installation: `errorCode: github_installation_access_denied`. Check the GitHub App installation access.';
+
 export const GITHUB_ACCESS_DENIED =
   'The current user’s GitHub account cannot read the private repository: `errorCode: github_repository_access_denied`.';
 

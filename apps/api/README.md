@@ -197,69 +197,47 @@ callback URL, когда браузерный хост запроса не со�
 
 ### GitHub-интеграция (KAN-139)
 
-Один GitHub App используется для входа и для подключения репозитория проекта (ADR-0027). Для работы интеграции
-нужны все переменные `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
-`GITHUB_APP_PRIVATE_KEY`, `GITHUB_TOKEN_ENCRYPTION_KEY`, `GITHUB_WEBHOOK_SECRET`; пока заданы не все, настройки
-отвечают `configured: false`, а действия интеграции — `503 github_not_configured`. Приватный ключ и ключ шифрования
-хранятся только в окружении/секретах, не в git и не в образе.
+Один GitHub App используется для входа и для подключения репозитория проекта ([ADR-0027](../../docs/adr/0027-github-integration.md)).
+Вход через GitHub работает, когда заданы `GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET`; без них `/api/auth/github*`
+отвечает редиректом с `error=oauth_failed`. Для работы интеграции дополнительно нужны `GITHUB_APP_ID`,
+`GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_TOKEN_ENCRYPTION_KEY` и `GITHUB_WEBHOOK_SECRET`. Пока заданы
+не все переменные интеграции, настройки отвечают `configured: false`, получение установок, репозиториев установки и
+создание подключения — `503 github_not_configured`, а `/api/auth/github/link*` перенаправляет с
+`github=oauth_failed`; изменение и удаление уже созданного подключения конфигурацию не проверяют. Приватный ключ и
+ключ шифрования хранятся только в окружении/секретах, не в git и не в образе.
 
-- `GET /api/workspaces/{id}/projects/{projectId}/github` — настройки проекта для Project Admin: `configured`,
-  `installUrl`, логин связанного GitHub текущего пользователя и подключение (репозиторий, канал, авто-переходы).
-- `GET .../github/installations` — установки GitHub App, доступные пользователю через его GitHub-токен
-  (`GET /user/installations`); по ним UI выбирает установку без ручного ввода ID.
-- `GET .../github/installations/{installationId}/repositories` — репозитории установки, доступные пользователю
-  через его GitHub-токен; `installation_id` из Setup URL или выбранной установки проверяется в GitHub, а не
-  принимается на веру.
-- `POST/PATCH/DELETE .../github/connection` — подключение репозитория (только из проверенной установки и с
-  уникальностью репозитория глобально), настройка канала и авто-переходов, отключение.
-  По умолчанию открытый или переоткрытый PR переводится в колонку «На проверке», merge — в «Готово», закрытие без
-  merge ничего не меняет; если колонок с этими названиями нет, правило остаётся «Не менять».
-- `GET /api/auth/github/link?returnTo=/path` и `GET /api/auth/github/link/callback` — подключение GitHub-аккаунта к
-  уже вошедшему пользователю без смены сессии: `scope=offline_access`, одноразовый `state` привязан в Redis к
-  пользователю (`github_link_oauth_state` cookie), токены шифруются AES-256-GCM. Ответ — редирект на `returnTo` с
-  `?github=connected`, `access_denied` или `oauth_failed`.
-- `GithubUserTokensService` расшифровывает access token, обновляет пару по refresh token под блокировкой строки (с
-  ротацией refresh token), а после 401 повторяет запрос один раз: если под блокировкой уже лежит другой токен,
-  сохранённый другим запросом, он переиспользуется без нового refresh; при недействительном refresh-токене
-  сохранённые токены очищаются. `GithubRepositoryAccessService` проверяет доступ пользователя к приватному
-  репозиторию его токеном.
-- `GithubAppClient` подписывает RS256 JWT приложения и получает часовой installation access token только на сервере,
-  ограниченный `repository_ids: [repositoryId]` подключённого репозитория.
+Настройки GitHub App (callback URL, Setup URL `/github/setup`, webhook URL, права и события), контракт маршрутов
+`/api/workspaces/{id}/projects/{projectId}/github*` и `/api/auth/github/link*`, коды ошибок и правила реализации —
+в [ADR-0027](../../docs/adr/0027-github-integration.md), Swagger `/api/docs` и [docs/github.md](./docs/github.md).
+Поток для фронтенда — в [docs/auth-flows.md](../../docs/auth-flows.md#подключение-github-к-уже-вошедшему-пользователю-kan-139).
+
+
+События GitHub, привязка PR и уведомления (KAN-140, [ADR-0027](../../docs/adr/0027-github-integration.md)):
+
 - `POST /api/github/webhooks` — публичный webhook без сессии; проверяет `X-Hub-Signature-256` по сырым байтам тела
-  (rawBody включён в `main.ts`), затем в одной транзакции записывает `X-GitHub-Delivery` и обрабатывает событие.
+  (`rawBody` включён в `main.ts`), затем в одной транзакции записывает `X-GitHub-Delivery` и обрабатывает событие.
   Повторная доставка отвечает `200` без эффектов, ошибка откатывает и доставку, и изменения. `ping` и неизвестные
   события — `200`. Тело webhook и токены не логируются.
 - События `pull_request`, `check_suite`, `status`, `repository` и `github_app_authorization` сохраняют PR и проверки,
-  очищают токены при отзыве авторизации, связывают активные задачи по ключу
-  `<project.key>-<номер>` в заголовке/описании PR (ручная отвязка оставляет отклонённую связь, чтобы auto-link её не
-  вернул), применяют отдельные авто-переходы `opened`, `reopened`, `closed merged` и `closed` без merge к активным задачам (история
-  с `author = null`, рассылка `task:updated`) и агрегируют CI по head-коммиту PR; новый коммит сбрасывает сводку.
+  очищают токены при отзыве авторизации, связывают активные задачи по ключу `<project.key>-<номер>` в
+  заголовке/описании PR (ручная отвязка оставляет отклонённую связь, чтобы auto-link её не вернул), применяют
+  отдельные авто-переходы `opened`, `reopened`, `closed merged` и `closed` без merge к активным задачам (история с
+  `author = null`, рассылка `task:updated`) и агрегируют CI по head-коммиту PR; новый коммит сбрасывает сводку.
   Метаданные и видимость репозитория авторитетно меняет только `repository`; PR и проверки могут лишь ужесточить
-  публичный репозиторий до приватного, но не сделать его снова публичным и не откатить метаданные. Устаревший
-  снимок не перезаписывает поля PR и связи, но ещё не обработанный merge (`merge_processed_at IS NULL`) применяется
-  один раз: сообщение о merge и авто-переход.
-- Уведомления в выбранный канал пишутся `integration`-сообщениями без автора (`GithubNotificationsService`,
-  KAN-140): открытие и merge PR — корневые сообщения, запрос ревью, финальный CI на коммит и итог состояния
-  (`success`/`neutral`/`failure`; повторный failure после success тоже публикуется), закрытие без merge и
-  остальные события PR — ответы в ветке PR. Для приватного репозитория текст содержит только безопасный факт и,
-  если PR привязан, ключ задачи; для публичного — автора, название, ссылку и состояние проверок; ссылка на публичный
-  PR в интерфейсе канала кликабельна (открывается в новой вкладке), у приватного ссылки нет; для приватного
-  failure текст «не пройдены», иначе «завершены». Пользователи могут
-  отвечать в ветке PR обычными сообщениями; после коммита `integration`-сообщения рассылаются `message:new`, как
-  остальные. При смене канала старые сообщения остаются историей, следующий ответ создаёт новую ветку.
+  публичный репозиторий до приватного. Устаревший снимок не перезаписывает поля PR и связи, но ещё не обработанный
+  merge (`merge_processed_at IS NULL`) применяется один раз.
+- Уведомления в выбранный канал пишутся `integration`-сообщениями без автора (`GithubNotificationsService`):
+  открытие и merge PR — корневые сообщения, запрос ревью, финальный CI на коммит и итог состояния
+  (`success`/`neutral`/`failure`; повторный failure после success тоже публикуется), закрытие без merge и остальные
+  события PR — ответы в ветке PR. Для приватного репозитория текст содержит только безопасный факт и, если PR
+  привязан, ключ задачи; для публичного — автора, название, ссылку и состояние проверок. При смене канала старые
+  сообщения остаются историей, следующий ответ создаёт новую ветку.
 - `GET .../tasks/{taskId}/pull-requests` отдаёт PR задачи с учётом доступа к приватному репозиторию (или
   `access: github_not_linked` / `repository_access_denied` с пустым списком); `POST .../pull-requests` ручной привязке
-  по URL PR подключённого репозитория: installation token ограничен этим репозиторием, а ответ GitHub должен
-  относиться к его `repository_id`; `DELETE .../pull-requests/{pullRequestId}` отвязывает и помечает отклонение.
+  по URL PR подключённого репозитория (installation token ограничен этим репозиторием, а ответ GitHub должен
+  относиться к его `repository_id`); `DELETE .../pull-requests/{pullRequestId}` отвязывает и помечает отклонение.
   После изменений связей/данных PR и отключения репозитория в `project:<projectId>` уходит
   `github:pull_requests_updated { taskIds }` без деталей PR — клиент перезапрашивает HTTP.
-
-В GitHub App должны быть прописаны callback URL входа и подключения аккаунта (`.../api/auth/github/callback` и
-`.../api/auth/github/link/callback` для каждого адреса фронтенда/стенда), Setup URL фронтенда `/github/setup`,
-webhook URL `https://<api>/api/github/webhooks`, права `Metadata`, `Pull requests`, `Checks`, `Commit statuses`,
-`Email addresses` (read-only) и события `pull_request`, `check_suite`, `status`, `repository` (`github_app_authorization`
-GitHub присылает автоматически). Секреты и токены не выводятся в
-ответы и не пишутся в логи.
 
 ## Ограничение частоты запросов
 

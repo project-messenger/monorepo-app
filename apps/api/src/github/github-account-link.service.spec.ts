@@ -52,7 +52,7 @@ function setup(
   const accounts = { linkToUser: vi.fn(async () => undefined) };
   const cipher = {
     isConfigured: vi.fn(() => configured),
-    encryptTokenSet: vi.fn(() => COLUMNS),
+    encryptTokenSet: vi.fn((): typeof COLUMNS | null => COLUMNS),
   };
   const integration = { isConfigured: vi.fn(() => configured) };
   const values: Record<string, unknown> = {

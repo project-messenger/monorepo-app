@@ -17,7 +17,7 @@ export const ROUTES = {
     `/${workspaceId}/projects/${projectId}/github`,
   /** Страница создания проекта: `/:workspaceId/projects/new`. */
   workspaceNewProject: (workspaceId: string) => `/${workspaceId}/projects/new`,
-  /** Страница переписки: `/:workspaceId/direct-messages/:conversationId`. */
+  /** Страница личной переписки: `/:workspaceId/direct-messages/:conversationId`. */
   workspaceDirectMessage: (workspaceId: string, conversationId: string) =>
     `/${workspaceId}/direct-messages/${conversationId}`,
   /** Страница приглашения по ссылке из письма: `/invite/:token`. */

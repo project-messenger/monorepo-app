@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
 import { Logger } from '@nestjs/common';
-import { PasswordHasher } from '@nestjs/authentication';
+import { PasswordHasher, SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
@@ -15,10 +15,12 @@ import {
 } from './../src/auth/github-accounts.service.js';
 import { emailVerificationCodes } from './../src/auth/email-verification-codes.table.js';
 import {
+  GITHUB_LINK_OAUTH_STATE_COOKIE,
   GITHUB_OAUTH_STATE_COOKIE,
   GITHUB_OAUTH_STATE_HOST_COOKIE,
   parseOAuthState,
 } from './../src/auth/github-oauth.js';
+import { sessions } from './../src/auth/sessions.table.js';
 import { userGithubAccounts } from './../src/auth/user-github-accounts.table.js';
 import type { Env } from './../src/config/env.schema.js';
 import type { Database } from './../src/database/database.js';
@@ -314,6 +316,136 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     );
     expect(response.get('Set-Cookie')).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('links a GitHub account to the signed-in user through /link and /link/callback and keeps the same session', async () => {
+    const email = newEmail('link');
+    const passwordHash = `hash-${randomUUID()}`;
+    const [existing] = await db
+      .insert(users)
+      .values({
+        email,
+        name: 'Existing Linked User',
+        passwordHash,
+        emailVerifiedAt: new Date(),
+      })
+      .returning({ id: users.id });
+    const issued = await app.get(SessionService).create(existing.id);
+    const sessionCookieHeader = issued.cookie.split(';')[0];
+    const githubId = uniqueGithubId();
+    const { fetchMock, calls } = mockGithub({
+      profile: { id: githubId, login: 'linked-octocat', name: 'Other Name' },
+    });
+
+    const started = await http()
+      .get('/api/auth/github/link')
+      .query({ returnTo: '/settings/github?tab=connection' })
+      .set('Cookie', sessionCookieHeader)
+      .expect(302);
+    expect(started.headers['cache-control']).toBe('no-store');
+    const authorize = new URL(started.headers.location);
+    expect(authorize.origin + authorize.pathname).toBe(
+      'https://github.com/login/oauth/authorize',
+    );
+    expect(authorize.searchParams.get('client_id')).toBe(CLIENT_ID);
+    expect(authorize.searchParams.get('scope')).toBe('offline_access');
+    expect(authorize.searchParams.get('redirect_uri')).toBe(
+      'http://localhost:3001/api/auth/github/link/callback',
+    );
+    const state = authorize.searchParams.get('state');
+    expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const stateCookie = (started.get('Set-Cookie') ?? []).find((cookie) =>
+      cookie.startsWith(`${GITHUB_LINK_OAUTH_STATE_COOKIE}=`),
+    );
+    if (!stateCookie) throw new Error('The link route set no state cookie');
+    expect(stateCookie).toMatch(/HttpOnly/i);
+    expect(stateCookie).toMatch(/SameSite=Lax/i);
+    expect(stateCookie).toMatch(/Path=\/api\/auth\/github/i);
+    expect(stateCookie).toMatch(/Max-Age=600/i);
+    const statePair = stateCookie.split(';')[0];
+    const parsed = parseOAuthState(
+      statePair.slice(`${GITHUB_LINK_OAUTH_STATE_COOKIE}=`.length),
+    );
+    expect(parsed).toEqual({
+      state,
+      returnTo: '/settings/github?tab=connection',
+    });
+
+    const linked = await http()
+      .get('/api/auth/github/link/callback')
+      .query({ code: CODE, state })
+      .set('Cookie', `${sessionCookieHeader}; ${statePair}`)
+      .expect(302);
+    expect(linked.headers['cache-control']).toBe('no-store');
+    const result = new URL(linked.headers.location);
+    expect(result.origin + result.pathname).toBe(`${FRONTEND}/settings/github`);
+    expect(result.searchParams.get('tab')).toBe('connection');
+    expect(result.searchParams.get('github')).toBe('connected');
+    const cleared = (linked.get('Set-Cookie') ?? []).find((cookie) =>
+      cookie.startsWith(`${GITHUB_LINK_OAUTH_STATE_COOKIE}=;`),
+    );
+    expect(cleared).toBeDefined();
+    expect(cleared).toMatch(/Path=\/api\/auth\/github/i);
+    expect(cleared).toMatch(/HttpOnly/i);
+    expect(
+      (linked.get('Set-Cookie') ?? []).filter((cookie) =>
+        cookie.startsWith('sid='),
+      ),
+    ).toEqual([]);
+
+    // The browser keeps the same session and the same signed-in user.
+    const me = await http()
+      .get('/api/auth/me')
+      .set('Cookie', sessionCookieHeader)
+      .expect(200);
+    expect(me.body).toStrictEqual({
+      id: existing.id,
+      email,
+      name: 'Existing Linked User',
+    });
+    const sessionRows = await db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.userId, existing.id));
+    expect(sessionRows).toEqual([{ id: issued.session.id }]);
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, existing.id));
+    expect(user).toMatchObject({
+      email,
+      name: 'Existing Linked User',
+      passwordHash,
+    });
+
+    const links = await db
+      .select()
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, existing.id));
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({
+      githubId: String(githubId),
+      login: 'linked-octocat',
+    });
+    expect(links[0].accessTokenEncrypted).toMatch(/^v1\./);
+    expect(links[0].refreshTokenEncrypted).toMatch(/^v1\./);
+    expect(links[0].accessTokenEncrypted).not.toContain(ACCESS_TOKEN);
+    expect(linked.text).not.toContain(ACCESS_TOKEN);
+    expect(linked.text).not.toContain(CODE);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(calls.map((call) => call.url)).toEqual([
+      'https://github.com/login/oauth/access_token',
+      'https://api.github.com/user',
+    ]);
+    const tokenBody = new URLSearchParams(calls[0].init.body as string);
+    expect(tokenBody.get('code')).toBe(CODE);
+    expect(tokenBody.get('redirect_uri')).toBe(
+      'http://localhost:3001/api/auth/github/link/callback',
+    );
+    expect(calls[1].init.headers).toMatchObject({
+      Authorization: `Bearer ${ACCESS_TOKEN}`,
+    });
   });
 
   it('first sign-in creates a verified passwordless user and starts a session', async () => {
