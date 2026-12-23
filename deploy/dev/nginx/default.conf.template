@@ -95,8 +95,8 @@ server {
         proxy_buffering off;
     }
 
-    location ~* ^/api/auth/github(/callback)?/?$ {
-        # The OAuth callback query contains the one-time code and state;
+    location ~* ^/api/auth/github(/link)?(/callback)?/?$ {
+        # The OAuth callbacks carry the one-time code and state in the query;
         # Nginx error logs include the original request URI.
         error_log /dev/null;
         proxy_pass http://messenger_api;

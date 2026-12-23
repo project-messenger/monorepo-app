@@ -226,11 +226,25 @@ engine.verify('fixture', 'fixture', process.argv[2]);`;
     const start = Date.now(); assert.throws(migrate);
     assert(Date.now() - start < 30_000, 'lock wait exceeded the migration limit');
   } finally { sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'kan49-lock'"); }
-  write(join(pending, 'migration.sql'), 'ALTER TABLE kan49_probe ADD COLUMN timeout_probe text;\n--> statement-breakpoint\nSELECT pg_sleep(121);');
-  const start = Date.now(); assert.throws(migrate);
-  assert(Date.now() - start < 150_000, 'SQL execution exceeded the migration limit');
+  write(join(pending, 'migration.sql'), `
+    ALTER TABLE kan49_probe ADD COLUMN timeout_probe text;
+    --> statement-breakpoint
+    SET LOCAL statement_timeout = '2s';
+    --> statement-breakpoint
+    SELECT pg_sleep(10);
+  `);
+  assert.throws(migrate);
+  assert.match(stack(['logs', '--no-color', '--no-log-prefix', 'postgres']),
+    /canceling statement due to statement timeout[^\n]*\n[^\n]*STATEMENT:\s+SELECT pg_sleep\(10\);/);
   assert.equal(sql("SELECT count(*) FROM information_schema.columns WHERE table_name = 'kan49_probe' AND column_name = 'timeout_probe'"), '0');
-  write(join(pending, 'migration.sql'), 'SELECT 1;'); migrate();
+  write(join(pending, 'migration.sql'), `
+    DO $$ BEGIN
+      IF (SELECT setting FROM pg_settings WHERE name = 'statement_timeout') IS DISTINCT FROM '120000' THEN
+        RAISE EXCEPTION 'Expected the default migration statement timeout of 120 seconds';
+      END IF;
+    END $$;
+  `);
+  migrate();
   assert(!command(['docker', 'ps', '-a', '--format', '{{.Names}}']).split('\n').includes(engine.migrationContainer));
   console.log('PASS: real lock/statement timeouts roll back SQL, remove the migrator and permit a successful retry');
   const beforeImage = stack(['ps', '-q', 'api']); selected = failed;

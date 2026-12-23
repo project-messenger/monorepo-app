@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { envSchema } from './env.schema.js';
 
 describe('envSchema', () => {
@@ -211,4 +212,45 @@ describe('envSchema', () => {
       ]);
     },
   );
+
+  it('accepts complete GitHub App integration settings', () => {
+    const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
+      .privateKey.export({ type: 'pkcs8', format: 'pem' })
+      .toString();
+    const key = Buffer.alloc(32, 5).toString('base64');
+
+    expect(
+      envSchema.parse({
+        GITHUB_APP_ID: '123456',
+        GITHUB_APP_SLUG: 'messenger-test',
+        GITHUB_APP_PRIVATE_KEY: Buffer.from(privateKey).toString('base64'),
+        GITHUB_TOKEN_ENCRYPTION_KEY: key,
+        GITHUB_WEBHOOK_SECRET: 'webhook-secret',
+        GITHUB_LINK_CALLBACK_URL:
+          'https://example.test/api/auth/github/link/callback',
+      }),
+    ).toMatchObject({
+      GITHUB_APP_ID: '123456',
+      GITHUB_APP_SLUG: 'messenger-test',
+      GITHUB_TOKEN_ENCRYPTION_KEY: key,
+      GITHUB_WEBHOOK_SECRET: 'webhook-secret',
+      GITHUB_LINK_CALLBACK_URL:
+        'https://example.test/api/auth/github/link/callback',
+    });
+  });
+
+  it.each([
+    ['GITHUB_APP_ID', 'abc'],
+    ['GITHUB_APP_ID', '0'],
+    ['GITHUB_APP_SLUG', 'bad slug'],
+    ['GITHUB_APP_PRIVATE_KEY', 'not-base64'],
+    ['GITHUB_APP_PRIVATE_KEY', Buffer.from('not a key').toString('base64')],
+    ['GITHUB_TOKEN_ENCRYPTION_KEY', Buffer.alloc(16).toString('base64')],
+    ['GITHUB_TOKEN_ENCRYPTION_KEY', 'not-base64'],
+    ['GITHUB_WEBHOOK_SECRET', ''],
+    ['GITHUB_LINK_CALLBACK_URL', 'ftp://example.test/callback'],
+  ])('rejects invalid %s=%s', (key, value) => {
+    const result = envSchema.safeParse({ [key]: value });
+    expect(result.success).toBe(false);
+  });
 });

@@ -168,6 +168,9 @@ export const conversations = pgTable(
     // A task's source points at one channel conversation with its kind, so
     // PostgreSQL needs the pair to be unique (KAN-122).
     unique('conversations_id_kind_unique').on(t.id, t.kind),
+    // A project's GitHub connection points at a channel of the same project
+    // (KAN-139, ADR-0027): the pair is the target of its composite FK.
+    unique('conversations_id_project_id_unique').on(t.id, t.projectId),
     // One self chat per user in a workspace (KAN-108). Groups and other kinds
     // are outside the predicate, so a user may own many groups.
     uniqueIndex('conversations_self_unique')
