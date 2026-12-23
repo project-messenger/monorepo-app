@@ -7,7 +7,7 @@ const DEFAULT_LABEL = "Загрузка";
 const LOADER_BOX_CLASSNAME =
   "relative size-[calc(var(--loader-unit)*3)] rotate-45";
 const LOADER_SQUARE_CLASSNAME =
-  "absolute top-0 left-0 m-[calc(var(--loader-unit)*0.0625)] size-[calc(var(--loader-unit)*0.875)] animate-loader-square bg-current";
+  "absolute top-0 left-0 m-[calc(var(--loader-unit)*0.0625)] size-[calc(var(--loader-unit)*0.875)] animate-loader-square motion-reduce:animate-none bg-current";
 const SQUARE_DELAYS = [
   "0s",
   "-1.4285714286s",

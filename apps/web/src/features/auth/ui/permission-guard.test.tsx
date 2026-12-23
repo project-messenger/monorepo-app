@@ -218,4 +218,81 @@ describe("PermissionGuard", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(replaceMock).not.toHaveBeenCalled();
   });
+
+  it("перепроверяет устаревшую закэшированную роль перед запретом", async () => {
+    mockWorkspace(WORKSPACE_A, "owner");
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "member" },
+    );
+
+    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+
+    expectLoader();
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("ждёт уже идущую перепроверку недостаточной роли перед запретом", async () => {
+    let releaseGate!: () => void;
+    let notifyStarted!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "member" },
+    );
+
+    const refreshPromise = queryClient.fetchQuery({
+      queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      queryFn: async () => {
+        notifyStarted();
+        await gate;
+        return { id: WORKSPACE_A, name: "Orbital", role: "owner" };
+      },
+    });
+
+    await started;
+
+    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+
+    expectLoader();
+    expect(replaceMock).not.toHaveBeenCalled();
+
+    releaseGate();
+    await refreshPromise;
+
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("показывает ошибку вместо 403 при ошибке перепроверки недостаточной роли", async () => {
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "member" },
+    );
+
+    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
 });

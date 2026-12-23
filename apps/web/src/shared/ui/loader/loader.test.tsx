@@ -47,7 +47,7 @@ describe("Loader", () => {
     expect(status).toHaveClass("[--loader-unit:1.75rem]");
   });
 
-  it("renders seven squares with unique animation delays", () => {
+  it("renders seven squares with animation delays and reduced-motion fallback", () => {
     const { container } = render(<Loader />);
 
     const squares = container.querySelectorAll<HTMLElement>(
@@ -58,7 +58,11 @@ describe("Loader", () => {
 
     squares.forEach((square) => {
       expect(square).toHaveAttribute("aria-hidden", "true");
-      expect(square).toHaveClass("animate-loader-square", "bg-current");
+      expect(square).toHaveClass(
+        "animate-loader-square",
+        "motion-reduce:animate-none",
+        "bg-current",
+      );
       expect(square.style.animationDelay).not.toBe("");
     });
 

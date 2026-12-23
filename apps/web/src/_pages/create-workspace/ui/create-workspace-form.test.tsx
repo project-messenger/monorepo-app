@@ -1,10 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AuthGuard, AuthProvider } from "@/features/auth";
+import {
+  AuthGuard,
+  AuthProvider,
+  clearSession,
+  storeSessionUser,
+} from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
 import { sessionQueryKey, type User } from "@/shared/api";
 import { API_URL } from "@/shared/config";
@@ -82,6 +87,7 @@ describe("CreateWorkspaceForm", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     searchParams = new URLSearchParams();
+    window.sessionStorage.clear();
   });
 
   it("не отправляет пустое название и показывает ошибку поля", async () => {
@@ -343,7 +349,9 @@ describe("CreateWorkspaceForm", () => {
       email: "old@company.ru",
       name: "Старый пользователь",
     };
-    queryClient.setQueryData(sessionQueryKey, oldSessionUser);
+    await act(async () => {
+      await storeSessionUser(queryClient, oldSessionUser);
+    });
     const user = await fillWorkspaceName();
 
     await user.click(
@@ -357,7 +365,9 @@ describe("CreateWorkspaceForm", () => {
       email: "new@company.ru",
       name: "Новый пользователь",
     };
-    queryClient.setQueryData(sessionQueryKey, newSessionUser);
+    await act(async () => {
+      await storeSessionUser(queryClient, newSessionUser);
+    });
     releaseResponse();
 
     // Дожидаемся, пока отправка завершится (кнопка снова активна),
@@ -373,5 +383,72 @@ describe("CreateWorkspaceForm", () => {
     expect(replace).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSessionUser);
+  });
+
+  it("ответ 401 по старой сессии не очищает новую сессию того же пользователя", async () => {
+    let notifyRequestStarted!: () => void;
+    let releaseResponse!: () => void;
+    const requestStarted = new Promise<void>((resolve) => {
+      notifyRequestStarted = resolve;
+    });
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    server.use(
+      http.post(createWorkspaceUrl, async () => {
+        notifyRequestStarted();
+        await responseGate;
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+    const queryClient = renderForm();
+    const sameUser: User = {
+      id: "6f1c1c3e-0000-4000-8000-00000000000c",
+      email: "same@company.ru",
+      name: "Один и тот же пользователь",
+    };
+    await act(async () => {
+      await storeSessionUser(queryClient, sameUser);
+    });
+    const user = await fillWorkspaceName();
+
+    await user.click(
+      screen.getByRole("button", { name: "Создать пространство" }),
+    );
+    await requestStarted;
+
+    // Пока запрос в полёте, пользователь вышел и вошёл заново тем же
+    // пользователем, а в хранилище появился новый черновик.
+    const draftKey = `create-project-draft:${sameUser.id}:${workspaceResponse.id}`;
+    const newerDraft = JSON.stringify({
+      key: "NEW",
+      name: "Новый черновик",
+      description: "Описание нового черновика",
+      members: [],
+    });
+    await act(async () => {
+      await clearSession(queryClient);
+      await storeSessionUser(queryClient, sameUser);
+      window.sessionStorage.setItem(draftKey, newerDraft);
+    });
+    releaseResponse();
+
+    // Дожидаемся, пока отправка завершится (кнопка снова активна),
+    // и только потом проверяем, что 401 не сработал.
+    await screen.findByRole("button", { name: "Создать пространство" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Создать пространство" }),
+      ).toBeEnabled();
+    });
+
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sameUser);
+    expect(window.sessionStorage.getItem(draftKey)).toEqual(newerDraft);
   });
 });

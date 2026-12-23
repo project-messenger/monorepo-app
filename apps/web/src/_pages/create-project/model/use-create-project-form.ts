@@ -1,10 +1,12 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type FormEvent } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
+import { getSessionVersion } from "@/features/auth";
 import { useSession } from "@/shared/api";
 
 import {
@@ -35,6 +37,8 @@ function hasProjectDraftContent(values: CreateProjectFormValues): boolean {
 
 // Пока права на создание неизвестны или отсутствуют, `canSubmit` равно `false`.
 function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
+  const queryClient = useQueryClient();
+  const sessionVersion = getSessionVersion(queryClient);
   const router = useRouter();
   const { createProject, isPending } = useCreateProject(workspaceId);
   // Сессия из общего кэша, отдельного запроса нет; ключ черновика — пользователь+пространство.
@@ -57,9 +61,18 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
   const skipEmptyDraftSaveRef = useRef(false);
 
   useEffect(() => {
-    if (userId === undefined) return;
+    if (userId === undefined) {
+      if (loadedKeyRef.current === null) return;
+      // Сессия завершена/заменена — даже скрытая форма Activity не должна
+      // сохранить старые значения и восстановить их после повторного входа;
+      // первый рендер без сессии ранний ввод не сбрасывает.
+      loadedKeyRef.current = null;
+      skipEmptyDraftSaveRef.current = true;
+      form.reset(defaultProjectValues);
+      return;
+    }
 
-    const key = `${userId}:${workspaceId}`;
+    const key = `${sessionVersion}:${userId}:${workspaceId}`;
     if (loadedKeyRef.current !== key) {
       const hadKey = loadedKeyRef.current !== null;
       loadedKeyRef.current = key;
@@ -69,7 +82,9 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
         return;
       }
       if (hadKey) {
-        // Смена пространства или пользователя без черновика: сбрасываем чужие значения.
+        // Смена пространства, пользователя или сессии без черновика:
+        // сбрасываем чужие значения, а сброс по умолчанию не сохраняем.
+        skipEmptyDraftSaveRef.current = true;
         form.reset(defaultProjectValues);
         return;
       }
@@ -82,7 +97,7 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
 
     skipEmptyDraftSaveRef.current = false;
     saveProjectDraft(userId, workspaceId, values);
-  }, [form, userId, workspaceId, values]);
+  }, [form, sessionVersion, userId, workspaceId, values]);
 
   async function onSubmit(data: CreateProjectData) {
     const currentValues = form.getValues();

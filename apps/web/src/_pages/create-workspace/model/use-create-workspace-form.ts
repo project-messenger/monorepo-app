@@ -5,14 +5,12 @@ import { toast } from "sonner";
 import { useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
 
-import { clearSession } from "@/features/auth";
+import { clearSession, getSessionVersion } from "@/features/auth";
 import {
   ApiError,
   getWorkspacesControllerFindMineQueryKey,
-  sessionQueryKey,
   useInvitationsControllerFindMine,
   useWorkspacesControllerCreate,
-  type User,
 } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
@@ -39,11 +37,10 @@ function useCreateWorkspaceForm() {
   });
 
   async function onSubmit(values: CreateWorkspaceData) {
-    // Сессия на момент отправки: если за время запроса пользователь вошёл заново,
-    // поздний 401 не должен сбрасывать новую сессию.
-    const sessionUserIdAtSubmit = queryClient.getQueryData<User | null>(
-      sessionQueryKey,
-    )?.id;
+    // Версия сессии на момент отправки: если за время запроса пользователь
+    // вошёл заново (даже тем же пользователем), поздний 401 не должен
+    // сбрасывать новую сессию.
+    const sessionVersionAtSubmit = getSessionVersion(queryClient);
     try {
       const workspace = await createWorkspace.mutateAsync({ data: values });
       reset();
@@ -54,12 +51,11 @@ function useCreateWorkspaceForm() {
       router.push(ROUTES.workspaceMembers(workspace.id));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
-        const currentSessionUserId = queryClient.getQueryData<User | null>(
-          sessionQueryKey,
-        )?.id;
-        // Сессия изменилась, пока запрос был в полёте (например, пользователь
-        // вошёл заново): 401 относится к старой сессии — тихо выходим.
-        if (currentSessionUserId !== sessionUserIdAtSubmit) return;
+        const currentSessionVersion = getSessionVersion(queryClient);
+        // Сессия изменилась, пока запрос был в полёте (вход, выход или
+        // повторный вход тем же пользователем): 401 относится к старой
+        // сессии — тихо выходим.
+        if (currentSessionVersion !== sessionVersionAtSubmit) return;
 
         toast.error("Войдите в аккаунт, чтобы создать пространство.");
         // Protected AuthGuard владеет переходом и сохраняет текущие pathname и

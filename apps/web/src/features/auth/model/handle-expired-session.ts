@@ -5,6 +5,7 @@ import { sessionQueryKey } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
 import { markLogoutRedirect } from "./logout-redirect";
+import { bumpSessionVersion } from "./session-version";
 
 type SessionRouter = Pick<ReturnType<typeof useRouter>, "replace">;
 
@@ -43,6 +44,9 @@ export async function clearSession(
   queryClient: QueryClient,
   options?: { explicitLogout?: boolean },
 ): Promise<void> {
+  // Очистка завершает текущую сессию и сразу меняет версию, чтобы параллельный
+  // вход уже считался новой сессией.
+  bumpSessionVersion(queryClient);
   // Поздний ответ /api/auth/me не должен перезаписать null и воскресить сессию.
   await Promise.all([
     queryClient.cancelQueries({ queryKey: sessionQueryKey }),

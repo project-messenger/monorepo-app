@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { clearSession, storeSessionUser } from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
 import {
   type Project,
@@ -573,6 +574,101 @@ describe("CreateProjectPage", () => {
       key: "SITE",
       name: projectName,
     });
+  });
+
+  it("не восстанавливает черновик после выхода и повторного входа того же пользователя через Activity", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { queryClient, setActivityMode } = renderActivityPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    setActivityMode("hidden");
+
+    await act(async () => {
+      await clearSession(queryClient);
+      await storeSessionUser(queryClient, {
+        id: creatorId,
+        name: creatorName,
+        email: "anna@orbital.team",
+      });
+    });
+
+    setActivityMode("visible");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("сбрасывает форму, если сессия завершилась при открытой странице", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { queryClient } = renderPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    await act(async () => {
+      await clearSession(queryClient);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("сохраняет ранний ввод до определения сессии", async () => {
+    mockApi();
+    let resolveSession!: () => void;
+    const sessionPending = new Promise<void>((resolve) => {
+      resolveSession = resolve;
+    });
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, async () => {
+        await sessionPending;
+
+        return HttpResponse.json({
+          id: creatorId,
+          name: creatorName,
+          email: "anna@orbital.team",
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(await screen.findByLabelText("Ключ проекта"), "EARLY");
+    expect(screen.getByLabelText("Ключ проекта")).toHaveValue("EARLY");
+
+    await act(async () => {
+      resolveSession();
+    });
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "EARLY",
+      }),
+    );
+    expect(screen.getByLabelText("Ключ проекта")).toHaveValue("EARLY");
   });
 
   it("не удаляет более свежий черновик, сохранённый во время создания проекта", async () => {

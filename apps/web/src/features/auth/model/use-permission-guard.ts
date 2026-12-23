@@ -16,8 +16,10 @@ export type PermissionGuardState =
   | { kind: "denied" }
   | { kind: "allowed" };
 
-// Проверяем роль по уже загруженным данным пространства: ошибка фонового
-// refetch при наличии роли не должна превращать страницу в 403 или ошибку.
+// Достаточная роль из кэша сразу открывает доступ и остаётся доступной при
+// ошибке фонового обновления. Недостаточная роль из кэша не даёт 403 до
+// завершения свежей перепроверки (включая уже идущий запрос); если
+// перепроверка недостаточной роли упала, показываем ошибку, а не 403.
 export function usePermissionGuard(
   allowedRoles: readonly WorkspaceRole[],
 ): PermissionGuardState {
@@ -30,7 +32,13 @@ export function usePermissionGuard(
       ? rawWorkspaceId
       : null;
   const workspaceQuery = useWorkspacesControllerFindOne(workspaceId ?? "", {
-    query: { enabled: workspaceId !== null },
+    query: {
+      enabled: workspaceId !== null,
+      // Роль могла измениться на сервере после записи в кэш, поэтому при
+      // открытии страницы и смене пространства её нужно перепроверить,
+      // не полагаясь на свежесть кэша.
+      staleTime: 0,
+    },
   });
 
   const role = workspaceQuery.data?.role;
@@ -40,7 +48,16 @@ export function usePermissionGuard(
   } else if (role === undefined) {
     state = workspaceQuery.isError ? { kind: "error" } : { kind: "loading" };
   } else if (allowedRoles.includes(role)) {
+    // Достоверная достаточная роль из кэша сразу открывает доступ и
+    // остаётся доступной при ошибке фонового обновления.
     state = { kind: "allowed" };
+  } else if (workspaceQuery.isError) {
+    // Если перепроверка недостаточной роли упала, показываем ошибку, а не 403.
+    state = { kind: "error" };
+  } else if (!workspaceQuery.isFetchedAfterMount) {
+    // Недостаточная роль из кэша не даёт 403 до завершения свежей
+    // перепроверки (включая уже идущий запрос).
+    state = { kind: "loading" };
   } else {
     state = { kind: "denied" };
   }
