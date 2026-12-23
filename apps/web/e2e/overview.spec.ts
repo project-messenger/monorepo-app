@@ -90,12 +90,8 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
           name: "Пространства",
         });
         await switcher.click();
-        await expect(
-          page.getByRole("menuitem", { name: "Studio" }),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("menuitem", { name: "Studio" }),
-        ).toHaveAttribute("aria-disabled", "true");
+        const studio = page.getByRole("menuitem", { name: "Studio" });
+        await expect(studio).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(page.getByRole("menu")).toHaveCount(0);
         await expect(switcher).toBeFocused();
@@ -117,11 +113,15 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
           await page.keyboard.press("Escape");
           await expect(navigation).toHaveCount(0);
           await expect(trigger).toBeFocused();
+          await trigger.click();
         }
+        await switcher.click();
+        await studio.press("Enter");
+        await expect(page).toHaveURL(/\/studio\/members$/);
       }
     }
     mode = "error";
-    await page.reload();
+    await page.goto("/overview");
     await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
     await expect(page.getByRole("main").getByRole("alert")).toContainText(
       "Не удалось загрузить",

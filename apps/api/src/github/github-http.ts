@@ -101,18 +101,26 @@ export async function githubErrorFromResponse(
   action: string,
 ): Promise<GithubOAuthError> {
   let oauthError: string | undefined;
+  let message = '';
   try {
     const body: unknown = await response.json();
-    if (isJsonObject(body) && typeof body.error === 'string') {
-      oauthError = body.error;
+    if (isJsonObject(body)) {
+      if (typeof body.error === 'string') oauthError = body.error;
+      if (typeof body.message === 'string') message = body.message;
     }
   } catch {
     // A non-JSON error page still becomes a safe fixed message.
   }
+  // GitHub may answer 403 for a secondary rate limit without Retry-After and
+  // with a positive x-ratelimit-remaining; the body says so explicitly.
+  const secondaryRateLimit =
+    response.status === 403 &&
+    message.toLowerCase().includes('secondary rate limit');
   const rateLimited =
     response.status === 429 ||
     response.headers.get('x-ratelimit-remaining') === '0' ||
-    response.headers.has('retry-after');
+    response.headers.has('retry-after') ||
+    secondaryRateLimit;
   return new GithubOAuthError(
     `GitHub ${action} failed with ${response.status}`,
     {

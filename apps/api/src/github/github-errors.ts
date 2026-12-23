@@ -40,6 +40,13 @@ export function githubInstallationNotFound(): NotFoundException {
   });
 }
 
+export function githubInstallationAccessDenied(): ForbiddenException {
+  return new ForbiddenException(
+    'The GitHub account cannot access this installation',
+    { errorCode: 'github_installation_access_denied' },
+  );
+}
+
 export function githubRepositoryNotFound(): NotFoundException {
   return new NotFoundException('GitHub repository not found', {
     errorCode: 'github_repository_not_found',

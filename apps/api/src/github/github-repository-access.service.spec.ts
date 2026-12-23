@@ -30,7 +30,7 @@ function setup(result: unknown, actionError?: unknown) {
     ),
   };
   const service = new GithubRepositoryAccessService(
-    tokens as unknown as Pick<GithubUserTokensService, 'withValidToken'>,
+    tokens as unknown as GithubUserTokensService,
     github as unknown as Pick<GithubApiClient, 'fetchRepository'>,
   );
   return { service, tokens, github };

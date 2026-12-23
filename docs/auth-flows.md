@@ -191,28 +191,25 @@ flowchart TD
 
 ### Подключение GitHub к уже вошедшему пользователю (KAN-139)
 
-Нужно для проверки доступа к приватным репозиториям: детали PR видны только при наличии действующей авторизации
-GitHub. Сессия при этом не меняется и не создаётся заново.
-
 ```mermaid
 flowchart TD
-    A["Кнопка «Подключить GitHub» в настройках"] -->|"GET /api/auth/github/link?returnTo=/path"| B["302 на GitHub (scope=offline_access)"]
+    A["Кнопка «Подключить GitHub» в настройках"] -->|"GET /api/auth/github/link?returnTo=/path"| B["302 на GitHub"]
     B -->|"GET /api/auth/github/link/callback"| C{"Ответ"}
     C -->|"302 {WEB}{returnTo}?github=connected"| OK(["GitHub подключён"])
     C -->|"302 {WEB}{returnTo}?github=access_denied или oauth_failed"| E["Показать ошибку; сессия прежняя"]
 ```
 
-- Маршрут требует активной сессии. `returnTo` — путь внутри фронтенда; внешний адрес заменяется на `/`.
-- Бэкенд хранит одноразовый `state` в Redis с привязкой к пользователю и ставит `httpOnly`-cookie
-  `github_link_oauth_state` (на HTTPS — `__Host-github_link_oauth_state`, `Path=/`; на `http://localhost` — с
-  `Path=/api/auth/github`). На GitHub запрашивается `scope=offline_access`, чтобы получить истекающий access token и
-  refresh token; оба хранятся в БД только в зашифрованном виде и никогда не возвращаются фронтенду и не пишутся в
-  логи.
-- Успех: редирект на `{WEB}{returnTo}?github=connected`; аккаунт GitHub привязывается к текущему пользователю (чужой
-  GitHub-аккаунт или другой уже привязанный аккаунт дают `oauth_failed`). Ошибки: `access_denied` — человек отказался
-  на GitHub; `oauth_failed` — GitHub не настроен, состояние не совпало/повторно, Redis или GitHub недоступны, не
-  выданы refresh-токены или аккаунт уже привязан иначе. Cookie состояния очищается на каждом callback.
-- Если интеграция на сервере не настроена, запрос тоже возвращает редирект с `github=oauth_failed` без cookie.
+- Кнопка — обычная ссылка на `{API}/api/auth/github/link?returnTo=/путь` (нужна активная сессия), а не `fetch`:
+  браузер уходит на GitHub и возвращается на фронтенд. `returnTo` — путь внутри фронтенда; внешний адрес сервер
+  заменяет на `/`.
+- Успех: редирект на `{WEB}{returnTo}?github=connected`. К текущему пользователю привязывается GitHub-аккаунт,
+  сессия не меняется.
+- Ошибки: `{WEB}{returnTo}?github=...`, где `access_denied` — человек отказался на GitHub, `oauth_failed` — GitHub
+  не настроен или недоступен, не подтверждён `state`, не выданы токены или аккаунт уже привязан иначе. Сессия
+  остаётся прежней.
+
+Зачем нужна привязка и как устроены state, токены и их обновление на бэкенде — [ADR-0027](./adr/0027-github-integration.md#токены-пользователей);
+настройка GitHub App — [README API](../apps/api/README.md#github-интеграция-kan-139).
 
 ## 3. Приглашения внутри приложения
 

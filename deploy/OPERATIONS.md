@@ -23,9 +23,8 @@
 Для GitHub-интеграции (KAN-139, ADR-0027) добавьте туда же `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
 `GITHUB_APP_PRIVATE_KEY` (PEM в base64 одной строкой), `GITHUB_TOKEN_ENCRYPTION_KEY` (`openssl rand -base64 32`),
 `GITHUB_WEBHOOK_SECRET` и при необходимости
-`GITHUB_LINK_CALLBACK_URL=https://95.182.102.76/api/auth/github/link/callback`; в GitHub App зарегистрируйте
-callback URL подключения аккаунта (`.../api/auth/github/link/callback`), Setup URL `/github/setup`, webhook URL
-`.../api/github/webhooks` и права из [README API](../apps/api/README.md#github-интеграция-kan-139). Без полного набора
+`GITHUB_LINK_CALLBACK_URL=https://95.182.102.76/api/auth/github/link/callback`. Настройки GitHub App, права,
+события и webhook URL — в [ADR-0027](../docs/adr/0027-github-integration.md#github-app-и-секреты). Без полного набора
 настройки интеграции отвечают `configured: false`, а вход через GitHub продолжает работать.
 Не печатайте `docker compose config` без `--quiet`: там пароль БД и секреты API.
 Переменные терминала имеют приоритет над env-файлом.

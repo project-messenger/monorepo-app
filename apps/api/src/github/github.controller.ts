@@ -39,6 +39,7 @@ import { WorkspaceIdSchema } from '../workspaces/workspaces.schema.js';
 import {
   GITHUB_AUTHORIZATION_REQUIRED,
   GITHUB_CONNECTION_NOT_FOUND,
+  GITHUB_INSTALLATION_ACCESS_DENIED,
   GITHUB_NOT_CONFIGURED,
   GITHUB_PROJECT_NOT_ADMIN,
   GITHUB_UNAVAILABLE,
@@ -147,7 +148,7 @@ export class GithubController {
   })
   @ApiForbiddenResponse({
     standardSchema: ErrorResponseSchema,
-    description: `${GITHUB_PROJECT_NOT_ADMIN} Or: ${GITHUB_AUTHORIZATION_REQUIRED}`,
+    description: `${GITHUB_PROJECT_NOT_ADMIN} Or: ${GITHUB_AUTHORIZATION_REQUIRED} Or: ${GITHUB_INSTALLATION_ACCESS_DENIED}`,
   })
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
@@ -188,7 +189,7 @@ export class GithubController {
   })
   @ApiForbiddenResponse({
     standardSchema: ErrorResponseSchema,
-    description: `${GITHUB_PROJECT_NOT_ADMIN} Or: ${GITHUB_AUTHORIZATION_REQUIRED} Or: ${CROSS_ORIGIN_REFUSED}`,
+    description: `${GITHUB_PROJECT_NOT_ADMIN} Or: ${GITHUB_AUTHORIZATION_REQUIRED} Or: ${GITHUB_INSTALLATION_ACCESS_DENIED} Or: ${CROSS_ORIGIN_REFUSED}`,
   })
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
