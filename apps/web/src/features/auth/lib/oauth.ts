@@ -6,13 +6,14 @@ import { safeRelativePath } from "./return-path";
 /*
  * Контракт с бэкендом (apps/api), OAuth целиком на его стороне:
  *
- *   GET  {API}/auth/{provider}?returnTo=/path
+ *   GET  {API}/api/auth/{provider}?returnTo=/path
  *        → 302 на страницу согласия провайдера.
- *   GET  {API}/auth/{provider}/callback
+ *   GET  {API}/api/auth/{provider}/callback
  *        → успех: ставит httpOnly-cookie сессии, 302 на {WEB}{returnTo};
- *        → ошибка: 302 на {WEB}/login?error={код} (коды — в OAUTH_ERRORS).
- *   GET  {API}/auth/me      → 200 User (тип от Orval) | 401.
- *   POST {API}/auth/logout  → 2xx, сбрасывает cookie.
+ *        → ошибка: 302 на {WEB}/login?error={код}&returnTo={путь}
+ *          (returnTo — только проверенный путь, не `/`). Коды — в OAUTH_ERRORS.
+ *   GET  {API}/api/auth/me      → 200 User (тип от Orval) | 401.
+ *   POST {API}/api/auth/logout  → 2xx, сбрасывает cookie.
  *
  * returnTo бэкенд обязан проверять сам (только относительные пути своего
  * фронтенда) — иначе это open redirect.
@@ -35,7 +36,7 @@ export function buildOAuthUrl(
   provider: OAuthProviderId,
   returnTo?: string | null,
 ): string {
-  const url = new URL(`${API_URL}/auth/${provider}`);
+  const url = new URL(`${API_URL}/api/auth/${provider}`);
   url.searchParams.set("returnTo", safeReturnTo(returnTo));
   return url.toString();
 }

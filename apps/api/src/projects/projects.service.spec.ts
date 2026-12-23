@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { ChannelsService } from '../conversations/channels.service.js';
+import type { ProjectRoomsService } from '../realtime/project-rooms.js';
 import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
 import type { ProjectRole } from './projects.schema.js';
 import { ProjectsService } from './projects.service.js';
@@ -24,18 +25,27 @@ describe('ProjectsService', () => {
   const createDefaultChannel = vi.fn(() => Promise.resolve('channel-1'));
   const joinProjectChannelRooms = vi.fn(() => Promise.resolve());
   const channels = { createDefaultChannel, joinProjectChannelRooms };
+  const joinProjectRooms = vi.fn(() => Promise.resolve());
+  const clearProjectRoom = vi.fn();
+  const projectRooms = { joinProjectRooms, clearProjectRoom };
 
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new ProjectsService(fake.db, channels as unknown as ChannelsService);
+    return new ProjectsService(
+      fake.db,
+      channels as unknown as ChannelsService,
+      projectRooms as unknown as ProjectRoomsService,
+    );
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
 
   beforeEach(() => {
     createDefaultChannel.mockClear();
     joinProjectChannelRooms.mockClear();
+    joinProjectRooms.mockClear();
+    clearProjectRoom.mockClear();
   });
 
   async function errorOf(promise: Promise<unknown>) {
@@ -107,6 +117,7 @@ describe('ProjectsService', () => {
         'channel-1',
         [me, other],
       );
+      expect(joinProjectRooms).toHaveBeenCalledWith(project.id, [me, other]);
       expect(writes().map((query) => query.args.values)).toEqual([
         {
           workspaceId: workspace.id,
@@ -368,6 +379,7 @@ describe('ProjectsService', () => {
       await projects.remove(me, workspace.id, project.id);
 
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(clearProjectRoom).toHaveBeenCalledWith(project.id);
     });
 
     it('answers 403 to a Project Admin who is a workspace Member', async () => {

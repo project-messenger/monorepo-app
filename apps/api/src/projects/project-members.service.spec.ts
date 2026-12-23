@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
 import type { ChannelsService } from '../conversations/channels.service.js';
+import type { ProjectRoomsService } from '../realtime/project-rooms.js';
 import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
 import { ProjectMembersService } from './project-members.service.js';
 import type { ProjectRole } from './projects.schema.js';
@@ -47,6 +48,14 @@ describe('ProjectMembersService', () => {
     joinChannelRooms,
     leaveChannelRooms,
   };
+  const joinProjectRooms = vi.fn(() => Promise.resolve());
+  const leaveProjectRooms = vi.fn(() => Promise.resolve());
+  const emitTaskUpdated = vi.fn();
+  const projectRooms = {
+    joinProjectRooms,
+    leaveProjectRooms,
+    emitTaskUpdated,
+  };
 
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
@@ -55,6 +64,7 @@ describe('ProjectMembersService', () => {
     return new ProjectMembersService(
       fake.db,
       channels as unknown as ChannelsService,
+      projectRooms as unknown as ProjectRoomsService,
     );
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
@@ -130,6 +140,7 @@ describe('ProjectMembersService', () => {
       await members.add(me, workspace.id, project.id, other, 'developer');
 
       expect(joinChannelRooms).toHaveBeenCalledWith(other, ['ch-1']);
+      expect(joinProjectRooms).toHaveBeenCalledWith(project.id, [other]);
     });
 
     it('lets an Owner who has not joined add themselves', async () => {
@@ -272,6 +283,8 @@ describe('ProjectMembersService', () => {
         [{ userId: other }],
         [{ name: 'Denis Dev' }],
         [{ id: 'task-1' }, { id: 'task-2' }],
+        [],
+        [],
         [],
       ]);
 

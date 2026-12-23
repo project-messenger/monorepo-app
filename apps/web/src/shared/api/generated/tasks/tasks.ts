@@ -25,10 +25,12 @@ import type {
   CreateChecklistItemRequest,
   CreateTaskRequest,
   ErrorResponse,
+  MoveTaskRequest,
   Task,
   TaskCard,
   TaskChecklistItem,
   TaskHistoryEntry,
+  TaskMoveResult,
   TaskStatus,
   TasksControllerFindAllParams,
   UpdateChecklistItemRequest,
@@ -1011,6 +1013,136 @@ export const useTasksControllerRemove = <
 > => {
   return useMutation(
     getTasksControllerRemoveMutationOptions(options),
+    queryClient,
+  );
+};
+export const getTasksControllerMoveUrl = (
+  id: string,
+  projectId: string,
+  taskId: string,
+) => {
+  return `/api/workspaces/${id}/projects/${projectId}/tasks/${taskId}/move`;
+};
+
+export const tasksControllerMove = async (
+  id: string,
+  projectId: string,
+  taskId: string,
+  moveTaskRequest: MoveTaskRequest,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<TaskMoveResult> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<TaskMoveResult>(
+    getTasksControllerMoveUrl(id, projectId, taskId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        ...getHeaders(options?.headers),
+      },
+      body: JSON.stringify(moveTaskRequest),
+    },
+  );
+};
+
+export const getTasksControllerMoveMutationKey = () =>
+  ["tasksControllerMove"] as const;
+
+export const getTasksControllerMoveMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof tasksControllerMove>>,
+    TError,
+    TasksControllerMoveMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof tasksControllerMove>>,
+  TError,
+  TasksControllerMoveMutationVariables,
+  TContext
+> => {
+  const mutationKey = getTasksControllerMoveMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof tasksControllerMove>>,
+    TasksControllerMoveMutationVariables
+  > = (props) => {
+    const { id, projectId, taskId, data } = props ?? {};
+
+    return tasksControllerMove(id, projectId, taskId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type TasksControllerMoveMutationResult = NonNullable<
+  Awaited<ReturnType<typeof tasksControllerMove>>
+>;
+export type TasksControllerMoveMutationBody = MoveTaskRequest;
+export type TasksControllerMoveMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type TasksControllerMoveMutationVariables = {
+  id: string;
+  projectId: string;
+  taskId: string;
+  data: MoveTaskRequest;
+};
+
+export const useTasksControllerMove = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof tasksControllerMove>>,
+      TError,
+      TasksControllerMoveMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof tasksControllerMove>>,
+  TError,
+  TasksControllerMoveMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getTasksControllerMoveMutationOptions(options),
     queryClient,
   );
 };

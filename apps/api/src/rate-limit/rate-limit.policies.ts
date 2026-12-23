@@ -46,6 +46,13 @@ export const RATE_LIMIT_POLICIES = {
   'invitation-register': {
     ip: { limit: 10, windowMs: HOUR_MS },
   },
+  // Sign in with GitHub (KAN-56): both browser redirects count only the IP.
+  'github-start': {
+    ip: { limit: 20, windowMs: 15 * MINUTE_MS },
+  },
+  'github-callback': {
+    ip: { limit: 30, windowMs: 15 * MINUTE_MS },
+  },
 } as const satisfies Record<string, RateLimitPolicy>;
 
 export type RateLimitPolicyName = keyof typeof RATE_LIMIT_POLICIES;

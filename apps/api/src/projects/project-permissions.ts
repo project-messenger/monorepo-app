@@ -105,6 +105,13 @@ export function canArchiveTask(projectRole: ProjectRole | null): boolean {
   return projectRole === 'project_admin';
 }
 
+/** "Настройка колонок канбан-доски": only a Project Admin (KAN-121). */
+export function canManageBoardColumns(
+  projectRole: ProjectRole | null,
+): boolean {
+  return projectRole === 'project_admin';
+}
+
 /**
  * "Управление участниками закрытых каналов" and "Самостоятельное вступление
  * в закрытый канал": only a Project Admin (KAN-106).

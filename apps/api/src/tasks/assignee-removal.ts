@@ -1,7 +1,9 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import type { TaskCard } from '@app/shared';
 import type { Transaction } from '../database/database.js';
 import { projects } from '../projects/projects.table.js';
 import { users } from '../users/users.table.js';
+import { taskCardQuery, toTaskCard } from './task-rows.js';
 import { taskHistory, tasks } from './tasks.table.js';
 
 /**
@@ -24,12 +26,12 @@ export async function clearAssigneeForExcludedMember(
   tx: Transaction,
   scope: { workspaceId: string; projectId?: string },
   userId: string,
-): Promise<void> {
+): Promise<TaskCard[]> {
   const [user] = await tx
     .select({ name: users.name })
     .from(users)
     .where(eq(users.id, userId));
-  if (!user) return;
+  if (!user) return [];
 
   const taskScope =
     scope.projectId !== undefined
@@ -40,12 +42,14 @@ export async function clearAssigneeForExcludedMember(
     .set({ assigneeId: null, updatedAt: new Date() })
     .where(and(eq(tasks.assigneeId, userId), taskScope))
     .returning({ id: tasks.id });
-  if (affected.length === 0) return;
+  if (affected.length === 0) return [];
 
-  // PostgreSQL allows at most 65 535 parameters per statement and each history
-  // row uses five; insert in batches inside the same transaction (atomicity is
-  // unchanged). createdAt comes from the table default clock_timestamp(), the
-  // time after the lock is held.
+  // PostgreSQL allows at most 65 535 parameters per statement: each history
+  // row uses five, and the card ids fetched afterward use one each. Insert
+  // and read in batches inside the same transaction (atomicity is unchanged).
+  // createdAt comes from the table default clock_timestamp(), the time after
+  // the lock is held.
+  const BATCH_SIZE = 1000;
   const historyRows = affected.map((task) => ({
     taskId: task.id,
     userId: null,
@@ -53,10 +57,18 @@ export async function clearAssigneeForExcludedMember(
     oldValue: { id: userId, label: user.name },
     newValue: null,
   }));
-  const HISTORY_BATCH_SIZE = 1000;
-  for (let i = 0; i < historyRows.length; i += HISTORY_BATCH_SIZE) {
-    await tx
-      .insert(taskHistory)
-      .values(historyRows.slice(i, i + HISTORY_BATCH_SIZE));
+  for (let i = 0; i < historyRows.length; i += BATCH_SIZE) {
+    await tx.insert(taskHistory).values(historyRows.slice(i, i + BATCH_SIZE));
   }
+
+  // Cards for the post-commit `task:updated` events (KAN-121).
+  const affectedIds = affected.map((task) => task.id);
+  const cards: TaskCard[] = [];
+  for (let i = 0; i < affectedIds.length; i += BATCH_SIZE) {
+    const rows = await taskCardQuery(tx).where(
+      inArray(tasks.id, affectedIds.slice(i, i + BATCH_SIZE)),
+    );
+    cards.push(...rows.map(toTaskCard));
+  }
+  return cards;
 }

@@ -1,3 +1,4 @@
+import type { TaskCard } from '@app/shared';
 import {
   ConflictException,
   ForbiddenException,
@@ -8,6 +9,7 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, eq } from 'drizzle-orm';
 import { ChannelsService } from '../conversations/channels.service.js';
 import type { Database, Transaction } from '../database/database.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
 import { clearAssigneeForExcludedMember } from '../tasks/assignee-removal.js';
 import { users } from '../users/users.table.js';
 import { lockMember, lockMembership } from '../workspaces/workspace-locks.js';
@@ -40,6 +42,7 @@ export class ProjectMembersService {
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly channels: ChannelsService,
+    private readonly projectRooms: ProjectRoomsService,
   ) {}
 
   /**
@@ -128,6 +131,7 @@ export class ProjectMembersService {
     if (channelIds.length > 0) {
       await this.channels.joinChannelRooms(targetId, channelIds);
     }
+    await this.projectRooms.joinProjectRooms(projectId, [targetId]);
     return member;
   }
 
@@ -183,6 +187,7 @@ export class ProjectMembersService {
     targetId: string,
   ): Promise<void> {
     let channelIds: string[] = [];
+    let updatedTasks: TaskCard[] = [];
     await this.db.transaction(async (tx) => {
       await lockMembership(tx, userId, workspaceId);
       const { projectRole } = await findProjectAccess(
@@ -204,7 +209,7 @@ export class ProjectMembersService {
         .where(membership(projectId, targetId))
         .returning({ userId: projectMembers.userId });
       if (removed.length === 0) throw projectMemberNotFound();
-      await clearAssigneeForExcludedMember(
+      updatedTasks = await clearAssigneeForExcludedMember(
         tx,
         { workspaceId, projectId },
         targetId,
@@ -217,8 +222,18 @@ export class ProjectMembersService {
         targetId,
       );
     });
-    if (channelIds.length > 0) {
-      await this.channels.leaveChannelRooms(targetId, channelIds);
+    // Leave the project room before announcing the auto-unassignment, so the
+    // removed user no longer receives the project's events (KAN-121).
+    const channelLeave =
+      channelIds.length > 0
+        ? this.channels.leaveChannelRooms(targetId, channelIds)
+        : Promise.resolve();
+    const projectLeave = this.projectRooms.leaveProjectRooms(targetId, [
+      projectId,
+    ]);
+    await Promise.all([channelLeave, projectLeave]);
+    for (const task of updatedTasks) {
+      this.projectRooms.emitTaskUpdated(task.projectId, task);
     }
   }
 

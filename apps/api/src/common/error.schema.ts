@@ -45,6 +45,15 @@ export const ErrorCodeSchema = z
     'project_key_locked',
     // 409 on editing an archived task or its checklist: restore it first.
     'task_archived',
+    // 409 on creating or renaming a board column: another column of the
+    // project has this name (in any case) (KAN-121).
+    'column_name_taken',
+    // 409 on deleting a board column: it still has tasks, active or archived
+    // (KAN-121).
+    'column_not_empty',
+    // 409 on deleting a board column: a project always keeps at least one
+    // column (KAN-121). Checked before `column_not_empty`.
+    'last_column',
     // 409 on creating a channel: a channel with this name (in any case) is
     // already in the project, public or private.
     'channel_name_taken',
