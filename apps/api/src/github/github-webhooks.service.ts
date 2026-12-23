@@ -76,6 +76,7 @@ const CONNECTION_COLUMNS = {
   channelId: githubConnections.channelId,
   ...CONNECTION_REPOSITORY_COLUMNS,
   repositoryUpdatedAt: githubConnections.repositoryUpdatedAt,
+  createdAt: githubConnections.createdAt,
   openedStatusId: githubConnections.openedStatusId,
   reopenedStatusId: githubConnections.reopenedStatusId,
   mergedStatusId: githubConnections.mergedStatusId,
@@ -87,6 +88,7 @@ type ConnectionRecord = GithubRepositorySource & {
   projectId: string;
   installationId: string;
   repositoryUpdatedAt: Date | null;
+  createdAt: Date;
   channelId: string;
   openedStatusId: string | null;
   reopenedStatusId: string | null;
@@ -485,9 +487,19 @@ export class GithubWebhooksService {
     };
 
     if (upsert.stale) {
-      // A stale snapshot must not change PR fields or links, but a merge that
-      // was never processed (e.g. a newer edit payload arrived first) still
-      // needs its message and automatic status transition.
+      // A stale snapshot must not change PR fields or links, but events that
+      // were never processed (e.g. a newer edit payload arrived first) still
+      // need their message and automatic status transition.
+      if (action === 'opened' && pullRequest.openedProcessedAt === null) {
+        effects.messages.push(
+          ...(await this.notifications.notifyOpened(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+          )),
+        );
+      }
       if (
         action !== 'closed' ||
         !snapshot.merged ||
@@ -755,22 +767,22 @@ export class GithubWebhooksService {
   ): Promise<ConnectionRecord> {
     if (!metadata.isPrivate) return connection;
     const watermark = connection.repositoryUpdatedAt;
-    if (
-      watermark !== null &&
-      metadata.updatedAt.getTime() < watermark.getTime()
-    ) {
+    // Connections created before the watermark column existed have `null`;
+    // use their creation time as a conservative baseline so a delayed event
+    // cannot loosen them, while a future repository event still can.
+    const baseline = watermark ?? connection.createdAt;
+    if (metadata.updatedAt.getTime() < baseline.getTime()) {
       return connection;
     }
     if (
       connection.repositoryPrivate &&
-      watermark !== null &&
-      metadata.updatedAt.getTime() === watermark.getTime()
+      metadata.updatedAt.getTime() === baseline.getTime()
     ) {
       return connection;
     }
     const nextWatermark =
-      watermark !== null && watermark.getTime() > metadata.updatedAt.getTime()
-        ? watermark
+      baseline.getTime() > metadata.updatedAt.getTime()
+        ? baseline
         : metadata.updatedAt;
     const [updated] = await tx
       .update(githubConnections)
@@ -791,23 +803,17 @@ export class GithubWebhooksService {
     installationId?: string,
   ): Promise<ConnectionRecord> {
     const watermark = connection.repositoryUpdatedAt;
-    if (
-      watermark !== null &&
-      metadata.updatedAt.getTime() < watermark.getTime()
-    ) {
+    const baseline = watermark ?? connection.createdAt;
+    if (metadata.updatedAt.getTime() < baseline.getTime()) {
       return connection;
     }
     const loosensPrivacy = connection.repositoryPrivate && !metadata.isPrivate;
-    if (
-      loosensPrivacy &&
-      (watermark === null ||
-        metadata.updatedAt.getTime() <= watermark.getTime())
-    ) {
+    if (loosensPrivacy && metadata.updatedAt.getTime() <= baseline.getTime()) {
       return connection;
     }
     const nextWatermark =
-      watermark !== null && watermark.getTime() > metadata.updatedAt.getTime()
-        ? watermark
+      baseline.getTime() > metadata.updatedAt.getTime()
+        ? baseline
         : metadata.updatedAt;
     const installationChanged =
       installationId !== undefined &&

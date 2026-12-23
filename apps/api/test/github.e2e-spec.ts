@@ -2109,6 +2109,54 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     ]);
   });
 
+  it('publishes a stale opened event that was not processed yet', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    const task = await createTask(project, 'Stale opened');
+    const title = `Stale opened ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('edited', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:30:00Z',
+      }),
+    ).expect(200);
+    await sendWebhook('check_suite', {
+      action: 'completed',
+      repository: { id: Number(REPOSITORY_ID) },
+      check_suite: {
+        id: 8601,
+        head_sha: HEAD_SHA,
+        status: 'completed',
+        conclusion: 'success',
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    }).expect(200);
+    const page = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    const rootId = page.body.messages[0].id as string;
+
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+
+    const thread = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages/${rootId}/replies`)
+      .expect(200);
+    expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual([
+      `Проверки PR по задаче ${task.key} завершены.`,
+      `PR по задаче ${task.key} открыт.`,
+    ]);
+  });
+
   it('does not let an equal-time reopened snapshot undo a merge', async () => {
     const project = await createProject();
     await connectGithub(project);
@@ -2251,6 +2299,39 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       pending: 0,
     });
 
+    const secondSuite = (status: string, conclusion: string | null) => ({
+      action: status === 'completed' ? 'completed' : 'requested',
+      repository: { id: Number(REPOSITORY_ID) },
+      check_suite: {
+        id: 8701,
+        head_sha: HEAD_SHA,
+        status,
+        conclusion,
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    });
+    await sendWebhook('check_suite', secondSuite('in_progress', null)).expect(
+      200,
+    );
+    listed = await signedIn().get(taskPrs).expect(200);
+    expect(listed.body.pullRequests[0].checks).toMatchObject({
+      state: 'pending',
+      total: 2,
+      passed: 1,
+      pending: 1,
+    });
+    await sendWebhook(
+      'check_suite',
+      secondSuite('completed', 'success'),
+    ).expect(200);
+    listed = await signedIn().get(taskPrs).expect(200);
+    expect(listed.body.pullRequests[0].checks).toMatchObject({
+      state: 'success',
+      total: 2,
+      passed: 2,
+      pending: 0,
+    });
+
     const status = (id: number, state: string) => ({
       id,
       repository: { id: Number(REPOSITORY_ID) },
@@ -2264,8 +2345,8 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     listed = await signedIn().get(taskPrs).expect(200);
     expect(listed.body.pullRequests[0].checks).toMatchObject({
       state: 'success',
-      total: 2,
-      passed: 2,
+      total: 3,
+      passed: 3,
       pending: 0,
     });
 
@@ -2273,16 +2354,16 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     listed = await signedIn().get(taskPrs).expect(200);
     expect(listed.body.pullRequests[0].checks).toMatchObject({
       state: 'pending',
-      total: 2,
-      passed: 1,
+      total: 3,
+      passed: 2,
       pending: 1,
     });
     await sendWebhook('status', status(9204, 'success')).expect(200);
     listed = await signedIn().get(taskPrs).expect(200);
     expect(listed.body.pullRequests[0].checks).toMatchObject({
       state: 'success',
-      total: 2,
-      passed: 2,
+      total: 3,
+      passed: 3,
       pending: 0,
     });
   });

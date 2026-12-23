@@ -215,9 +215,15 @@ export class GithubTaskPullRequestsService {
         ),
       )
       .orderBy(asc(githubPullRequests.createdAt), asc(githubPullRequests.id));
+    const currentConnection = ensureAccessStillApplies(
+      await this.findConnection(this.db, projectId),
+      connection,
+    );
     return {
       access: 'granted',
-      pullRequests: rows.map((row) => toGithubPullRequest(row, connection)),
+      pullRequests: rows.map((row) =>
+        toGithubPullRequest(row, currentConnection),
+      ),
     };
   }
 
