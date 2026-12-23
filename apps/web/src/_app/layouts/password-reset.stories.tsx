@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { ThemeProvider } from "next-themes";
 
+import { ThemeProvider } from "@/_app/api/theme-provider";
 import { PasswordResetScreen } from "@/features/auth";
 
 import { AuthLayout } from "./auth-layout";
