@@ -8,7 +8,7 @@ import { rateLimitedErrorMessage } from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
-import { ForgotPasswordForm } from "./forgot-password-form";
+import { ForgotPasswordScreen } from "./forgot-password-screen";
 
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 
@@ -27,7 +27,7 @@ function renderForm(props: { resendDelaySeconds?: number } = {}) {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <ForgotPasswordForm {...props} />
+      <ForgotPasswordScreen {...props} />
     </QueryClientProvider>,
   );
 }

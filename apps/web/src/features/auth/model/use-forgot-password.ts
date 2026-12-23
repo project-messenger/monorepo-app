@@ -139,6 +139,8 @@ export function useForgotPassword(
   };
 }
 
+export type ForgotPasswordFormState = ReturnType<typeof useForgotPassword>;
+
 function normalizeEmail(email: string): string {
   return email.trim().normalize("NFC").toLowerCase();
 }

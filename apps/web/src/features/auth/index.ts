@@ -18,7 +18,7 @@ export { AuthFlow } from "./ui/auth-flow";
 export { AuthGuard, type AuthGuardMode } from "./ui/auth-guard";
 export { AuthProvider, useAuth } from "./ui/auth-provider";
 export { EmailVerification } from "./ui/email-verification";
-export { ForgotPasswordForm } from "./ui/forgot-password-form";
+export { ForgotPasswordScreen } from "./ui/forgot-password-screen";
 export { LoginForm } from "./ui/login-form";
 export { PasswordResetScreen } from "./ui/password-reset-screen";
 export { OAuthButtons } from "./ui/oauth-buttons";

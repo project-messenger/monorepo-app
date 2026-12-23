@@ -1,22 +1,17 @@
 "use client";
 
 import { FieldGroup } from "@/shared/ui/field";
-import { Typography } from "@/shared/ui/typography";
 
-import { useForgotPassword } from "../model/use-forgot-password";
 import { passwordResetCopy } from "../config/password-reset";
+import type { ForgotPasswordFormState } from "../model/use-forgot-password";
 import { AuthSubmitButton } from "./auth-submit-button";
-import { AuthHeader } from "./auth-header";
-import { ReturnToLoginLink } from "./return-to-login-link";
 import { TextField } from "./text-field";
 
 type ForgotPasswordFormProps = {
-  resendDelaySeconds?: number;
+  state: ForgotPasswordFormState;
 };
 
-export function ForgotPasswordForm({
-  resendDelaySeconds,
-}: ForgotPasswordFormProps) {
+export function ForgotPasswordForm({ state }: ForgotPasswordFormProps) {
   const {
     requestAccepted,
     canRequest,
@@ -25,7 +20,7 @@ export function ForgotPasswordForm({
     onFormSubmit,
     emailField,
     emailError,
-  } = useForgotPassword(resendDelaySeconds);
+  } = state;
 
   const submitDisabled = !canRequest;
   const resendLabel = submitDisabled
@@ -34,47 +29,27 @@ export function ForgotPasswordForm({
   const submitLabel = requestAccepted
     ? resendLabel
     : passwordResetCopy.forgot.submit;
-  const description = requestAccepted
-    ? passwordResetCopy.forgot.acceptedDescription
-    : passwordResetCopy.forgot.initialDescription;
-
   return (
-    <div className="mt-10 flex flex-col">
-      <Typography
-        variant="caption"
-        className="mb-2 tracking-wide text-primary uppercase"
-      >
-        {passwordResetCopy.eyebrow}
-      </Typography>
+    <form noValidate onSubmit={onFormSubmit}>
+      <FieldGroup>
+        <TextField
+          id="forgot-password-email"
+          label={passwordResetCopy.forgot.emailLabel}
+          type="email"
+          autoComplete="email"
+          placeholder={passwordResetCopy.forgot.emailPlaceholder}
+          disabled={isPending}
+          error={emailError}
+          {...emailField}
+        />
 
-      <AuthHeader
-        title={passwordResetCopy.forgot.title}
-        description={description}
-      />
-
-      <form noValidate onSubmit={onFormSubmit}>
-        <FieldGroup>
-          <TextField
-            id="forgot-password-email"
-            label={passwordResetCopy.forgot.emailLabel}
-            type="email"
-            autoComplete="email"
-            placeholder={passwordResetCopy.forgot.emailPlaceholder}
-            disabled={isPending}
-            error={emailError}
-            {...emailField}
-          />
-
-          <AuthSubmitButton
-            isPending={isPending}
-            disabled={submitDisabled}
-            label={submitLabel}
-            pendingLabel={passwordResetCopy.forgot.submitting}
-          />
-        </FieldGroup>
-      </form>
-
-      <ReturnToLoginLink />
-    </div>
+        <AuthSubmitButton
+          isPending={isPending}
+          disabled={submitDisabled}
+          label={submitLabel}
+          pendingLabel={passwordResetCopy.forgot.submitting}
+        />
+      </FieldGroup>
+    </form>
   );
 }
