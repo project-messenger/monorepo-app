@@ -39,6 +39,7 @@ export function useNewPasswordForm(token: string) {
   const requestGeneration = useRef(0);
   const currentToken = useRef(token);
   const router = useRouter();
+  const [isHandlingSubmit, setIsHandlingSubmit] = useState(false);
   const [completionState, setCompletionState] = useState<
     "active-session" | "session-check-failed" | null
   >(null);
@@ -47,6 +48,7 @@ export function useNewPasswordForm(token: string) {
     if (currentToken.current !== token) {
       currentToken.current = token;
       reset({ password: "" });
+      setIsHandlingSubmit(false);
     }
 
     return () => {
@@ -63,6 +65,7 @@ export function useNewPasswordForm(token: string) {
 
     submitInFlight.current = true;
     const requestId = ++requestGeneration.current;
+    setIsHandlingSubmit(true);
     const submitValidatedForm = validateForm(async (data) => {
       clearErrors("password");
 
@@ -75,6 +78,9 @@ export function useNewPasswordForm(token: string) {
         // The token may belong to another account than the one signed in in
         // this browser. Recheck /me before deciding whether to clear the local
         // session and send the user to login.
+        await queryClient.cancelQueries({ queryKey: sessionQueryKey });
+        if (requestId !== requestGeneration.current) return;
+
         await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
         if (requestId !== requestGeneration.current) return;
 
@@ -124,6 +130,7 @@ export function useNewPasswordForm(token: string) {
     void submitValidatedForm(event).finally(() => {
       if (requestId === requestGeneration.current) {
         submitInFlight.current = false;
+        setIsHandlingSubmit(false);
       }
     });
   };
@@ -137,6 +144,7 @@ export function useNewPasswordForm(token: string) {
   const resetForm = useCallback(() => {
     requestGeneration.current += 1;
     submitInFlight.current = false;
+    setIsHandlingSubmit(false);
     reset({ password: "" });
   }, [reset]);
   useResetOnPageRestore(resetForm);
@@ -144,7 +152,7 @@ export function useNewPasswordForm(token: string) {
   return {
     passwordField,
     passwordError: errors.password,
-    isPending: resetPassword.isPending,
+    isPending: resetPassword.isPending || isHandlingSubmit,
     completionState,
     onFormSubmit,
   };

@@ -237,6 +237,114 @@ describe("NewPasswordForm", () => {
     );
   });
 
+  it("keeps the form disabled while the session is rechecked", async () => {
+    const user = userEvent.setup();
+    let releaseSessionCheck: () => void = () => {};
+    const sessionCheckGate = new Promise<void>((resolve) => {
+      releaseSessionCheck = resolve;
+    });
+    const sessionCheckStarted = vi.fn();
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    });
+    renderForm(
+      "test-token",
+      queryClient,
+      http.get(meUrl, async () => {
+        sessionCheckStarted();
+        await sessionCheckGate;
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+
+    const passwordInput = screen.getByLabelText("Новый пароль");
+    await user.type(passwordInput, "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() => expect(sessionCheckStarted).toHaveBeenCalledOnce());
+    expect(passwordInput).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Сохраняем…" })).toBeDisabled();
+
+    releaseSessionCheck();
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+  });
+
+  it("cancels the pre-reset session request before checking the new session", async () => {
+    const user = userEvent.setup();
+    let releaseOldSessionRequest: () => void = () => {};
+    let markOldResponseReturned: () => void = () => {};
+    const oldSessionGate = new Promise<void>((resolve) => {
+      releaseOldSessionRequest = resolve;
+    });
+    const oldResponseReturned = new Promise<void>((resolve) => {
+      markOldResponseReturned = resolve;
+    });
+    let sessionRequestCount = 0;
+    const oldSessionUser = {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    };
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    renderForm(
+      "test-token",
+      queryClient,
+      http.get(meUrl, async () => {
+        sessionRequestCount += 1;
+        if (sessionRequestCount === 1) {
+          await oldSessionGate;
+          markOldResponseReturned();
+          return HttpResponse.json(oldSessionUser);
+        }
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+
+    await vi.waitFor(() => expect(sessionRequestCount).toBe(1));
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() => expect(sessionRequestCount).toBe(2));
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+
+    releaseOldSessionRequest();
+    await oldResponseReturned;
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+  });
+
   it.each(["success", "invalid reset token"] as const)(
     "ignores a late %s response after the page is left",
     async (responseType) => {

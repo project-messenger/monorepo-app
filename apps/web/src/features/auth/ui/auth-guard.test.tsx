@@ -86,6 +86,60 @@ describe("AuthGuard", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it("resets its redirect state after bypassing the reset route", async () => {
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+    server.use(
+      http.get(workspacesUrl, () =>
+        HttpResponse.json([
+          {
+            id: "6f1c1c3e-1111-4111-8111-111111111111",
+            name: "Ромашки",
+            role: "member",
+          },
+        ]),
+      ),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, user);
+
+    const tree = (routePath: string, routeSearchParams: URLSearchParams) => {
+      pathname = routePath;
+      searchParams = routeSearchParams;
+      return (
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <AuthGuard
+              mode="guest"
+              allowAuthenticatedOnPath={ROUTES.RESET_PASSWORD}
+            >
+              <p>контент</p>
+            </AuthGuard>
+          </AuthProvider>
+        </QueryClientProvider>
+      );
+    };
+
+    const { rerender } = render(
+      tree("/login", new URLSearchParams({ returnTo: ROUTES.RESET_PASSWORD })),
+    );
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(ROUTES.RESET_PASSWORD),
+    );
+
+    rerender(tree(ROUTES.RESET_PASSWORD, new URLSearchParams()));
+    expect(screen.getByText("контент")).toBeInTheDocument();
+
+    rerender(tree(ROUTES.LOGIN, new URLSearchParams()));
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        ROUTES.workspaceMembers("6f1c1c3e-1111-4111-8111-111111111111"),
+      ),
+    );
+  });
+
   it("protected с гостем уводит на вход и не рендерит children", async () => {
     server.use(
       http.get(meUrl, () =>

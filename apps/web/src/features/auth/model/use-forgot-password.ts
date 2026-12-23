@@ -29,6 +29,8 @@ export function useForgotPassword(
   const [now, setNow] = useState(0);
   const forgotPassword = useAuthControllerForgotPassword();
   const submitInFlight = useRef(false);
+  const isActive = useRef(false);
+  const requestGeneration = useRef(0);
   const {
     register,
     handleSubmit: validateForm,
@@ -40,6 +42,16 @@ export function useForgotPassword(
     resolver: forgotPasswordResolver,
     defaultValues: { email: "" },
   });
+
+  useEffect(() => {
+    isActive.current = true;
+
+    return () => {
+      isActive.current = false;
+      requestGeneration.current += 1;
+      submitInFlight.current = false;
+    };
+  }, []);
 
   const email = useWatch({ control, name: "email", defaultValue: "" });
   const currentEmail = normalizeEmail(email);
@@ -87,13 +99,18 @@ export function useForgotPassword(
     }
 
     submitInFlight.current = true;
+    const requestId = ++requestGeneration.current;
     setNow(Date.now());
 
     const submitValidatedForm = validateForm(async (data) => {
+      if (!isActive.current || requestId !== requestGeneration.current) return;
       clearErrors("email");
 
       try {
         await forgotPassword.mutateAsync({ data });
+        if (!isActive.current || requestId !== requestGeneration.current)
+          return;
+
         const requestAcceptedAt = Date.now();
         const resendDeadline = requestAcceptedAt + resendDelaySeconds * 1000;
         setNow(requestAcceptedAt);
@@ -101,6 +118,9 @@ export function useForgotPassword(
           new Map(deadlines).set(normalizeEmail(data.email), resendDeadline),
         );
       } catch (caught) {
+        if (!isActive.current || requestId !== requestGeneration.current)
+          return;
+
         if (authErrorCodeOf(caught) === "validation_failed") {
           const fieldErrors = authServerFieldErrors(caught);
           if (fieldErrors?.email) {
@@ -118,7 +138,9 @@ export function useForgotPassword(
     });
 
     void submitValidatedForm(event).finally(() => {
-      submitInFlight.current = false;
+      if (isActive.current && requestId === requestGeneration.current) {
+        submitInFlight.current = false;
+      }
     });
   };
 

@@ -25,11 +25,14 @@ function renderForm(props: { resendDelaySeconds?: number } = {}) {
     defaultOptions: { mutations: { retry: false } },
   });
 
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <ForgotPasswordScreen {...props} />
-    </QueryClientProvider>,
-  );
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <ForgotPasswordScreen {...props} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 describe("ForgotPasswordForm", () => {
@@ -325,6 +328,40 @@ describe("ForgotPasswordForm", () => {
 
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("ignores a request error after leaving the screen", async () => {
+    const user = userEvent.setup();
+    toastError.mockClear();
+    let releaseRequest: () => void = () => {};
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    const requestStarted = vi.fn();
+    server.use(
+      http.post(forgotPasswordUrl, async () => {
+        requestStarted();
+        await requestGate;
+        return HttpResponse.json(
+          { statusCode: 500, message: "Internal error" },
+          { status: 500 },
+        );
+      }),
+    );
+    const { queryClient, unmount } = renderForm();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Email" }),
+      "you@company.ru",
+    );
+    await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
+    await waitFor(() => expect(requestStarted).toHaveBeenCalledOnce());
+
+    unmount();
+    releaseRequest();
+
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("disables the input and submit button while the request is pending", async () => {

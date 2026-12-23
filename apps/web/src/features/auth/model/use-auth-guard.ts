@@ -49,7 +49,10 @@ export function useAuthGuard(
     mode === "guest" && pathname === options.allowAuthenticatedOnPath;
 
   useEffect(() => {
-    if (allowAuthenticatedOnPath) return;
+    if (allowAuthenticatedOnPath) {
+      redirectedRef.current = false;
+      return;
+    }
     if (session.isPending || (session.error && session.data == null)) return;
     if (mode === "protected") {
       // После восстановления сессии разрешаем переход при следующем выходе.
