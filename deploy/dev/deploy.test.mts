@@ -362,6 +362,41 @@ await it('subprocesses receive literal arguments and reject failure', () => {
   assert.throws(() => run([process.execPath, '-e', 'process.exit(1)']));
 });
 
+await it('keeps secrets from a malformed api.env out of Compose deployment logs', () => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'kan49-compose-'));
+  try {
+    const secret = 'fixture-oauth-secret';
+    fs.writeFileSync(join(root, 'stack.env'), '');
+    fs.writeFileSync(join(root, 'api.env'), `GITHUB_CLIENT_SECRET=\n${secret}’\n`);
+    fs.writeFileSync(join(root, 'docker'), `#!${process.execPath}
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+const args = process.argv.slice(2);
+const envFile = join(dirname(args[args.indexOf('--env-file') + 1]), 'api.env');
+const malformedLine = readFileSync(envFile, 'utf8').split('\\n')[1];
+console.log(malformedLine);
+console.error('failed to read api.env: line 2: unexpected character in variable name "' + malformedLine + '"');
+process.exitCode = 1;
+`, { mode: 0o755 });
+    const worker = `
+import { Deployment } from ${JSON.stringify(new URL('./deploy.mts', import.meta.url).href)};
+const engine = new Deployment();
+engine.settings = process.argv[1];
+engine[process.argv[2]]('fixture-release', 'fixture-image', 'https://fixture.example.test/api/ready');
+`;
+    for (const phase of ['apply', 'verify']) {
+      const result = spawnSync(process.execPath, ['--input-type=module', '-e', worker, root, phase], {
+        encoding: 'utf8', timeout: 10_000, env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert(!result.stderr.includes(secret), 'Compose error leaked the fixture secret');
+      assert.match(result.stderr, /Docker Compose config failed/);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 await it('installed wrapper rejects caller arguments before invoking deployment', () => {
   const script = fs.readFileSync(join(import.meta.dirname, 'install-deploy.sh'), 'utf8');
   assert.match(script, /env -i PATH=\/usr\/bin:\/bin HOME=\/root \/usr\/bin\/node/);
