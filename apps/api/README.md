@@ -198,10 +198,13 @@ callback URL, когда браузерный хост запроса не со�
 ### GitHub-интеграция (KAN-139)
 
 Один GitHub App используется для входа и для подключения репозитория проекта ([ADR-0027](../../docs/adr/0027-github-integration.md)).
-Для работы интеграции нужны `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
-`GITHUB_APP_PRIVATE_KEY`, `GITHUB_TOKEN_ENCRYPTION_KEY` и `GITHUB_WEBHOOK_SECRET`; пока заданы не все, настройки
-отвечают `configured: false`, а действия интеграции — `503 github_not_configured` (вход через GitHub продолжает
-работать). Приватный ключ и ключ шифрования хранятся только в окружении/секретах, не в git и не в образе.
+Вход через GitHub работает, когда заданы `GITHUB_CLIENT_ID` и `GITHUB_CLIENT_SECRET`; без них `/api/auth/github*`
+отвечает редиректом с `error=oauth_failed`. Для работы интеграции дополнительно нужны `GITHUB_APP_ID`,
+`GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_TOKEN_ENCRYPTION_KEY` и `GITHUB_WEBHOOK_SECRET`. Пока заданы
+не все переменные интеграции, настройки отвечают `configured: false`, получение установок, репозиториев установки и
+создание подключения — `503 github_not_configured`, а `/api/auth/github/link*` перенаправляет с
+`github=oauth_failed`; изменение и удаление уже созданного подключения конфигурацию не проверяют. Приватный ключ и
+ключ шифрования хранятся только в окружении/секретах, не в git и не в образе.
 
 Настройки GitHub App (callback URL, Setup URL `/github/setup`, webhook URL, права и события), контракт маршрутов
 `/api/workspaces/{id}/projects/{projectId}/github*` и `/api/auth/github/link*`, коды ошибок и правила реализации —

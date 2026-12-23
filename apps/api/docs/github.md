@@ -35,16 +35,20 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   PR data.
 - `GithubUserTokensService.withValidToken()` decrypts tokens, refreshes an expired pair under a row lock (refresh
   token rotation; reuse a token already saved by another request), retries once after 401, clears stored tokens on
-  `bad_refresh_token`, and returns `null` when authorization is unusable.
-- Sign-in (`/api/auth/github/callback`, KAN-56) stores tokens when encryption is configured. Account linking
-  (`/api/auth/github/link*`) requires a session, uses `scope=offline_access`, a user-bound one-time Redis state and
-  a separate `httpOnly` state cookie, keeps the same session, and rejects a GitHub account or user already linked
-  differently (`oauth_failed`).
+  `bad_refresh_token`, and returns `null` when authorization is unusable. If GitHub rotates the pair but the response
+  is lost or the PostgreSQL transaction fails, the old pair stays stored; the next refresh clears it and the user
+  must connect GitHub again (the local session stays).
+- Sign-in (`/api/auth/github/callback`, KAN-56) works when `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are set
+  (otherwise `/api/auth/github*` redirects with `oauth_failed`) and stores tokens when encryption is configured.
+  Account linking (`/api/auth/github/link*`) requires a session, uses `scope=offline_access`, a user-bound one-time
+  Redis state and a separate `httpOnly` state cookie, keeps the same session, and rejects a GitHub account or user
+  already linked differently (`oauth_failed`).
 - `GithubAppClient` signs the app RS256 JWT and obtains one-hour installation tokens only server-side, scoped to
   `repository_ids: [repositoryId]`; installation tokens are never stored.
 - `GithubIntegrationConfig` gates integration on all required env vars (see [API README](../README.md#переменные-окружения)):
-  with an incomplete set, sign-in still works, settings report `configured: false`, and integration actions answer
-  `503 github_not_configured`.
+  with an incomplete set, settings report `configured: false`, listing installations, listing installation
+  repositories and creating a connection answer `503 github_not_configured`, and `/api/auth/github/link*` redirects
+  with `github=oauth_failed`. Updating and deleting an existing connection do not check configuration.
 
 ## Tests
 
