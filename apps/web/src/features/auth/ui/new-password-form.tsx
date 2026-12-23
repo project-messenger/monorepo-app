@@ -1,11 +1,11 @@
 "use client";
 
 import { ArrowRight } from "lucide-react";
-import Link from "next/link";
 
 import { ROUTES } from "@/shared/config";
 import { Button } from "@/shared/ui/button";
 import { FieldGroup } from "@/shared/ui/field";
+import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
 import { passwordResetCopy } from "../config/password-reset";

@@ -23,7 +23,6 @@ import type { ForgotPasswordData, ForgotPasswordFormValues } from "./schemas";
 export function useForgotPassword(
   resendDelaySeconds = PASSWORD_RESET_RESEND_DELAY_SECONDS,
 ) {
-  const [statusError, setStatusError] = useState<string | null>(null);
   const [resendDeadlines, setResendDeadlines] = useState<Map<string, number>>(
     () => new Map(),
   );
@@ -101,12 +100,10 @@ export function useForgotPassword(
         setResendDeadlines((deadlines) =>
           new Map(deadlines).set(normalizeEmail(data.email), resendDeadline),
         );
-        setStatusError(null);
       } catch (caught) {
         if (authErrorCodeOf(caught) === "validation_failed") {
           const fieldErrors = authServerFieldErrors(caught);
           if (fieldErrors?.email) {
-            setStatusError(null);
             setError("email", { type: "server", message: fieldErrors.email });
             return;
           }
@@ -116,7 +113,6 @@ export function useForgotPassword(
           authErrorCodeOf(caught) === "rate_limited"
             ? rateLimitedErrorMessage
             : passwordResetCopy.forgot.requestError;
-        setStatusError(requestError);
         toast.error(requestError, AUTH_TOAST_OPTIONS);
       }
     });
@@ -128,7 +124,6 @@ export function useForgotPassword(
 
   const emailField = register("email", {
     onChange: () => {
-      setStatusError(null);
       clearErrors("email");
     },
   });
@@ -140,7 +135,6 @@ export function useForgotPassword(
     timeLabel,
     emailField,
     emailError: errors.email,
-    statusError,
     onFormSubmit,
   };
 }

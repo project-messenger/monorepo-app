@@ -25,7 +25,6 @@ export function ForgotPasswordForm({
     onFormSubmit,
     emailField,
     emailError,
-    statusError,
   } = useForgotPassword(resendDelaySeconds);
 
   const submitDisabled = !canRequest;
@@ -72,15 +71,6 @@ export function ForgotPasswordForm({
             label={submitLabel}
             pendingLabel={passwordResetCopy.forgot.submitting}
           />
-          {statusError && (
-            <Typography
-              role="alert"
-              variant="body-small"
-              className="text-destructive"
-            >
-              {statusError}
-            </Typography>
-          )}
         </FieldGroup>
       </form>
 

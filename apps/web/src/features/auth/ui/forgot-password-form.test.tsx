@@ -262,9 +262,7 @@ describe("ForgotPasswordForm", () => {
     );
     await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      rateLimitedErrorMessage,
-    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(toastError).toHaveBeenCalledWith(rateLimitedErrorMessage, {
       duration: 5000,
       closeButton: true,
@@ -305,9 +303,7 @@ describe("ForgotPasswordForm", () => {
         { duration: 5000, closeButton: true },
       ),
     );
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Не удалось отправить письмо. Попробуйте ещё раз",
-    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Trusted origin configuration details"),
     ).not.toBeInTheDocument();
@@ -328,9 +324,7 @@ describe("ForgotPasswordForm", () => {
     await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
 
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Не удалось отправить письмо. Попробуйте ещё раз",
-    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("disables the input and submit button while the request is pending", async () => {
