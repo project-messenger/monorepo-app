@@ -92,45 +92,48 @@ describe("handleExpiredSession", () => {
     expect(loginRedirectTarget(queryClient, "/overview")).toBe(ROUTES.LOGIN);
   });
 
-  it("clearSession очищает sessionStorage с черновиками", async () => {
+  it("clearSession очищает sessionStorage с черновиками и не трогает чужие ключи", async () => {
     const queryClient = new QueryClient();
-    const draftKey =
-      "create-project-draft:6f1c1c3e-0000-4000-8000-000000000000:workspace";
+    queryClient.setQueryData(sessionQueryKey, { id: "1", name: "Test" });
+    const draftKey = "create-project-draft:ws:user";
+    window.sessionStorage.setItem(draftKey, JSON.stringify({ name: "draft" }));
     window.sessionStorage.setItem(
-      draftKey,
-      JSON.stringify({ name: "Черновик" }),
+      "direct-message-drafts",
+      JSON.stringify({ state: { drafts: { c1: "hi" } }, version: 0 }),
     );
+    window.sessionStorage.setItem("unrelated-key", "keep-me");
 
-    await clearSession(queryClient, { explicitLogout: true });
+    await clearSession(queryClient);
 
     expect(window.sessionStorage.getItem(draftKey)).toBeNull();
+    expect(window.sessionStorage.getItem("direct-message-drafts")).toBeNull();
+    expect(window.sessionStorage.getItem("unrelated-key")).toBe("keep-me");
   });
 
-  it("storeSessionUser очищает sessionStorage с черновиками при новом входе", async () => {
+  it("storeSessionUser очищает sessionStorage с черновиками при новом входе и не трогает чужие ключи", async () => {
     const queryClient = new QueryClient();
-    const draftKey =
-      "create-project-draft:6f1c1c3e-0000-4000-8000-000000000000:workspace";
+    queryClient.setQueryData(sessionQueryKey, { id: "old", name: "Old" });
+    const draftKey = "create-project-draft:ws:old-user";
+    window.sessionStorage.setItem(draftKey, JSON.stringify({ name: "draft" }));
     window.sessionStorage.setItem(
-      draftKey,
-      JSON.stringify({
-        key: "SITE",
-        name: "Черновик",
-        description: "",
-        members: [],
-      }),
+      "direct-message-drafts",
+      JSON.stringify({ state: { drafts: { c1: "hi" } }, version: 0 }),
     );
+    window.sessionStorage.setItem("unrelated-key", "keep-me");
 
     await storeSessionUser(queryClient, {
-      id: "6f1c1c3e-0000-4000-8000-000000000000",
-      email: "you@company.ru",
-      name: "Иван",
+      id: "new",
+      name: "New",
+      email: "new@example.com",
     });
 
     expect(window.sessionStorage.getItem(draftKey)).toBeNull();
+    expect(window.sessionStorage.getItem("direct-message-drafts")).toBeNull();
+    expect(window.sessionStorage.getItem("unrelated-key")).toBe("keep-me");
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual({
-      id: "6f1c1c3e-0000-4000-8000-000000000000",
-      email: "you@company.ru",
-      name: "Иван",
+      id: "new",
+      name: "New",
+      email: "new@example.com",
     });
   });
 

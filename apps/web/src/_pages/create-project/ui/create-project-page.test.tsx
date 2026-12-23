@@ -839,10 +839,83 @@ describe("CreateProjectPage", () => {
     await waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
     );
+    expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
     expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
       key: "SITE",
       name: "Новое название",
     });
+    expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+    expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    expect(screen.getByLabelText("Описание")).toHaveValue("");
+  });
+
+  it("не применяет успешный ответ устаревшего создания после смены сессии", async () => {
+    mockApi();
+    let resolvePost!: () => void;
+    const postPending = new Promise<void>((resolve) => {
+      resolvePost = resolve;
+    });
+    server.use(
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects`,
+        async () => {
+          await postPending;
+
+          return HttpResponse.json(
+            {
+              id: projectId,
+              key: "SITE",
+              name: projectName,
+              description: "",
+              role: "project_admin",
+            },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    const { queryClient } = renderPage();
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    await screen.findByRole("button", {
+      name: SUBMIT_PROJECT_PENDING_LABEL,
+    });
+
+    // Смена сессии во время запроса: logout + login тем же пользователем,
+    // затем пользователь снова сохранил идентичный черновик.
+    await act(async () => {
+      await clearSession(queryClient);
+      await storeSessionUser(queryClient, {
+        id: creatorId,
+        name: creatorName,
+        email: "anna@orbital.team",
+      });
+    });
+    saveProjectDraft(creatorId, workspaceId, {
+      key: "SITE",
+      name: projectName,
+      description: "",
+      members: [],
+    });
+
+    await act(async () => {
+      resolvePost();
+    });
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+    expect(toastSuccess).not.toHaveBeenCalledWith(
+      CREATE_PROJECT_SUCCESS_MESSAGE,
+    );
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("держит форму занятой, пока список проектов не обновился", async () => {

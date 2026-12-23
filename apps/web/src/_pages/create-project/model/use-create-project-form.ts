@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { getSessionVersion } from "@/features/auth";
-import { useSession } from "@/shared/api";
+import { sessionQueryKey, useSession, type User } from "@/shared/api";
 
 import {
   type CreateProjectData,
@@ -118,16 +118,28 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
       ...currentValues,
       members: currentValues.members?.map((member) => ({ ...member })),
     };
+    const sessionVersionAtSubmit = getSessionVersion(queryClient);
+    const userIdAtSubmit = queryClient.getQueryData<User | null>(
+      sessionQueryKey,
+    )?.id;
     const created = await createProject(data);
 
     // Ошибку уже показал хук мутации, поэтому здесь только успех.
     if (!created) return;
+    const currentSessionVersion = getSessionVersion(queryClient);
+    const currentUserId = queryClient.getQueryData<User | null>(
+      sessionQueryKey,
+    )?.id;
+    if (
+      currentSessionVersion !== sessionVersionAtSubmit ||
+      currentUserId !== userIdAtSubmit
+    ) {
+      return;
+    }
     if (userId !== undefined) {
       clearProjectDraft(userId, workspaceId, submittedDraft);
     }
     skipEmptyDraftSaveRef.current = true;
-    loadedKeyRef.current = null;
-    loadedDraftIdentityRef.current = null;
     form.reset(defaultProjectValues);
     toast.success(CREATE_PROJECT_SUCCESS_MESSAGE);
     router.push(afterCreateRoute(workspaceId));
@@ -145,8 +157,6 @@ function useCreateProjectForm(workspaceId: string, canCreate: boolean) {
       clearProjectDraft(userId, workspaceId);
     }
     skipEmptyDraftSaveRef.current = true;
-    loadedKeyRef.current = null;
-    loadedDraftIdentityRef.current = null;
     form.reset(defaultProjectValues);
     router.push(afterCreateRoute(workspaceId));
   }

@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 
 import {
+  ApiError,
   useWorkspacesControllerFindOne,
   type WorkspaceRole,
 } from "@/shared/api";
@@ -17,10 +18,12 @@ export type PermissionGuardState =
   | { kind: "allowed" };
 
 // Достаточная роль из кэша сразу открывает доступ и остаётся доступной при
-// ошибке фонового обновления. Недостаточная роль из кэша не даёт 403 до
-// завершения свежей перепроверки (включая уже идущий запрос), а устаревшая
-// ошибка прошлой перепроверки не показывается до её завершения; если свежая
-// перепроверка недостаточной роли упала, показываем ошибку, а не 403.
+// временной ошибке фонового обновления (сеть/5xx), но не при 401/403: отзыв
+// доступа или протухшая сессия не должны сохранять stale-allowed. Недостаточная
+// роль из кэша не даёт 403 до завершения свежей перепроверки (включая уже
+// идущий запрос), а устаревшая ошибка прошлой перепроверки не показывается до
+// её завершения; если свежая перепроверка недостаточной роли упала, показываем
+// ошибку, а не 403.
 export function usePermissionGuard(
   allowedRoles: readonly WorkspaceRole[],
 ): PermissionGuardState {
@@ -50,8 +53,19 @@ export function usePermissionGuard(
     state = workspaceQuery.isError ? { kind: "error" } : { kind: "loading" };
   } else if (allowedRoles.includes(role)) {
     // Достоверная достаточная роль из кэша сразу открывает доступ и
-    // остаётся доступной при ошибке фонового обновления.
-    state = { kind: "allowed" };
+    // остаётся доступной при временной ошибке фонового обновления.
+    // 401/403 при refetch не считаем временной ошибкой: доступ не сохраняем.
+    const refetchErrorStatus =
+      workspaceQuery.isError && workspaceQuery.error instanceof ApiError
+        ? workspaceQuery.error.status
+        : null;
+    if (refetchErrorStatus === 403) {
+      state = { kind: "denied" };
+    } else if (refetchErrorStatus === 401) {
+      state = { kind: "error" };
+    } else {
+      state = { kind: "allowed" };
+    }
   } else if (!workspaceQuery.isFetchedAfterMount) {
     // Недостаточная роль из кэша не даёт 403 до завершения свежей
     // перепроверки (включая уже идущий запрос). Устаревшая ошибка прошлой

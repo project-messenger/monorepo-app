@@ -27,13 +27,28 @@ export async function clearPrivateQueries(
   queryClient.removeQueries({ predicate: isPrivateQuery });
 }
 
+const PROJECT_DRAFT_PREFIX = "create-project-draft:";
+const DIRECT_MESSAGE_DRAFTS_KEY = "direct-message-drafts";
+
 export function clearSessionStorage(): void {
   if (typeof window === "undefined") {
     return;
   }
 
   try {
-    window.sessionStorage.clear();
+    const keysToRemove: string[] = [];
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index);
+      if (key !== null && key.startsWith(PROJECT_DRAFT_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+
+    for (const key of keysToRemove) {
+      window.sessionStorage.removeItem(key);
+    }
+
+    window.sessionStorage.removeItem(DIRECT_MESSAGE_DRAFTS_KEY);
   } catch {
     return;
   }

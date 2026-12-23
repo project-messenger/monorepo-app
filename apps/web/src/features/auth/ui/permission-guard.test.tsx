@@ -219,6 +219,63 @@ describe("PermissionGuard", () => {
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
+  it("не сохраняет доступ по кэшированной роли при 403 фонового обновления", async () => {
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json(
+          { statusCode: 403, message: "Forbidden" },
+          { status: 403 },
+        ),
+      ),
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+
+    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+
+    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
+
+    await queryClient.refetchQueries({
+      queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+    });
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED);
+    });
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("не сохраняет доступ по кэшированной роли при 401 фонового обновления", async () => {
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+
+    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+
+    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
+
+    await queryClient.refetchQueries({
+      queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(ERROR_TEXT);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
   it("перепроверяет устаревшую закэшированную роль перед запретом", async () => {
     mockWorkspace(WORKSPACE_A, "owner");
     const queryClient = createQueryClient();
