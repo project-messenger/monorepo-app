@@ -45,9 +45,9 @@ export const PR_COLUMNS = {
   checksFailed: githubPullRequests.checksFailed,
   checksPending: githubPullRequests.checksPending,
   checksUpdatedAt: githubPullRequests.checksUpdatedAt,
-  checksNotifiedSha: githubPullRequests.checksNotifiedSha,
-  checksNotifiedState: githubPullRequests.checksNotifiedState,
   openedProcessedAt: githubPullRequests.openedProcessedAt,
+  reopenedProcessedAt: githubPullRequests.reopenedProcessedAt,
+  closedProcessedAt: githubPullRequests.closedProcessedAt,
   mergeProcessedAt: githubPullRequests.mergeProcessedAt,
   createdAt: githubPullRequests.createdAt,
   updatedAt: githubPullRequests.updatedAt,
@@ -73,9 +73,9 @@ export interface GithubPullRequestRow {
   checksFailed: number | null;
   checksPending: number | null;
   checksUpdatedAt: Date | null;
-  checksNotifiedSha: string | null;
-  checksNotifiedState: 'pending' | 'success' | 'failure' | 'neutral' | null;
   openedProcessedAt: Date | null;
+  reopenedProcessedAt: Date | null;
+  closedProcessedAt: Date | null;
   mergeProcessedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -265,13 +265,7 @@ export async function upsertPullRequest(
       .update(githubPullRequests)
       .set({
         ...values,
-        ...(headChanged
-          ? {
-              ...checksColumns(summary),
-              checksNotifiedSha: null,
-              checksNotifiedState: null,
-            }
-          : {}),
+        ...(headChanged ? checksColumns(summary) : {}),
       })
       .where(eq(githubPullRequests.id, existing.id))
       .returning(PR_COLUMNS);

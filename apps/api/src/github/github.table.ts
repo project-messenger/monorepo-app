@@ -167,14 +167,17 @@ export const githubPullRequests = pgTable(
     checksFailed: integer('checks_failed'),
     checksPending: integer('checks_pending'),
     checksUpdatedAt: timestamp('checks_updated_at', { withTimezone: true }),
-    // Head commit whose final CI result was already posted to the channel,
-    // and the final check state that was posted (a later failure after an
-    // earlier success must still reach the PR thread).
-    checksNotifiedSha: text('checks_notified_sha'),
-    checksNotifiedState: githubChecksState('checks_notified_state'),
     // When the opened notification was posted; a late `opened` still reaches
     // the thread if another event created its root first.
     openedProcessedAt: timestamp('opened_processed_at', { withTimezone: true }),
+    // GitHub `updated_at` of the snapshot whose reopen/close-without-merge
+    // transition was processed in the current cycle. A delayed stale event is
+    // applied only when its marker is older and the current PR state matches.
+    // The opposite marker is cleared when a newer transition is applied.
+    reopenedProcessedAt: timestamp('reopened_processed_at', {
+      withTimezone: true,
+    }),
+    closedProcessedAt: timestamp('closed_processed_at', { withTimezone: true }),
     // When the merge outcome (message and automatic status transition) was
     // processed; a late stale webhook still applies a merge not yet handled.
     mergeProcessedAt: timestamp('merge_processed_at', { withTimezone: true }),
@@ -214,15 +217,49 @@ export const githubPullRequests = pgTable(
           AND ${t.checksUpdatedAt} IS NOT NULL)`,
     ),
     check(
-      'github_pull_requests_checks_notified_state_has_sha',
-      sql`${t.checksNotifiedState} IS NULL OR ${t.checksNotifiedSha} IS NOT NULL`,
-    ),
-    check(
       'github_pull_requests_checks_counts',
       sql`${t.checksTotal} IS NULL
         OR (${t.checksTotal} >= 0 AND ${t.checksPassed} >= 0
           AND ${t.checksFailed} >= 0 AND ${t.checksPending} >= 0
           AND ${t.checksPassed} + ${t.checksFailed} + ${t.checksPending} <= ${t.checksTotal})`,
+    ),
+  ],
+);
+
+/**
+ * Final CI states already posted to a PR thread (KAN-140): one row per PR,
+ * head commit and final state, so a later failure reaches the thread while a
+ * repeated success after failure on the same commit does not.
+ */
+export const githubPullRequestCheckNotifications = pgTable(
+  'github_pull_request_check_notifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    pullRequestId: uuid('pull_request_id').notNull(),
+    headSha: text('head_sha').notNull(),
+    state: githubChecksState('state').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'github_pull_request_check_notifications_pull_request_fk',
+      columns: [t.pullRequestId],
+      foreignColumns: [githubPullRequests.id],
+    }).onDelete('cascade'),
+    unique('github_pull_request_check_notifications_unique').on(
+      t.pullRequestId,
+      t.headSha,
+      t.state,
+    ),
+    check(
+      'github_pull_request_check_notifications_final_state',
+      sql`${t.state} <> 'pending'`,
+    ),
+    check(
+      'github_pull_request_check_notifications_head_sha_length',
+      sql`char_length(${t.headSha}) BETWEEN 40 AND 64`,
     ),
   ],
 );

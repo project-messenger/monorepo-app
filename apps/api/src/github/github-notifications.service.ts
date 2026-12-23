@@ -5,6 +5,7 @@ import { MessagesService } from '../conversations/messages.service.js';
 import type { Transaction } from '../database/database.js';
 import type { GithubPullRequestRow } from './github-pull-requests.store.js';
 import {
+  githubPullRequestCheckNotifications,
   githubPullRequestMessages,
   githubPullRequests,
   taskPullRequests,
@@ -167,9 +168,11 @@ export class GithubNotificationsService {
 
   /**
    * Posts a final CI result (success, neutral or failure) once per head commit
-   * and final state. A later failure after a success still reaches the thread,
-   * while a redelivery of the same state does not. Returns [] when checks are
-   * still pending or this result was already posted.
+   * and final state. Every sent state is stored in
+   * `github_pull_request_check_notifications`: a later failure after a success
+   * still reaches the thread, and a success after failure on the same commit
+   * is not posted again. Returns [] when checks are still pending or this
+   * result was already posted.
    */
   async notifyFinalChecksIfNeeded(
     tx: Transaction,
@@ -177,14 +180,17 @@ export class GithubNotificationsService {
     connection: NotificationContext,
     pr: GithubPullRequestRow,
   ): Promise<Message[]> {
-    if (
-      pr.checksState === null ||
-      pr.checksState === 'pending' ||
-      (pr.checksNotifiedSha === pr.headSha &&
-        pr.checksNotifiedState === pr.checksState)
-    ) {
-      return [];
-    }
+    if (pr.checksState === null || pr.checksState === 'pending') return [];
+    const [notified] = await tx
+      .insert(githubPullRequestCheckNotifications)
+      .values({
+        pullRequestId: pr.id,
+        headSha: pr.headSha,
+        state: pr.checksState,
+      })
+      .onConflictDoNothing()
+      .returning({ id: githubPullRequestCheckNotifications.id });
+    if (!notified) return [];
     const keys = await this.linkedTaskKeys(tx, project, pr.id);
     const { rootMessageId, messages: rootMessages } =
       await this.ensureThreadRoot(
@@ -200,13 +206,6 @@ export class GithubNotificationsService {
       text,
       rootMessageId,
     );
-    await tx
-      .update(githubPullRequests)
-      .set({
-        checksNotifiedSha: pr.headSha,
-        checksNotifiedState: pr.checksState,
-      })
-      .where(eq(githubPullRequests.id, pr.id));
     return [...rootMessages, reply];
   }
 

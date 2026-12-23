@@ -287,6 +287,10 @@ export function extractTaskNumbers(projectKey: string, text: string): number[] {
   return [...numbers];
 }
 
+function isNewTransition(processedAt: Date | null, eventAt: Date): boolean {
+  return processedAt === null || eventAt.getTime() > processedAt.getTime();
+}
+
 function checkStateFromSuite(status: unknown, conclusion: unknown): CheckState {
   if (status !== 'completed') return 'pending';
   if (
@@ -491,8 +495,9 @@ export class GithubWebhooksService {
 
     if (upsert.stale) {
       // A stale snapshot must not change PR fields or links, but events that
-      // were never processed (e.g. a newer edit payload arrived first) still
-      // need their message and automatic status transition.
+      // were never processed (e.g. a newer edit or synchronize payload arrived
+      // first) still need their message and automatic status transition when
+      // the transition still matches the stored PR state.
       if (action === 'opened' && pullRequest.openedProcessedAt === null) {
         effects.messages.push(
           ...(await this.notifications.notifyOpened(
@@ -513,6 +518,69 @@ export class GithubWebhooksService {
               project,
               pullRequest.id,
               connection.openedStatusId,
+            )),
+          );
+        }
+      }
+      if (
+        action === 'reopened' &&
+        pullRequest.state === 'open' &&
+        isNewTransition(pullRequest.reopenedProcessedAt, snapshot.updatedAt)
+      ) {
+        effects.messages.push(
+          ...(await this.notifications.notifyEvent(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+            'reopened',
+          )),
+        );
+        await this.markTransitionProcessed(
+          tx,
+          pullRequest.id,
+          'reopened',
+          snapshot.updatedAt,
+        );
+        if (connection.reopenedStatusId) {
+          effects.taskUpdates.push(
+            ...(await this.applyTransition(
+              tx,
+              project,
+              pullRequest.id,
+              connection.reopenedStatusId,
+            )),
+          );
+        }
+      }
+      if (
+        action === 'closed' &&
+        !snapshot.merged &&
+        pullRequest.state === 'closed' &&
+        isNewTransition(pullRequest.closedProcessedAt, snapshot.updatedAt)
+      ) {
+        effects.messages.push(
+          ...(await this.notifications.notifyEvent(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+            'closed',
+          )),
+        );
+        await this.markTransitionProcessed(
+          tx,
+          pullRequest.id,
+          'closed',
+          snapshot.updatedAt,
+        );
+        if (connection.closedStatusId) {
+          effects.taskUpdates.push(
+            ...(await this.applyTransition(
+              tx,
+              project,
+              pullRequest.id,
+              connection.closedStatusId,
             )),
           );
         }
@@ -568,20 +636,19 @@ export class GithubWebhooksService {
         await this.markMergeProcessed(tx, pullRequest.id);
         targetStatusId = connection.mergedStatusId;
       }
-    } else {
-      if (action === 'opened') {
-        effects.messages.push(
-          ...(await this.notifications.notifyOpened(
-            tx,
-            project,
-            notificationContext,
-            pullRequest,
-          )),
-        );
-      } else if (
-        action === 'closed' ||
-        action === 'reopened' ||
-        action === 'review_requested'
+    } else if (action === 'opened') {
+      effects.messages.push(
+        ...(await this.notifications.notifyOpened(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+        )),
+      );
+      targetStatusId = connection.openedStatusId;
+    } else if (action === 'reopened') {
+      if (
+        isNewTransition(pullRequest.reopenedProcessedAt, snapshot.updatedAt)
       ) {
         effects.messages.push(
           ...(await this.notifications.notifyEvent(
@@ -589,22 +656,46 @@ export class GithubWebhooksService {
             project,
             notificationContext,
             pullRequest,
-            action === 'closed'
-              ? 'closed'
-              : action === 'reopened'
-                ? 'reopened'
-                : 'review_requested',
+            'reopened',
           )),
         );
+        await this.markTransitionProcessed(
+          tx,
+          pullRequest.id,
+          'reopened',
+          snapshot.updatedAt,
+        );
+        targetStatusId = connection.reopenedStatusId;
       }
-      targetStatusId =
-        action === 'opened'
-          ? connection.openedStatusId
-          : action === 'reopened'
-            ? connection.reopenedStatusId
-            : action === 'closed'
-              ? connection.closedStatusId
-              : null;
+    } else if (action === 'closed') {
+      if (isNewTransition(pullRequest.closedProcessedAt, snapshot.updatedAt)) {
+        effects.messages.push(
+          ...(await this.notifications.notifyEvent(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+            'closed',
+          )),
+        );
+        await this.markTransitionProcessed(
+          tx,
+          pullRequest.id,
+          'closed',
+          snapshot.updatedAt,
+        );
+        targetStatusId = connection.closedStatusId;
+      }
+    } else if (action === 'review_requested') {
+      effects.messages.push(
+        ...(await this.notifications.notifyEvent(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+          'review_requested',
+        )),
+      );
     }
     effects.messages.push(
       ...(await this.notifications.notifyFinalChecksIfNeeded(
@@ -977,6 +1068,22 @@ export class GithubWebhooksService {
     await tx
       .update(githubPullRequests)
       .set({ mergeProcessedAt: new Date() })
+      .where(eq(githubPullRequests.id, pullRequestId));
+  }
+
+  private async markTransitionProcessed(
+    tx: Transaction,
+    pullRequestId: string,
+    transition: 'reopened' | 'closed',
+    eventAt: Date,
+  ): Promise<void> {
+    await tx
+      .update(githubPullRequests)
+      .set(
+        transition === 'reopened'
+          ? { reopenedProcessedAt: eventAt, closedProcessedAt: null }
+          : { closedProcessedAt: eventAt, reopenedProcessedAt: null },
+      )
       .where(eq(githubPullRequests.id, pullRequestId));
   }
 

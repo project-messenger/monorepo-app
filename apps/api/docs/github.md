@@ -64,9 +64,11 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   visibility, clears tokens by GitHub user id on authorization revocation, recomputes checks when a new head arrives
   (including checks that came before `synchronize`), and ignores stale snapshots/checks by payload timestamps. PR and
   check events may tighten a public repository to private but never make it public again or overwrite authoritative
-  metadata. A stale snapshot does not overwrite PR fields or links, but an unprocessed merge
-  (`merge_processed_at IS NULL`) is applied once, and an unprocessed opened (`opened_processed_at IS NULL`) is
-  applied once unless the PR is already merged.
+  metadata. A stale snapshot does not overwrite PR fields or links, but an unprocessed transition still applies when it
+  matches the stored PR state: a merge (`merge_processed_at IS NULL`, state `merged`), `opened`
+  (`opened_processed_at IS NULL`; status only if the PR is not merged), and `reopened` or closed-without-merge
+  (`reopened_processed_at`/`closed_processed_at` store the snapshot `updated_at` and reset on the next transition of
+  the other kind) while the snapshot is newer than the marker and the PR is open or closed-without-merge respectively.
 - Non-archived tasks are auto-linked by `<project.key>-<number>` in the PR title/body; edits remove non-matching auto
   links (`task_pull_requests`), while manual and dismissed links stay untouched. Linked active tasks move by the
   connection's status ids after `lockProject()`, recording `task_history` with `author = null` and emitting
@@ -82,9 +84,11 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
 
 - `GithubNotificationsService` writes `integration` messages (no author) to the connection's channel: PR opened and
   merged are root messages; review requests, final CI per head commit and its result
-  (`success`/`neutral`/`failure`; repeated failure after success is published too), closed without merge and other PR
-  events are replies in the PR thread. Users may reply in a PR thread with normal messages; system roots still accept
-  no replies. Changing the channel keeps old messages as history and the next message starts a new thread.
+  (`success`/`neutral`/`failure`; sent states are stored per PR commit in `github_pull_request_check_notifications`,
+  so repeated failure after success is published too, while success after failure is not), closed without merge and
+  other PR events are replies in the PR thread. Users may reply in a PR thread with normal messages; system roots
+  still accept no replies. Changing the channel keeps old messages as history and the next message starts a new
+  thread.
 - Private repositories include only a safe fact and linked task keys; public repositories include author, title, link
   and check state. A public PR link in the channel opens in a new tab; private messages have no link, and private
   failure says «не пройдены», otherwise «завершены». Integration messages broadcast through `message:new` after commit
