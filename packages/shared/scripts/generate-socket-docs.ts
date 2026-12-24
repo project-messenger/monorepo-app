@@ -245,6 +245,7 @@ export function renderSocketDocs(): string {
 
 - **Клиент → сервер:** \`socket.timeout(ms).emitWithAck(event, payload)\` — возвращает Promise с ack. Таймаут
   обязателен: без него при пропаже связи или отказе сервера Promise не завершится.
+- События без ack (например \`typing:set\`) отправляются через \`socket.emit(event, payload)\`: сервер не отвечает.
 - **Сервер → клиент:** \`socket.on(event, handler)\`.
 - Номера \`seq\` и \`changeSeq\` — десятичные строки (PostgreSQL \`bigint\`): сравнивайте через \`BigInt(a) < BigInt(b)\`,
   не как строки.`;
