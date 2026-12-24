@@ -22,7 +22,8 @@ export type TypingSetPayload = z.infer<typeof TypingSetPayloadSchema>;
 /**
  * `typing:changed`: another socket in the conversation room started or
  * stopped typing. The sender's own socket does not receive it, but the
- * sender's other tabs do.
+ * sender's other tabs do with the sender's `userId`, so the client must
+ * ignore events whose `userId` is the current user.
  */
 export const TypingChangedPayloadSchema = z.object({
   conversationId: IdSchema,
