@@ -1,22 +1,57 @@
+import type { ReactNode } from "react";
 import { PlusIcon } from "lucide-react";
+import NextLink from "next/link";
+import { usePathname } from "next/navigation";
 
 import { ROUTES } from "@/shared/config";
 import { cn } from "@/shared/lib/utils";
 import { Link } from "@/shared/ui/link";
 import { Loader } from "@/shared/ui/loader";
+import { NavigationItem } from "@/shared/ui/navigation-item";
 import { Typography } from "@/shared/ui/typography";
 
 import type {
   SidebarNavSection,
+  SidebarProjectItem,
   SidebarSectionAction,
 } from "../config/nav-sections";
-import { useSidebarNavData } from "../model/use-sidebar-nav-data";
+import {
+  useSidebarNavData,
+  type SidebarNavSectionData,
+} from "../model/use-sidebar-nav-data";
 import { SidebarDirectMessages } from "./sidebar-direct-messages";
 
 const ERROR_TEXT = "Не удалось загрузить";
-const NAV_ITEM_CLASSNAME =
-  "flex h-[2.125rem] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sidebar-item-foreground hover:bg-sidebar-accent";
 const STATUS_ROW_CLASSNAME = "px-2 py-1.5";
+const TOP_LEVEL_LINK_CLASSNAME = "pl-2";
+
+type NavLinkProps = {
+  href: string;
+  isCurrent: boolean;
+  className?: string;
+  children: ReactNode;
+};
+
+/** Пункт навигации: подсвечивается и получает aria-current на своей странице. */
+function NavLink(props: NavLinkProps) {
+  const { href, isCurrent, className, children } = props;
+  return (
+    <NavigationItem
+      render={<NextLink href={href} />}
+      variant={isCurrent ? "selected" : "default"}
+      className={className}
+    >
+      {children}
+    </NavigationItem>
+  );
+}
+
+function isSamePath(pathname: string | null, href: string): boolean {
+  if (pathname === null) return false;
+  const normalize = (value: string) =>
+    value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
+  return normalize(pathname) === normalize(href);
+}
 
 type NavSectionLabelProps = {
   section: SidebarNavSection;
@@ -78,6 +113,91 @@ function NavSectionLabel(props: NavSectionLabelProps) {
   );
 }
 
+type ProjectNavItemProps = {
+  workspaceId: string;
+  pathname: string | null;
+  project: SidebarProjectItem;
+};
+
+function ProjectNavItem(props: ProjectNavItemProps) {
+  const { workspaceId, pathname, project } = props;
+  const githubHref = ROUTES.workspaceProjectGithub(workspaceId, project.id);
+
+  return (
+    <li className="flex flex-col gap-0.5">
+      <NavLink
+        href={project.href}
+        isCurrent={isSamePath(pathname, project.href)}
+        className={TOP_LEVEL_LINK_CLASSNAME}
+      >
+        <span className="min-w-0 flex-1 truncate">{project.label}</span>
+      </NavLink>
+
+      {project.role === "project_admin" && (
+        <ul className="flex flex-col gap-0.5">
+          <li>
+            <NavLink
+              href={githubHref}
+              isCurrent={isSamePath(pathname, githubHref)}
+            >
+              GitHub
+            </NavLink>
+          </li>
+        </ul>
+      )}
+    </li>
+  );
+}
+
+type ProjectSectionProps = {
+  workspaceId: string;
+  pathname: string | null;
+  projects: SidebarNavSectionData<SidebarProjectItem>;
+  canShowAction: boolean;
+};
+
+function ProjectSection(props: ProjectSectionProps) {
+  const { workspaceId, pathname, projects, canShowAction } = props;
+  const { section, status } = projects;
+  const isLoading = status === "loading";
+  const isError = status === "error";
+  const isReady = status === "ready";
+  const actionHref = visibleActionHref(section, workspaceId, canShowAction);
+  const hasItems = isReady && section.items.length > 0;
+
+  return (
+    <div className="flex flex-col">
+      {section.label !== undefined && (
+        <NavSectionLabel section={section} actionHref={actionHref} />
+      )}
+      {isLoading && (
+        <Loader size="xs" className="py-1.5 text-sidebar-primary" />
+      )}
+      {isError && (
+        <Typography
+          role="alert"
+          variant="body-small"
+          className={`${STATUS_ROW_CLASSNAME} text-destructive`}
+        >
+          {ERROR_TEXT}
+        </Typography>
+      )}
+      {hasItems && (
+        <ul className="flex flex-col gap-0.5">
+          {section.items.map((project) => (
+            <ProjectNavItem
+              key={project.id}
+              workspaceId={workspaceId}
+              pathname={pathname}
+              project={project}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 type SidebarNavProps = {
   workspaceId: string;
   /** Текущий пользователь может создавать проекты в пространстве. */
@@ -88,65 +208,20 @@ type SidebarNavProps = {
   onNavigate?: () => void;
 };
 
-/** Разделы сайдбара: проекты и личные переписки. */
+/** Разделы сайдбара из API: проекты с вложенными пунктами и личные переписки. */
 function SidebarNav(props: SidebarNavProps) {
   const { workspaceId, canCreate, canViewDirectMessages, onNavigate } = props;
+  const pathname = usePathname();
   const { projects } = useSidebarNavData(workspaceId);
-  const sections = [projects];
 
   return (
     <nav aria-label="Разделы пространства" className="flex flex-col gap-0.5">
-      {sections.map((data) => {
-        const { section, status } = data;
-        const isLoading = status === "loading";
-        const isError = status === "error";
-        const isReady = status === "ready";
-        const canShowAction = canCreate;
-        const actionHref = visibleActionHref(
-          section,
-          workspaceId,
-          canShowAction,
-        );
-        const hasLabel = section.label !== undefined;
-        const hasItems = isReady && section.items.length > 0;
-
-        return (
-          <div key={section.id} className="flex flex-col">
-            {hasLabel && (
-              <NavSectionLabel section={section} actionHref={actionHref} />
-            )}
-            {isLoading && (
-              <Loader size="xs" className="py-1.5 text-sidebar-primary" />
-            )}
-            {isError && (
-              <Typography
-                role="alert"
-                variant="body-small"
-                className={`${STATUS_ROW_CLASSNAME} text-destructive`}
-              >
-                {ERROR_TEXT}
-              </Typography>
-            )}
-            {hasItems &&
-              section.items.map((item) => (
-                <Link
-                  key={item.id}
-                  href={item.href}
-                  variant="sidebar"
-                  className={NAV_ITEM_CLASSNAME}
-                >
-                  <Typography
-                    as="span"
-                    variant="body"
-                    className="min-w-0 flex-1 truncate"
-                  >
-                    {item.label}
-                  </Typography>
-                </Link>
-              ))}
-          </div>
-        );
-      })}
+      <ProjectSection
+        workspaceId={workspaceId}
+        pathname={pathname}
+        projects={projects}
+        canShowAction={canCreate}
+      />
       {canViewDirectMessages && (
         <SidebarDirectMessages
           workspaceId={workspaceId}

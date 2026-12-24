@@ -1,3 +1,5 @@
+import type { ProjectRole } from "@/shared/api";
+
 // Типы разделов сайдбара.
 // Данные проектов выбранного пространства загружаются из API.
 
@@ -10,6 +12,11 @@ export type SidebarNavItem = {
   href: string;
 };
 
+/** Пункт проекта верхнего уровня: от роли зависит доступность GitHub. */
+export type SidebarProjectItem = SidebarNavItem & {
+  role: ProjectRole | null;
+};
+
 /** Действие-иконка справа от заголовка секции. */
 export type SidebarSectionAction = {
   id: "create-project";
@@ -17,10 +24,10 @@ export type SidebarSectionAction = {
   label: string;
 };
 
-export type SidebarNavSection = {
+export type SidebarNavSection<Item extends SidebarNavItem = SidebarNavItem> = {
   id: string;
   /** Заголовок секции; у верхнего блока пунктов его нет. */
   label?: string;
   action?: SidebarSectionAction;
-  items: SidebarNavItem[];
+  items: Item[];
 };

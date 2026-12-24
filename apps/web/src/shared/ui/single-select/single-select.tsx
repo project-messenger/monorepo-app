@@ -51,10 +51,13 @@ function SingleSelect<T extends string = string>(props: SingleSelectProps<T>) {
     "aria-label": ariaLabel,
   } = props;
 
+  // `value={undefined}` — контролируемый сброс выбора; нельзя в этом случае
+  // показывать старое внутреннее значение.
+  const isControlled = Object.hasOwn(props, "value");
   const [internalValue, setInternalValue] = useState<T | undefined>(
     defaultValue,
   );
-  const currentValue = value ?? internalValue;
+  const currentValue = isControlled ? value : internalValue;
 
   function handleValueChange(next: string | null) {
     const option = options.find((item) => item.value === next);
@@ -66,7 +69,10 @@ function SingleSelect<T extends string = string>(props: SingleSelectProps<T>) {
   return (
     <Select
       items={options}
-      value={currentValue}
+      // Исправление обёртки shadcn: Base UI считает Select контролируемым
+      // только при `value !== undefined`; `null` позволяет сбрасывать выбор,
+      // не переключая селект между контролируемым и неконтролируемым режимом.
+      value={currentValue ?? null}
       disabled={disabled}
       onValueChange={handleValueChange}
     >

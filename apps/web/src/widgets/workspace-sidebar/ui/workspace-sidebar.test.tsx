@@ -422,6 +422,63 @@ describe("WorkspaceSidebar", () => {
       "href",
       ROUTES.workspaceProject(orbitalId, PROJECT.id),
     );
+    expect(screen.getByText(PROJECT.name)).toHaveClass(
+      "min-w-0",
+      "flex-1",
+      "truncate",
+    );
+    expect(
+      screen.queryByRole("link", { name: "Доска задач" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "GitHub" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("показывает GitHub только администратору проекта", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json([
+          { ...PROJECT, role: "project_admin" },
+          {
+            ...PROJECT,
+            id: "6f1c1c3e-0000-4000-8000-000000000020",
+            name: "Проект без доступа",
+            role: "developer",
+          },
+        ]),
+      ),
+    );
+    renderSidebar();
+
+    const githubLinks = await screen.findAllByRole("link", {
+      name: "GitHub",
+    });
+    expect(githubLinks).toHaveLength(1);
+    expect(githubLinks[0]).toHaveAttribute(
+      "href",
+      ROUTES.workspaceProjectGithub(orbitalId, PROJECT.id),
+    );
+  });
+
+  it("подсвечивает GitHub в сайдбаре на странице настроек", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json([{ ...PROJECT, role: "project_admin" }]),
+      ),
+    );
+    pathname = ROUTES.workspaceProjectGithub(orbitalId, PROJECT.id);
+    renderSidebar();
+
+    expect(await screen.findByRole("link", { name: "GitHub" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(
+      screen.queryByRole("link", { name: "Доска задач" }),
+    ).not.toBeInTheDocument();
   });
 
   it("не отображает демонстрационные пункты сайдбара", async () => {
