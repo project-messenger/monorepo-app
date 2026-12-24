@@ -8,6 +8,11 @@ import { ROUTES } from "@/shared/config";
 import { ThemeToggle } from "@/features/theme-toggle";
 import { AuthStory, authStoryContent } from "@/widgets/auth-story";
 
+const AUTHENTICATED_RECOVERY_ROUTES = [
+  ROUTES.FORGOT_PASSWORD,
+  ROUTES.RESET_PASSWORD,
+] as const;
+
 type AuthLayoutProps = LayoutProps<"/"> & {
   // Страница-приглашение /invite/[token] рендерит AuthLayout с
   // withGuestGuard={false}: вошедшему пользователю нужно остаться на ней,
@@ -41,7 +46,7 @@ export function AuthLayout({
             {withGuestGuard ? (
               <AuthGuard
                 mode="guest"
-                allowAuthenticatedOnPath={ROUTES.RESET_PASSWORD}
+                allowAuthenticatedOnPaths={AUTHENTICATED_RECOVERY_ROUTES}
               >
                 {children}
               </AuthGuard>

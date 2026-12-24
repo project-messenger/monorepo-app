@@ -108,9 +108,10 @@ export function useForgotPassword(
 
       try {
         await forgotPassword.mutateAsync({ data });
-        if (!isActive.current || requestId !== requestGeneration.current)
-          return;
-
+        // 204 подтверждает принятие запроса сервером. Записываем cooldown и
+        // при временно скрытой Activity: состояние экрана сохранится и будет
+        // показано при возвращении. При настоящем unmount React проигнорирует
+        // обновление состояния.
         const requestAcceptedAt = Date.now();
         const resendDeadline = requestAcceptedAt + resendDelaySeconds * 1000;
         setNow(requestAcceptedAt);

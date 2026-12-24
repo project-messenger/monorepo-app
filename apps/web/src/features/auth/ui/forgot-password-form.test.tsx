@@ -1,3 +1,4 @@
+import { Activity } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,6 +19,7 @@ const forgotPasswordUrl = `${API_URL}/api/auth/forgot-password`;
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.clearAllMocks();
 });
 
 function renderForm(props: { resendDelaySeconds?: number } = {}) {
@@ -210,6 +212,57 @@ describe("ForgotPasswordForm", () => {
     expect(
       await screen.findByRole("button", { name: "Отправить ещё раз" }),
     ).toBeEnabled();
+  });
+
+  it("keeps the cooldown when a successful response arrives while Activity is hidden", async () => {
+    const user = userEvent.setup();
+    let releaseRequest: () => void = () => {};
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    const requestStarted = vi.fn();
+    server.use(
+      http.post(forgotPasswordUrl, async () => {
+        requestStarted();
+        await requestGate;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const renderActivity = (mode: "visible" | "hidden") => (
+      <QueryClientProvider client={queryClient}>
+        <Activity mode={mode}>
+          <ForgotPasswordScreen />
+        </Activity>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(renderActivity("visible"));
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Email" }),
+      "you@company.ru",
+    );
+    await user.click(screen.getByRole("button", { name: "Отправить ссылку" }));
+    await waitFor(() => expect(requestStarted).toHaveBeenCalledOnce());
+
+    rerender(renderActivity("hidden"));
+    releaseRequest();
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+
+    rerender(renderActivity("visible"));
+    expect(
+      screen.getByText(
+        "Если аккаунт с таким email зарегистрирован, мы отправили на него ссылку для сброса пароля.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Отправить ещё раз через 01:00",
+      }),
+    ).toBeDisabled();
   });
 
   it("shows server validation errors next to the email field", async () => {

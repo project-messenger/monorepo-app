@@ -358,6 +358,17 @@ describe("NewPasswordForm", () => {
         markResponseSent = resolve;
       });
       const requestStarted = vi.fn();
+      let sessionRequestCount = 0;
+      const previousSession = {
+        id: "user-before-reset",
+        email: "before@example.com",
+        name: "Before Reset",
+      };
+      const newSession = {
+        id: "user-after-login",
+        email: "after@example.com",
+        name: "After Login",
+      };
       server.use(
         http.post(resetPasswordUrl, async () => {
           requestStarted();
@@ -374,27 +385,39 @@ describe("NewPasswordForm", () => {
                 { status: 400 },
               );
         }),
+        http.get(meUrl, () => {
+          sessionRequestCount += 1;
+          if (sessionRequestCount === 1) {
+            return HttpResponse.json(previousSession);
+          }
+          return HttpResponse.json(
+            { statusCode: 401, message: "Unauthorized" },
+            { status: 401 },
+          );
+        }),
       );
 
       const queryClient = new QueryClient({
         defaultOptions: { mutations: { retry: false } },
       });
-      const sessionUser = {
-        id: "user-1",
-        email: "user@example.com",
-        name: "User",
-      };
-      queryClient.setQueryData(sessionQueryKey, sessionUser);
       queryClient.setQueryData(["private-projects"], ["private-project"]);
       const tree = (mode: "visible" | "hidden") => (
         <QueryClientProvider client={queryClient}>
-          <Activity mode={mode}>
-            <NewPasswordForm token="test-token" />
-          </Activity>
+          <AuthProvider>
+            <Activity mode={mode}>
+              <NewPasswordForm token="test-token" />
+            </Activity>
+          </AuthProvider>
         </QueryClientProvider>
       );
 
       const { rerender } = render(tree("visible"));
+      await vi.waitFor(() =>
+        expect(queryClient.getQueryData(sessionQueryKey)).toEqual(
+          previousSession,
+        ),
+      );
+      expect(sessionRequestCount).toBe(1);
       await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
       await user.click(
         screen.getByRole("button", { name: "Сохранить пароль" }),
@@ -402,14 +425,23 @@ describe("NewPasswordForm", () => {
       await vi.waitFor(() => expect(requestStarted).toHaveBeenCalledOnce());
 
       rerender(tree("hidden"));
+      // Simulate signing in as another user while the old reset request is
+      // still pending. If its late success is handled, session invalidation
+      // will call /me again and the configured 401 will clear this session.
+      queryClient.setQueryData(sessionQueryKey, newSession);
       releaseRequest();
       await responseSent;
       await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      rerender(tree("visible"));
+      await vi.waitFor(() =>
+        expect(screen.getByLabelText("Новый пароль")).toHaveValue(""),
+      );
 
       expect(routerReplace).not.toHaveBeenCalled();
       expect(toastSuccess).not.toHaveBeenCalled();
       expect(toastError).not.toHaveBeenCalled();
-      expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sessionUser);
+      expect(sessionRequestCount).toBe(1);
+      expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSession);
       expect(queryClient.getQueryData(["private-projects"])).toEqual([
         "private-project",
       ]);

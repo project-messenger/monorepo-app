@@ -38,7 +38,7 @@ function setup(
     session?: typeof user;
     strictMode?: boolean;
     fullHeight?: boolean;
-    allowAuthenticatedOnPath?: string;
+    allowAuthenticatedOnPaths?: readonly string[];
   },
 ) {
   const queryClient = new QueryClient({
@@ -54,7 +54,7 @@ function setup(
         <AuthGuard
           mode={mode}
           fullHeight={options?.fullHeight}
-          allowAuthenticatedOnPath={options?.allowAuthenticatedOnPath}
+          allowAuthenticatedOnPaths={options?.allowAuthenticatedOnPaths}
         >
           <p>контент</p>
         </AuthGuard>
@@ -79,7 +79,7 @@ describe("AuthGuard", () => {
     pathname = ROUTES.RESET_PASSWORD;
     setup("guest", {
       session: user,
-      allowAuthenticatedOnPath: ROUTES.RESET_PASSWORD,
+      allowAuthenticatedOnPaths: [ROUTES.RESET_PASSWORD],
     });
 
     expect(screen.getByText("контент")).toBeInTheDocument();
@@ -113,7 +113,10 @@ describe("AuthGuard", () => {
           <AuthProvider>
             <AuthGuard
               mode="guest"
-              allowAuthenticatedOnPath={ROUTES.RESET_PASSWORD}
+              allowAuthenticatedOnPaths={[
+                ROUTES.FORGOT_PASSWORD,
+                ROUTES.RESET_PASSWORD,
+              ]}
             >
               <p>контент</p>
             </AuthGuard>
@@ -131,6 +134,10 @@ describe("AuthGuard", () => {
 
     rerender(tree(ROUTES.RESET_PASSWORD, new URLSearchParams()));
     expect(screen.getByText("контент")).toBeInTheDocument();
+
+    rerender(tree(ROUTES.FORGOT_PASSWORD, new URLSearchParams()));
+    expect(screen.getByText("контент")).toBeInTheDocument();
+    expect(replace).toHaveBeenCalledTimes(1);
 
     rerender(tree(ROUTES.LOGIN, new URLSearchParams()));
     await waitFor(() =>
