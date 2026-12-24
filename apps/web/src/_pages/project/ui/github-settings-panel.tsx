@@ -68,6 +68,23 @@ type GithubSettingsAccessProps = {
   githubResult?: string;
 };
 
+function SettingsErrorAlert(props: { error: unknown; onRetry: () => void }) {
+  const { error, onRetry } = props;
+  return (
+    <Alert variant="destructive">
+      <AlertDescription className="flex flex-col items-start gap-2">
+        <span>
+          {GITHUB_SETTINGS_TEXTS.settingsError}:{" "}
+          {githubSettingsErrorMessage(error)}
+        </span>
+        <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+          {GITHUB_SETTINGS_TEXTS.retryLabel}
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function GithubSettingsAccess(props: GithubSettingsAccessProps) {
   const { workspaceId, projectId, initialInstallationId, githubResult } = props;
   const settingsQuery = useGithubControllerFindSettings(workspaceId, projectId);
@@ -75,7 +92,16 @@ function GithubSettingsAccess(props: GithubSettingsAccessProps) {
     initialInstallationId,
   );
 
-  if (settingsQuery.isPending) {
+  const settings = settingsQuery.data;
+  if (settings === undefined) {
+    if (settingsQuery.isError) {
+      return (
+        <SettingsErrorAlert
+          error={settingsQuery.error}
+          onRetry={() => void settingsQuery.refetch()}
+        />
+      );
+    }
     return (
       <div className="flex items-center gap-2 text-muted-foreground">
         <Spinner />
@@ -86,31 +112,14 @@ function GithubSettingsAccess(props: GithubSettingsAccessProps) {
     );
   }
 
-  if (settingsQuery.isError) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription className="flex flex-col items-start gap-2">
-          <span>
-            {GITHUB_SETTINGS_TEXTS.settingsError}:{" "}
-            {githubSettingsErrorMessage(settingsQuery.error)}
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => void settingsQuery.refetch()}
-          >
-            {GITHUB_SETTINGS_TEXTS.retryLabel}
-          </Button>
-        </AlertDescription>
-      </Alert>
-    );
-  }
-
-  const settings = settingsQuery.data;
-
   return (
     <div className="flex flex-col gap-6">
+      {settingsQuery.isError && (
+        <SettingsErrorAlert
+          error={settingsQuery.error}
+          onRetry={() => void settingsQuery.refetch()}
+        />
+      )}
       {!settings.configured && (
         <Alert variant="warning">
           <AlertDescription>

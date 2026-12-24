@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getGithubControllerFindSettingsQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 import { GITHUB_SETTINGS_TEXTS } from "../model/github-settings";
@@ -118,10 +119,14 @@ function settings(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderProject(options: { installationId?: string } = {}) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+function renderProject(
+  options: { installationId?: string; queryClient?: QueryClient } = {},
+) {
+  const queryClient =
+    options.queryClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
   return render(
     <QueryClientProvider client={queryClient}>
       <ProjectGithubPage
@@ -503,6 +508,60 @@ describe("ProjectPage GitHub settings", () => {
       "Релизы",
     );
     expect(screen.getByLabelText("PR влит")).toBeEnabled();
+  });
+
+  it("сохраняет несохранённый выбор канала при ошибке фонового обновления настроек", async () => {
+    let failSettings = false;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () =>
+          failSettings
+            ? HttpResponse.json(
+                { statusCode: 500, message: "Internal server error" },
+                { status: 500 },
+              )
+            : HttpResponse.json(settings({ connection: connection() })),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const user = userEvent.setup();
+    renderProject({ queryClient });
+
+    const channelSelect = await screen.findByLabelText("Канал уведомлений");
+    await user.click(channelSelect);
+    await user.click(await screen.findByRole("option", { name: "Релизы" }));
+    expect(channelSelect).toHaveTextContent("Релизы");
+
+    failSettings = true;
+    await queryClient.refetchQueries({
+      queryKey: getGithubControllerFindSettingsQueryKey(workspaceId, projectId),
+    });
+
+    expect(
+      await screen.findByText(
+        new RegExp(`^${GITHUB_SETTINGS_TEXTS.settingsError}:`),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Канал уведомлений")).toHaveTextContent(
+      "Релизы",
+    );
+    expect(screen.getByRole("button", { name: "Сохранить" })).toBeEnabled();
   });
 
   it("показывает ошибки загрузки репозиториев и каналов с возможностью повторить", async () => {
