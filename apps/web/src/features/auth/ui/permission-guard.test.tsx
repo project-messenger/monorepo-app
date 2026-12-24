@@ -316,6 +316,96 @@ describe("PermissionGuard", () => {
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
+  it("не сохраняет доступ по кэшированной роли при 404 фонового обновления", async () => {
+    const protectedEffect = vi.fn();
+    const { releaseResponse, started } = deferredWorkspaceResponse(
+      404,
+      "Not Found",
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
+
+    await started;
+    expectLoader();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
+
+    releaseResponse();
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED);
+    });
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+  });
+
+  it("показывает ошибку вместо сохранения доступа при прочих не-временных 4xx фонового обновления", async () => {
+    const protectedEffect = vi.fn();
+    const { releaseResponse, started } = deferredWorkspaceResponse(410, "Gone");
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
+
+    await started;
+    expectLoader();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
+
+    releaseResponse();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("сохраняет доступ по кэшированной роли при временной 429 фонового обновления", async () => {
+    const protectedEffect = vi.fn();
+    const { releaseResponse, started } = deferredWorkspaceResponse(
+      429,
+      "Too Many Requests",
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
+
+    await started;
+    expectLoader();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
+
+    releaseResponse();
+
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
+
+    const queryState = queryClient.getQueryState(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+    );
+    expect(queryState?.status).toBe("error");
+    expect(queryState?.data).toMatchObject({ id: WORKSPACE_A, role: "owner" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
   it("перепроверяет устаревшую закэшированную роль перед запретом", async () => {
     mockWorkspace(WORKSPACE_A, "owner");
     const queryClient = createQueryClient();
