@@ -13,6 +13,7 @@ import {
   githubResultVariant,
   githubSettingsErrorMessage,
   isGithubAuthorizationRequiredError,
+  isGithubConnectionConflictError,
   resolveActiveInstallationId,
   statusSelectOptions,
   toStatusSelectValue,
@@ -31,6 +32,13 @@ describe("githubSettingsErrorMessage", () => {
         new ApiError(409, { errorCode: "github_repository_taken" }),
       ),
     ).toBe("Этот репозиторий уже подключён к другому проекту");
+    expect(
+      githubSettingsErrorMessage(
+        new ApiError(409, { errorCode: "github_connection_conflict" }),
+      ),
+    ).toBe(
+      "Подключение уже изменилось, загружены актуальные настройки. Проверьте их и повторите действие",
+    );
     expect(
       githubSettingsErrorMessage(
         new ApiError(403, { errorCode: "github_installation_access_denied" }),
@@ -76,6 +84,20 @@ describe("githubSettingsErrorMessage", () => {
     expect(isGithubAuthorizationRequiredError(new Error("offline"))).toBe(
       false,
     );
+  });
+
+  it("распознаёт конфликт версии подключения", () => {
+    expect(
+      isGithubConnectionConflictError(
+        new ApiError(409, { errorCode: "github_connection_conflict" }),
+      ),
+    ).toBe(true);
+    expect(
+      isGithubConnectionConflictError(
+        new ApiError(409, { errorCode: "github_repository_taken" }),
+      ),
+    ).toBe(false);
+    expect(isGithubConnectionConflictError(new Error("offline"))).toBe(false);
   });
 });
 
@@ -127,6 +149,8 @@ describe("github account link", () => {
 
 describe("buildGithubConnectionUpdate", () => {
   const connection = {
+    id: "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c",
+    version: 3,
     repository: {
       id: "123",
       fullName: "octo/messenger",
@@ -144,6 +168,10 @@ describe("buildGithubConnectionUpdate", () => {
     createdAt: "2026-12-22T10:00:00Z",
     updatedAt: "2026-12-22T10:00:00Z",
   };
+  const expected = {
+    expectedConnectionId: connection.id,
+    expectedVersion: connection.version,
+  };
   const draft: GithubConnectionDraft = {
     channelId: "channel-1",
     autoTransitions: { ...connection.autoTransitions },
@@ -158,6 +186,7 @@ describe("buildGithubConnectionUpdate", () => {
         autoTransitions: { ...draft.autoTransitions, mergedStatusId: null },
       }),
     ).toEqual({
+      ...expected,
       channelId: "channel-2",
       autoTransitions: { mergedStatusId: null },
     });
@@ -172,7 +201,10 @@ describe("buildGithubConnectionUpdate", () => {
           closedStatusId: "status-closed",
         },
       }),
-    ).toEqual({ autoTransitions: { closedStatusId: "status-closed" } });
+    ).toEqual({
+      ...expected,
+      autoTransitions: { closedStatusId: "status-closed" },
+    });
   });
 });
 

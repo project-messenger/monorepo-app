@@ -6,7 +6,8 @@
 - **Подготовил:** ИИ-агент по запросу пользователя; решения согласованы пользователем 2026-12-22
 - **Задачи:** [KAN-139](https://project-group-11.atlassian.net/browse/KAN-139) (бэкенд-основа),
   [KAN-140](https://project-group-11.atlassian.net/browse/KAN-140) (бэкенд-события),
-  [KAN-141](https://project-group-11.atlassian.net/browse/KAN-141) (фронтенд)
+  [KAN-141](https://project-group-11.atlassian.net/browse/KAN-141) (фронтенд),
+  [KAN-145](https://project-group-11.atlassian.net/browse/KAN-145) (защита настроек подключения от гонок)
 
 ## Контекст
 
@@ -118,6 +119,13 @@ AES-256-GCM с ключом `GITHUB_TOKEN_ENCRYPTION_KEY`; в БД лежат в
 
 Отключение удаляет подключение, сохранённые данные PR и связи задач с PR этого проекта; уже отправленные
 сообщения в канале и история задач остаются. Сменить репозиторий можно только отключением и новым подключением.
+
+У подключения есть `id` и монотонная `version` (начинается с 1 и увеличивается при каждом PATCH настроек).
+Клиент присылает ожидаемые `expectedConnectionId` и `expectedVersion` в теле PATCH и в query DELETE. Сервер
+сверяет их с заблокированной строкой подключения в той же транзакции под блокировкой проекта; при несовпадении
+отвечает `409 github_connection_conflict` и ничего не меняет и не удаляет. Так устаревшая форма не перезапишет
+чужие изменения и не изменит или не удалит уже заменённое подключение вместе с его PR и связями задач. Служебные
+обновления метаданных/видимости репозитория из webhook версию настроек не меняют.
 
 ### Webhook, подпись и идемпотентность
 
@@ -233,8 +241,8 @@ webhook и после коммита рассылается существующ
 | `GET .../github/installations` | Установки GitHub App, доступные текущему пользователю через его GitHub-токен; UI выбирает установку без ручного ID. |
 | `GET .../github/installations/{installationId}/repositories` | Репозитории установки, доступные текущему пользователю; `installation_id` проверяется через GitHub-токен пользователя. |
 | `POST .../github/connection` | Подключить репозиторий: `installationId`, `repositoryId`, `channelId`, необязательные авто-переходы. |
-| `PATCH .../github/connection` | Изменить канал и/или авто-переходы; `null` у статуса значит «Не менять». |
-| `DELETE .../github/connection` | Отключить репозиторий и удалить сохранённые данные PR/связи. |
+| `PATCH .../github/connection` | Изменить канал и/или авто-переходы; `null` у статуса значит «Не менять». Обязательные `expectedConnectionId` и `expectedVersion`; несовпадение — `409 github_connection_conflict`. |
+| `DELETE .../github/connection` | Отключить репозиторий и удалить сохранённые данные PR/связи. Обязательные query-параметры `expectedConnectionId` и `expectedVersion`; несовпадение — `409 github_connection_conflict`. |
 | `GET .../tasks/{taskId}/pull-requests` | PR задачи с учётом доступа: `{ access, pullRequests }`. |
 | `POST .../tasks/{taskId}/pull-requests` | Ручная привязка PR по ссылке `{ url }`. |
 | `DELETE .../tasks/{taskId}/pull-requests/{pullRequestId}` | Отвязать PR от задачи. |
@@ -244,7 +252,8 @@ webhook и после коммита рассылается существующ
 DTO — Zod-схемы в `apps/api/src/github/github.schema.ts`; имена схем и ошибок попадают в `openapi.json` и
 Orval-клиент. Новые коды ошибок: `github_not_configured`, `github_unavailable`, `github_authorization_required`,
 `github_repository_access_denied`, `github_not_connected`, `github_already_connected`, `github_repository_taken`,
-`github_installation_not_found`, `github_installation_access_denied`, `github_repository_not_found`,
+`github_connection_conflict`, `github_installation_not_found`, `github_installation_access_denied`,
+`github_repository_not_found`,
 `github_pull_request_not_found`, `github_pull_request_url_invalid`, `github_pull_request_already_linked`. Ручные
 действия с PR отвечают обычными
 ошибками задач (`task_archived`) и доступа (`404` для чужих проектов, `403` для Developer в настройках).
@@ -259,8 +268,9 @@ WebSocket-событие `github:pull_requests_updated` с `{ taskIds: string[] 
   доступа; KAN-140 — webhook, связь задач и авто-переходы, `integration`-сообщения и ветки; фронтенд KAN-141
   использует контракт из этого ADR.
 - Нужны миграции: новые таблицы подключения, PR, проверок, связей задач и доставок webhook; расширение
-  `user_github_accounts` полями токенов; новый вид `message_kind` и ослабление CHECK авторства для `integration`.
-  Миграции `message_kind` пересобирают enum в транзакции, как в ADR-0025.
+  `user_github_accounts` полями токенов; колонка `github_connections.version` (KAN-145); новый вид `message_kind`
+  и ослабление CHECK авторства для `integration`. Миграции `message_kind` пересобирают enum в транзакции, как в
+  ADR-0025.
 - В GitHub App нужно прописать callback URL подключения, Setup URL, webhook URL, права, события и секреты в
   окружении стенда; без них API отвечает `configured: false` и `503 github_not_configured` на действия интеграции.
 - После отзыва/истечения refresh token пользователь временно не видит детали приватных PR, пока снова не подключит

@@ -160,6 +160,13 @@ export function isGithubAuthorizationRequiredError(error: unknown): boolean {
   );
 }
 
+export function isGithubConnectionConflictError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    errorCodeOf(error) === "github_connection_conflict"
+  );
+}
+
 export function githubSettingsErrorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return "Нет сети, попробуйте позже";
 
@@ -181,6 +188,8 @@ export function githubSettingsErrorMessage(error: unknown): string {
       return "Этот репозиторий уже подключён к другому проекту";
     case "github_already_connected":
       return "У проекта уже есть подключённый репозиторий";
+    case "github_connection_conflict":
+      return "Подключение уже изменилось, загружены актуальные настройки. Проверьте их и повторите действие";
     case "github_not_connected":
       return "Репозиторий уже отключён";
     case "github_unavailable":
@@ -237,7 +246,10 @@ export function buildGithubConnectionUpdate(
   connection: GithubConnection,
   draft: GithubConnectionDraft,
 ): UpdateGithubConnectionRequest | null {
-  const update: UpdateGithubConnectionRequest = {};
+  const update: UpdateGithubConnectionRequest = {
+    expectedConnectionId: connection.id,
+    expectedVersion: connection.version,
+  };
   if (draft.channelId !== connection.channelId) {
     update.channelId = draft.channelId;
   }

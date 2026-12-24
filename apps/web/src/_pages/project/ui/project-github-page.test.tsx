@@ -4,10 +4,16 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getGithubControllerFindSettingsQueryKey } from "@/shared/api";
+import {
+  ApiError,
+  getGithubControllerFindSettingsQueryKey,
+} from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
-import { GITHUB_SETTINGS_TEXTS } from "../model/github-settings";
+import {
+  GITHUB_SETTINGS_TEXTS,
+  githubSettingsErrorMessage,
+} from "../model/github-settings";
 import { ProjectGithubPage } from "./project-github-page";
 
 const { toastError, toastSuccess } = vi.hoisted(() => ({
@@ -27,6 +33,11 @@ const statusDone = "6f1c1c3e-0000-4000-8000-000000000006";
 const repositoryId = "987654321";
 const installationId = "123456789";
 const secondInstallationId = "111222333";
+const connectionId = "6f1c1c3e-0000-4000-8000-000000000007";
+const replacementConnectionId = "6f1c1c3e-0000-4000-8000-000000000008";
+const connectionConflictMessage = githubSettingsErrorMessage(
+  new ApiError(409, { errorCode: "github_connection_conflict" }),
+);
 const repositoryB = {
   id: "123123123",
   fullName: "octo/second",
@@ -95,6 +106,8 @@ function installationsPath() {
 
 function connection(overrides: Record<string, unknown> = {}) {
   return {
+    id: connectionId,
+    version: 1,
     repository,
     channelId: channelA,
     autoTransitions: {
@@ -312,7 +325,9 @@ describe("ProjectPage GitHub settings", () => {
 
   it("сохраняет канал и авто-переходы, затем отключает репозиторий", async () => {
     let disconnected = false;
+    let saved = false;
     let updatedBody: unknown;
+    let deleteParams: URLSearchParams | undefined;
     server.use(
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
@@ -320,10 +335,18 @@ describe("ProjectPage GitHub settings", () => {
       ),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
-        () =>
-          HttpResponse.json(
-            settings({ connection: disconnected ? null : connection() }),
-          ),
+        () => {
+          let current: ReturnType<typeof connection> | null = connection();
+          if (saved) {
+            current = connection({
+              channelId: channelB,
+              version: 2,
+              updatedAt: "2026-12-22T10:01:00Z",
+            });
+          }
+          if (disconnected) current = null;
+          return HttpResponse.json(settings({ connection: current }));
+        },
       ),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
@@ -337,9 +360,11 @@ describe("ProjectPage GitHub settings", () => {
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
         async ({ request }) => {
           updatedBody = await request.json();
+          saved = true;
           return HttpResponse.json(
             connection({
               channelId: channelB,
+              version: 2,
               updatedAt: "2026-12-22T10:01:00Z",
             }),
           );
@@ -347,7 +372,8 @@ describe("ProjectPage GitHub settings", () => {
       ),
       http.delete(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
-        () => {
+        ({ request }) => {
+          deleteParams = new URL(request.url).searchParams;
           disconnected = true;
           return new HttpResponse(null, { status: 204 });
         },
@@ -382,6 +408,8 @@ describe("ProjectPage GitHub settings", () => {
 
     await waitFor(() => {
       expect(updatedBody).toEqual({
+        expectedConnectionId: connectionId,
+        expectedVersion: 1,
         channelId: channelB,
         autoTransitions: { mergedStatusId: null },
       });
@@ -398,10 +426,183 @@ describe("ProjectPage GitHub settings", () => {
     await waitFor(() => {
       expect(disconnected).toBe(true);
     });
+    expect(deleteParams?.get("expectedConnectionId")).toBe(connectionId);
+    expect(deleteParams?.get("expectedVersion")).toBe("2");
     expect(
       await screen.findByText(GITHUB_SETTINGS_TEXTS.installTitle),
     ).toBeInTheDocument();
     expect(toastSuccess).toHaveBeenCalledWith("Репозиторий отключён");
+  });
+
+  it("показывает конфликт сохранения и перезагружает актуальные настройки", async () => {
+    let conflicted = false;
+    let settingsRequests = 0;
+    let updatedBody: unknown;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => {
+          settingsRequests += 1;
+          return HttpResponse.json(
+            settings({
+              connection: conflicted
+                ? connection({
+                    version: 2,
+                    updatedAt: "2026-12-22T10:01:00Z",
+                  })
+                : connection(),
+            }),
+          );
+        },
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.patch(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        async ({ request }) => {
+          updatedBody = await request.json();
+          conflicted = true;
+          return HttpResponse.json(
+            {
+              statusCode: 409,
+              message: "The GitHub connection has changed",
+              errorCode: "github_connection_conflict",
+            },
+            { status: 409 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    const channelSelect = await screen.findByLabelText("Канал уведомлений");
+    await user.click(channelSelect);
+    await user.click(await screen.findByRole("option", { name: "Релизы" }));
+    const mergedSelect = await screen.findByLabelText("PR влит");
+    await waitFor(() => expect(mergedSelect).toBeEnabled());
+    await user.click(mergedSelect);
+    await user.click(await screen.findByRole("option", { name: "Не менять" }));
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => {
+      expect(updatedBody).toEqual({
+        expectedConnectionId: connectionId,
+        expectedVersion: 1,
+        channelId: channelB,
+        autoTransitions: { mergedStatusId: null },
+      });
+    });
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(connectionConflictMessage);
+    });
+    await waitFor(() => {
+      expect(settingsRequests).toBeGreaterThanOrEqual(2);
+      expect(screen.getByLabelText("Канал уведомлений")).toHaveTextContent(
+        "Обсуждения",
+      );
+      expect(screen.getByLabelText("PR влит")).toHaveTextContent("Готово");
+    });
+  });
+
+  it("показывает конфликт отключения и перезагружает заменённое подключение", async () => {
+    let replaced = false;
+    let deleteParams: URLSearchParams | undefined;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () =>
+          HttpResponse.json(
+            settings({
+              connection: replaced
+                ? connection({
+                    id: replacementConnectionId,
+                    repository: repositoryB,
+                    channelId: channelB,
+                  })
+                : connection(),
+            }),
+          ),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.delete(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        ({ request }) => {
+          deleteParams = new URL(request.url).searchParams;
+          replaced = true;
+          return HttpResponse.json(
+            {
+              statusCode: 409,
+              message: "The GitHub connection has changed",
+              errorCode: "github_connection_conflict",
+            },
+            { status: 409 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    await screen.findByRole("heading", {
+      name: GITHUB_SETTINGS_TEXTS.connectionTitle,
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Отключить репозиторий" }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: GITHUB_SETTINGS_TEXTS.disconnectConfirmLabel,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(connectionConflictMessage);
+    });
+    expect(deleteParams?.get("expectedConnectionId")).toBe(connectionId);
+    expect(deleteParams?.get("expectedVersion")).toBe("1");
+    expect(await screen.findByText("octo/second")).toBeInTheDocument();
+    expect(
+      screen.queryByText(GITHUB_SETTINGS_TEXTS.disconnectConfirmTitle),
+    ).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", { name: "Отключить репозиторий" }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: GITHUB_SETTINGS_TEXTS.disconnectConfirmLabel,
+      }),
+    );
+    await waitFor(() => {
+      expect(deleteParams?.get("expectedConnectionId")).toBe(
+        replacementConnectionId,
+      );
+      expect(deleteParams?.get("expectedVersion")).toBe("1");
+    });
   });
 
   it("сохраняет ID установки в returnTo ссылки подключения GitHub-аккаунта", async () => {

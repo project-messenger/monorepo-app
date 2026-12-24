@@ -6,6 +6,12 @@
  */
 import * as zod from "zod";
 
+export const githubControllerUpdateConnectionBodyExpectedConnectionIdRegExp =
+  new RegExp(
+    "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+  );
+export const githubControllerUpdateConnectionBodyExpectedVersionMax = 9007199254740991;
+
 export const githubControllerUpdateConnectionBodyChannelIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
@@ -27,6 +33,19 @@ export const githubControllerUpdateConnectionBodyAutoTransitionsOneClosedStatusI
   );
 
 export const GithubControllerUpdateConnectionBody = zod.object({
+  expectedConnectionId: zod
+    .uuid()
+    .regex(githubControllerUpdateConnectionBodyExpectedConnectionIdRegExp)
+    .describe(
+      "Id of the connection the form was loaded for. A replacement connection has another id.",
+    ),
+  expectedVersion: zod
+    .int()
+    .min(1)
+    .max(githubControllerUpdateConnectionBodyExpectedVersionMax)
+    .describe(
+      "Version of the connection the form was loaded for. A mismatch answers 409 github_connection_conflict and changes nothing.",
+    ),
   channelId: zod
     .uuid()
     .regex(githubControllerUpdateConnectionBodyChannelIdRegExp)

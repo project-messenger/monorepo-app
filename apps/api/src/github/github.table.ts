@@ -38,6 +38,10 @@ export const githubConnections = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     projectId: uuid('project_id').notNull(),
+    // Optimistic concurrency version of the connection (KAN-145): starts at
+    // 1 and increments on every change of the row. PATCH and DELETE compare
+    // the expected connection id and version under the project lock.
+    version: integer('version').notNull().default(1),
     installationId: bigint('installation_id', { mode: 'string' }).notNull(),
     repositoryId: bigint('repository_id', { mode: 'string' }).notNull(),
     repositoryFullName: text('repository_full_name').notNull(),
@@ -118,6 +122,7 @@ export const githubConnections = pgTable(
       'github_connections_positive_ids',
       sql`${t.installationId} > 0 AND ${t.repositoryId} > 0`,
     ),
+    check('github_connections_version_positive', sql`${t.version} > 0`),
   ],
 );
 
