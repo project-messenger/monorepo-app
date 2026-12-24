@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { GithubPullRequestsUpdatedPayload } from './schemas/github.ts';
 import type {
   Message,
   SendMessageAck,
@@ -92,6 +93,13 @@ export interface ServerToClientEvents {
   'task:moved': (payload: TaskMoveResult) => void;
   /** The project's columns in their new order after a column mutation. */
   'board:columns_updated': (columns: BoardColumn[]) => void;
+  /**
+   * Pull requests linked to tasks changed (ADR-0027). No PR details are in
+   * the event: refetch the task's pull requests over HTTP.
+   */
+  'github:pull_requests_updated': (
+    payload: GithubPullRequestsUpdatedPayload,
+  ) => void;
   /** See `SocketExceptionSchema`. */
   exception: (error: SocketException) => void;
 }

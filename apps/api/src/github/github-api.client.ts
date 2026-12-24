@@ -11,7 +11,12 @@ const REPOSITORIES_PER_PAGE = 100;
 const INSTALLATIONS_PER_PAGE = 100;
 const MAX_PAGES = 50;
 
-function parseRepository(value: unknown): GithubRepository {
+export type GithubRepositoryDetails = GithubRepository & {
+  /** GitHub `repository.updated_at`; null when a minimal response omits it. */
+  updatedAt: Date | null;
+};
+
+function parseRepository(value: unknown): GithubRepositoryDetails {
   if (!isJsonObject(value)) {
     throw new GithubOAuthError('GitHub repository response is invalid');
   }
@@ -21,6 +26,7 @@ function parseRepository(value: unknown): GithubRepository {
   const defaultBranch =
     typeof value.default_branch === 'string' ? value.default_branch.trim() : '';
   const htmlUrl = typeof value.html_url === 'string' ? value.html_url : '';
+  const updatedAt = parseTimestamp(value.updated_at);
   if (
     !id ||
     !fullName ||
@@ -36,6 +42,7 @@ function parseRepository(value: unknown): GithubRepository {
     isPrivate: value.private,
     defaultBranch,
     htmlUrl,
+    updatedAt,
   };
 }
 
@@ -204,11 +211,11 @@ export class GithubApiClient {
   async fetchInstallationRepositories(
     token: string,
     installationId: string,
-  ): Promise<GithubRepository[]> {
+  ): Promise<GithubRepositoryDetails[]> {
     if (!/^[1-9][0-9]{0,18}$/.test(installationId)) {
       throw new GithubOAuthError('Invalid GitHub installation id');
     }
-    const repositories: GithubRepository[] = [];
+    const repositories: GithubRepositoryDetails[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
       const body = await githubApiRequest(
         token,
@@ -232,7 +239,7 @@ export class GithubApiClient {
   async fetchRepository(
     token: string,
     fullName: string,
-  ): Promise<GithubRepository> {
+  ): Promise<GithubRepositoryDetails> {
     const parts = fullName.split('/');
     if (parts.length !== 2 || !parts[0] || !parts[1]) {
       throw new GithubOAuthError('Invalid GitHub repository name');

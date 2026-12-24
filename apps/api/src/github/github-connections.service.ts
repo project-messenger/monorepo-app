@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { GithubOAuthError } from '../auth/github.client.js';
 import { GithubUserTokensService } from '../auth/github-user-tokens.service.js';
 import { userGithubAccounts } from '../auth/user-github-accounts.table.js';
@@ -15,7 +15,8 @@ import type { Database, Transaction } from '../database/database.js';
 import { isUniqueViolation } from '../database/constraint-violation.js';
 import { findProjectMemberAccess } from '../projects/project-access.js';
 import { projects } from '../projects/projects.table.js';
-import { taskStatuses } from '../tasks/tasks.table.js';
+import { ProjectRoomsService } from '../realtime/project-rooms.js';
+import { tasks, taskStatuses } from '../tasks/tasks.table.js';
 import { lockMembership } from '../workspaces/workspace-locks.js';
 import {
   githubAlreadyConnected,
@@ -29,7 +30,10 @@ import {
   githubUnavailable,
 } from './github-errors.js';
 import { GithubIntegrationConfig } from './github-integration.config.js';
-import { GithubApiClient } from './github-api.client.js';
+import {
+  GithubApiClient,
+  type GithubRepositoryDetails,
+} from './github-api.client.js';
 import type {
   CreateGithubConnectionRequest,
   GithubAutoTransitionsUpdate,
@@ -39,7 +43,11 @@ import type {
   GithubSettings,
   UpdateGithubConnectionRequest,
 } from './github.schema.js';
-import { githubConnections } from './github.table.js';
+import {
+  githubConnections,
+  githubPullRequests,
+  taskPullRequests,
+} from './github.table.js';
 
 const CONNECTION_COLUMNS = {
   repositoryId: githubConnections.repositoryId,
@@ -47,6 +55,9 @@ const CONNECTION_COLUMNS = {
   repositoryPrivate: githubConnections.repositoryPrivate,
   repositoryDefaultBranch: githubConnections.repositoryDefaultBranch,
   repositoryHtmlUrl: githubConnections.repositoryHtmlUrl,
+  repositoryMetadataUpdatedAt: githubConnections.repositoryMetadataUpdatedAt,
+  repositoryVisibilityUpdatedAt:
+    githubConnections.repositoryVisibilityUpdatedAt,
   channelId: githubConnections.channelId,
   openedStatusId: githubConnections.openedStatusId,
   reopenedStatusId: githubConnections.reopenedStatusId,
@@ -62,6 +73,8 @@ interface ConnectionRecord {
   repositoryPrivate: boolean;
   repositoryDefaultBranch: string;
   repositoryHtmlUrl: string;
+  repositoryMetadataUpdatedAt: Date | null;
+  repositoryVisibilityUpdatedAt: Date | null;
   channelId: string;
   openedStatusId: string | null;
   reopenedStatusId: string | null;
@@ -163,6 +176,11 @@ export class GithubConnectionsService {
       GithubIntegrationConfig,
       'isConfigured' | 'installUrl'
     >,
+    @Inject(ProjectRoomsService)
+    private readonly projectRooms: Pick<
+      ProjectRoomsService,
+      'emitGithubPullRequestsUpdated'
+    >,
   ) {}
 
   async findSettings(
@@ -230,7 +248,16 @@ export class GithubConnectionsService {
   ): Promise<GithubRepository[]> {
     await requireProjectAdmin(this.db, userId, workspaceId, projectId);
     requireConfigured(this.integration);
-    return this.listRepositories(userId, installationId);
+    const repositories = await this.listRepositories(userId, installationId);
+    return repositories.map(
+      ({ id, fullName, isPrivate, defaultBranch, htmlUrl }) => ({
+        id,
+        fullName,
+        isPrivate,
+        defaultBranch,
+        htmlUrl,
+      }),
+    );
   }
 
   async createConnection(
@@ -271,6 +298,8 @@ export class GithubConnectionsService {
             repositoryPrivate: repository.isPrivate,
             repositoryDefaultBranch: repository.defaultBranch,
             repositoryHtmlUrl: repository.htmlUrl,
+            repositoryMetadataUpdatedAt: repository.updatedAt ?? null,
+            repositoryVisibilityUpdatedAt: repository.updatedAt ?? null,
             channelId: body.channelId,
             ...transitions,
             createdBy: userId,
@@ -358,23 +387,46 @@ export class GithubConnectionsService {
     workspaceId: string,
     projectId: string,
   ): Promise<void> {
-    await this.db.transaction(async (tx) => {
+    const taskIds = await this.db.transaction(async (tx) => {
       await lockMembership(tx, userId, workspaceId);
       await requireProjectAdmin(tx, userId, workspaceId, projectId);
       await lockProject(tx, projectId);
+      const linked = await tx
+        .selectDistinct({ taskId: taskPullRequests.taskId })
+        .from(githubConnections)
+        .innerJoin(
+          githubPullRequests,
+          eq(githubPullRequests.connectionId, githubConnections.id),
+        )
+        .innerJoin(
+          taskPullRequests,
+          eq(taskPullRequests.pullRequestId, githubPullRequests.id),
+        )
+        .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
+        .where(
+          and(
+            eq(githubConnections.projectId, projectId),
+            isNull(taskPullRequests.dismissedAt),
+            isNull(tasks.archivedAt),
+          ),
+        );
       const [deleted] = await tx
         .delete(githubConnections)
         .where(eq(githubConnections.projectId, projectId))
         .returning({ id: githubConnections.id });
       if (!deleted) throw githubNotConnected();
+      return linked.map((row) => row.taskId);
     });
+    if (taskIds.length > 0) {
+      this.projectRooms.emitGithubPullRequestsUpdated(projectId, taskIds);
+    }
   }
 
   private async listRepositories(
     userId: string,
     installationId: string,
-  ): Promise<GithubRepository[]> {
-    let repositories: GithubRepository[] | null;
+  ): Promise<GithubRepositoryDetails[]> {
+    let repositories: GithubRepositoryDetails[] | null;
     try {
       repositories = await this.tokens.withValidToken(userId, (token) =>
         this.github.fetchInstallationRepositories(token, installationId),

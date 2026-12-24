@@ -649,6 +649,96 @@ describe('MessagesService', () => {
     });
   });
 
+  describe('addIntegrationMessage', () => {
+    it('writes an integration root without an author', async () => {
+      const fake = fakeDatabase([
+        [{ lastSeq: '5', lastMessageAt: createdAt }],
+        [
+          row('5', {
+            kind: 'integration',
+            userId: null,
+            clientId: '00000000-0000-4000-8000-000000000002',
+            text: 'PR открыт.',
+          }),
+        ],
+      ]);
+      const messages = new MessagesService(fake.db);
+
+      const message = await messages.addIntegrationMessage(
+        fake.db as never,
+        conversationId,
+        'PR открыт.',
+      );
+
+      expect(message).toMatchObject({
+        id: 'm-5',
+        seq: '5',
+        changeSeq: '5',
+        kind: 'integration',
+        userId: null,
+        text: 'PR открыт.',
+        parentId: null,
+        replyCount: 0,
+      });
+      const [update, insert] = fake.queries;
+      expect(update.kind).toBe('update');
+      expect(insert.kind).toBe('insert');
+      expect(insert.args.values).toMatchObject({
+        conversationId,
+        kind: 'integration',
+        userId: null,
+        seq: '5',
+        changeSeq: '5',
+        text: 'PR открыт.',
+        parentId: null,
+        createdAt,
+      });
+    });
+
+    it('replies under a root message and refuses a missing or nested parent', async () => {
+      const fake = fakeDatabase([
+        [{ id: 'm-4' }],
+        [{ lastSeq: '5', lastMessageAt: createdAt }],
+        [
+          row('5', {
+            kind: 'integration',
+            userId: null,
+            clientId: '00000000-0000-4000-8000-000000000003',
+            text: 'Проверки завершены.',
+            parentId: 'm-4',
+          }),
+        ],
+      ]);
+      const messages = new MessagesService(fake.db);
+
+      const reply = await messages.addIntegrationMessage(
+        fake.db as never,
+        conversationId,
+        'Проверки завершены.',
+        'm-4',
+      );
+
+      expect(reply).toMatchObject({
+        kind: 'integration',
+        userId: null,
+        parentId: 'm-4',
+      });
+      const empty = fakeDatabase([[]]);
+      const missing = new MessagesService(empty.db);
+      const error: unknown = await missing
+        .addIntegrationMessage(
+          empty.db as never,
+          conversationId,
+          'Ответ',
+          'm-404',
+        )
+        .catch((err: unknown) => err);
+      expect(empty.queries.filter((q) => q.kind !== 'select')).toEqual([]);
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(404);
+    });
+  });
+
   describe('findPage', () => {
     it('answers 404 without access', async () => {
       const messages = service([[]]);
