@@ -12,7 +12,12 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Message, TaskCard } from '@app/shared';
-import type { GithubPullRequestSnapshot } from './github-api.client.js';
+import {
+  GithubApiClient,
+  type GithubPullRequestSnapshot,
+} from './github-api.client.js';
+import { GithubAppClient, GithubAppError } from './github-app.client.js';
+import { GithubOAuthError } from './github-http.js';
 import { userGithubAccounts } from '../auth/user-github-accounts.table.js';
 import type { Env } from '../config/env.schema.js';
 import { describeDatabaseError } from '../database/database-error.js';
@@ -28,11 +33,12 @@ import {
 } from '../tasks/task-rows.js';
 import { POSITION_STEP } from '../tasks/task-statuses.js';
 import { taskHistory, tasks, taskStatuses } from '../tasks/tasks.table.js';
-import { githubNotConfigured } from './github-errors.js';
+import { githubNotConfigured, githubUnavailable } from './github-errors.js';
 import {
   activeLinkedTaskIds,
   checksColumns,
   CONNECTION_REPOSITORY_COLUMNS,
+  needsCurrentStateResolution,
   PR_COLUMNS,
   recomputeChecksSummary,
   upsertPullRequest,
@@ -68,6 +74,33 @@ const CLEARED_TOKENS = {
   tokenUpdatedAt: null,
 } as const;
 const MAX_ACTION_LENGTH = 100;
+/** Transaction attempts when a GitHub check raced with a concurrent write. */
+const PRECONDITION_RETRIES = 3;
+
+class PullRequestPreconditionChanged extends Error {
+  constructor() {
+    super('Pull request preconditions changed');
+    this.name = 'PullRequestPreconditionChanged';
+  }
+}
+
+async function withPreconditionRetry<T>(
+  run: () => Promise<T>,
+  attempts = PRECONDITION_RETRIES,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (
+        !(error instanceof PullRequestPreconditionChanged) ||
+        attempt >= attempts
+      ) {
+        throw error;
+      }
+    }
+  }
+}
 
 const CONNECTION_COLUMNS = {
   id: githubConnections.id,
@@ -75,6 +108,10 @@ const CONNECTION_COLUMNS = {
   installationId: githubConnections.installationId,
   channelId: githubConnections.channelId,
   ...CONNECTION_REPOSITORY_COLUMNS,
+  repositoryMetadataUpdatedAt: githubConnections.repositoryMetadataUpdatedAt,
+  repositoryVisibilityUpdatedAt:
+    githubConnections.repositoryVisibilityUpdatedAt,
+  createdAt: githubConnections.createdAt,
   openedStatusId: githubConnections.openedStatusId,
   reopenedStatusId: githubConnections.reopenedStatusId,
   mergedStatusId: githubConnections.mergedStatusId,
@@ -85,6 +122,9 @@ type ConnectionRecord = GithubRepositorySource & {
   id: string;
   projectId: string;
   installationId: string;
+  repositoryMetadataUpdatedAt: Date | null;
+  repositoryVisibilityUpdatedAt: Date | null;
+  createdAt: Date;
   channelId: string;
   openedStatusId: string | null;
   reopenedStatusId: string | null;
@@ -94,6 +134,47 @@ type ConnectionRecord = GithubRepositorySource & {
 
 type ProjectRecord = { id: string; key: string };
 
+interface PullRequestPreflight {
+  connection: ConnectionRecord | null;
+  existing: {
+    id: string;
+    state: GithubPullRequestRow['state'];
+    updatedAt: Date;
+  } | null;
+  currentState: GithubPullRequestRow['state'] | null;
+}
+
+function sameNullableTime(a: Date | null, b: Date | null): boolean {
+  return a === b || a?.getTime() === b?.getTime();
+}
+
+function sameConnection(a: ConnectionRecord, b: ConnectionRecord): boolean {
+  return (
+    a.id === b.id &&
+    a.projectId === b.projectId &&
+    a.installationId === b.installationId &&
+    a.repositoryId === b.repositoryId &&
+    a.repositoryFullName === b.repositoryFullName &&
+    a.repositoryPrivate === b.repositoryPrivate &&
+    a.repositoryDefaultBranch === b.repositoryDefaultBranch &&
+    a.repositoryHtmlUrl === b.repositoryHtmlUrl &&
+    sameNullableTime(
+      a.repositoryMetadataUpdatedAt,
+      b.repositoryMetadataUpdatedAt,
+    ) &&
+    sameNullableTime(
+      a.repositoryVisibilityUpdatedAt,
+      b.repositoryVisibilityUpdatedAt,
+    ) &&
+    a.createdAt.getTime() === b.createdAt.getTime() &&
+    a.channelId === b.channelId &&
+    a.openedStatusId === b.openedStatusId &&
+    a.reopenedStatusId === b.reopenedStatusId &&
+    a.mergedStatusId === b.mergedStatusId &&
+    a.closedStatusId === b.closedStatusId
+  );
+}
+
 interface WebhookEffects {
   taskUpdates: Array<{ projectId: string; task: TaskCard }>;
   pullRequestUpdates: Array<{ projectId: string; taskIds: string[] }>;
@@ -102,6 +183,25 @@ interface WebhookEffects {
 
 function emptyEffects(): WebhookEffects {
   return { taskUpdates: [], pullRequestUpdates: [], messages: [] };
+}
+
+function addPullRequestUpdate(
+  effects: WebhookEffects,
+  projectId: string,
+  taskIds: readonly string[],
+): void {
+  if (taskIds.length === 0) return;
+  const existing = effects.pullRequestUpdates.find(
+    (update) => update.projectId === projectId,
+  );
+  if (existing) {
+    existing.taskIds = [...new Set([...existing.taskIds, ...taskIds])];
+  } else {
+    effects.pullRequestUpdates.push({
+      projectId,
+      taskIds: [...new Set(taskIds)],
+    });
+  }
 }
 
 function invalidPayload(): BadRequestException {
@@ -210,6 +310,8 @@ interface RepositoryMetadata {
   isPrivate: boolean;
   defaultBranch: string;
   htmlUrl: string;
+  /** GitHub `repository.updated_at`: orders repository metadata events. */
+  updatedAt: Date;
 }
 
 /**
@@ -239,11 +341,13 @@ function parseRepositoryMetadata(repository: JsonObject): RepositoryMetadata {
       : '';
   const htmlUrl =
     typeof repository.html_url === 'string' ? repository.html_url : '';
+  const updatedAt = parseDate(repository.updated_at);
   if (
     !fullName ||
     typeof repository.private !== 'boolean' ||
     !defaultBranch ||
-    !htmlUrl.startsWith('https://github.com/')
+    !htmlUrl.startsWith('https://github.com/') ||
+    !updatedAt
   ) {
     throw invalidPayload();
   }
@@ -252,6 +356,7 @@ function parseRepositoryMetadata(repository: JsonObject): RepositoryMetadata {
     isPrivate: repository.private,
     defaultBranch,
     htmlUrl,
+    updatedAt,
   };
 }
 
@@ -273,6 +378,32 @@ export function extractTaskNumbers(projectKey: string, text: string): number[] {
     }
   }
   return [...numbers];
+}
+
+function isNewTransition(
+  processedAt: Date | null,
+  processedDeliveryId: string | null,
+  eventAt: Date,
+  deliveryId: string,
+): boolean {
+  if (processedAt === null) return true;
+  const timeDiff = eventAt.getTime() - processedAt.getTime();
+  if (timeDiff !== 0) return timeDiff > 0;
+  // GitHub timestamps have second precision; distinct transitions may share
+  // updated_at, so an equal timestamp is still new for another delivery.
+  return processedDeliveryId !== deliveryId;
+}
+
+function canApplyOpenedStatus(pullRequest: GithubPullRequestRow): boolean {
+  // An initial `opened` snapshot must not overwrite a later transition that
+  // was already processed (close, reopen or merge), even when the stored row
+  // is open again after a newer edit snapshot.
+  return (
+    pullRequest.state === 'open' &&
+    pullRequest.mergeProcessedAt === null &&
+    pullRequest.closedProcessedAt === null &&
+    pullRequest.reopenedProcessedAt === null
+  );
 }
 
 function checkStateFromSuite(status: unknown, conclusion: unknown): CheckState {
@@ -321,6 +452,13 @@ export class GithubWebhooksService {
       | 'notifyFinalChecksIfNeeded'
     >,
     @Inject(RealtimeRooms) private readonly realtimeRooms: RealtimeRooms,
+    @Inject(GithubApiClient)
+    private readonly githubApi: Pick<GithubApiClient, 'fetchPullRequest'>,
+    @Inject(GithubAppClient)
+    private readonly appClient: Pick<
+      GithubAppClient,
+      'createInstallationToken'
+    >,
   ) {}
 
   async handle(input: {
@@ -356,9 +494,11 @@ export class GithubWebhooksService {
 
     let effects: WebhookEffects | null;
     try {
-      effects = await withDeadlockRetry(() =>
-        this.db.transaction((tx) =>
-          this.process(tx, deliveryId, event, payload),
+      effects = await withPreconditionRetry(() =>
+        withDeadlockRetry(() =>
+          this.db.transaction((tx) =>
+            this.process(tx, deliveryId, event, payload),
+          ),
         ),
       );
     } catch (error) {
@@ -422,7 +562,7 @@ export class GithubWebhooksService {
       .returning({ deliveryId: githubWebhookDeliveries.deliveryId });
     if (!delivery) return null;
     if (event === 'pull_request') {
-      return this.processPullRequest(tx, payload);
+      return this.processPullRequest(tx, payload, deliveryId);
     }
     if (event === 'check_suite') {
       return this.processCheckSuite(tx, payload);
@@ -442,15 +582,30 @@ export class GithubWebhooksService {
   private async processPullRequest(
     tx: Transaction,
     payload: JsonObject,
+    deliveryId: string,
   ): Promise<WebhookEffects> {
     const action = typeof payload.action === 'string' ? payload.action : null;
     if (!action) throw invalidPayload();
     const repositoryId = parseRepositoryId(payload);
     const snapshot = parseSnapshot(payload.pull_request);
+    const metadata = parseOptionalRepositoryMetadata(payload.repository);
+    // Fetch GitHub's current PR state before locking the project: a slow
+    // GitHub call must not block task moves in this project. The lock holder
+    // rechecks the connection and saved PR before using the fetched state.
+    const preflight = await this.preflightPullRequest(
+      tx,
+      repositoryId,
+      snapshot,
+    );
     const context = await this.lockConnectionForRepository(tx, repositoryId);
     if (!context) return emptyEffects();
+    if (
+      !preflight.connection ||
+      !sameConnection(preflight.connection, context.connection)
+    ) {
+      throw new PullRequestPreconditionChanged();
+    }
     const { project, connection: initialConnection } = context;
-    const metadata = parseOptionalRepositoryMetadata(payload.repository);
     const connection = metadata
       ? await this.tightenConnectionRepository(tx, initialConnection, metadata)
       : initialConnection;
@@ -468,7 +623,21 @@ export class GithubWebhooksService {
     const previousTaskIds = existingPr
       ? await activeLinkedTaskIds(tx, existingPr.id)
       : [];
-    const upsert = await upsertPullRequest(tx, connection.id, snapshot);
+    const upsert = await upsertPullRequest(tx, connection.id, snapshot, {
+      resolveCurrentState: async (existing) => {
+        if (
+          preflight.existing === null ||
+          preflight.currentState === null ||
+          existing.id !== preflight.existing.id ||
+          existing.state !== preflight.existing.state ||
+          existing.updatedAt.getTime() !==
+            preflight.existing.updatedAt.getTime()
+        ) {
+          throw new PullRequestPreconditionChanged();
+        }
+        return preflight.currentState;
+      },
+    });
     const pullRequest = upsert.row;
     const effects = emptyEffects();
     const notificationContext = {
@@ -476,11 +645,114 @@ export class GithubWebhooksService {
       channelId: connection.channelId,
       repositoryPrivate: connection.repositoryPrivate,
     };
+    if (!initialConnection.repositoryPrivate && connection.repositoryPrivate) {
+      addPullRequestUpdate(
+        effects,
+        project.id,
+        await this.connectionLinkedTaskIds(tx, connection.id),
+      );
+    }
 
     if (upsert.stale) {
-      // A stale snapshot must not change PR fields or links, but a merge that
-      // was never processed (e.g. a newer edit payload arrived first) still
-      // needs its message and automatic status transition.
+      // A stale snapshot must not change PR fields or links, but events that
+      // were never processed (e.g. a newer edit or synchronize payload arrived
+      // first) still need their message and automatic status transition when
+      // the transition still matches the stored PR state.
+      if (action === 'opened' && pullRequest.openedProcessedAt === null) {
+        effects.messages.push(
+          ...(await this.notifications.notifyOpened(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+          )),
+        );
+        if (connection.openedStatusId && canApplyOpenedStatus(pullRequest)) {
+          effects.taskUpdates.push(
+            ...(await this.applyTransition(
+              tx,
+              project,
+              pullRequest.id,
+              connection.openedStatusId,
+            )),
+          );
+        }
+      }
+      if (
+        action === 'reopened' &&
+        pullRequest.state === 'open' &&
+        isNewTransition(
+          pullRequest.reopenedProcessedAt,
+          pullRequest.reopenedProcessedDeliveryId,
+          snapshot.updatedAt,
+          deliveryId,
+        )
+      ) {
+        effects.messages.push(
+          ...(await this.notifications.notifyEvent(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+            'reopened',
+          )),
+        );
+        await this.markTransitionProcessed(
+          tx,
+          pullRequest.id,
+          'reopened',
+          snapshot.updatedAt,
+          deliveryId,
+        );
+        if (connection.reopenedStatusId) {
+          effects.taskUpdates.push(
+            ...(await this.applyTransition(
+              tx,
+              project,
+              pullRequest.id,
+              connection.reopenedStatusId,
+            )),
+          );
+        }
+      }
+      if (
+        action === 'closed' &&
+        !snapshot.merged &&
+        pullRequest.state === 'closed' &&
+        isNewTransition(
+          pullRequest.closedProcessedAt,
+          pullRequest.closedProcessedDeliveryId,
+          snapshot.updatedAt,
+          deliveryId,
+        )
+      ) {
+        effects.messages.push(
+          ...(await this.notifications.notifyEvent(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+            'closed',
+          )),
+        );
+        await this.markTransitionProcessed(
+          tx,
+          pullRequest.id,
+          'closed',
+          snapshot.updatedAt,
+          deliveryId,
+        );
+        if (connection.closedStatusId) {
+          effects.taskUpdates.push(
+            ...(await this.applyTransition(
+              tx,
+              project,
+              pullRequest.id,
+              connection.closedStatusId,
+            )),
+          );
+        }
+      }
       if (
         action !== 'closed' ||
         !snapshot.merged ||
@@ -509,10 +781,10 @@ export class GithubWebhooksService {
         );
       }
       const currentTaskIds = await activeLinkedTaskIds(tx, pullRequest.id);
-      const taskIds = [...new Set([...previousTaskIds, ...currentTaskIds])];
-      if (taskIds.length > 0) {
-        effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
-      }
+      addPullRequestUpdate(effects, project.id, [
+        ...previousTaskIds,
+        ...currentTaskIds,
+      ]);
       return effects;
     }
 
@@ -532,20 +804,26 @@ export class GithubWebhooksService {
         await this.markMergeProcessed(tx, pullRequest.id);
         targetStatusId = connection.mergedStatusId;
       }
-    } else {
-      if (action === 'opened') {
-        effects.messages.push(
-          ...(await this.notifications.notifyOpened(
-            tx,
-            project,
-            notificationContext,
-            pullRequest,
-          )),
-        );
-      } else if (
-        action === 'closed' ||
-        action === 'reopened' ||
-        action === 'review_requested'
+    } else if (action === 'opened') {
+      effects.messages.push(
+        ...(await this.notifications.notifyOpened(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+        )),
+      );
+      targetStatusId = canApplyOpenedStatus(pullRequest)
+        ? connection.openedStatusId
+        : null;
+    } else if (action === 'reopened') {
+      if (
+        isNewTransition(
+          pullRequest.reopenedProcessedAt,
+          pullRequest.reopenedProcessedDeliveryId,
+          snapshot.updatedAt,
+          deliveryId,
+        )
       ) {
         effects.messages.push(
           ...(await this.notifications.notifyEvent(
@@ -553,22 +831,55 @@ export class GithubWebhooksService {
             project,
             notificationContext,
             pullRequest,
-            action === 'closed'
-              ? 'closed'
-              : action === 'reopened'
-                ? 'reopened'
-                : 'review_requested',
+            'reopened',
           )),
         );
+        await this.markTransitionProcessed(
+          tx,
+          pullRequest.id,
+          'reopened',
+          snapshot.updatedAt,
+          deliveryId,
+        );
+        targetStatusId = connection.reopenedStatusId;
       }
-      targetStatusId =
-        action === 'opened'
-          ? connection.openedStatusId
-          : action === 'reopened'
-            ? connection.reopenedStatusId
-            : action === 'closed'
-              ? connection.closedStatusId
-              : null;
+    } else if (action === 'closed') {
+      if (
+        isNewTransition(
+          pullRequest.closedProcessedAt,
+          pullRequest.closedProcessedDeliveryId,
+          snapshot.updatedAt,
+          deliveryId,
+        )
+      ) {
+        effects.messages.push(
+          ...(await this.notifications.notifyEvent(
+            tx,
+            project,
+            notificationContext,
+            pullRequest,
+            'closed',
+          )),
+        );
+        await this.markTransitionProcessed(
+          tx,
+          pullRequest.id,
+          'closed',
+          snapshot.updatedAt,
+          deliveryId,
+        );
+        targetStatusId = connection.closedStatusId;
+      }
+    } else if (action === 'review_requested') {
+      effects.messages.push(
+        ...(await this.notifications.notifyEvent(
+          tx,
+          project,
+          notificationContext,
+          pullRequest,
+          'review_requested',
+        )),
+      );
     }
     effects.messages.push(
       ...(await this.notifications.notifyFinalChecksIfNeeded(
@@ -589,10 +900,10 @@ export class GithubWebhooksService {
       );
     }
     const currentTaskIds = await activeLinkedTaskIds(tx, pullRequest.id);
-    const taskIds = [...new Set([...previousTaskIds, ...currentTaskIds])];
-    if (taskIds.length > 0) {
-      effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
-    }
+    addPullRequestUpdate(effects, project.id, [
+      ...previousTaskIds,
+      ...currentTaskIds,
+    ]);
     return effects;
   }
 
@@ -623,8 +934,10 @@ export class GithubWebhooksService {
       tx,
       context.project,
       connection,
+      !context.connection.repositoryPrivate && connection.repositoryPrivate,
       headSha,
       'check_suite',
+      id,
       id,
       state,
       eventAt,
@@ -649,7 +962,8 @@ export class GithubWebhooksService {
     }
     const state = checkStateFromStatus(payload.state);
     const eventAt = parseDate(payload.updated_at);
-    if (!eventAt) throw invalidPayload();
+    const statusId = parseNumericId(payload.id);
+    if (!eventAt || !statusId) throw invalidPayload();
     const context = await this.lockConnectionForRepository(tx, repositoryId);
     if (!context) return emptyEffects();
     const metadata = parseOptionalRepositoryMetadata(payload.repository);
@@ -660,9 +974,11 @@ export class GithubWebhooksService {
       tx,
       context.project,
       connection,
+      !context.connection.repositoryPrivate && connection.repositoryPrivate,
       headSha,
       'status',
       externalKey,
+      statusId,
       state,
       eventAt,
     );
@@ -689,28 +1005,10 @@ export class GithubWebhooksService {
       metadata,
       installation,
     );
-    const linked = await tx
-      .selectDistinct({ taskId: taskPullRequests.taskId })
-      .from(taskPullRequests)
-      .innerJoin(
-        githubPullRequests,
-        eq(taskPullRequests.pullRequestId, githubPullRequests.id),
-      )
-      .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
-      .where(
-        and(
-          eq(githubPullRequests.connectionId, connection.id),
-          isNull(taskPullRequests.dismissedAt),
-          isNull(tasks.archivedAt),
-        ),
-      );
-    const taskIds = linked.map((row) => row.taskId);
-    return {
-      taskUpdates: [],
-      pullRequestUpdates:
-        taskIds.length > 0 ? [{ projectId: context.project.id, taskIds }] : [],
-      messages: [],
-    };
+    const taskIds = await this.connectionLinkedTaskIds(tx, connection.id);
+    const effects = emptyEffects();
+    addPullRequestUpdate(effects, context.project.id, taskIds);
+    return effects;
   }
 
   private async processAppAuthorization(
@@ -734,17 +1032,42 @@ export class GithubWebhooksService {
    * Only a `repository` event may change repository metadata or make a
    * repository public again. PR and check payloads may carry a newer privacy
    * flag, so they can tighten public → private at once, but never loosen a
-   * connection privatized by a newer event.
+   * connection privatized by a newer event. `repository.updated_at` is the
+   * GitHub event time used as separate watermarks for visibility and the
+   * remaining metadata; the local connection `updatedAt` only reflects a
+   * database write and cannot order GitHub deliveries.
    */
   private async tightenConnectionRepository(
     tx: Transaction,
     connection: ConnectionRecord,
     metadata: RepositoryMetadata,
   ): Promise<ConnectionRecord> {
-    if (!metadata.isPrivate || connection.repositoryPrivate) return connection;
+    if (!metadata.isPrivate) return connection;
+    const watermark = connection.repositoryVisibilityUpdatedAt;
+    // Connections created before the watermark columns existed have `null`;
+    // use their creation time as a conservative baseline so a delayed event
+    // cannot loosen them, while a future repository event still can.
+    const baseline = watermark ?? connection.createdAt;
+    if (metadata.updatedAt.getTime() < baseline.getTime()) {
+      return connection;
+    }
+    if (
+      connection.repositoryPrivate &&
+      metadata.updatedAt.getTime() === baseline.getTime()
+    ) {
+      return connection;
+    }
+    const nextWatermark =
+      baseline.getTime() > metadata.updatedAt.getTime()
+        ? baseline
+        : metadata.updatedAt;
     const [updated] = await tx
       .update(githubConnections)
-      .set({ repositoryPrivate: true, updatedAt: new Date() })
+      .set({
+        repositoryPrivate: true,
+        repositoryVisibilityUpdatedAt: nextWatermark,
+        updatedAt: new Date(),
+      })
       .where(eq(githubConnections.id, connection.id))
       .returning(CONNECTION_COLUMNS);
     return updated ?? connection;
@@ -756,22 +1079,66 @@ export class GithubWebhooksService {
     metadata: RepositoryMetadata,
     installationId?: string,
   ): Promise<ConnectionRecord> {
+    const eventTime = metadata.updatedAt.getTime();
+    const metadataBaseline =
+      connection.repositoryMetadataUpdatedAt ?? connection.createdAt;
+    const visibilityBaseline =
+      connection.repositoryVisibilityUpdatedAt ?? connection.createdAt;
+
+    let repositoryFullName = connection.repositoryFullName;
+    let repositoryPrivate = connection.repositoryPrivate;
+    let repositoryDefaultBranch = connection.repositoryDefaultBranch;
+    let repositoryHtmlUrl = connection.repositoryHtmlUrl;
+    let repositoryMetadataUpdatedAt = connection.repositoryMetadataUpdatedAt;
+    let repositoryVisibilityUpdatedAt =
+      connection.repositoryVisibilityUpdatedAt;
+
+    // A delayed rename can still be newer than the last applied metadata even
+    // when a newer PR or check payload already advanced the visibility
+    // watermark, so the two watermarks are checked independently.
+    const metadataApplied = eventTime >= metadataBaseline.getTime();
+    if (metadataApplied) {
+      repositoryFullName = metadata.fullName;
+      repositoryDefaultBranch = metadata.defaultBranch;
+      repositoryHtmlUrl = metadata.htmlUrl;
+      repositoryMetadataUpdatedAt = metadata.updatedAt;
+    }
+
+    const loosensPrivacy = connection.repositoryPrivate && !metadata.isPrivate;
+    if (
+      eventTime >= visibilityBaseline.getTime() &&
+      !(loosensPrivacy && eventTime <= visibilityBaseline.getTime())
+    ) {
+      repositoryPrivate = metadata.isPrivate;
+      repositoryVisibilityUpdatedAt = metadata.updatedAt;
+    }
+
+    // The installation id is part of the repository metadata: a delayed
+    // repository event rejected by the metadata watermark must not roll it back.
     const installationChanged =
+      metadataApplied &&
       installationId !== undefined &&
       installationId !== connection.installationId;
-    const metadataChanged =
-      metadata.fullName !== connection.repositoryFullName ||
-      metadata.isPrivate !== connection.repositoryPrivate ||
-      metadata.defaultBranch !== connection.repositoryDefaultBranch ||
-      metadata.htmlUrl !== connection.repositoryHtmlUrl;
-    if (!installationChanged && !metadataChanged) return connection;
+    const changed =
+      installationChanged ||
+      repositoryFullName !== connection.repositoryFullName ||
+      repositoryPrivate !== connection.repositoryPrivate ||
+      repositoryDefaultBranch !== connection.repositoryDefaultBranch ||
+      repositoryHtmlUrl !== connection.repositoryHtmlUrl ||
+      repositoryMetadataUpdatedAt?.getTime() !==
+        connection.repositoryMetadataUpdatedAt?.getTime() ||
+      repositoryVisibilityUpdatedAt?.getTime() !==
+        connection.repositoryVisibilityUpdatedAt?.getTime();
+    if (!changed) return connection;
     const [updated] = await tx
       .update(githubConnections)
       .set({
-        repositoryFullName: metadata.fullName,
-        repositoryPrivate: metadata.isPrivate,
-        repositoryDefaultBranch: metadata.defaultBranch,
-        repositoryHtmlUrl: metadata.htmlUrl,
+        repositoryFullName,
+        repositoryPrivate,
+        repositoryDefaultBranch,
+        repositoryHtmlUrl,
+        repositoryMetadataUpdatedAt,
+        repositoryVisibilityUpdatedAt,
         ...(installationChanged ? { installationId } : {}),
         updatedAt: new Date(),
       })
@@ -803,6 +1170,72 @@ export class GithubWebhooksService {
       .limit(1);
     if (!connection || connection.repositoryId !== repositoryId) return null;
     return { project, connection };
+  }
+
+  private async preflightPullRequest(
+    tx: Transaction,
+    repositoryId: string,
+    snapshot: GithubPullRequestSnapshot,
+  ): Promise<PullRequestPreflight> {
+    const [connection] = await tx
+      .select(CONNECTION_COLUMNS)
+      .from(githubConnections)
+      .where(eq(githubConnections.repositoryId, repositoryId))
+      .limit(1);
+    if (!connection) {
+      return { connection: null, existing: null, currentState: null };
+    }
+    const [existing] = await tx
+      .select({
+        id: githubPullRequests.id,
+        state: githubPullRequests.state,
+        updatedAt: githubPullRequests.updatedAt,
+      })
+      .from(githubPullRequests)
+      .where(
+        and(
+          eq(githubPullRequests.connectionId, connection.id),
+          eq(githubPullRequests.number, snapshot.number),
+        ),
+      )
+      .limit(1);
+    const existingRow = existing ?? null;
+    const currentState =
+      existingRow && needsCurrentStateResolution(existingRow, snapshot)
+        ? await this.fetchCurrentPullRequestState(connection, snapshot.number)
+        : null;
+    return { connection, existing: existingRow, currentState };
+  }
+
+  private async fetchCurrentPullRequestState(
+    connection: ConnectionRecord,
+    number: number,
+  ): Promise<GithubPullRequestRow['state']> {
+    let token: string;
+    try {
+      token = (
+        await this.appClient.createInstallationToken(
+          connection.installationId,
+          [connection.repositoryId],
+        )
+      ).token;
+    } catch (error) {
+      if (error instanceof GithubAppError) throw githubUnavailable();
+      throw error;
+    }
+    let current: GithubPullRequestSnapshot;
+    try {
+      current = await this.githubApi.fetchPullRequest(
+        token,
+        connection.repositoryFullName,
+        number,
+        connection.repositoryId,
+      );
+    } catch (error) {
+      if (error instanceof GithubOAuthError) throw githubUnavailable();
+      throw error;
+    }
+    return current.merged ? 'merged' : current.state;
   }
 
   private async autoLinkTasks(
@@ -872,6 +1305,55 @@ export class GithubWebhooksService {
       .where(eq(githubPullRequests.id, pullRequestId));
   }
 
+  private async markTransitionProcessed(
+    tx: Transaction,
+    pullRequestId: string,
+    transition: 'reopened' | 'closed',
+    eventAt: Date,
+    deliveryId: string,
+  ): Promise<void> {
+    await tx
+      .update(githubPullRequests)
+      .set(
+        transition === 'reopened'
+          ? {
+              reopenedProcessedAt: eventAt,
+              reopenedProcessedDeliveryId: deliveryId,
+              closedProcessedAt: null,
+              closedProcessedDeliveryId: null,
+            }
+          : {
+              closedProcessedAt: eventAt,
+              closedProcessedDeliveryId: deliveryId,
+              reopenedProcessedAt: null,
+              reopenedProcessedDeliveryId: null,
+            },
+      )
+      .where(eq(githubPullRequests.id, pullRequestId));
+  }
+
+  private async connectionLinkedTaskIds(
+    tx: Transaction,
+    connectionId: string,
+  ): Promise<string[]> {
+    const linked = await tx
+      .selectDistinct({ taskId: taskPullRequests.taskId })
+      .from(taskPullRequests)
+      .innerJoin(
+        githubPullRequests,
+        eq(taskPullRequests.pullRequestId, githubPullRequests.id),
+      )
+      .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
+      .where(
+        and(
+          eq(githubPullRequests.connectionId, connectionId),
+          isNull(taskPullRequests.dismissedAt),
+          isNull(tasks.archivedAt),
+        ),
+      );
+    return linked.map((row) => row.taskId);
+  }
+
   private async applyTransition(
     tx: Transaction,
     project: ProjectRecord,
@@ -928,14 +1410,28 @@ export class GithubWebhooksService {
     tx: Transaction,
     project: ProjectRecord,
     connection: ConnectionRecord,
+    privacyTightened: boolean,
     headSha: string,
     kind: CheckKind,
     externalKey: string,
+    eventId: string,
     state: CheckState,
     eventAt: Date,
   ): Promise<WebhookEffects> {
+    const effects = emptyEffects();
+    if (privacyTightened) {
+      addPullRequestUpdate(
+        effects,
+        project.id,
+        await this.connectionLinkedTaskIds(tx, connection.id),
+      );
+    }
     const [existing] = await tx
-      .select({ updatedAt: githubChecks.updatedAt })
+      .select({
+        updatedAt: githubChecks.updatedAt,
+        state: githubChecks.state,
+        eventId: githubChecks.eventId,
+      })
       .from(githubChecks)
       .where(
         and(
@@ -946,8 +1442,11 @@ export class GithubWebhooksService {
         ),
       )
       .limit(1);
-    if (existing && eventAt.getTime() < existing.updatedAt.getTime()) {
-      return emptyEffects();
+    if (
+      existing &&
+      !shouldReplaceCheck(existing, { updatedAt: eventAt, state, eventId })
+    ) {
+      return effects;
     }
     await tx
       .insert(githubChecks)
@@ -956,6 +1455,7 @@ export class GithubWebhooksService {
         headSha,
         kind,
         externalKey,
+        eventId,
         state,
         updatedAt: eventAt,
       })
@@ -966,10 +1466,10 @@ export class GithubWebhooksService {
           githubChecks.kind,
           githubChecks.externalKey,
         ],
-        set: { state, updatedAt: eventAt },
+        set: { eventId, state, updatedAt: eventAt },
       });
     const summary = await recomputeChecksSummary(tx, connection.id, headSha);
-    if (!summary) return emptyEffects();
+    if (!summary) return effects;
     const updatedPullRequests = await tx
       .update(githubPullRequests)
       .set(checksColumns(summary))
@@ -980,8 +1480,7 @@ export class GithubWebhooksService {
         ),
       )
       .returning(PR_COLUMNS);
-    if (updatedPullRequests.length === 0) return emptyEffects();
-    const effects = emptyEffects();
+    if (updatedPullRequests.length === 0) return effects;
     const notificationContext = {
       id: connection.id,
       channelId: connection.channelId,
@@ -1014,11 +1513,40 @@ export class GithubWebhooksService {
         ),
       );
     const taskIds = linked.map((row) => row.taskId);
-    if (taskIds.length > 0) {
-      effects.pullRequestUpdates.push({ projectId: project.id, taskIds });
-    }
+    addPullRequestUpdate(effects, project.id, taskIds);
     return effects;
   }
+}
+
+interface StoredCheckOrder {
+  updatedAt: Date;
+  state: CheckState;
+  eventId: string | null;
+}
+
+/**
+ * Orders check events. `updated_at` wins when it differs. At GitHub's
+ * second-precision equal timestamp, a newer run id (`status.id`; for a check
+ * suite the same suite id is its run) wins, so a legitimate rerun is not
+ * blocked. For the same run, a final conclusion beats a delayed `pending`.
+ */
+function shouldReplaceCheck(
+  existing: StoredCheckOrder,
+  incoming: StoredCheckOrder,
+): boolean {
+  const timeDiff = incoming.updatedAt.getTime() - existing.updatedAt.getTime();
+  if (timeDiff !== 0) return timeDiff > 0;
+  if (
+    incoming.eventId !== null &&
+    existing.eventId !== null &&
+    incoming.eventId !== existing.eventId
+  ) {
+    return BigInt(incoming.eventId) > BigInt(existing.eventId);
+  }
+  const existingFinal = existing.state !== 'pending';
+  const incomingFinal = incoming.state !== 'pending';
+  if (existingFinal !== incomingFinal) return incomingFinal;
+  return false;
 }
 
 async function nextTaskPosition(

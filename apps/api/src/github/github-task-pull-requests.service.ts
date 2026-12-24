@@ -131,6 +131,31 @@ async function lockProject(tx: Transaction, projectId: string): Promise<void> {
 }
 
 /**
+ * The GitHub access check runs before the transaction and before the project
+ * lock. If the connection was replaced or made private while the transaction
+ * waited, the old check does not cover the current private repository; ask the
+ * client to retry so the next request performs the actual GitHub check.
+ */
+function ensureAccessStillApplies(
+  currentConnection: ConnectionRecord | undefined,
+  checkedConnection: ConnectionRecord,
+): ConnectionRecord {
+  if (
+    !currentConnection ||
+    currentConnection.id !== checkedConnection.id ||
+    currentConnection.repositoryId !== checkedConnection.repositoryId
+  ) {
+    throw githubNotConnected();
+  }
+  if (
+    currentConnection.repositoryPrivate !== checkedConnection.repositoryPrivate
+  ) {
+    throw githubUnavailable();
+  }
+  return currentConnection;
+}
+
+/**
  * Task ↔ pull request API (KAN-140, ADR-0027): list, manual link and unlink.
  * Manual actions are available to Project Admin and Developer, require the
  * task to be active and, for a private repository, the current user's GitHub
@@ -190,9 +215,15 @@ export class GithubTaskPullRequestsService {
         ),
       )
       .orderBy(asc(githubPullRequests.createdAt), asc(githubPullRequests.id));
+    const currentConnection = ensureAccessStillApplies(
+      await this.findConnection(this.db, projectId),
+      connection,
+    );
     return {
       access: 'granted',
-      pullRequests: rows.map((row) => toGithubPullRequest(row, connection)),
+      pullRequests: rows.map((row) =>
+        toGithubPullRequest(row, currentConnection),
+      ),
     };
   }
 
@@ -244,14 +275,10 @@ export class GithubTaskPullRequestsService {
         // The task may have been archived while this transaction waited for
         // the project lock; check again before linking.
         await requireTask(tx, userId, workspaceId, projectId, taskId);
-        const currentConnection = await this.lockConnection(tx, projectId);
-        if (
-          !currentConnection ||
-          currentConnection.id !== connection.id ||
-          currentConnection.repositoryId !== connection.repositoryId
-        ) {
-          throw githubNotConnected();
-        }
+        const currentConnection = ensureAccessStillApplies(
+          await this.lockConnection(tx, projectId),
+          connection,
+        );
         const [inside] = await tx
           .select(PR_COLUMNS)
           .from(githubPullRequests)
@@ -332,8 +359,10 @@ export class GithubTaskPullRequestsService {
       // The task may have been archived while this transaction waited for the
       // project lock; check again before unlinking.
       await requireTask(tx, userId, workspaceId, projectId, taskId);
-      const currentConnection = await this.lockConnection(tx, projectId);
-      if (!currentConnection) throw githubNotConnected();
+      const currentConnection = ensureAccessStillApplies(
+        await this.lockConnection(tx, projectId),
+        connection,
+      );
       const [link] = await tx
         .select({ id: taskPullRequests.id })
         .from(taskPullRequests)

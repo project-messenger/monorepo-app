@@ -9,7 +9,8 @@ export const REPOSITORY = 'project-messenger/monorepo-app';
 export const IMAGE = 'ghcr.io/project-messenger/monorepo-app-api';
 const SHA = /^[0-9a-f]{40}$/;
 const DIGEST = new RegExp(`^${IMAGE.replaceAll('.', '\\.')}@sha256:[0-9a-f]{64}$`);
-export type RunOptions = { capture?: boolean; input?: string; env?: NodeJS.ProcessEnv };
+export type RunOptions = { capture?: boolean; quiet?: boolean; input?: string; env?: NodeJS.ProcessEnv };
+class ComposeError extends Error {}
 export const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, 'utf8'));
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -63,9 +64,10 @@ export async function latestVerified(request: typeof requestJson): Promise<strin
 }
 
 export function run(args: string[], options: RunOptions = {}): string {
+  const output = options.quiet ? 'ignore' : 'inherit';
   const result = spawnSync(args[0], args.slice(1), {
     encoding: 'utf8', timeout: 600_000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024,
-    stdio: [options.input === undefined ? 'inherit' : 'pipe', options.capture ? 'pipe' : 'inherit', 'inherit'],
+    stdio: [options.input === undefined ? 'inherit' : 'pipe', options.capture ? 'pipe' : output, output],
     input: options.input, env: options.env,
   });
   if (result.error || result.status !== 0) throw new Error('Command failed');
@@ -110,8 +112,13 @@ export class Deployment {
 
   compose(release: string, image: string, args: string[], options: RunOptions = {}): string {
     // This process is started by env -i; no caller's Compose variables survive sudo.
-    return this.run(['docker', 'compose', '--env-file', join(this.settings, 'stack.env'),
-      '-f', join(release, 'deploy/dev/compose.yml'), ...args], { ...options, env: { ...process.env, API_IMAGE: image } });
+    try {
+      // Compose and its containers can print secrets, even during config --quiet.
+      return this.run(['docker', 'compose', '--env-file', join(this.settings, 'stack.env'),
+        '-f', join(release, 'deploy/dev/compose.yml'), ...args], { ...options, quiet: true, env: { ...process.env, API_IMAGE: image } });
+    } catch {
+      throw new ComposeError(`Docker Compose ${args[0]} failed; inspect Compose on the VDS`);
+    }
   }
 
   apply(release: string, image: string, healthUrl: string): void {
@@ -257,9 +264,9 @@ if (import.meta.main) {
       if (worker) await engine.deploy(args[1]);
       else await locked([process.execPath, import.meta.filename, '--locked', ...args], engine.state);
     } else throw new Error('Use select, deploy or rollback SHA');
-  } catch {
+  } catch (error) {
     // Never print subprocess environment, credentials, or remote response bodies.
-    console.error('Deployment failed; inspect step output and attempt.json');
+    console.error(error instanceof ComposeError ? error.message : 'Deployment failed; inspect step output and attempt.json');
     process.exitCode = 1;
   }
 }

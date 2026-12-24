@@ -25,8 +25,11 @@ function pr(
     checksFailed: null,
     checksPending: null,
     checksUpdatedAt: null,
-    checksNotifiedSha: null,
-    checksNotifiedState: null,
+    openedProcessedAt: null,
+    reopenedProcessedAt: null,
+    reopenedProcessedDeliveryId: null,
+    closedProcessedAt: null,
+    closedProcessedDeliveryId: null,
     mergeProcessedAt: null,
     createdAt: new Date('2026-12-22T10:00:00Z'),
     updatedAt: new Date('2026-12-22T11:00:00Z'),
@@ -70,7 +73,7 @@ const publicConnection = {
 
 describe('GithubNotificationsService', () => {
   it('posts a safe private PR opened root and remembers the thread root', async () => {
-    const fake = fakeDatabase([[{ number: 1 }, { number: 2 }], [], []]);
+    const fake = fakeDatabase([[{ number: 1 }, { number: 2 }], [], [], []]);
     const root = message({ text: 'PR по задаче GIT-1, GIT-2 открыт.' });
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) =>
@@ -107,6 +110,73 @@ describe('GithubNotificationsService', () => {
             ?.rootMessageId === root.id,
       ),
     ).toBe(true);
+    expect(
+      fake.queries.find((query) => query.kind === 'update')?.args.set,
+    ).toEqual({ openedProcessedAt: expect.any(Date) });
+  });
+
+  it('posts a delayed opened event in the existing thread instead of dropping it', async () => {
+    const fake = fakeDatabase([
+      [{ number: 7 }],
+      [{ rootMessageId: 'm-1' }],
+      [],
+    ]);
+    const addIntegrationMessage = vi.fn(
+      async (
+        _tx: unknown,
+        conversationId: string,
+        text: string,
+        parentId?: string,
+      ) => message({ conversationId, text, parentId }),
+    );
+    const service = new GithubNotificationsService({
+      addIntegrationMessage,
+    } as unknown as MessagesService);
+
+    const messages = await service.notifyOpened(
+      fake.db as never,
+      project,
+      privateConnection,
+      pr(),
+    );
+
+    expect(messages).toHaveLength(1);
+    expect(addIntegrationMessage).toHaveBeenCalledWith(
+      fake.db,
+      'channel-1',
+      'PR по задаче GIT-7 открыт.',
+      'm-1',
+    );
+    expect(
+      fake.queries.some(
+        (query) =>
+          query.kind === 'insert' &&
+          (query.args.values as { rootMessageId?: string } | undefined)
+            ?.rootMessageId !== undefined,
+      ),
+    ).toBe(false);
+    expect(
+      fake.queries.find((query) => query.kind === 'update')?.args.set,
+    ).toEqual({ openedProcessedAt: expect.any(Date) });
+  });
+
+  it('does not post opened again after it was processed', async () => {
+    const fake = fakeDatabase([]);
+    const addIntegrationMessage = vi.fn();
+    const service = new GithubNotificationsService({
+      addIntegrationMessage,
+    } as unknown as MessagesService);
+
+    await expect(
+      service.notifyOpened(
+        fake.db as never,
+        project,
+        privateConnection,
+        pr({ openedProcessedAt: new Date() }),
+      ),
+    ).resolves.toEqual([]);
+    expect(addIntegrationMessage).not.toHaveBeenCalled();
+    expect(fake.queries).toEqual([]);
   });
 
   it('posts a public PR reply under the existing root with title, author and checks', async () => {
@@ -147,8 +217,14 @@ describe('GithubNotificationsService', () => {
     expect(messages).toHaveLength(1);
   });
 
-  it('notifies the final CI result once per head commit', async () => {
-    const fake = fakeDatabase([[{ number: 7 }], [], [], [], []]);
+  it('notifies the final CI result once per head commit and state', async () => {
+    const fake = fakeDatabase([
+      [{ id: 'notification-1' }],
+      [{ number: 7 }],
+      [],
+      [],
+      [],
+    ]);
     const texts: string[] = [];
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) => {
@@ -179,10 +255,11 @@ describe('GithubNotificationsService', () => {
       'PR по задаче GIT-7.',
       'Проверки PR по задаче GIT-7 завершены.',
     ]);
-    const update = fake.queries.find((query) => query.kind === 'update');
-    expect(update?.args.set).toEqual({
-      checksNotifiedSha: row.headSha,
-      checksNotifiedState: 'success',
+    const insert = fake.queries.find((query) => query.kind === 'insert');
+    expect(insert?.args.values).toEqual({
+      pullRequestId: row.id,
+      headSha: row.headSha,
+      state: 'success',
     });
 
     addIntegrationMessage.mockClear();
@@ -190,18 +267,22 @@ describe('GithubNotificationsService', () => {
       fake.db as never,
       project,
       privateConnection,
-      {
-        ...row,
-        checksNotifiedSha: row.headSha,
-        checksNotifiedState: 'success',
-      },
+      row,
     );
     expect(already).toEqual([]);
     expect(addIntegrationMessage).not.toHaveBeenCalled();
   });
 
-  it('posts a later failure on the same head after an earlier success', async () => {
-    const fake = fakeDatabase([[{ number: 7 }], [], [], []]);
+  it('posts failure and does not repeat success after a failure on the same head', async () => {
+    const fake = fakeDatabase([
+      [{ id: 'notification-success' }],
+      [{ number: 7 }],
+      [{ rootMessageId: 'm-1' }],
+      [{ id: 'notification-failure' }],
+      [{ number: 7 }],
+      [{ rootMessageId: 'm-1' }],
+      [],
+    ]);
     const texts: string[] = [];
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) => {
@@ -212,56 +293,46 @@ describe('GithubNotificationsService', () => {
     const service = new GithubNotificationsService({
       addIntegrationMessage,
     } as unknown as MessagesService);
+    const success = pr({
+      checksState: 'success',
+      checksTotal: 2,
+      checksPassed: 2,
+      checksFailed: 0,
+      checksPending: 0,
+      checksUpdatedAt: new Date(),
+    });
+    const failure = {
+      ...success,
+      checksState: 'failure' as const,
+      checksPassed: 1,
+      checksFailed: 1,
+    };
 
     await service.notifyFinalChecksIfNeeded(
       fake.db as never,
       project,
       privateConnection,
-      pr({
-        checksState: 'failure',
-        checksTotal: 2,
-        checksPassed: 1,
-        checksFailed: 1,
-        checksPending: 0,
-        checksUpdatedAt: new Date(),
-        checksNotifiedSha: 'a'.repeat(40),
-        checksNotifiedState: 'success',
-      }),
+      success,
+    );
+    await service.notifyFinalChecksIfNeeded(
+      fake.db as never,
+      project,
+      privateConnection,
+      failure,
+    );
+    addIntegrationMessage.mockClear();
+    await service.notifyFinalChecksIfNeeded(
+      fake.db as never,
+      project,
+      privateConnection,
+      success,
     );
 
     expect(texts).toEqual([
-      'PR по задаче GIT-7.',
+      'Проверки PR по задаче GIT-7 завершены.',
       'Проверки PR по задаче GIT-7 не пройдены.',
     ]);
-  });
-
-  it('posts a final state once for a legacy row with only checksNotifiedSha', async () => {
-    const fake = fakeDatabase([[{ number: 7 }], [], [], []]);
-    const addIntegrationMessage = vi.fn(
-      async (_tx: unknown, conversationId: string, text: string) =>
-        message({ conversationId, text }),
-    );
-    const service = new GithubNotificationsService({
-      addIntegrationMessage,
-    } as unknown as MessagesService);
-
-    await service.notifyFinalChecksIfNeeded(
-      fake.db as never,
-      project,
-      privateConnection,
-      pr({
-        checksState: 'success',
-        checksTotal: 1,
-        checksPassed: 1,
-        checksFailed: 0,
-        checksPending: 0,
-        checksUpdatedAt: new Date(),
-        checksNotifiedSha: 'a'.repeat(40),
-        checksNotifiedState: null,
-      }),
-    );
-
-    expect(addIntegrationMessage).toHaveBeenCalledTimes(2);
+    expect(addIntegrationMessage).not.toHaveBeenCalled();
   });
 
   it('skips final CI while checks are pending and truncates huge task key lists', async () => {
@@ -288,7 +359,12 @@ describe('GithubNotificationsService', () => {
     const manyTasks = Array.from({ length: 600 }, (_, index) => ({
       number: index + 1,
     }));
-    const hugeFake = fakeDatabase([manyTasks, [], [], [], []]);
+    const hugeFake = fakeDatabase([
+      [{ id: 'notification-huge' }],
+      manyTasks,
+      [],
+      [],
+    ]);
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) =>
         message({ conversationId, text }),

@@ -1,0 +1,139 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "bd2b690a-0fb7-4588-90d5-6d88b03fec1b",
+  "prevIds": [
+    "f7fe1f9c-0214-495a-9083-a2e9a8ffd625"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_pull_requests",
+        "reopened_processed_delivery_id"
+      ],
+      "writes": [
+        "s|col|public.github_pull_requests.reopened_processed_delivery_id",
+        "n|col|public.github_pull_requests.reopened_processed_delivery_id",
+        "e|col|public.github_pull_requests.reopened_processed_delivery_id"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_pull_requests",
+        "closed_processed_delivery_id"
+      ],
+      "writes": [
+        "s|col|public.github_pull_requests.closed_processed_delivery_id",
+        "n|col|public.github_pull_requests.closed_processed_delivery_id",
+        "e|col|public.github_pull_requests.closed_processed_delivery_id"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_requests"
+      ],
+      "writes": [
+        "s|ck|public.github_pull_requests.github_pull_requests_reopened_delivery_id_length",
+        "n|ck|public.github_pull_requests.github_pull_requests_reopened_delivery_id_length",
+        "e|ck|public.github_pull_requests.github_pull_requests_reopened_delivery_id_length",
+        "n|con|public.github_pull_requests.github_pull_requests_reopened_delivery_id_length"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public",
+        "n|col|public.github_pull_requests.reopened_processed_delivery_id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_requests"
+      ],
+      "writes": [
+        "s|ck|public.github_pull_requests.github_pull_requests_closed_delivery_id_length",
+        "n|ck|public.github_pull_requests.github_pull_requests_closed_delivery_id_length",
+        "e|ck|public.github_pull_requests.github_pull_requests_closed_delivery_id_length",
+        "n|con|public.github_pull_requests.github_pull_requests_closed_delivery_id_length"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public",
+        "n|col|public.github_pull_requests.closed_processed_delivery_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_requests",
+        "name": "reopened_processed_delivery_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_requests",
+        "name": "closed_processed_delivery_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_requests",
+        "name": "github_pull_requests_reopened_delivery_id_length",
+        "value": "\"reopened_processed_delivery_id\" IS NULL\n        OR char_length(\"reopened_processed_delivery_id\") BETWEEN 1 AND 255",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_requests",
+        "name": "github_pull_requests_closed_delivery_id_length",
+        "value": "\"closed_processed_delivery_id\" IS NULL\n        OR char_length(\"closed_processed_delivery_id\") BETWEEN 1 AND 255",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

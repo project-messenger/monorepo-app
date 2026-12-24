@@ -27,6 +27,7 @@ import {
 } from './../src/workspaces/workspaces.table.js';
 import { ConfigService } from '@nestjs/config';
 import { RealtimeRooms } from './../src/realtime/realtime-rooms.js';
+import { ProjectRoomsService } from './../src/realtime/project-rooms.js';
 
 // KAN-139: connecting a GitHub repository to a project (ADR-0027) against
 // real PostgreSQL, with GitHub mocked through global fetch. Every request to
@@ -73,6 +74,7 @@ function repositoryBody(
   id: string | number = REPOSITORY_ID,
   fullName = 'octo/messenger',
   isPrivate = true,
+  updatedAt = '2026-12-22T11:00:00Z',
 ) {
   return {
     id,
@@ -80,6 +82,7 @@ function repositoryBody(
     private: isPrivate,
     default_branch: 'main',
     html_url: `https://github.com/${fullName}`,
+    updated_at: updatedAt,
   };
 }
 
@@ -87,7 +90,7 @@ type GithubHandler = (
   url: string,
   init: RequestInit,
   calls: GithubCall[],
-) => Response | undefined;
+) => Response | undefined | Promise<Response | undefined>;
 
 function mockGithub(handler: GithubHandler) {
   const calls: GithubCall[] = [];
@@ -100,7 +103,7 @@ function mockGithub(handler: GithubHandler) {
             ? input.toString()
             : input.url;
       calls.push({ url, init });
-      const response = handler(url, init, calls);
+      const response = await handler(url, init, calls);
       if (!response) throw new Error(`Unexpected GitHub request: ${url}`);
       return response;
     },
@@ -188,7 +191,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    app = moduleRef.createNestApplication({ rawBody: true });
+    app = moduleRef.createNestApplication();
     setupApp(app);
     await app.init();
     db = app.get<Database>(getDrizzleToken());
@@ -350,6 +353,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       state?: 'open' | 'closed';
       merged?: boolean;
       updatedAt?: string;
+      repository?: unknown;
     } = {},
   ) {
     const number = overrides.number ?? 55;
@@ -357,7 +361,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     const state = overrides.state ?? (merged ? 'closed' : 'open');
     return {
       action,
-      repository: repositoryBody(),
+      repository: overrides.repository ?? repositoryBody(),
       installation: { id: Number(INSTALLATION_ID) },
       pull_request: {
         number,
@@ -378,6 +382,61 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
         closed_at: state === 'closed' ? '2026-12-22T12:00:00Z' : null,
       },
     };
+  }
+
+  function currentPullRequestBody(
+    state: 'open' | 'closed',
+    options: {
+      merged?: boolean;
+      number?: number;
+      updatedAt?: string;
+    } = {},
+  ) {
+    const number = options.number ?? 55;
+    const merged = options.merged ?? false;
+    return {
+      number,
+      title: 'Implement GIT-1',
+      body: 'Closes GIT-1',
+      html_url: `https://github.com/octo/messenger/pull/${number}`,
+      state,
+      draft: false,
+      merged,
+      merged_at: merged ? '2026-12-22T12:00:00Z' : null,
+      closed_at: state === 'closed' ? '2026-12-22T12:00:00Z' : null,
+      created_at: '2026-12-22T10:00:00Z',
+      updated_at: options.updatedAt ?? '2026-12-22T12:00:00Z',
+      base: { repo: { id: Number(REPOSITORY_ID) } },
+      head: { sha: HEAD_SHA },
+      user: {
+        login: 'octocat',
+        avatar_url: 'https://avatars.githubusercontent.com/u/1',
+      },
+    };
+  }
+
+  function mockGithubWithCurrentPullRequest(
+    body: ReturnType<typeof currentPullRequestBody>,
+  ) {
+    const base = defaultHandlerWithRepos();
+    return mockGithub((url, init, calls) => {
+      if (
+        url ===
+        `https://api.github.com/app/installations/${INSTALLATION_ID}/access_tokens`
+      ) {
+        return jsonResponse({
+          token: INSTALLATION_TOKEN,
+          expires_at: '2026-12-23T00:00:00Z',
+        });
+      }
+      if (
+        url ===
+        `https://api.github.com/repos/octo/messenger/pulls/${body.number}`
+      ) {
+        return jsonResponse(body);
+      }
+      return base(url, init, calls);
+    });
   }
 
   function sendWebhook(
@@ -999,6 +1058,12 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       expect(historyAfterRetry.body).toHaveLength(1);
 
       // Merge moves the task to "Готово".
+      mockGithubWithCurrentPullRequest(
+        currentPullRequestBody('closed', {
+          merged: true,
+          updatedAt: '2026-12-22T11:00:00Z',
+        }),
+      );
       await sendWebhook(
         'pull_request',
         pullRequestPayload('closed', {
@@ -1166,6 +1231,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
         200,
       );
       await sendWebhook('status', {
+        id: 9101,
         repository: { id: Number(REPOSITORY_ID) },
         sha: HEAD_SHA,
         context: 'ci/lint',
@@ -1182,6 +1248,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       });
 
       await sendWebhook('status', {
+        id: 9102,
         repository: { id: Number(REPOSITORY_ID) },
         sha: HEAD_SHA,
         context: 'ci/lint',
@@ -1198,6 +1265,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       });
       // An older status delivery cannot revert the newer success.
       await sendWebhook('status', {
+        id: 9100,
         repository: { id: Number(REPOSITORY_ID) },
         sha: HEAD_SHA,
         context: 'ci/lint',
@@ -1455,6 +1523,381 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       expect(listed.body.pullRequests[0].state).toBe('merged');
     });
 
+    it('applies a delayed reopened transition after a newer synchronize', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      await signedIn()
+        .patch(`${project.github}/connection`)
+        .send({
+          autoTransitions: {
+            openedStatusId: null,
+            reopenedStatusId: project.doneStatusId,
+          },
+        })
+        .expect(200);
+      const task = await createTask(project, 'Delayed reopened');
+      const title = `Delayed reopened ${task.key}`;
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          title,
+          body: '',
+          updatedAt: '2026-12-22T11:00:00Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          title,
+          body: '',
+          state: 'closed',
+          merged: false,
+          updatedAt: '2026-12-22T11:30:00Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('synchronize', {
+          title,
+          body: '',
+          state: 'open',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:01Z',
+        }),
+      ).expect(200);
+      const beforeReopened = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(beforeReopened.body.status.id).not.toBe(project.doneStatusId);
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('reopened', {
+          title,
+          body: '',
+          state: 'open',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:00Z',
+        }),
+      ).expect(200);
+
+      const taskNow = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(taskNow.body.status.id).toBe(project.doneStatusId);
+      const page = await signedIn()
+        .get(`/api/conversations/${project.channelId}/messages`)
+        .query({ limit: 50 })
+        .expect(200);
+      const rootId = page.body.messages[0].id as string;
+      const thread = await signedIn()
+        .get(
+          `/api/conversations/${project.channelId}/messages/${rootId}/replies`,
+        )
+        .expect(200);
+      expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual(
+        [
+          `PR по задаче ${task.key}: закрыт без merge.`,
+          `PR по задаче ${task.key}: переоткрыт.`,
+        ],
+      );
+    });
+
+    it('notifies a second reopen after an edit closed the PR without a closed webhook', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      await signedIn()
+        .patch(`${project.github}/connection`)
+        .send({
+          autoTransitions: {
+            openedStatusId: null,
+            reopenedStatusId: project.doneStatusId,
+          },
+        })
+        .expect(200);
+      const task = await createTask(project, 'Reopen after edit-only close');
+      const title = `Reopen after edit ${task.key}`;
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          title,
+          body: '',
+          updatedAt: '2026-12-22T11:00:00Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          title,
+          body: '',
+          state: 'closed',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:00Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('reopened', {
+          title,
+          body: '',
+          state: 'open',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:01Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('edited', {
+          title,
+          body: 'edited after close',
+          state: 'closed',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:02Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('reopened', {
+          title,
+          body: 'edited after close',
+          state: 'open',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:03Z',
+        }),
+      ).expect(200);
+
+      const page = await signedIn()
+        .get(`/api/conversations/${project.channelId}/messages`)
+        .query({ limit: 50 })
+        .expect(200);
+      const rootId = page.body.messages[0].id as string;
+      const thread = await signedIn()
+        .get(
+          `/api/conversations/${project.channelId}/messages/${rootId}/replies`,
+        )
+        .expect(200);
+      expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual(
+        [
+          `PR по задаче ${task.key}: закрыт без merge.`,
+          `PR по задаче ${task.key}: переоткрыт.`,
+          `PR по задаче ${task.key}: переоткрыт.`,
+        ],
+      );
+    });
+
+    it('applies a delayed closed-without-merge transition after a newer edit', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      await signedIn()
+        .patch(`${project.github}/connection`)
+        .send({
+          autoTransitions: {
+            openedStatusId: null,
+            closedStatusId: project.doneStatusId,
+          },
+        })
+        .expect(200);
+      const task = await createTask(project, 'Delayed closed');
+      const title = `Delayed closed ${task.key}`;
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          title,
+          body: '',
+          updatedAt: '2026-12-22T11:00:00Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('edited', {
+          title,
+          body: '',
+          state: 'closed',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:01Z',
+        }),
+      ).expect(200);
+      const beforeClosed = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(beforeClosed.body.status.id).not.toBe(project.doneStatusId);
+
+      const delayedClosed = pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      });
+      const delayedDeliveryId = randomUUID();
+      await sendWebhook('pull_request', delayedClosed, {
+        deliveryId: delayedDeliveryId,
+      }).expect(200);
+      // A redelivery of the same webhook keeps X-GitHub-Delivery and must not
+      // repeat the message.
+      await sendWebhook('pull_request', delayedClosed, {
+        deliveryId: delayedDeliveryId,
+      }).expect(200);
+
+      const taskNow = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(taskNow.body.status.id).toBe(project.doneStatusId);
+      const page = await signedIn()
+        .get(`/api/conversations/${project.channelId}/messages`)
+        .query({ limit: 50 })
+        .expect(200);
+      const rootId = page.body.messages[0].id as string;
+      const thread = await signedIn()
+        .get(
+          `/api/conversations/${project.channelId}/messages/${rootId}/replies`,
+        )
+        .expect(200);
+      expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual(
+        [`PR по задаче ${task.key}: закрыт без merge.`],
+      );
+    });
+
+    it('processes a second reopen with the same updated_at while close is delayed', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      await signedIn()
+        .patch(`${project.github}/connection`)
+        .send({
+          autoTransitions: {
+            openedStatusId: null,
+            reopenedStatusId: project.doneStatusId,
+          },
+        })
+        .expect(200);
+      const task = await createTask(project, 'Same-time reopen');
+      const title = `Same-time reopen ${task.key}`;
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          title,
+          body: '',
+          updatedAt: '2026-12-22T11:00:00Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('reopened', {
+          title,
+          body: '',
+          state: 'open',
+          updatedAt: '2026-12-22T12:00:00Z',
+        }),
+      ).expect(200);
+      // The task moves back manually, then the PR is closed and opened again
+      // within the same second while the intermediate `closed` is delayed.
+      await signedIn()
+        .patch(`${project.tasksPath}/${task.id}`)
+        .send({ statusId: task.status.id })
+        .expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('reopened', {
+          title,
+          body: '',
+          state: 'open',
+          updatedAt: '2026-12-22T12:00:00Z',
+        }),
+      ).expect(200);
+
+      const taskNow = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(taskNow.body.status.id).toBe(project.doneStatusId);
+      const page = await signedIn()
+        .get(`/api/conversations/${project.channelId}/messages`)
+        .query({ limit: 50 })
+        .expect(200);
+      const rootId = page.body.messages[0].id as string;
+      const thread = await signedIn()
+        .get(
+          `/api/conversations/${project.channelId}/messages/${rootId}/replies`,
+        )
+        .expect(200);
+      expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual(
+        [
+          `PR по задаче ${task.key}: переоткрыт.`,
+          `PR по задаче ${task.key}: переоткрыт.`,
+        ],
+      );
+    });
+
+    it('processes a second close with the same updated_at while reopen is delayed', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      await signedIn()
+        .patch(`${project.github}/connection`)
+        .send({
+          autoTransitions: {
+            openedStatusId: null,
+            closedStatusId: project.doneStatusId,
+          },
+        })
+        .expect(200);
+      const task = await createTask(project, 'Same-time close');
+      const title = `Same-time close ${task.key}`;
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          title,
+          body: '',
+          updatedAt: '2026-12-22T11:00:00Z',
+        }),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          title,
+          body: '',
+          state: 'closed',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:00Z',
+        }),
+      ).expect(200);
+      // The task moves back manually, then the PR is opened and closed again
+      // within the same second while the intermediate `reopened` is delayed.
+      await signedIn()
+        .patch(`${project.tasksPath}/${task.id}`)
+        .send({ statusId: task.status.id })
+        .expect(200);
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('closed', {
+          title,
+          body: '',
+          state: 'closed',
+          merged: false,
+          updatedAt: '2026-12-22T12:00:00Z',
+        }),
+      ).expect(200);
+
+      const taskNow = await signedIn()
+        .get(`${project.tasksPath}/${task.id}`)
+        .expect(200);
+      expect(taskNow.body.status.id).toBe(project.doneStatusId);
+      const page = await signedIn()
+        .get(`/api/conversations/${project.channelId}/messages`)
+        .query({ limit: 50 })
+        .expect(200);
+      const rootId = page.body.messages[0].id as string;
+      const thread = await signedIn()
+        .get(
+          `/api/conversations/${project.channelId}/messages/${rootId}/replies`,
+        )
+        .expect(200);
+      expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual(
+        [
+          `PR по задаче ${task.key}: закрыт без merge.`,
+          `PR по задаче ${task.key}: закрыт без merge.`,
+        ],
+      );
+    });
+
     it('processes a late merge webhook even after a newer edit snapshot', async () => {
       const project = await createProject();
       await connectGithub(project);
@@ -1502,6 +1945,134 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       expect(texts).toContain(`PR по задаче ${task.key} влит.`);
     });
 
+    it('refetches every linked task when a PR event makes the repository private', async () => {
+      const project = await createProject();
+      const publicRepository = repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        false,
+        '2026-12-22T11:00:00Z',
+      );
+      await linkGithub(
+        adminCookie,
+        defaultHandlerWithRepos([publicRepository]),
+      );
+      mockGithub(defaultHandlerWithRepos([publicRepository]));
+      await signedIn()
+        .post(`${project.github}/connection`)
+        .send({
+          installationId: INSTALLATION_ID,
+          repositoryId: REPOSITORY_ID,
+          channelId: project.channelId,
+        })
+        .expect(201);
+      const first = await createTask(project, 'Public PR one');
+      const second = await createTask(project, 'Public PR two');
+      const openPublic = (number: number, title: string) =>
+        pullRequestPayload('opened', {
+          number,
+          title,
+          body: '',
+          updatedAt: '2026-12-22T11:00:00Z',
+          repository: publicRepository,
+        });
+      await sendWebhook(
+        'pull_request',
+        openPublic(51, `PR ${first.key}`),
+      ).expect(200);
+      await sendWebhook(
+        'pull_request',
+        openPublic(52, `PR ${second.key}`),
+      ).expect(200);
+      const rooms = app.get(ProjectRoomsService);
+      const emit = vi.spyOn(rooms, 'emitGithubPullRequestsUpdated');
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('edited', {
+          number: 51,
+          title: `PR ${first.key}`,
+          body: '',
+          updatedAt: '2026-12-22T11:00:01Z',
+          repository: repositoryBody(
+            REPOSITORY_ID,
+            'octo/messenger',
+            true,
+            '2026-12-22T11:00:01Z',
+          ),
+        }),
+      ).expect(200);
+
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect([...(emit.mock.calls[0][1] as readonly string[])].sort()).toEqual(
+        [first.id, second.id].sort(),
+      );
+    });
+
+    it('refetches every linked task when a check event makes the repository private', async () => {
+      const project = await createProject();
+      const publicRepository = repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        false,
+        '2026-12-22T11:00:00Z',
+      );
+      await linkGithub(
+        adminCookie,
+        defaultHandlerWithRepos([publicRepository]),
+      );
+      mockGithub(defaultHandlerWithRepos([publicRepository]));
+      await signedIn()
+        .post(`${project.github}/connection`)
+        .send({
+          installationId: INSTALLATION_ID,
+          repositoryId: REPOSITORY_ID,
+          channelId: project.channelId,
+        })
+        .expect(201);
+      const first = await createTask(project, 'Check private one');
+      const second = await createTask(project, 'Check private two');
+      for (const [number, task] of [
+        [51, first],
+        [52, second],
+      ] as const) {
+        await sendWebhook(
+          'pull_request',
+          pullRequestPayload('opened', {
+            number,
+            title: `PR ${task.key}`,
+            body: '',
+            updatedAt: '2026-12-22T11:00:00Z',
+            repository: publicRepository,
+          }),
+        ).expect(200);
+      }
+      const rooms = app.get(ProjectRoomsService);
+      const emit = vi.spyOn(rooms, 'emitGithubPullRequestsUpdated');
+
+      await sendWebhook('check_suite', {
+        action: 'completed',
+        repository: repositoryBody(
+          REPOSITORY_ID,
+          'octo/messenger',
+          true,
+          '2026-12-22T11:00:01Z',
+        ),
+        check_suite: {
+          id: 8400,
+          head_sha: 'f'.repeat(40),
+          status: 'completed',
+          conclusion: 'success',
+          updated_at: '2026-12-22T11:00:01Z',
+        },
+      }).expect(200);
+
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect([...(emit.mock.calls[0][1] as readonly string[])].sort()).toEqual(
+        [first.id, second.id].sort(),
+      );
+    });
+
     it('posts a later failed CI result on the same head into the thread', async () => {
       const project = await createProject();
       await connectGithub(project);
@@ -1543,6 +2114,18 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
           status: 'completed',
           conclusion: 'failure',
           updated_at: '2026-12-22T12:00:02Z',
+        },
+      }).expect(200);
+      // A second success on the same commit must not repeat the first success.
+      await sendWebhook('check_suite', {
+        action: 'completed',
+        repository: { id: Number(REPOSITORY_ID) },
+        check_suite: {
+          id: 8301,
+          head_sha: HEAD_SHA,
+          status: 'completed',
+          conclusion: 'success',
+          updated_at: '2026-12-22T12:00:03Z',
         },
       }).expect(200);
       const page = await signedIn()
@@ -2047,6 +2630,781 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
           'Проверки: нет данных',
         ].join('\n'),
       );
+    });
+  });
+
+  it('posts a delayed opened event in the thread created by earlier CI', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    const task = await createTask(project, 'Late opened');
+    const title = `Late opened ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('edited', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+    await sendWebhook('check_suite', {
+      action: 'completed',
+      repository: { id: Number(REPOSITORY_ID) },
+      check_suite: {
+        id: 8600,
+        head_sha: HEAD_SHA,
+        status: 'completed',
+        conclusion: 'success',
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    }).expect(200);
+    const before = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    expect(before.body.messages).toHaveLength(1);
+    const rootId = before.body.messages[0].id as string;
+
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+
+    const after = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    expect(after.body.messages).toHaveLength(1);
+    const thread = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages/${rootId}/replies`)
+      .expect(200);
+    expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual([
+      `Проверки PR по задаче ${task.key} завершены.`,
+      `PR по задаче ${task.key} открыт.`,
+    ]);
+  });
+
+  it('publishes a stale opened event that was not processed yet', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    const task = await createTask(project, 'Stale opened');
+    const title = `Stale opened ${task.key}`;
+    const settings = await signedIn().get(project.github).expect(200);
+    expect(settings.body.connection.autoTransitions.openedStatusId).toBe(
+      project.openedStatusId,
+    );
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('edited', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:30:00Z',
+      }),
+    ).expect(200);
+    await sendWebhook('check_suite', {
+      action: 'completed',
+      repository: { id: Number(REPOSITORY_ID) },
+      check_suite: {
+        id: 8601,
+        head_sha: HEAD_SHA,
+        status: 'completed',
+        conclusion: 'success',
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    }).expect(200);
+    const page = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    const rootId = page.body.messages[0].id as string;
+    const beforeOpen = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(beforeOpen.body.status.id).not.toBe(project.openedStatusId);
+
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.openedStatusId);
+    const thread = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages/${rootId}/replies`)
+      .expect(200);
+    expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual([
+      `Проверки PR по задаче ${task.key} завершены.`,
+      `PR по задаче ${task.key} открыт.`,
+    ]);
+  });
+
+  it('keeps the closed status when a delayed opened arrives after closed without merge', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    await signedIn()
+      .patch(`${project.github}/connection`)
+      .send({
+        autoTransitions: { closedStatusId: project.doneStatusId },
+      })
+      .expect(200);
+    const task = await createTask(project, 'Closed before opened');
+    const title = `Closed before opened ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+    const afterClosed = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(afterClosed.body.status.id).toBe(project.doneStatusId);
+
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.doneStatusId);
+    const listed = await signedIn()
+      .get(`${project.tasksPath}/${task.id}/pull-requests`)
+      .expect(200);
+    expect(listed.body.pullRequests[0].state).toBe('closed');
+  });
+
+  it('keeps the merged status when a delayed opened arrives after merge', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    const task = await createTask(project, 'Merged before opened');
+    const title = `Merged before opened ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: true,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+    const page = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    expect(page.body.messages).toHaveLength(1);
+    const root = page.body.messages[0] as { id: string; text: string };
+    expect(root.text).toBe(`PR по задаче ${task.key} влит.`);
+
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.doneStatusId);
+    const thread = await signedIn()
+      .get(
+        `/api/conversations/${project.channelId}/messages/${root.id}/replies`,
+      )
+      .expect(200);
+    expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual([
+      `PR по задаче ${task.key} открыт.`,
+    ]);
+  });
+
+  it('checks GitHub before locking the project and retries when the connection changes', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    await signedIn()
+      .patch(`${project.github}/connection`)
+      .send({ autoTransitions: { closedStatusId: project.openedStatusId } })
+      .expect(200);
+    const task = await createTask(project, 'Retry after connection change');
+    const title = `Retry after connection change ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+
+    let markFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      markFetchStarted = resolve;
+    });
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const base = defaultHandlerWithRepos();
+    let pullsCalls = 0;
+    mockGithub(async (url, init, calls) => {
+      if (
+        url ===
+        `https://api.github.com/app/installations/${INSTALLATION_ID}/access_tokens`
+      ) {
+        return jsonResponse({
+          token: INSTALLATION_TOKEN,
+          expires_at: '2026-12-23T00:00:00Z',
+        });
+      }
+      if (url === 'https://api.github.com/repos/octo/messenger/pulls/55') {
+        pullsCalls += 1;
+        if (pullsCalls === 1) {
+          markFetchStarted();
+          await fetchGate;
+        }
+        return jsonResponse(
+          currentPullRequestBody('closed', {
+            updatedAt: '2026-12-22T12:00:00Z',
+          }),
+        );
+      }
+      return base(url, init, calls);
+    });
+
+    const webhook = sendWebhook(
+      'pull_request',
+      pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    )
+      .expect(200)
+      .then((response) => response);
+    await fetchStarted;
+    // The webhook's GitHub request is pending. It must not hold the project
+    // lock while waiting: this PATCH updates the connection and runs to
+    // completion before GitHub answers.
+    await signedIn()
+      .patch(`${project.github}/connection`)
+      .send({ autoTransitions: { closedStatusId: project.doneStatusId } })
+      .expect(200);
+    expect(pullsCalls).toBe(1);
+    releaseFetch();
+    await webhook;
+    expect(pullsCalls).toBe(2);
+
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.doneStatusId);
+  }, 10000);
+
+  it('keeps reopened when a same-time closed arrives last and GitHub is open', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    await signedIn()
+      .patch(`${project.github}/connection`)
+      .send({
+        autoTransitions: {
+          openedStatusId: null,
+          reopenedStatusId: project.doneStatusId,
+          closedStatusId: project.openedStatusId,
+        },
+      })
+      .expect(200);
+    const task = await createTask(project, 'Closed last after reopen');
+    const title = `Closed last ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('reopened', {
+        title,
+        body: '',
+        state: 'open',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+    const current = mockGithubWithCurrentPullRequest(
+      currentPullRequestBody('open', {
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    );
+
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+
+    expect(
+      current.calls.some(
+        (call) =>
+          call.url === 'https://api.github.com/repos/octo/messenger/pulls/55',
+      ),
+    ).toBe(true);
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.doneStatusId);
+    const listed = await signedIn()
+      .get(`${project.tasksPath}/${task.id}/pull-requests`)
+      .expect(200);
+    expect(listed.body.pullRequests[0].state).toBe('open');
+    const page = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    const rootId = page.body.messages[0].id as string;
+    const thread = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages/${rootId}/replies`)
+      .expect(200);
+    expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual([
+      `PR по задаче ${task.key}: переоткрыт.`,
+    ]);
+  });
+
+  it('keeps closed when a same-time reopened arrives last and GitHub is closed', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    await signedIn()
+      .patch(`${project.github}/connection`)
+      .send({
+        autoTransitions: {
+          openedStatusId: null,
+          reopenedStatusId: project.doneStatusId,
+          closedStatusId: project.openedStatusId,
+        },
+      })
+      .expect(200);
+    const task = await createTask(project, 'Reopened last after close');
+    const title = `Reopened last ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+    mockGithubWithCurrentPullRequest(
+      currentPullRequestBody('closed', {
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    );
+
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('reopened', {
+        title,
+        body: '',
+        state: 'open',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.openedStatusId);
+    const listed = await signedIn()
+      .get(`${project.tasksPath}/${task.id}/pull-requests`)
+      .expect(200);
+    expect(listed.body.pullRequests[0].state).toBe('closed');
+    const page = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    const rootId = page.body.messages[0].id as string;
+    const thread = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages/${rootId}/replies`)
+      .expect(200);
+    expect(thread.body.messages.map((m: { text: string }) => m.text)).toEqual([
+      `PR по задаче ${task.key}: закрыт без merge.`,
+    ]);
+  });
+
+  it('does not let an equal-time reopened snapshot undo a merge', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    const task = await createTask(project, 'Merged stays merged');
+    const title = `Merged ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T11:00:00Z',
+      }),
+    ).expect(200);
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: true,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('reopened', {
+        title,
+        body: '',
+        state: 'open',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.doneStatusId);
+    const listed = await signedIn()
+      .get(`${project.tasksPath}/${task.id}/pull-requests`)
+      .expect(200);
+    expect(listed.body.pullRequests[0].state).toBe('merged');
+    const page = await signedIn()
+      .get(`/api/conversations/${project.channelId}/messages`)
+      .query({ limit: 50 })
+      .expect(200);
+    const root = page.body.messages[0];
+    const thread = await signedIn()
+      .get(
+        `/api/conversations/${project.channelId}/messages/${root.id}/replies`,
+      )
+      .expect(200);
+    expect(
+      (thread.body.messages as Array<{ text: string }>).some((message) =>
+        message.text.includes('переоткрыт'),
+      ),
+    ).toBe(false);
+  });
+
+  it('ignores a stale repository event that would make a privatized repository public', async () => {
+    const project = await createProject();
+    const publicRepo = repositoryBody(
+      REPOSITORY_ID,
+      'octo/messenger',
+      false,
+      '2026-12-22T11:00:00Z',
+    );
+    await linkGithub(adminCookie, defaultHandlerWithRepos([publicRepo]));
+    mockGithub(defaultHandlerWithRepos([publicRepo]));
+    await signedIn()
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+
+    await sendWebhook('repository', {
+      action: 'privatized',
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        true,
+        '2026-12-22T12:00:00Z',
+      ),
+    }).expect(200);
+    await sendWebhook('repository', {
+      action: 'publicized',
+      repository: publicRepo,
+    }).expect(200);
+    const stillPrivate = await signedIn().get(project.github).expect(200);
+    expect(stillPrivate.body.connection.repository).toMatchObject({
+      isPrivate: true,
+    });
+
+    await sendWebhook('repository', {
+      action: 'publicized',
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        false,
+        '2026-12-22T13:00:00Z',
+      ),
+    }).expect(200);
+    const nowPublic = await signedIn().get(project.github).expect(200);
+    expect(nowPublic.body.connection.repository).toMatchObject({
+      isPrivate: false,
+    });
+  });
+
+  it('does not roll back the installation from a stale repository event', async () => {
+    const project = await createProject();
+    const publicRepo = repositoryBody(
+      REPOSITORY_ID,
+      'octo/messenger',
+      false,
+      '2026-12-22T10:00:00Z',
+    );
+    await linkGithub(adminCookie, defaultHandlerWithRepos([publicRepo]));
+    mockGithub(defaultHandlerWithRepos([publicRepo]));
+    await signedIn()
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+    const connectionInstallation = async () => {
+      const [connection] = await db
+        .select({ installationId: githubConnections.installationId })
+        .from(githubConnections)
+        .where(eq(githubConnections.projectId, project.projectId));
+      return connection.installationId;
+    };
+    expect(await connectionInstallation()).toBe(INSTALLATION_ID);
+
+    const movedInstallationId = '222222222';
+    await sendWebhook('repository', {
+      action: 'transferred',
+      installation: { id: Number(movedInstallationId) },
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        false,
+        '2026-12-22T12:00:00Z',
+      ),
+    }).expect(200);
+    expect(await connectionInstallation()).toBe(movedInstallationId);
+
+    await sendWebhook('repository', {
+      action: 'renamed',
+      installation: { id: Number(INSTALLATION_ID) },
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        false,
+        '2026-12-22T11:00:00Z',
+      ),
+    }).expect(200);
+    expect(await connectionInstallation()).toBe(movedInstallationId);
+  });
+
+  it('applies a delayed rename independently of a newer visibility watermark', async () => {
+    const project = await createProject();
+    const publicRepo = repositoryBody(
+      REPOSITORY_ID,
+      'octo/messenger',
+      false,
+      '2026-12-22T10:00:00Z',
+    );
+    await linkGithub(adminCookie, defaultHandlerWithRepos([publicRepo]));
+    mockGithub(defaultHandlerWithRepos([publicRepo]));
+    await signedIn()
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+
+    await sendWebhook('check_suite', {
+      action: 'completed',
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/messenger',
+        true,
+        '2026-12-22T12:00:00Z',
+      ),
+      check_suite: {
+        id: 8800,
+        head_sha: HEAD_SHA,
+        status: 'completed',
+        conclusion: 'success',
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    }).expect(200);
+    const privatized = await signedIn().get(project.github).expect(200);
+    expect(privatized.body.connection.repository).toMatchObject({
+      fullName: 'octo/messenger',
+      isPrivate: true,
+    });
+
+    // The rename happened before the privatization but arrived later: it must
+    // update the name, while the stale `private: false` must not open access.
+    await sendWebhook('repository', {
+      action: 'renamed',
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/renamed',
+        false,
+        '2026-12-22T11:00:00Z',
+      ),
+    }).expect(200);
+    const renamed = await signedIn().get(project.github).expect(200);
+    expect(renamed.body.connection.repository).toMatchObject({
+      fullName: 'octo/renamed',
+      isPrivate: true,
+    });
+
+    await sendWebhook('repository', {
+      action: 'publicized',
+      repository: repositoryBody(
+        REPOSITORY_ID,
+        'octo/renamed',
+        false,
+        '2026-12-22T13:00:00Z',
+      ),
+    }).expect(200);
+    const nowPublic = await signedIn().get(project.github).expect(200);
+    expect(nowPublic.body.connection.repository).toMatchObject({
+      fullName: 'octo/renamed',
+      isPrivate: false,
+    });
+  });
+
+  it('resolves equal-time CI events by state and run identity for check_suite and status', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    const task = await createTask(project, 'CI tie break');
+    const taskPrs = `${project.tasksPath}/${task.id}/pull-requests`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title: `Checks ${task.key}`,
+        body: '',
+      }),
+    ).expect(200);
+    const suite = (status: string, conclusion: string | null) => ({
+      action: status === 'completed' ? 'completed' : 'requested',
+      repository: { id: Number(REPOSITORY_ID) },
+      check_suite: {
+        id: 8700,
+        head_sha: HEAD_SHA,
+        status,
+        conclusion,
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    });
+    await sendWebhook('check_suite', suite('completed', 'success')).expect(200);
+    await sendWebhook('check_suite', suite('in_progress', null)).expect(200);
+    let listed = await signedIn().get(taskPrs).expect(200);
+    expect(listed.body.pullRequests[0].checks).toMatchObject({
+      state: 'success',
+      passed: 1,
+      pending: 0,
+    });
+
+    const secondSuite = (status: string, conclusion: string | null) => ({
+      action: status === 'completed' ? 'completed' : 'requested',
+      repository: { id: Number(REPOSITORY_ID) },
+      check_suite: {
+        id: 8701,
+        head_sha: HEAD_SHA,
+        status,
+        conclusion,
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    });
+    await sendWebhook('check_suite', secondSuite('in_progress', null)).expect(
+      200,
+    );
+    listed = await signedIn().get(taskPrs).expect(200);
+    expect(listed.body.pullRequests[0].checks).toMatchObject({
+      state: 'pending',
+      total: 2,
+      passed: 1,
+      pending: 1,
+    });
+    await sendWebhook(
+      'check_suite',
+      secondSuite('completed', 'success'),
+    ).expect(200);
+    listed = await signedIn().get(taskPrs).expect(200);
+    expect(listed.body.pullRequests[0].checks).toMatchObject({
+      state: 'success',
+      total: 2,
+      passed: 2,
+      pending: 0,
+    });
+
+    const status = (id: number, state: string) => ({
+      id,
+      repository: { id: Number(REPOSITORY_ID) },
+      sha: HEAD_SHA,
+      context: 'ci/lint',
+      state,
+      updated_at: '2026-12-22T12:00:00Z',
+    });
+    await sendWebhook('status', status(9202, 'success')).expect(200);
+    await sendWebhook('status', status(9201, 'pending')).expect(200);
+    listed = await signedIn().get(taskPrs).expect(200);
+    expect(listed.body.pullRequests[0].checks).toMatchObject({
+      state: 'success',
+      total: 3,
+      passed: 3,
+      pending: 0,
+    });
+
+    await sendWebhook('status', status(9203, 'pending')).expect(200);
+    listed = await signedIn().get(taskPrs).expect(200);
+    expect(listed.body.pullRequests[0].checks).toMatchObject({
+      state: 'pending',
+      total: 3,
+      passed: 2,
+      pending: 1,
+    });
+    await sendWebhook('status', status(9204, 'success')).expect(200);
+    listed = await signedIn().get(taskPrs).expect(200);
+    expect(listed.body.pullRequests[0].checks).toMatchObject({
+      state: 'success',
+      total: 3,
+      passed: 3,
+      pending: 0,
     });
   });
 

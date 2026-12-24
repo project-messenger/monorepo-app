@@ -45,8 +45,11 @@ export const PR_COLUMNS = {
   checksFailed: githubPullRequests.checksFailed,
   checksPending: githubPullRequests.checksPending,
   checksUpdatedAt: githubPullRequests.checksUpdatedAt,
-  checksNotifiedSha: githubPullRequests.checksNotifiedSha,
-  checksNotifiedState: githubPullRequests.checksNotifiedState,
+  openedProcessedAt: githubPullRequests.openedProcessedAt,
+  reopenedProcessedAt: githubPullRequests.reopenedProcessedAt,
+  reopenedProcessedDeliveryId: githubPullRequests.reopenedProcessedDeliveryId,
+  closedProcessedAt: githubPullRequests.closedProcessedAt,
+  closedProcessedDeliveryId: githubPullRequests.closedProcessedDeliveryId,
   mergeProcessedAt: githubPullRequests.mergeProcessedAt,
   createdAt: githubPullRequests.createdAt,
   updatedAt: githubPullRequests.updatedAt,
@@ -72,8 +75,11 @@ export interface GithubPullRequestRow {
   checksFailed: number | null;
   checksPending: number | null;
   checksUpdatedAt: Date | null;
-  checksNotifiedSha: string | null;
-  checksNotifiedState: 'pending' | 'success' | 'failure' | 'neutral' | null;
+  openedProcessedAt: Date | null;
+  reopenedProcessedAt: Date | null;
+  reopenedProcessedDeliveryId: string | null;
+  closedProcessedAt: Date | null;
+  closedProcessedDeliveryId: string | null;
   mergeProcessedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -154,6 +160,29 @@ export interface GithubPullRequestUpsert {
   headChanged: boolean;
 }
 
+export function needsCurrentStateResolution(
+  existing: Pick<GithubPullRequestRow, 'state' | 'updatedAt'>,
+  snapshot: Pick<GithubPullRequestSnapshot, 'state' | 'merged' | 'updatedAt'>,
+): boolean {
+  if (snapshot.updatedAt.getTime() !== existing.updatedAt.getTime()) {
+    return false;
+  }
+  if (existing.state === 'merged' && !snapshot.merged) return false;
+  const snapshotState = snapshot.merged ? 'merged' : snapshot.state;
+  return existing.state !== snapshotState;
+}
+
+export interface GithubPullRequestUpsertOptions {
+  /**
+   * Reads GitHub's current PR state when a snapshot with the same `updated_at`
+   * disagrees with the stored state. A snapshot that differs from GitHub's
+   * current state is stale; otherwise the timestamp has no decisive order.
+   */
+  resolveCurrentState?: (
+    existing: GithubPullRequestRow,
+  ) => Promise<GithubPullRequestRow['state']>;
+}
+
 export function repositoryFromConnection(
   source: GithubRepositorySource,
 ): GithubRepository {
@@ -217,6 +246,7 @@ export async function upsertPullRequest(
   tx: Database | Transaction,
   connectionId: string,
   snapshot: GithubPullRequestSnapshot,
+  options: GithubPullRequestUpsertOptions = {},
 ): Promise<GithubPullRequestUpsert> {
   const [existing] = await tx
     .select(PR_COLUMNS)
@@ -243,8 +273,26 @@ export async function upsertPullRequest(
     closedAt: snapshot.closedAt,
   };
   if (existing) {
-    if (snapshot.updatedAt.getTime() < existing.updatedAt.getTime()) {
+    const snapshotTime = snapshot.updatedAt.getTime();
+    const existingTime = existing.updatedAt.getTime();
+    // Equal timestamps are common with GitHub's second precision. A stale
+    // `reopened`/`closed` snapshot must not replace an already merged PR, but
+    // a legitimate merge after an open snapshot with the same time must pass.
+    const regressesMerge = existing.state === 'merged' && !snapshot.merged;
+    if (
+      snapshotTime < existingTime ||
+      (snapshotTime === existingTime && regressesMerge)
+    ) {
       return { row: existing, stale: true, headChanged: false };
+    }
+    if (
+      options.resolveCurrentState &&
+      needsCurrentStateResolution(existing, snapshot)
+    ) {
+      const currentState = await options.resolveCurrentState(existing);
+      if (currentState !== values.state) {
+        return { row: existing, stale: true, headChanged: false };
+      }
     }
     const headChanged = existing.headSha !== snapshot.headSha;
     const summary = headChanged
@@ -254,13 +302,7 @@ export async function upsertPullRequest(
       .update(githubPullRequests)
       .set({
         ...values,
-        ...(headChanged
-          ? {
-              ...checksColumns(summary),
-              checksNotifiedSha: null,
-              checksNotifiedState: null,
-            }
-          : {}),
+        ...(headChanged ? checksColumns(summary) : {}),
       })
       .where(eq(githubPullRequests.id, existing.id))
       .returning(PR_COLUMNS);

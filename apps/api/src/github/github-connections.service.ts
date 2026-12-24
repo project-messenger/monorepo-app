@@ -30,7 +30,10 @@ import {
   githubUnavailable,
 } from './github-errors.js';
 import { GithubIntegrationConfig } from './github-integration.config.js';
-import { GithubApiClient } from './github-api.client.js';
+import {
+  GithubApiClient,
+  type GithubRepositoryDetails,
+} from './github-api.client.js';
 import type {
   CreateGithubConnectionRequest,
   GithubAutoTransitionsUpdate,
@@ -52,6 +55,9 @@ const CONNECTION_COLUMNS = {
   repositoryPrivate: githubConnections.repositoryPrivate,
   repositoryDefaultBranch: githubConnections.repositoryDefaultBranch,
   repositoryHtmlUrl: githubConnections.repositoryHtmlUrl,
+  repositoryMetadataUpdatedAt: githubConnections.repositoryMetadataUpdatedAt,
+  repositoryVisibilityUpdatedAt:
+    githubConnections.repositoryVisibilityUpdatedAt,
   channelId: githubConnections.channelId,
   openedStatusId: githubConnections.openedStatusId,
   reopenedStatusId: githubConnections.reopenedStatusId,
@@ -67,6 +73,8 @@ interface ConnectionRecord {
   repositoryPrivate: boolean;
   repositoryDefaultBranch: string;
   repositoryHtmlUrl: string;
+  repositoryMetadataUpdatedAt: Date | null;
+  repositoryVisibilityUpdatedAt: Date | null;
   channelId: string;
   openedStatusId: string | null;
   reopenedStatusId: string | null;
@@ -240,7 +248,16 @@ export class GithubConnectionsService {
   ): Promise<GithubRepository[]> {
     await requireProjectAdmin(this.db, userId, workspaceId, projectId);
     requireConfigured(this.integration);
-    return this.listRepositories(userId, installationId);
+    const repositories = await this.listRepositories(userId, installationId);
+    return repositories.map(
+      ({ id, fullName, isPrivate, defaultBranch, htmlUrl }) => ({
+        id,
+        fullName,
+        isPrivate,
+        defaultBranch,
+        htmlUrl,
+      }),
+    );
   }
 
   async createConnection(
@@ -281,6 +298,8 @@ export class GithubConnectionsService {
             repositoryPrivate: repository.isPrivate,
             repositoryDefaultBranch: repository.defaultBranch,
             repositoryHtmlUrl: repository.htmlUrl,
+            repositoryMetadataUpdatedAt: repository.updatedAt ?? null,
+            repositoryVisibilityUpdatedAt: repository.updatedAt ?? null,
             channelId: body.channelId,
             ...transitions,
             createdBy: userId,
@@ -406,8 +425,8 @@ export class GithubConnectionsService {
   private async listRepositories(
     userId: string,
     installationId: string,
-  ): Promise<GithubRepository[]> {
-    let repositories: GithubRepository[] | null;
+  ): Promise<GithubRepositoryDetails[]> {
+    let repositories: GithubRepositoryDetails[] | null;
     try {
       repositories = await this.tokens.withValidToken(userId, (token) =>
         this.github.fetchInstallationRepositories(token, installationId),

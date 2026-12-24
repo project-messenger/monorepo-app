@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, HttpException } from '@nestjs/common';
 import { fakeDatabase } from '../../test/fake-database.js';
 import type { ProjectRoomsService } from '../realtime/project-rooms.js';
 import type { GithubApiClient } from './github-api.client.js';
@@ -108,6 +108,103 @@ describe('GithubTaskPullRequestsService', () => {
     await expect(
       service.findForTask('user-1', 'ws-1', 'project-1', 'task-1'),
     ).resolves.toEqual({ access: 'not_connected', pullRequests: [] });
+  });
+
+  it('returns task pull requests after rechecking the connection visibility', async () => {
+    const connection = {
+      id: 'conn-1',
+      installationId: '123',
+      repositoryId: '987654321',
+      repositoryFullName: 'octo/messenger',
+      repositoryPrivate: false,
+      repositoryDefaultBranch: 'main',
+      repositoryHtmlUrl: 'https://github.com/octo/messenger',
+    };
+    const pr = {
+      id: 'pr-1',
+      connectionId: 'conn-1',
+      number: 7,
+      title: 'Public PR',
+      body: '',
+      htmlUrl: 'https://github.com/octo/messenger/pull/7',
+      authorLogin: 'octocat',
+      authorAvatarUrl: null,
+      state: 'open',
+      isDraft: false,
+      headSha: 'a'.repeat(40),
+      checksState: null,
+      checksTotal: null,
+      checksPassed: null,
+      checksFailed: null,
+      checksPending: null,
+      checksUpdatedAt: null,
+      openedProcessedAt: null,
+      reopenedProcessedAt: null,
+      reopenedProcessedDeliveryId: null,
+      closedProcessedAt: null,
+      closedProcessedDeliveryId: null,
+      mergeProcessedAt: null,
+      createdAt: new Date('2026-12-22T10:00:00Z'),
+      updatedAt: new Date('2026-12-22T10:00:00Z'),
+      mergedAt: null,
+      closedAt: null,
+    };
+    const { service } = setup([
+      [ACCESS_ROW],
+      [{ id: 'task-1', archivedAt: null }],
+      [connection],
+      [pr],
+      [connection],
+    ]);
+
+    await expect(
+      service.findForTask('user-1', 'ws-1', 'project-1', 'task-1'),
+    ).resolves.toMatchObject({
+      access: 'granted',
+      pullRequests: [
+        {
+          id: 'pr-1',
+          number: 7,
+          repository: { isPrivate: false },
+        },
+      ],
+    });
+  });
+
+  it('aborts reading task pull requests when the repository became private', async () => {
+    const publicConnection = {
+      id: 'conn-1',
+      installationId: '123',
+      repositoryId: '987654321',
+      repositoryFullName: 'octo/messenger',
+      repositoryPrivate: false,
+      repositoryDefaultBranch: 'main',
+      repositoryHtmlUrl: 'https://github.com/octo/messenger',
+    };
+    const privateConnection = {
+      ...publicConnection,
+      repositoryPrivate: true,
+    };
+    const { service } = setup([
+      [ACCESS_ROW],
+      [{ id: 'task-1', archivedAt: null }],
+      [publicConnection],
+      [],
+      [privateConnection],
+    ]);
+
+    const error = await service
+      .findForTask('user-1', 'ws-1', 'project-1', 'task-1')
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).getStatus()).toBe(503);
+    expect((error as HttpException).getResponse()).toMatchObject({
+      errorCode: 'github_unavailable',
+    });
   });
 
   it('rejects a task archived while a manual link waited for the project lock', async () => {
@@ -237,8 +334,11 @@ describe('GithubTaskPullRequestsService', () => {
       checksFailed: null,
       checksPending: null,
       checksUpdatedAt: null,
-      checksNotifiedSha: null,
-      checksNotifiedState: null,
+      openedProcessedAt: null,
+      reopenedProcessedAt: null,
+      reopenedProcessedDeliveryId: null,
+      closedProcessedAt: null,
+      closedProcessedDeliveryId: null,
       mergeProcessedAt: null,
       createdAt: snapshot.createdAt,
       updatedAt: snapshot.updatedAt,
@@ -301,5 +401,98 @@ describe('GithubTaskPullRequestsService', () => {
       'project-1',
       ['task-1'],
     );
+  });
+
+  it('aborts a manual link when the repository became private after the access check', async () => {
+    const publicConnection = {
+      id: 'conn-1',
+      installationId: '123',
+      repositoryId: '987654321',
+      repositoryFullName: 'octo/messenger',
+      repositoryPrivate: false,
+      repositoryDefaultBranch: 'main',
+      repositoryHtmlUrl: 'https://github.com/octo/messenger',
+    };
+    const privateConnection = {
+      ...publicConnection,
+      repositoryPrivate: true,
+    };
+    const { service, appClient, github } = setup([
+      [ACCESS_ROW],
+      [{ id: 'task-1', archivedAt: null }],
+      [publicConnection],
+      [{ id: 'pr-1' }],
+      [{ id: 'ws-1' }],
+      [{ role: 'member' }],
+      [ACCESS_ROW],
+      [{ id: 'task-1', archivedAt: null }],
+      [{ id: 'project-1' }],
+      [ACCESS_ROW],
+      [{ id: 'task-1', archivedAt: null }],
+      [privateConnection],
+    ]);
+
+    const error = await service
+      .link(
+        'user-1',
+        'ws-1',
+        'project-1',
+        'task-1',
+        'https://github.com/octo/messenger/pull/77',
+      )
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).getStatus()).toBe(503);
+    expect((error as HttpException).getResponse()).toMatchObject({
+      errorCode: 'github_unavailable',
+    });
+    expect(appClient.createInstallationToken).not.toHaveBeenCalled();
+    expect(github.fetchPullRequest).not.toHaveBeenCalled();
+  });
+
+  it('aborts a manual unlink when the repository became private after the access check', async () => {
+    const publicConnection = {
+      id: 'conn-1',
+      installationId: '123',
+      repositoryId: '987654321',
+      repositoryFullName: 'octo/messenger',
+      repositoryPrivate: false,
+      repositoryDefaultBranch: 'main',
+      repositoryHtmlUrl: 'https://github.com/octo/messenger',
+    };
+    const privateConnection = {
+      ...publicConnection,
+      repositoryPrivate: true,
+    };
+    const { service } = setup([
+      [ACCESS_ROW],
+      [{ id: 'task-1', archivedAt: null }],
+      [publicConnection],
+      [{ id: 'ws-1' }],
+      [{ role: 'member' }],
+      [ACCESS_ROW],
+      [{ id: 'task-1', archivedAt: null }],
+      [{ id: 'project-1' }],
+      [ACCESS_ROW],
+      [{ id: 'task-1', archivedAt: null }],
+      [privateConnection],
+    ]);
+
+    const error = await service
+      .unlink('user-1', 'ws-1', 'project-1', 'task-1', 'pr-1')
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).getStatus()).toBe(503);
+    expect((error as HttpException).getResponse()).toMatchObject({
+      errorCode: 'github_unavailable',
+    });
   });
 });
