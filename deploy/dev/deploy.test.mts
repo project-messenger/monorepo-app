@@ -356,6 +356,30 @@ fs.closeSync(fd); fs.unlinkSync(marker); fs.appendFileSync(log, 'activated\\n');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+await it('skips a busy timer tick and propagates worker failures once the lock is free', () => {
+  const service = fs.readFileSync(join(import.meta.dirname, 'systemd/messenger-dev-deploy.service'), 'utf8');
+  const start = service.match(/^ExecStart=(.+)$/m);
+  assert(start);
+  const [flock, ...args] = start[1].split(' ');
+  const lockIndex = args.indexOf('/var/lib/messenger-dev/deploy.lock');
+  assert(lockIndex > 0);
+  assert.deepEqual(args.slice(lockIndex + 1), [
+    '/usr/bin/env', '-i', 'PATH=/usr/bin:/bin', 'HOME=/root', '/usr/bin/node',
+    '/usr/local/lib/messenger-dev/deploy.mts', '--locked', 'deploy',
+  ]);
+  assert.match(service, /^SuccessExitStatus=75$/m);
+  const root = fs.mkdtempSync(join(tmpdir(), 'kan144-timer-'));
+  try {
+    const lock = join(root, 'deploy.lock');
+    const tick = [...args.slice(0, lockIndex), lock, 'false'];
+    // The outer flock holds the lock for the entire simulated timer tick.
+    const busy = spawnSync(flock, [lock, flock, ...tick], { timeout: 5000 });
+    assert.ifError(busy.error);
+    assert.equal(busy.status, 75);
+    assert.equal(spawnSync(flock, tick).status, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 await it('subprocesses receive literal arguments and reject failure', () => {
   const literal = '$(touch should-not-exist); `exit 1`';
   assert.equal(run([process.execPath, '-e', 'console.log(process.argv[1])', literal], { capture: true }), literal);

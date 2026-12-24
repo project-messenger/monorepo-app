@@ -7,4 +7,6 @@ ConditionPathExists=!/etc/messenger-dev/deploy-paused
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/messenger-dev-deploy
+# Run the same worker as the SSH wrapper, taking its lock only once.
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 75 --close /var/lib/messenger-dev/deploy.lock /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root /usr/bin/node /usr/local/lib/messenger-dev/deploy.mts --locked deploy
+SuccessExitStatus=75
