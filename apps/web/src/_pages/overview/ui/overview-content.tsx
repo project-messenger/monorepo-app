@@ -3,6 +3,7 @@
 import { SidebarMobile, WorkspaceSidebar } from "@/widgets/workspace-sidebar";
 import { Button } from "@/shared/ui/button";
 import { Container } from "@/shared/ui/container";
+import { Loader } from "@/shared/ui/loader";
 import { Typography } from "@/shared/ui/typography";
 
 import { getOverviewSubtitle } from "../lib/get-overview-subtitle";
@@ -14,12 +15,7 @@ import { SpaceInvitations } from "./space-invitations";
 function OverviewContent() {
   const { session, workspaces, unauthorized, ...invitationState } =
     useOverview();
-  if (session.isPending)
-    return (
-      <Typography role="status" className="p-8">
-        Загрузка…
-      </Typography>
-    );
+  if (session.isPending) return <Loader className="min-h-dvh" />;
   if (session.isError)
     return (
       <Container className="p-8 sm:px-8 lg:px-8">

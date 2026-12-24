@@ -131,4 +131,27 @@ describe("Typography", () => {
 
     expect(element).not.toHaveClass("text-heading-page");
   });
+
+  it("сохраняет адаптивные размеры ошибки", () => {
+    render(
+      <Typography
+        as="div"
+        variant="display-error"
+        className="text-auth-story-accent"
+      >
+        Ошибка
+      </Typography>,
+    );
+
+    const element = screen.getByText("Ошибка");
+
+    expect(element).toHaveClass(
+      "text-display-error",
+      "max-sm:text-display-error-mobile",
+      "sm:max-lg:text-display-error-tablet",
+      "text-auth-story-accent",
+    );
+
+    expect(element).not.toHaveClass("text-heading-page");
+  });
 });

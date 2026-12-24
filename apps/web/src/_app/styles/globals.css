@@ -6,6 +6,85 @@
 
 @theme {
   --breakpoint-landing-header: 72rem;
+  --animate-loader-square: loader-square 10s ease-in-out infinite both;
+
+  @keyframes loader-square {
+    0%,
+    10.5% {
+      left: 0;
+      top: 0;
+    }
+    12.5%,
+    23% {
+      left: calc(var(--loader-unit) * 1);
+      top: 0;
+    }
+    25%,
+    35.5% {
+      left: calc(var(--loader-unit) * 2);
+      top: 0;
+    }
+    37.5%,
+    48% {
+      left: calc(var(--loader-unit) * 2);
+      top: calc(var(--loader-unit) * 1);
+    }
+    50%,
+    60.5% {
+      left: calc(var(--loader-unit) * 1);
+      top: calc(var(--loader-unit) * 1);
+    }
+    62.5%,
+    73% {
+      left: calc(var(--loader-unit) * 1);
+      top: calc(var(--loader-unit) * 2);
+    }
+    75%,
+    85.5% {
+      left: 0;
+      top: calc(var(--loader-unit) * 2);
+    }
+    87.5%,
+    98% {
+      left: 0;
+      top: calc(var(--loader-unit) * 1);
+    }
+    100% {
+      left: 0;
+      top: 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="loader-square"]:nth-child(1) {
+    left: 0;
+    top: 0;
+  }
+  [data-slot="loader-square"]:nth-child(2) {
+    left: calc(var(--loader-unit) * 1);
+    top: 0;
+  }
+  [data-slot="loader-square"]:nth-child(3) {
+    left: calc(var(--loader-unit) * 2);
+    top: 0;
+  }
+  [data-slot="loader-square"]:nth-child(4) {
+    left: calc(var(--loader-unit) * 2);
+    top: calc(var(--loader-unit) * 1);
+  }
+  [data-slot="loader-square"]:nth-child(5) {
+    left: calc(var(--loader-unit) * 1);
+    top: calc(var(--loader-unit) * 1);
+  }
+  [data-slot="loader-square"]:nth-child(6) {
+    left: calc(var(--loader-unit) * 1);
+    top: calc(var(--loader-unit) * 2);
+  }
+  [data-slot="loader-square"]:nth-child(7) {
+    left: 0;
+    top: calc(var(--loader-unit) * 2);
+  }
 }
 
 @theme inline {
@@ -21,6 +100,15 @@
   --text-display-hero--font-weight: 600;
   --text-display-hero-mobile: 2.1875rem;
   --text-display-hero-tablet: 2.875rem;
+  --text-display-error: 13rem;
+  --text-display-error--line-height: 0.9;
+  --text-display-error--font-weight: 600;
+  --text-display-error-mobile: 6.5rem;
+  --text-display-error-mobile--line-height: 0.9;
+  --text-display-error-mobile--font-weight: 600;
+  --text-display-error-tablet: 9.5rem;
+  --text-display-error-tablet--line-height: 0.9;
+  --text-display-error-tablet--font-weight: 600;
   --text-display-auth: 3rem;
   --text-display-auth--line-height: 1.45;
   --text-display-auth--font-weight: 600;

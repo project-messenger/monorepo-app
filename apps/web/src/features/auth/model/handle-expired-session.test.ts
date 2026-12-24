@@ -92,6 +92,63 @@ describe("handleExpiredSession", () => {
     expect(loginRedirectTarget(queryClient, "/overview")).toBe(ROUTES.LOGIN);
   });
 
+  it("clearSession очищает только черновики формы создания проекта и не трогает чужие ключи", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(sessionQueryKey, { id: "1", name: "Test" });
+    const draftKey = "create-project-draft:ws:user";
+    const directMessageDraftsValue = JSON.stringify({
+      state: { drafts: { c1: "hi" } },
+      version: 0,
+    });
+    window.sessionStorage.setItem(draftKey, JSON.stringify({ name: "draft" }));
+    window.sessionStorage.setItem(
+      "direct-message-drafts",
+      directMessageDraftsValue,
+    );
+    window.sessionStorage.setItem("unrelated-key", "keep-me");
+
+    await clearSession(queryClient);
+
+    expect(window.sessionStorage.getItem(draftKey)).toBeNull();
+    expect(window.sessionStorage.getItem("direct-message-drafts")).toBe(
+      directMessageDraftsValue,
+    );
+    expect(window.sessionStorage.getItem("unrelated-key")).toBe("keep-me");
+  });
+
+  it("storeSessionUser очищает только черновики формы создания проекта при новом входе и не трогает чужие ключи", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(sessionQueryKey, { id: "old", name: "Old" });
+    const draftKey = "create-project-draft:ws:old-user";
+    const directMessageDraftsValue = JSON.stringify({
+      state: { drafts: { c1: "hi" } },
+      version: 0,
+    });
+    window.sessionStorage.setItem(draftKey, JSON.stringify({ name: "draft" }));
+    window.sessionStorage.setItem(
+      "direct-message-drafts",
+      directMessageDraftsValue,
+    );
+    window.sessionStorage.setItem("unrelated-key", "keep-me");
+
+    await storeSessionUser(queryClient, {
+      id: "new",
+      name: "New",
+      email: "new@example.com",
+    });
+
+    expect(window.sessionStorage.getItem(draftKey)).toBeNull();
+    expect(window.sessionStorage.getItem("direct-message-drafts")).toBe(
+      directMessageDraftsValue,
+    );
+    expect(window.sessionStorage.getItem("unrelated-key")).toBe("keep-me");
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual({
+      id: "new",
+      name: "New",
+      email: "new@example.com",
+    });
+  });
+
   it("следующий вход удаляет устаревший признак явного выхода", async () => {
     const queryClient = new QueryClient();
     await clearSession(queryClient, { explicitLogout: true });

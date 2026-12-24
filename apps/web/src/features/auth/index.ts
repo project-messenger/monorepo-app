@@ -11,11 +11,18 @@ export {
   markLogoutRedirect,
 } from "./model/logout-redirect";
 export { rateLimitedErrorMessage } from "./model/auth-api-errors";
+export { getSessionVersion } from "./model/session-version";
 export { storeSessionUser } from "./model/store-session-user";
+export {
+  PROJECT_CREATE_ALLOWED_ROLES,
+  canCreateProject,
+} from "./model/project-permissions";
 export { useEmailVerification } from "./model/use-email-verification";
 export { useLogout } from "./model/use-logout";
 export { AuthFlow } from "./ui/auth-flow";
 export { AuthGuard, type AuthGuardMode } from "./ui/auth-guard";
+export { PermissionGuard } from "./ui/permission-guard";
+export type { PermissionGuardProps } from "./ui/permission-guard";
 export { AuthProvider, useAuth } from "./ui/auth-provider";
 export { EmailVerification } from "./ui/email-verification";
 export { LoginForm } from "./ui/login-form";

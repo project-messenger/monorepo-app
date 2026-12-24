@@ -1,3 +1,4 @@
+import { Activity } from "react";
 import {
   QueryClient,
   QueryClientProvider,
@@ -8,6 +9,12 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  AuthGuard,
+  AuthProvider,
+  clearSession,
+  storeSessionUser,
+} from "@/features/auth";
 import { server } from "@/shared/api/mocks/node";
 import {
   type Project,
@@ -23,13 +30,20 @@ import {
   SUBMIT_PROJECT_PENDING_LABEL,
 } from "../model/create-project-form";
 import { CREATE_PROJECT_SUCCESS_MESSAGE } from "../model/use-create-project-form";
+import {
+  readProjectDraft,
+  saveProjectDraft,
+} from "../model/project-draft-storage";
 import { CreateProjectPage } from "./create-project-page";
 
 const push = vi.fn();
+const replace = vi.fn();
+const emptySearchParams = new URLSearchParams();
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push, back: vi.fn() }),
+  useRouter: () => ({ push, replace, back: vi.fn() }),
   usePathname: () => "/",
+  useSearchParams: () => emptySearchParams,
 }));
 
 const { toastSuccess, toastError } = vi.hoisted(() => ({
@@ -96,6 +110,46 @@ function renderPage() {
   return { ...view, queryClient };
 }
 
+function renderGuardedPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <AuthGuard mode="protected">
+          <CreateProjectPage workspaceId={workspaceId} />
+        </AuthGuard>
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...view, queryClient };
+}
+
+function renderActivityPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  const tree = (mode: "visible" | "hidden") => (
+    <QueryClientProvider client={queryClient}>
+      <Activity mode={mode}>
+        <CreateProjectPage workspaceId={workspaceId} />
+      </Activity>
+    </QueryClientProvider>
+  );
+
+  const view = render(tree("visible"));
+
+  return {
+    ...view,
+    queryClient,
+    setActivityMode: (mode: "visible" | "hidden") => view.rerender(tree(mode)),
+  };
+}
+
 // Кнопка отправки появляется сразу, но включается только после загрузки прав.
 async function findSubmitButton() {
   const button = await screen.findByRole("button", {
@@ -116,8 +170,10 @@ async function fillProjectFields(
 
 beforeEach(() => {
   push.mockClear();
+  replace.mockClear();
   toastSuccess.mockClear();
   toastError.mockClear();
+  window.sessionStorage.clear();
 });
 
 describe("CreateProjectPage", () => {
@@ -376,6 +432,7 @@ describe("CreateProjectPage", () => {
     const body = postedBody as { name?: string } | null;
     expect(body).toMatchObject({ name: projectName });
     expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
     // Список проектов сбрасывается, чтобы сайдбар увидел новый проект.
     await waitFor(() =>
       expect(invalidateSpy).toHaveBeenCalledWith({
@@ -383,6 +440,482 @@ describe("CreateProjectPage", () => {
       }),
     );
     invalidateSpy.mockRestore();
+  });
+
+  it("восстанавливает черновик формы для того же пользователя и пространства", async () => {
+    mockApi();
+    saveProjectDraft(creatorId, workspaceId, {
+      key: "SITE",
+      name: projectName,
+      description: "Описание проекта",
+      members: [],
+    });
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("SITE");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue(
+        projectName,
+      );
+      expect(screen.getByLabelText("Описание")).toHaveValue("Описание проекта");
+    });
+  });
+
+  it("сохраняет введённый черновик при размонтировании", async () => {
+    mockApi();
+    const { unmount } = renderPage();
+    const user = userEvent.setup();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    unmount();
+
+    expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+      key: "SITE",
+      name: projectName,
+    });
+    expect(
+      readProjectDraft("другой-пользователь", workspaceId),
+    ).toBeUndefined();
+    expect(readProjectDraft(creatorId, "другое-пространство")).toBeUndefined();
+  });
+
+  it("очищает черновик при отмене", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Отмена" }));
+
+    expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("не восстанавливает черновик после успешного создания через Activity", async () => {
+    mockApi();
+    server.use(
+      http.post(`${API_URL}/api/workspaces/${workspaceId}/projects`, () =>
+        HttpResponse.json(
+          {
+            id: projectId,
+            key: "SITE",
+            name: projectName,
+            description: "",
+            role: "project_admin",
+          },
+          { status: 201 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    const { setActivityMode } = renderActivityPage();
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
+    );
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+
+    setActivityMode("hidden");
+    setActivityMode("visible");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("не восстанавливает черновик после отмены через Activity", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { setActivityMode } = renderActivityPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Отмена" }));
+
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+
+    setActivityMode("hidden");
+    setActivityMode("visible");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("сохраняет незавершённый черновик при обычном скрытии через Activity", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { setActivityMode } = renderActivityPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    setActivityMode("hidden");
+    setActivityMode("visible");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("SITE");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue(
+        projectName,
+      );
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+      key: "SITE",
+      name: projectName,
+    });
+  });
+
+  it("не восстанавливает черновик после выхода и повторного входа того же пользователя через Activity", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { queryClient, setActivityMode } = renderActivityPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    setActivityMode("hidden");
+
+    await act(async () => {
+      await clearSession(queryClient);
+      await storeSessionUser(queryClient, {
+        id: creatorId,
+        name: creatorName,
+        email: "anna@orbital.team",
+      });
+    });
+
+    setActivityMode("visible");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("сбрасывает форму, если сессия завершилась при открытой странице", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { queryClient } = renderPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    await act(async () => {
+      await clearSession(queryClient);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+  });
+
+  it("не восстанавливает черновик после истечения сессии на защищённой странице и повторного входа", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { queryClient } = renderPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    await act(async () => {
+      queryClient.setQueryData(sessionQueryKey, null);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+
+    await act(async () => {
+      await storeSessionUser(queryClient, {
+        id: creatorId,
+        name: creatorName,
+        email: "anna@orbital.team",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+  });
+
+  it("очищает черновик при пассивном истечении сессии под защищённым AuthGuard", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    const { queryClient } = renderGuardedPage();
+
+    await fillProjectFields(user);
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        ),
+      ),
+    );
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: sessionQueryKey });
+    });
+
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(readProjectDraft(creatorId, workspaceId)).toBeUndefined();
+    expect(screen.queryByLabelText("Название проекта")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await storeSessionUser(queryClient, {
+        id: creatorId,
+        name: creatorName,
+        email: "anna@orbital.team",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+      expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    });
+    const draftAfterRelogin = readProjectDraft(creatorId, workspaceId);
+    expect(draftAfterRelogin?.key ?? "").toBe("");
+    expect(draftAfterRelogin?.name ?? "").toBe("");
+  });
+
+  it("сохраняет ранний ввод до определения сессии", async () => {
+    mockApi();
+    let resolveSession!: () => void;
+    const sessionPending = new Promise<void>((resolve) => {
+      resolveSession = resolve;
+    });
+    server.use(
+      http.get(`${API_URL}/api/auth/me`, async () => {
+        await sessionPending;
+
+        return HttpResponse.json({
+          id: creatorId,
+          name: creatorName,
+          email: "anna@orbital.team",
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(await screen.findByLabelText("Ключ проекта"), "EARLY");
+    expect(screen.getByLabelText("Ключ проекта")).toHaveValue("EARLY");
+
+    await act(async () => {
+      resolveSession();
+    });
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "EARLY",
+      }),
+    );
+    expect(screen.getByLabelText("Ключ проекта")).toHaveValue("EARLY");
+  });
+
+  it("не удаляет более свежий черновик, сохранённый во время создания проекта", async () => {
+    mockApi();
+    let resolvePost!: () => void;
+    const postPending = new Promise<void>((resolve) => {
+      resolvePost = resolve;
+    });
+    server.use(
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects`,
+        async () => {
+          await postPending;
+
+          return HttpResponse.json(
+            {
+              id: projectId,
+              key: "SITE",
+              name: projectName,
+              description: "",
+              role: "project_admin",
+            },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    const pendingButton = await screen.findByRole("button", {
+      name: SUBMIT_PROJECT_PENDING_LABEL,
+    });
+    await waitFor(() => expect(pendingButton).toBeDisabled());
+
+    const nameInput = screen.getByLabelText("Название проекта");
+    await user.clear(nameInput);
+    await user.type(nameInput, "Новое название");
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: "Новое название",
+      }),
+    );
+
+    await act(async () => {
+      resolvePost();
+    });
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(CREATE_PROJECT_SUCCESS_MESSAGE),
+    );
+    expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(workspaceId));
+    expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+      key: "SITE",
+      name: "Новое название",
+    });
+    expect(screen.getByLabelText("Ключ проекта")).toHaveValue("");
+    expect(screen.getByLabelText("Название проекта")).toHaveValue("");
+    expect(screen.getByLabelText("Описание")).toHaveValue("");
+  });
+
+  it("не применяет успешный ответ устаревшего создания после смены сессии", async () => {
+    mockApi();
+    let resolvePost!: () => void;
+    const postPending = new Promise<void>((resolve) => {
+      resolvePost = resolve;
+    });
+    server.use(
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects`,
+        async () => {
+          await postPending;
+
+          return HttpResponse.json(
+            {
+              id: projectId,
+              key: "SITE",
+              name: projectName,
+              description: "",
+              role: "project_admin",
+            },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    const { queryClient } = renderPage();
+
+    await fillProjectFields(user);
+    await user.click(await findSubmitButton());
+
+    await screen.findByRole("button", {
+      name: SUBMIT_PROJECT_PENDING_LABEL,
+    });
+
+    // Смена сессии во время запроса: logout + login тем же пользователем,
+    // затем пользователь снова сохранил идентичный черновик.
+    await act(async () => {
+      await clearSession(queryClient);
+      await storeSessionUser(queryClient, {
+        id: creatorId,
+        name: creatorName,
+        email: "anna@orbital.team",
+      });
+    });
+    saveProjectDraft(creatorId, workspaceId, {
+      key: "SITE",
+      name: projectName,
+      description: "",
+      members: [],
+    });
+
+    await act(async () => {
+      resolvePost();
+    });
+
+    await waitFor(() =>
+      expect(readProjectDraft(creatorId, workspaceId)).toMatchObject({
+        key: "SITE",
+        name: projectName,
+      }),
+    );
+    expect(toastSuccess).not.toHaveBeenCalledWith(
+      CREATE_PROJECT_SUCCESS_MESSAGE,
+    );
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("держит форму занятой, пока список проектов не обновился", async () => {
