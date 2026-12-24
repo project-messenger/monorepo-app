@@ -36,7 +36,13 @@ function GithubConnectionEditorPreview(
 ) {
   const { workspaceId, projectId, connection: initialConnection } = props;
   const settingsQuery = useGithubControllerFindSettings(workspaceId, projectId);
-  const connection = settingsQuery.data?.connection ?? initialConnection;
+  // initialConnection показываем только до загрузки настроек: если сервер вернул
+  // null после отключения, редактор должен скрыться, а не вернуть старые данные.
+  const connection =
+    settingsQuery.data === undefined
+      ? initialConnection
+      : settingsQuery.data.connection;
+  if (connection === null) return null;
 
   return (
     <GithubConnectionEditor

@@ -14,6 +14,8 @@ import {
   githubSettingsErrorMessage,
   isGithubAuthorizationRequiredError,
   isGithubConnectionConflictError,
+  isGithubConnectionNotFoundError,
+  isGithubSettingsOutdatedError,
   resolveActiveInstallationId,
   statusSelectOptions,
   toStatusSelectValue,
@@ -98,6 +100,29 @@ describe("githubSettingsErrorMessage", () => {
       ),
     ).toBe(false);
     expect(isGithubConnectionConflictError(new Error("offline"))).toBe(false);
+  });
+
+  it("распознаёт отключённое подключение как устаревшие настройки", () => {
+    const notConnected = new ApiError(404, {
+      errorCode: "github_not_connected",
+    });
+    expect(isGithubConnectionNotFoundError(notConnected)).toBe(true);
+    expect(
+      isGithubConnectionNotFoundError(
+        new ApiError(409, { errorCode: "github_connection_conflict" }),
+      ),
+    ).toBe(false);
+    expect(isGithubSettingsOutdatedError(notConnected)).toBe(true);
+    expect(
+      isGithubSettingsOutdatedError(
+        new ApiError(409, { errorCode: "github_connection_conflict" }),
+      ),
+    ).toBe(true);
+    expect(
+      isGithubSettingsOutdatedError(
+        new ApiError(409, { errorCode: "github_repository_taken" }),
+      ),
+    ).toBe(false);
   });
 });
 

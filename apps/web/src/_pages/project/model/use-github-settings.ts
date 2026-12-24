@@ -19,7 +19,7 @@ import {
 
 import {
   githubSettingsErrorMessage,
-  isGithubConnectionConflictError,
+  isGithubSettingsOutdatedError,
 } from "./github-settings";
 
 function useApplyGithubConnection(workspaceId: string, projectId: string) {
@@ -38,7 +38,7 @@ function useApplyGithubConnection(workspaceId: string, projectId: string) {
   };
 }
 
-function useReloadGithubSettingsOnConflict(
+function useReloadGithubSettingsOnOutdatedError(
   workspaceId: string,
   projectId: string,
 ) {
@@ -48,7 +48,7 @@ function useReloadGithubSettingsOnConflict(
     projectId,
   );
   return async (error: unknown) => {
-    if (isGithubConnectionConflictError(error)) {
+    if (isGithubSettingsOutdatedError(error)) {
       await queryClient.invalidateQueries({ queryKey });
     }
   };
@@ -81,7 +81,7 @@ function useGithubConnect(workspaceId: string, projectId: string) {
 
 function useGithubUpdate(workspaceId: string, projectId: string) {
   const applyConnection = useApplyGithubConnection(workspaceId, projectId);
-  const reloadOnConflict = useReloadGithubSettingsOnConflict(
+  const reloadOnOutdatedError = useReloadGithubSettingsOnOutdatedError(
     workspaceId,
     projectId,
   );
@@ -96,7 +96,7 @@ function useGithubUpdate(workspaceId: string, projectId: string) {
       return true;
     } catch (error) {
       toast.error(githubSettingsErrorMessage(error));
-      await reloadOnConflict(error);
+      await reloadOnOutdatedError(error);
       return false;
     }
   };
@@ -106,7 +106,7 @@ function useGithubUpdate(workspaceId: string, projectId: string) {
 
 function useGithubDisconnect(workspaceId: string, projectId: string) {
   const applyConnection = useApplyGithubConnection(workspaceId, projectId);
-  const reloadOnConflict = useReloadGithubSettingsOnConflict(
+  const reloadOnOutdatedError = useReloadGithubSettingsOnOutdatedError(
     workspaceId,
     projectId,
   );
@@ -121,7 +121,7 @@ function useGithubDisconnect(workspaceId: string, projectId: string) {
       return true;
     } catch (error) {
       toast.error(githubSettingsErrorMessage(error));
-      await reloadOnConflict(error);
+      await reloadOnOutdatedError(error);
       return false;
     }
   };

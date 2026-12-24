@@ -38,6 +38,9 @@ const replacementConnectionId = "6f1c1c3e-0000-4000-8000-000000000008";
 const connectionConflictMessage = githubSettingsErrorMessage(
   new ApiError(409, { errorCode: "github_connection_conflict" }),
 );
+const connectionNotFoundMessage = githubSettingsErrorMessage(
+  new ApiError(404, { errorCode: "github_not_connected" }),
+);
 const repositoryB = {
   id: "123123123",
   fullName: "octo/second",
@@ -603,6 +606,143 @@ describe("ProjectPage GitHub settings", () => {
       );
       expect(deleteParams?.get("expectedVersion")).toBe("1");
     });
+  });
+
+  it("перезагружает настройки, если репозиторий уже отключён при сохранении", async () => {
+    let disconnected = false;
+    let settingsRequests = 0;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => {
+          settingsRequests += 1;
+          return HttpResponse.json(
+            settings({ connection: disconnected ? null : connection() }),
+          );
+        },
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.patch(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        () => {
+          disconnected = true;
+          return HttpResponse.json(
+            {
+              statusCode: 404,
+              message: "GitHub connection not found",
+              errorCode: "github_not_connected",
+            },
+            { status: 404 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    const channelSelect = await screen.findByLabelText("Канал уведомлений");
+    await user.click(channelSelect);
+    await user.click(await screen.findByRole("option", { name: "Релизы" }));
+    const saveButton = screen.getByRole("button", { name: "Сохранить" });
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    await user.click(saveButton);
+
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(connectionNotFoundMessage);
+    });
+    await waitFor(() => {
+      expect(settingsRequests).toBeGreaterThanOrEqual(2);
+    });
+    expect(
+      await screen.findByText(GITHUB_SETTINGS_TEXTS.installTitle),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", {
+        name: GITHUB_SETTINGS_TEXTS.connectionTitle,
+      }),
+    ).toBeNull();
+  });
+
+  it("закрывает диалог и перезагружает настройки, если репозиторий уже отключён при отключении", async () => {
+    let disconnected = false;
+    let settingsRequests = 0;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => {
+          settingsRequests += 1;
+          return HttpResponse.json(
+            settings({ connection: disconnected ? null : connection() }),
+          );
+        },
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.delete(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        () => {
+          disconnected = true;
+          return HttpResponse.json(
+            {
+              statusCode: 404,
+              message: "GitHub connection not found",
+              errorCode: "github_not_connected",
+            },
+            { status: 404 },
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    await screen.findByRole("heading", {
+      name: GITHUB_SETTINGS_TEXTS.connectionTitle,
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Отключить репозиторий" }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: GITHUB_SETTINGS_TEXTS.disconnectConfirmLabel,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith(connectionNotFoundMessage);
+    });
+    await waitFor(() => {
+      expect(settingsRequests).toBeGreaterThanOrEqual(2);
+    });
+    expect(
+      await screen.findByText(GITHUB_SETTINGS_TEXTS.installTitle),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(GITHUB_SETTINGS_TEXTS.disconnectConfirmTitle),
+    ).toBeNull();
   });
 
   it("сохраняет ID установки в returnTo ссылки подключения GitHub-аккаунта", async () => {

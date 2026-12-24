@@ -167,6 +167,23 @@ export function isGithubConnectionConflictError(error: unknown): boolean {
   );
 }
 
+export function isGithubConnectionNotFoundError(error: unknown): boolean {
+  return (
+    error instanceof ApiError && errorCodeOf(error) === "github_not_connected"
+  );
+}
+
+/**
+ * Настройки подключения устарели: соединение изменено (409) или уже
+ * отключено (404) в другой вкладке — их нужно перечитать.
+ */
+export function isGithubSettingsOutdatedError(error: unknown): boolean {
+  return (
+    isGithubConnectionConflictError(error) ||
+    isGithubConnectionNotFoundError(error)
+  );
+}
+
 export function githubSettingsErrorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return "Нет сети, попробуйте позже";
 
