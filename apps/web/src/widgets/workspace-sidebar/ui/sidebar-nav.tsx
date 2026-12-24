@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { ROUTES } from "@/shared/config";
 import { cn } from "@/shared/lib/utils";
 import { Link } from "@/shared/ui/link";
+import { Loader } from "@/shared/ui/loader";
 import { NavigationItem } from "@/shared/ui/navigation-item";
 import { Typography } from "@/shared/ui/typography";
 
@@ -20,7 +21,6 @@ import {
 } from "../model/use-sidebar-nav-data";
 import { SidebarDirectMessages } from "./sidebar-direct-messages";
 
-const LOADING_TEXT = "Загрузка…";
 const ERROR_TEXT = "Не удалось загрузить";
 const STATUS_ROW_CLASSNAME = "px-2 py-1.5";
 const TOP_LEVEL_LINK_CLASSNAME = "pl-2";
@@ -171,13 +171,7 @@ function ProjectSection(props: ProjectSectionProps) {
         <NavSectionLabel section={section} actionHref={actionHref} />
       )}
       {isLoading && (
-        <Typography
-          role="status"
-          variant="body-small"
-          className={`${STATUS_ROW_CLASSNAME} text-sidebar-muted-foreground`}
-        >
-          {LOADING_TEXT}
-        </Typography>
+        <Loader size="xs" className="py-1.5 text-sidebar-primary" />
       )}
       {isError && (
         <Typography

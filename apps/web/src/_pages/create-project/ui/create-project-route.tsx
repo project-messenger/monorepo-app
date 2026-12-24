@@ -1,3 +1,6 @@
+import { PermissionGuard } from "@/features/auth";
+
+import { PROJECT_CREATE_ALLOWED_ROLES } from "../model/project-roles";
 import { CreateProjectPage } from "./create-project-page";
 
 type CreateProjectRouteProps = {
@@ -8,7 +11,11 @@ type CreateProjectRouteProps = {
 async function CreateProjectRoute(props: CreateProjectRouteProps) {
   const { workspaceId } = await props.params;
 
-  return <CreateProjectPage workspaceId={workspaceId} />;
+  return (
+    <PermissionGuard allowedRoles={PROJECT_CREATE_ALLOWED_ROLES}>
+      <CreateProjectPage workspaceId={workspaceId} />
+    </PermissionGuard>
+  );
 }
 
 export { CreateProjectRoute };

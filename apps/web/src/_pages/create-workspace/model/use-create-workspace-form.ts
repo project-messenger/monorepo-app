@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useForm } from "react-hook-form";
 import { useRouter } from "next/navigation";
 
-import { clearSession } from "@/features/auth";
+import { clearSession, getSessionVersion } from "@/features/auth";
 import {
   ApiError,
   getWorkspacesControllerFindMineQueryKey,
@@ -39,13 +39,26 @@ function useCreateWorkspaceForm() {
   });
 
   async function onSubmit(values: CreateWorkspaceData) {
-    // Сессия на момент отправки: если за время запроса пользователь вошёл заново,
-    // поздний 401 не должен сбрасывать новую сессию.
-    const sessionUserIdAtSubmit = queryClient.getQueryData<User | null>(
+    // Версия сессии на момент отправки: если за время запроса пользователь
+    // вошёл заново (даже тем же пользователем), поздний 401 не должен
+    // сбрасывать новую сессию.
+    const sessionVersionAtSubmit = getSessionVersion(queryClient);
+    const userIdAtSubmit = queryClient.getQueryData<User | null>(
       sessionQueryKey,
     )?.id;
     try {
       const workspace = await createWorkspace.mutateAsync({ data: values });
+      // Ответ старой сессии не применяем: форма/тост/переход относятся уже к другой сессии.
+      const currentSessionVersion = getSessionVersion(queryClient);
+      const currentUserId = queryClient.getQueryData<User | null>(
+        sessionQueryKey,
+      )?.id;
+      if (
+        currentSessionVersion !== sessionVersionAtSubmit ||
+        currentUserId !== userIdAtSubmit
+      ) {
+        return;
+      }
       reset();
       void queryClient.invalidateQueries({
         queryKey: getWorkspacesControllerFindMineQueryKey(),
@@ -54,12 +67,20 @@ function useCreateWorkspaceForm() {
       router.push(ROUTES.workspaceMembers(workspace.id));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
-        const currentSessionUserId = queryClient.getQueryData<User | null>(
+        const currentSessionVersion = getSessionVersion(queryClient);
+        const currentUserId = queryClient.getQueryData<User | null>(
           sessionQueryKey,
         )?.id;
-        // Сессия изменилась, пока запрос был в полёте (например, пользователь
-        // вошёл заново): 401 относится к старой сессии — тихо выходим.
-        if (currentSessionUserId !== sessionUserIdAtSubmit) return;
+        // Версия ловит выход/повторный вход в этой вкладке (включая того же
+        // пользователя), userId — замену кэшированного пользователя сессии
+        // без увеличения версии (например, вход в другой вкладке выставил
+        // cookie, а рефетч `/me` в этой вкладке вернул другого пользователя):
+        // 401 относится к старой сессии — тихо выходим.
+        if (
+          currentSessionVersion !== sessionVersionAtSubmit ||
+          currentUserId !== userIdAtSubmit
+        )
+          return;
 
         toast.error("Войдите в аккаунт, чтобы создать пространство.");
         // Protected AuthGuard владеет переходом и сохраняет текущие pathname и
