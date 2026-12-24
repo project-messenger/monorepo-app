@@ -1,0 +1,9 @@
+[Unit]
+Description=Reconcile the shared Messenger dev deployment every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* *:00/15:00
+
+[Install]
+WantedBy=timers.target
