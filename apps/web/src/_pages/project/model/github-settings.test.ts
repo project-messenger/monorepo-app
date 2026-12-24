@@ -33,6 +33,13 @@ describe("githubSettingsErrorMessage", () => {
     ).toBe("Этот репозиторий уже подключён к другому проекту");
     expect(
       githubSettingsErrorMessage(
+        new ApiError(403, { errorCode: "github_installation_access_denied" }),
+      ),
+    ).toBe(
+      "GitHub отказал в доступе к выбранной установке. Выберите другую установку или проверьте доступ приложения в GitHub",
+    );
+    expect(
+      githubSettingsErrorMessage(
         new ApiError(404, { errorCode: "github_installation_not_found" }),
       ),
     ).toBe("Установка GitHub не найдена или недоступна");

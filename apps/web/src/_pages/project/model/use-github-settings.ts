@@ -5,6 +5,8 @@ import { toast } from "sonner";
 
 import type {
   CreateGithubConnectionRequest,
+  GithubConnection,
+  GithubSettings,
   UpdateGithubConnectionRequest,
 } from "@/shared/api";
 import {
@@ -16,28 +18,41 @@ import {
 
 import { githubSettingsErrorMessage } from "./github-settings";
 
-function useInvalidateGithubSettings(workspaceId: string, projectId: string) {
+function useApplyGithubConnection(workspaceId: string, projectId: string) {
   const queryClient = useQueryClient();
-  return () =>
-    queryClient.invalidateQueries({
-      queryKey: getGithubControllerFindSettingsQueryKey(workspaceId, projectId),
-    });
+  const queryKey = getGithubControllerFindSettingsQueryKey(
+    workspaceId,
+    projectId,
+  );
+  return (connection: GithubConnection | null) => {
+    // Сначала фиксируем результат мутации в кэше: даже если последующий GET
+    // настроек упадёт, экран покажет уже применённое изменение.
+    queryClient.setQueryData<GithubSettings>(queryKey, (settings) =>
+      settings === undefined ? settings : { ...settings, connection },
+    );
+    void queryClient.invalidateQueries({ queryKey });
+  };
 }
 
+type GithubConnectResult =
+  { ok: true; error: null } | { ok: false; error: unknown };
+
 function useGithubConnect(workspaceId: string, projectId: string) {
-  const invalidate = useInvalidateGithubSettings(workspaceId, projectId);
+  const applyConnection = useApplyGithubConnection(workspaceId, projectId);
   const mutation = useGithubControllerCreateConnection({
-    mutation: { onSuccess: () => invalidate() },
+    mutation: { onSuccess: (connection) => applyConnection(connection) },
   });
 
-  const connect = async (data: CreateGithubConnectionRequest) => {
+  const connect = async (
+    data: CreateGithubConnectionRequest,
+  ): Promise<GithubConnectResult> => {
     try {
       await mutation.mutateAsync({ id: workspaceId, projectId, data });
       toast.success("Репозиторий подключён");
-      return true;
+      return { ok: true, error: null };
     } catch (error) {
       toast.error(githubSettingsErrorMessage(error));
-      return false;
+      return { ok: false, error };
     }
   };
 
@@ -45,9 +60,9 @@ function useGithubConnect(workspaceId: string, projectId: string) {
 }
 
 function useGithubUpdate(workspaceId: string, projectId: string) {
-  const invalidate = useInvalidateGithubSettings(workspaceId, projectId);
+  const applyConnection = useApplyGithubConnection(workspaceId, projectId);
   const mutation = useGithubControllerUpdateConnection({
-    mutation: { onSuccess: () => invalidate() },
+    mutation: { onSuccess: (connection) => applyConnection(connection) },
   });
 
   const update = async (data: UpdateGithubConnectionRequest) => {
@@ -65,9 +80,9 @@ function useGithubUpdate(workspaceId: string, projectId: string) {
 }
 
 function useGithubDisconnect(workspaceId: string, projectId: string) {
-  const invalidate = useInvalidateGithubSettings(workspaceId, projectId);
+  const applyConnection = useApplyGithubConnection(workspaceId, projectId);
   const mutation = useGithubControllerRemoveConnection({
-    mutation: { onSuccess: () => invalidate() },
+    mutation: { onSuccess: () => applyConnection(null) },
   });
 
   const disconnect = async () => {

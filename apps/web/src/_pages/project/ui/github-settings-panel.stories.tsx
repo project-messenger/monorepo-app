@@ -34,6 +34,7 @@ const disconnectedHandlers = [
   githubInstallationsHandler(),
   githubRepositoriesHandler(),
   githubChannelsHandler(),
+  githubStatusesHandler(),
 ];
 
 const meta = {

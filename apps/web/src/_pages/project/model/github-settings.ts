@@ -171,6 +171,8 @@ export function githubSettingsErrorMessage(error: unknown): string {
       return "Подключите GitHub-аккаунт и повторите действие";
     case "github_repository_access_denied":
       return "У вашего GitHub-аккаунта нет доступа к этому репозиторию";
+    case "github_installation_access_denied":
+      return "GitHub отказал в доступе к выбранной установке. Выберите другую установку или проверьте доступ приложения в GitHub";
     case "github_installation_not_found":
       return "Установка GitHub не найдена или недоступна";
     case "github_repository_not_found":

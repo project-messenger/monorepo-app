@@ -1135,4 +1135,324 @@ describe("ProjectPage GitHub settings", () => {
     ).toBeInTheDocument();
     expect(connectedBody).toBeUndefined();
   });
+
+  it("показывает сохранённые настройки после PATCH, даже если обновление настроек упало", async () => {
+    let failSettings = false;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () =>
+          failSettings
+            ? HttpResponse.json(
+                { statusCode: 500, message: "Internal server error" },
+                { status: 500 },
+              )
+            : HttpResponse.json(settings({ connection: connection() })),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.patch(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        () =>
+          HttpResponse.json(
+            connection({
+              channelId: channelB,
+              updatedAt: "2026-12-22T10:01:00Z",
+            }),
+          ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    const channelSelect = await screen.findByLabelText("Канал уведомлений");
+    await user.click(channelSelect);
+    await user.click(await screen.findByRole("option", { name: "Релизы" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Сохранить" })).toBeEnabled(),
+    );
+
+    failSettings = true;
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    expect(
+      await screen.findByText(
+        new RegExp(`^${GITHUB_SETTINGS_TEXTS.settingsError}:`),
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Сохранить" })).toBeDisabled();
+    });
+    expect(screen.getByLabelText("Канал уведомлений")).toHaveTextContent(
+      "Релизы",
+    );
+    expect(toastSuccess).toHaveBeenCalledWith("Настройки GitHub сохранены");
+  });
+
+  it("показывает подключённый репозиторий после POST, даже если повторный GET настроек упал", async () => {
+    let failSettings = false;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () =>
+          failSettings
+            ? HttpResponse.json(
+                { statusCode: 500, message: "Internal server error" },
+                { status: 500 },
+              )
+            : HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () => HttpResponse.json(installations)),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
+        () => HttpResponse.json([repository]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        () => {
+          failSettings = true;
+          return HttpResponse.json(connection(), { status: 201 });
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    await user.click(await screen.findByLabelText("Репозиторий"));
+    await user.click(
+      await screen.findByRole("option", { name: /octo\/messenger/ }),
+    );
+    await user.click(screen.getByLabelText("Канал уведомлений"));
+    await user.click(await screen.findByRole("option", { name: "Обсуждения" }));
+    await user.click(
+      screen.getByRole("button", { name: "Подключить репозиторий" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", {
+        name: GITHUB_SETTINGS_TEXTS.connectionTitle,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        new RegExp(`^${GITHUB_SETTINGS_TEXTS.settingsError}:`),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("octo/messenger")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Подключить репозиторий" }),
+    ).toBeNull();
+    expect(toastSuccess).toHaveBeenCalledWith("Репозиторий подключён");
+  });
+
+  it("возвращает форму подключения после DELETE, даже если повторный GET настроек упал", async () => {
+    let failSettings = false;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () =>
+          failSettings
+            ? HttpResponse.json(
+                { statusCode: 500, message: "Internal server error" },
+                { status: 500 },
+              )
+            : HttpResponse.json(settings({ connection: connection() })),
+      ),
+      http.get(installationsPath(), () => HttpResponse.json(installations)),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
+        () => HttpResponse.json([repository]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.delete(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        () => {
+          failSettings = true;
+          return new HttpResponse(null, { status: 204 });
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    await screen.findByRole("heading", {
+      name: GITHUB_SETTINGS_TEXTS.connectionTitle,
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Отключить репозиторий" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Отключить" }));
+
+    expect(
+      await screen.findByRole("heading", {
+        name: GITHUB_SETTINGS_TEXTS.connectTitle,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        new RegExp(`^${GITHUB_SETTINGS_TEXTS.settingsError}:`),
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", {
+        name: GITHUB_SETTINGS_TEXTS.connectionTitle,
+      }),
+    ).toBeNull();
+    expect(toastSuccess).toHaveBeenCalledWith("Репозиторий отключён");
+  });
+
+  it("показывает восстановление доступа при ошибке подключения репозитория", async () => {
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () => HttpResponse.json(installations)),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
+        () => HttpResponse.json([repository]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.post(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        () =>
+          HttpResponse.json(
+            {
+              statusCode: 403,
+              message: "Connect a GitHub account to continue",
+              errorCode: "github_authorization_required",
+            },
+            { status: 403 },
+          ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    await user.click(await screen.findByLabelText("Репозиторий"));
+    await user.click(
+      await screen.findByRole("option", { name: /octo\/messenger/ }),
+    );
+    await user.click(screen.getByLabelText("Канал уведомлений"));
+    await user.click(await screen.findByRole("option", { name: "Обсуждения" }));
+    const connectButton = screen.getByRole("button", {
+      name: "Подключить репозиторий",
+    });
+    await user.click(connectButton);
+
+    expect(
+      await screen.findByText(/Подключите GitHub-аккаунт и повторите действие/),
+    ).toBeInTheDocument();
+    const reconnect = screen.getByRole("link", {
+      name: "Подключить GitHub заново",
+    });
+    const href = new URL(reconnect.getAttribute("href") ?? "");
+    expect(href.pathname).toBe("/api/auth/github/link");
+    expect(href.searchParams.get("returnTo")).toBe(
+      `/${workspaceId}/projects/${projectId}/github?installationId=${installationId}`,
+    );
+    expect(connectButton).toBeDisabled();
+  });
+
+  it("блокирует подключение при ошибке доступа во время обновления списка установок", async () => {
+    let refreshFailed = false;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () =>
+        refreshFailed
+          ? HttpResponse.json(
+              {
+                statusCode: 403,
+                message: "Connect a GitHub account to continue",
+                errorCode: "github_authorization_required",
+              },
+              { status: 403 },
+            )
+          : HttpResponse.json(installations),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${installationId}/repositories`,
+        () => HttpResponse.json([repository]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    const installationSelect = await screen.findByLabelText("Установка GitHub");
+    const repositorySelect = await screen.findByLabelText("Репозиторий");
+    refreshFailed = true;
+    await user.click(
+      screen.getByRole("button", {
+        name: GITHUB_SETTINGS_TEXTS.refreshInstallationsLabel,
+      }),
+    );
+
+    expect(
+      await screen.findByText(/Подключите GitHub-аккаунт и повторите действие/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Подключить GitHub заново" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Подключить репозиторий" }),
+    ).toBeDisabled();
+    expect(installationSelect).toHaveTextContent("octocat · User");
+    expect(repositorySelect).toBeInTheDocument();
+  });
 });

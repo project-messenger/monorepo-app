@@ -46,6 +46,20 @@ function LoadingRow(props: { text: string }) {
   );
 }
 
+function ReconnectGithubLink(props: { href: string }) {
+  return (
+    <a
+      href={props.href}
+      className={buttonVariants({
+        size: "sm",
+        variant: "outline",
+      })}
+    >
+      {GITHUB_SETTINGS_TEXTS.reconnectAccountLabel}
+    </a>
+  );
+}
+
 function GithubConnectForm(props: GithubConnectFormProps) {
   const {
     workspaceId,
@@ -68,6 +82,7 @@ function GithubConnectForm(props: GithubConnectFormProps) {
     message: string;
   } | null>(null);
   const [channelError, setChannelError] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<unknown>(null);
 
   const installationsQuery = useGithubControllerListInstallations(
     workspaceId,
@@ -126,6 +141,7 @@ function GithubConnectForm(props: GithubConnectFormProps) {
   }
 
   async function submit() {
+    if (authorizationRequired) return;
     if (activeInstallationId === null) {
       setInstallationError(GITHUB_SETTINGS_TEXTS.installationRequired);
       return;
@@ -152,11 +168,13 @@ function GithubConnectForm(props: GithubConnectFormProps) {
     ) {
       return;
     }
-    await connect({
+    setConnectError(null);
+    const result = await connect({
       installationId: activeInstallationId,
       repositoryId: selectedRepositoryId,
       channelId,
     });
+    if (!result.ok) setConnectError(result.error);
   }
 
   const channels = channelsQuery.data ?? [];
@@ -178,6 +196,21 @@ function GithubConnectForm(props: GithubConnectFormProps) {
   const repositoriesAuthorizationRequired = isGithubAuthorizationRequiredError(
     repositoriesQuery.error,
   );
+  const connectAuthorizationRequired =
+    connectError !== null && isGithubAuthorizationRequiredError(connectError);
+  const authorizationRequired =
+    installationsAuthorizationRequired ||
+    repositoriesAuthorizationRequired ||
+    connectAuthorizationRequired;
+  // Одну ссылку восстановления доступа показываем только в одном месте,
+  // даже если GitHub-токен истёк сразу в нескольких запросах.
+  const showInstallationsReconnect = installationsAuthorizationRequired;
+  const showRepositoriesReconnect =
+    repositoriesAuthorizationRequired && !showInstallationsReconnect;
+  const showConnectReconnect =
+    connectAuthorizationRequired &&
+    !showInstallationsReconnect &&
+    !showRepositoriesReconnect;
   const installationOptions = installations.map((installation) => ({
     value: installation.id,
     label: `${installation.accountLogin} · ${installation.accountType}`,
@@ -246,17 +279,10 @@ function GithubConnectForm(props: GithubConnectFormProps) {
                       {GITHUB_SETTINGS_TEXTS.installationsError}:{" "}
                       {installationsError}
                     </span>
-                    {installationsAuthorizationRequired ? (
-                      <a
-                        href={reconnectHref}
-                        className={buttonVariants({
-                          size: "sm",
-                          variant: "outline",
-                        })}
-                      >
-                        {GITHUB_SETTINGS_TEXTS.reconnectAccountLabel}
-                      </a>
-                    ) : (
+                    {showInstallationsReconnect && (
+                      <ReconnectGithubLink href={reconnectHref} />
+                    )}
+                    {!installationsAuthorizationRequired && (
                       <Button
                         type="button"
                         size="sm"
@@ -339,17 +365,10 @@ function GithubConnectForm(props: GithubConnectFormProps) {
                           {GITHUB_SETTINGS_TEXTS.repositoriesError}:{" "}
                           {repositoriesError}
                         </span>
-                        {repositoriesAuthorizationRequired ? (
-                          <a
-                            href={reconnectHref}
-                            className={buttonVariants({
-                              size: "sm",
-                              variant: "outline",
-                            })}
-                          >
-                            {GITHUB_SETTINGS_TEXTS.reconnectAccountLabel}
-                          </a>
-                        ) : (
+                        {showRepositoriesReconnect && (
+                          <ReconnectGithubLink href={reconnectHref} />
+                        )}
+                        {!repositoriesAuthorizationRequired && (
                           <Button
                             type="button"
                             size="sm"
@@ -468,11 +487,22 @@ function GithubConnectForm(props: GithubConnectFormProps) {
                     </Field>
                   )}
 
+                  {connectError !== null && (
+                    <Alert variant="destructive">
+                      <AlertDescription className="flex flex-col items-start gap-2">
+                        <span>{githubSettingsErrorMessage(connectError)}</span>
+                        {showConnectReconnect && (
+                          <ReconnectGithubLink href={reconnectHref} />
+                        )}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
                   {!repositoriesQuery.isError && (
                     <Button
                       type="button"
                       className="w-fit"
-                      disabled={isPending}
+                      disabled={isPending || authorizationRequired}
                       onClick={() => void submit()}
                     >
                       {isPending
