@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { NextFunction, Request, Response } from 'express';
 import {
   DocumentBuilder,
   SwaggerModule,
@@ -14,6 +15,52 @@ import {
   IO_ADAPTER_OPTIONS,
   RedisIoAdapter,
 } from './realtime/redis-io.adapter.js';
+
+const GITHUB_WEBHOOK_PATH = '/api/github/webhooks';
+const GITHUB_WEBHOOK_BODY_LIMIT = 2 * 1024 * 1024;
+
+/**
+ * GitHub webhooks need the raw bytes for HMAC verification and can exceed
+ * Express's 100 KB JSON default (a PR body alone can be up to 65k characters).
+ * Capture the body only on the webhook route: other routes keep the default
+ * limit and do not retain raw bytes. The route's JSON parser registered later
+ * skips the request because its stream is already consumed.
+ */
+function captureGithubWebhookBody(
+  req: Request & { rawBody?: Buffer },
+  res: Response,
+  next: NextFunction,
+): void {
+  if (req.method !== 'POST' || req.path !== '/') {
+    next();
+    return;
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let finished = false;
+  req.on('data', (chunk: Buffer) => {
+    if (finished) return;
+    size += chunk.length;
+    if (size > GITHUB_WEBHOOK_BODY_LIMIT) {
+      finished = true;
+      res.status(413).json({ statusCode: 413, message: 'Payload Too Large' });
+      req.resume();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => {
+    if (finished) return;
+    finished = true;
+    req.rawBody = Buffer.concat(chunks);
+    next();
+  });
+  req.on('error', (error) => {
+    if (finished) return;
+    finished = true;
+    next(error);
+  });
+}
 
 /**
  * App-wide settings that live outside AppModule. Shared by main.ts and e2e tests,
@@ -58,6 +105,11 @@ export function setupApp(app: INestApplication): void {
   // browser headers (curl, tests) pass. See ADR-0013 and
   // https://docs.nestjs.com/security/csrf.md
   app.enableCsrfProtection({ trustedOrigins: [frontendOrigin] });
+
+  // The webhook capture runs after CSRF but before Nest's default body parsers
+  // (registered during app.init()), so the large-body exception stays scoped to
+  // GitHub and cross-origin browser requests are rejected before reading it.
+  app.use(GITHUB_WEBHOOK_PATH, captureGithubWebhookBody);
 
   // Validates `@Body({ schema })` and friends with Zod; a 400 lists field errors
   // as `errors: [{ path, message }]` (src/common/validation.ts).

@@ -50,7 +50,66 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   repositories and creating a connection answer `503 github_not_configured`, and `/api/auth/github/link*` redirects
   with `github=oauth_failed`. Updating and deleting an existing connection do not check configuration.
 
+## Webhooks and PR links
+
+- `POST /api/github/webhooks` is `@Public`, hidden from OpenAPI, and captures the request body as raw bytes only on
+  this route (`app.setup.ts`, up to 2 MB for long PR payloads); other JSON routes keep Nest's 100 KB default and do
+  not retain raw bytes. It verifies `X-Hub-Signature-256` over the raw bytes in constant time and records
+  `X-GitHub-Delivery` in `github_webhook_deliveries` in the same transaction as its effects: a duplicate delivery is a
+  no-op and a failure rolls back both the delivery and its changes, so a later redelivery is processed again. GitHub
+  does not automatically redeliver failed deliveries, so recovery requires a manual redelivery (or another retry
+  mechanism). It answers `200` even for ignored events and never exposes whether the connection exists; never log
+  payloads or tokens.
+- It handles `pull_request`, `check_suite`, `status`, `repository` and `github_app_authorization`: upserts
+  `github_pull_requests` and `github_checks`, updates connection metadata/visibility and installation on
+  `repository` events (privatized/publicized/renamed/transferred) with separate watermarks for metadata and
+  visibility, clears tokens by GitHub user id on authorization revocation, recomputes checks when a new head arrives
+  (including checks that came before `synchronize`), and ignores stale snapshots/checks by payload timestamps. PR and
+  check events may tighten a public repository to private but never make it public again or overwrite authoritative
+  metadata. A stale snapshot does not overwrite PR fields or links, but an unprocessed transition still applies when it
+  matches the stored PR state: a merge (`merge_processed_at IS NULL`, state `merged`), `opened`
+  (`opened_processed_at IS NULL`; status only if the PR is open and no close, reopen or merge transition was
+  processed), and `reopened` or closed-without-merge
+  (`reopened_processed_at`/`closed_processed_at` and the delivery id store the snapshot `updated_at` and
+  `X-GitHub-Delivery` and reset on the next transition of the other kind; equal `updated_at` with another delivery
+  id is a distinct transition) while the snapshot is newer than the marker or equal with another delivery id, and
+  the PR is open or closed-without-merge respectively. When a snapshot has the same `updated_at` as the stored PR
+  but a different state (open vs closed/merged), GitHub's current PR state is checked with a repository-scoped
+  installation token before locking the project; under the lock the server rechecks that the connection and the
+  stored PR still match, and repeats the transaction if they changed, so waiting for GitHub does not hold the
+  project lock. A snapshot that differs from GitHub's state is stale and does not overwrite the PR or move tasks. If
+  GitHub is unavailable or the recheck retries are exhausted, the webhook answers `503` and the transaction rolls
+  back the delivery and its changes; GitHub does not retry failed deliveries automatically, so the delivery must be
+  redelivered manually (or by another retry mechanism), and the rollback makes that redelivery safe.
+- Non-archived tasks are auto-linked by `<project.key>-<number>` in the PR title/body; edits remove non-matching auto
+  links (`task_pull_requests`), while manual and dismissed links stay untouched. Linked active tasks move by the
+  connection's status ids after `lockProject()`, recording `task_history` with `author = null` and emitting
+  `task:updated` after commit. A head change resets the check summary.
+- Manual linking (`GET/POST/DELETE .../tasks/{taskId}/pull-requests`) re-checks task activity, pages the task's PRs
+  with private-repository access checked for the current user (`access: github_not_linked` /
+  `repository_access_denied` with an empty list), uses an installation token scoped to the connected repository and
+  verifies the GitHub response repository id. Unlinking marks the link dismissed so auto-link does not restore it.
+  After PR data/link changes or disconnecting a repository, `project:<projectId>` receives
+  `github:pull_requests_updated { taskIds }` without PR details; clients refetch HTTP where access is checked. If a
+  PR or check event tightens the repository to private, the event includes every active task linked to the
+  connection's PRs, not only the processed PR or head commit.
+
+## Notifications
+
+- `GithubNotificationsService` writes `integration` messages (no author) to the connection's channel: PR opened and
+  merged are root messages; review requests, final CI per head commit and its result
+  (`success`/`neutral`/`failure`; sent states are stored per PR commit in `github_pull_request_check_notifications`,
+  so repeated failure after success is published too, while success after failure is not), closed without merge and
+  other PR events are replies in the PR thread. Users may reply in a PR thread with normal messages; system roots
+  still accept no replies. Changing the channel keeps old messages as history and the next message starts a new
+  thread.
+- Private repositories include only a safe fact and linked task keys; public repositories include author, title, link
+  and check state. A public PR link in the channel opens in a new tab; private messages have no link, and private
+  failure says «не пройдены», otherwise «завершены». Integration messages broadcast through `message:new` after commit
+  like other messages.
+
 ## Tests
 
 Unit tests live next to the code (`src/github/*.spec.ts`, `src/auth/github-*.spec.ts`).
-`test/github-connections.e2e-spec.ts` covers all six connection routes on PostgreSQL with GitHub mocked via `fetch`.
+`test/github-connections.e2e-spec.ts` covers all six connection routes on PostgreSQL with GitHub mocked via `fetch`;
+`test/github.e2e-spec.ts` covers webhook deliveries, PR links, auto-transitions, checks and integration messages.
