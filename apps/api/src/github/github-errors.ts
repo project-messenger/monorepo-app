@@ -72,6 +72,13 @@ export function githubRepositoryTaken(): ConflictException {
   );
 }
 
+export function githubConnectionConflict(): ConflictException {
+  return new ConflictException(
+    'The GitHub connection has changed; reload settings and retry',
+    { errorCode: 'github_connection_conflict' },
+  );
+}
+
 export function githubPullRequestNotFound(): NotFoundException {
   return new NotFoundException('GitHub pull request not found', {
     errorCode: 'github_pull_request_not_found',

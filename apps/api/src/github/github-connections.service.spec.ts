@@ -40,6 +40,8 @@ const REPOSITORY = {
   htmlUrl: 'https://github.com/octo/repo',
 };
 const CONNECTION_ROW = {
+  id: 'connection-1',
+  version: 1,
   repositoryId: REPOSITORY.id,
   repositoryFullName: REPOSITORY.fullName,
   repositoryPrivate: REPOSITORY.isPrivate,
@@ -96,6 +98,9 @@ function setup(answers: unknown[][], options: { configured?: boolean } = {}) {
         : null,
     ),
   };
+  const projectRooms = {
+    emitGithubPullRequestsUpdated: vi.fn(),
+  };
   const service = new GithubConnectionsService(
     db,
     github as unknown as Pick<
@@ -107,8 +112,9 @@ function setup(answers: unknown[][], options: { configured?: boolean } = {}) {
       GithubIntegrationConfig,
       'isConfigured' | 'installUrl'
     >,
+    projectRooms as never,
   );
-  return { service, github, tokens, integration, queries };
+  return { service, github, tokens, integration, projectRooms, queries };
 }
 
 describe('GitHub auto-transition helpers', () => {
@@ -168,6 +174,8 @@ describe('GithubConnectionsService', () => {
       ],
       [
         {
+          id: 'connection-1',
+          version: 1,
           repositoryId: '987654321',
           repositoryFullName: 'octo/repo',
           repositoryPrivate: true,
@@ -190,6 +198,8 @@ describe('GithubConnectionsService', () => {
         installUrl: 'https://github.com/apps/messenger-test/installations/new',
         viewer: { githubLogin: 'octocat' },
         connection: {
+          id: 'connection-1',
+          version: 1,
           repository: {
             id: '987654321',
             fullName: 'octo/repo',
@@ -446,6 +456,28 @@ describe('GithubConnectionsService', () => {
     expect(developer.tokens.withValidToken).not.toHaveBeenCalled();
   });
 
+  it('emits PR updates for linked tasks after disconnecting a repository', async () => {
+    const { service, projectRooms } = setup([
+      [{ id: WORKSPACE, name: 'Workspace' }],
+      [{ role: 'member' }],
+      [PROJECT_ROW],
+      [{ id: PROJECT }],
+      [CONNECTION_ROW],
+      [{ taskId: 'task-1' }, { taskId: 'task-2' }],
+      [{ id: 'connection-1' }],
+    ]);
+
+    await service.removeConnection(ME, WORKSPACE, PROJECT, {
+      expectedConnectionId: CONNECTION_ROW.id,
+      expectedVersion: CONNECTION_ROW.version,
+    });
+
+    expect(projectRooms.emitGithubPullRequestsUpdated).toHaveBeenCalledWith(
+      PROJECT,
+      ['task-1', 'task-2'],
+    );
+  });
+
   it('refuses to connect a repository not returned for the verified installation', async () => {
     const { service } = setup([[PROJECT_ROW]]);
 
@@ -480,6 +512,8 @@ describe('GithubConnectionsService', () => {
         channelId: CHANNEL,
       }),
     ).resolves.toEqual({
+      id: CONNECTION_ROW.id,
+      version: CONNECTION_ROW.version,
       repository: REPOSITORY,
       channelId: CHANNEL,
       autoTransitions: {
@@ -572,14 +606,18 @@ describe('GithubConnectionsService', () => {
       ...WORKSPACE_LOCK_ANSWERS,
       [CONNECTION_ROW],
       STATUSES,
-      [{ ...CONNECTION_ROW, reopenedStatusId: null, updatedAt }],
+      [{ ...CONNECTION_ROW, version: 2, reopenedStatusId: null, updatedAt }],
     ]);
 
     await expect(
       service.updateConnection(ME, WORKSPACE, PROJECT, {
+        expectedConnectionId: CONNECTION_ROW.id,
+        expectedVersion: CONNECTION_ROW.version,
         autoTransitions: { reopenedStatusId: null },
       }),
     ).resolves.toEqual({
+      id: CONNECTION_ROW.id,
+      version: 2,
       repository: REPOSITORY,
       channelId: CHANNEL,
       autoTransitions: {
@@ -593,6 +631,7 @@ describe('GithubConnectionsService', () => {
     });
     const update = queries.find((query) => query.kind === 'update');
     expect(update?.args.set).toEqual({
+      version: 2,
       openedStatusId: STATUS_OPENED,
       reopenedStatusId: null,
       mergedStatusId: STATUS_DONE,
@@ -608,19 +647,66 @@ describe('GithubConnectionsService', () => {
       ...WORKSPACE_LOCK_ANSWERS,
       [CONNECTION_ROW],
       [{ id: 'channel-2' }],
-      [{ ...CONNECTION_ROW, channelId: 'channel-2', updatedAt }],
+      [{ ...CONNECTION_ROW, version: 2, channelId: 'channel-2', updatedAt }],
     ]);
 
     await expect(
       service.updateConnection(ME, WORKSPACE, PROJECT, {
+        expectedConnectionId: CONNECTION_ROW.id,
+        expectedVersion: CONNECTION_ROW.version,
         channelId: 'channel-2',
       }),
-    ).resolves.toMatchObject({ channelId: 'channel-2' });
+    ).resolves.toMatchObject({ channelId: 'channel-2', version: 2 });
     const update = queries.find((query) => query.kind === 'update');
     expect(update?.args.set).toEqual({
+      version: 2,
       channelId: 'channel-2',
       updatedAt: expect.any(Date),
     });
+  });
+
+  it('rejects a stale or replaced connection on update without writing', async () => {
+    const staleVersion = setup([
+      [PROJECT_ROW],
+      ...WORKSPACE_LOCK_ANSWERS,
+      [CONNECTION_ROW],
+    ]);
+    expect(
+      await errorOf(
+        staleVersion.service.updateConnection(ME, WORKSPACE, PROJECT, {
+          expectedConnectionId: CONNECTION_ROW.id,
+          expectedVersion: CONNECTION_ROW.version + 1,
+          channelId: 'channel-2',
+        }),
+      ),
+    ).toMatchObject({
+      status: 409,
+      body: { errorCode: 'github_connection_conflict' },
+    });
+    expect(staleVersion.queries.some((query) => query.kind === 'update')).toBe(
+      false,
+    );
+
+    const replaced = setup([
+      [PROJECT_ROW],
+      ...WORKSPACE_LOCK_ANSWERS,
+      [CONNECTION_ROW],
+    ]);
+    expect(
+      await errorOf(
+        replaced.service.updateConnection(ME, WORKSPACE, PROJECT, {
+          expectedConnectionId: 'previous-connection',
+          expectedVersion: CONNECTION_ROW.version,
+          channelId: 'channel-2',
+        }),
+      ),
+    ).toMatchObject({
+      status: 409,
+      body: { errorCode: 'github_connection_conflict' },
+    });
+    expect(replaced.queries.some((query) => query.kind === 'update')).toBe(
+      false,
+    );
   });
 
   it('rejects a foreign channel or status on update without writing', async () => {
@@ -633,6 +719,8 @@ describe('GithubConnectionsService', () => {
     expect(
       await errorOf(
         badChannel.service.updateConnection(ME, WORKSPACE, PROJECT, {
+          expectedConnectionId: CONNECTION_ROW.id,
+          expectedVersion: CONNECTION_ROW.version,
           channelId: 'foreign-channel',
         }),
       ),
@@ -653,6 +741,8 @@ describe('GithubConnectionsService', () => {
     expect(
       await errorOf(
         badStatus.service.updateConnection(ME, WORKSPACE, PROJECT, {
+          expectedConnectionId: CONNECTION_ROW.id,
+          expectedVersion: CONNECTION_ROW.version,
           autoTransitions: { closedStatusId: 'foreign-status' },
         }),
       ),
@@ -670,6 +760,8 @@ describe('GithubConnectionsService', () => {
     expect(
       await errorOf(
         missingUpdate.service.updateConnection(ME, WORKSPACE, PROJECT, {
+          expectedConnectionId: CONNECTION_ROW.id,
+          expectedVersion: CONNECTION_ROW.version,
           channelId: CHANNEL,
         }),
       ),
@@ -681,7 +773,10 @@ describe('GithubConnectionsService', () => {
     const missingRemove = setup([...WORKSPACE_LOCK_ANSWERS, []]);
     expect(
       await errorOf(
-        missingRemove.service.removeConnection(ME, WORKSPACE, PROJECT),
+        missingRemove.service.removeConnection(ME, WORKSPACE, PROJECT, {
+          expectedConnectionId: CONNECTION_ROW.id,
+          expectedVersion: CONNECTION_ROW.version,
+        }),
       ),
     ).toMatchObject({
       status: 404,
@@ -689,14 +784,56 @@ describe('GithubConnectionsService', () => {
     });
   });
 
+  it('rejects a stale or replaced connection on remove without deleting', async () => {
+    const staleVersion = setup([
+      ...WORKSPACE_LOCK_ANSWERS,
+      [{ ...CONNECTION_ROW, version: 2 }],
+    ]);
+    expect(
+      await errorOf(
+        staleVersion.service.removeConnection(ME, WORKSPACE, PROJECT, {
+          expectedConnectionId: CONNECTION_ROW.id,
+          expectedVersion: CONNECTION_ROW.version,
+        }),
+      ),
+    ).toMatchObject({
+      status: 409,
+      body: { errorCode: 'github_connection_conflict' },
+    });
+    expect(staleVersion.queries.some((query) => query.kind === 'delete')).toBe(
+      false,
+    );
+
+    const replaced = setup([...WORKSPACE_LOCK_ANSWERS, [CONNECTION_ROW]]);
+    expect(
+      await errorOf(
+        replaced.service.removeConnection(ME, WORKSPACE, PROJECT, {
+          expectedConnectionId: 'previous-connection',
+          expectedVersion: CONNECTION_ROW.version,
+        }),
+      ),
+    ).toMatchObject({
+      status: 409,
+      body: { errorCode: 'github_connection_conflict' },
+    });
+    expect(replaced.queries.some((query) => query.kind === 'delete')).toBe(
+      false,
+    );
+  });
+
   it('removes the project connection', async () => {
     const { service, queries } = setup([
       ...WORKSPACE_LOCK_ANSWERS,
+      [CONNECTION_ROW],
+      [],
       [{ id: 'connection-1' }],
     ]);
 
     await expect(
-      service.removeConnection(ME, WORKSPACE, PROJECT),
+      service.removeConnection(ME, WORKSPACE, PROJECT, {
+        expectedConnectionId: CONNECTION_ROW.id,
+        expectedVersion: CONNECTION_ROW.version,
+      }),
     ).resolves.toBeUndefined();
     expect(queries.some((query) => query.kind === 'delete')).toBe(true);
   });

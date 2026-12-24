@@ -12,6 +12,7 @@ import { ROUTES } from "@/shared/config";
 
 import { safeRelativePath } from "../lib/return-path";
 import { getAuthDestination } from "./auth-destination";
+import { clearSessionStorage } from "./handle-expired-session";
 import { loginRedirectTarget } from "./logout-redirect";
 
 export type AuthGuardMode = "protected" | "guest";
@@ -66,6 +67,11 @@ export function useAuthGuard(
       // loginRedirectTarget.
       if (redirectedRef.current) return;
       redirectedRef.current = true;
+      // Пассивное истечение сессии переводит guard в pending и размонтирует
+      // форму раньше её эффекта, поэтому черновики из sessionStorage очищаем
+      // здесь; признак явного выхода (logout redirect marker) не трогаем,
+      // поэтому не используем clearSession().
+      clearSessionStorage();
       const search = searchParams.toString();
       const currentPath =
         search.length > 0 ? `${pathname}?${search}` : pathname;
@@ -104,7 +110,7 @@ export function useAuthGuard(
       cancelled = true;
       // Cleanup сбрасывает флаг, чтобы повторный запуск эффекта мог заново
       // начать переход (иначе StrictMode-двойной эффект или смена session.data
-      // оставили гостя на «Загрузка…» навсегда).
+      // оставили гостя в состоянии загрузки навсегда).
       redirectedRef.current = false;
     };
   }, [

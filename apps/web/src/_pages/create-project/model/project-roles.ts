@@ -1,4 +1,9 @@
-import type { ProjectRole, WorkspaceRole } from "@/shared/api";
+import type { ProjectRole } from "@/shared/api";
+
+export {
+  PROJECT_CREATE_ALLOWED_ROLES,
+  canCreateProject,
+} from "@/features/auth";
 
 // Роли проекта для страницы создания проекта: подписи, список выбора и
 // проверка права создавать проект (docs/permissions.md). Без React и хуков.
@@ -26,16 +31,10 @@ function isProjectRole(value: string | null): value is ProjectRole {
   return PROJECT_ROLE_ITEMS.some((item) => item.value === value);
 }
 
-/** Создать проект вправе Owner и Admin; Member — нет («Создание проектов», docs/permissions.md). */
-function canCreateProject(role: WorkspaceRole | undefined): boolean {
-  return role === "owner" || role === "admin";
-}
-
 export {
   PROJECT_ROLE_LABELS,
   PROJECT_ROLE_ITEMS,
   DEFAULT_PROJECT_ROLE,
   isProjectRole,
-  canCreateProject,
 };
 export type { ProjectRoleItem };

@@ -22,6 +22,7 @@ describe('GithubApiClient', () => {
       private: isPrivate,
       default_branch: 'main',
       html_url: `https://github.com/octo/${name}`,
+      updated_at: '2026-12-22T11:00:00Z',
     });
 
     it('lists installation repositories for the user across pages', async () => {
@@ -48,6 +49,7 @@ describe('GithubApiClient', () => {
         isPrivate: true,
         defaultBranch: 'main',
         htmlUrl: 'https://github.com/octo/repo-1',
+        updatedAt: new Date('2026-12-22T11:00:00Z'),
       });
       expect(repositories[100]).toMatchObject({
         id: '101',

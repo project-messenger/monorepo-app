@@ -27,6 +27,9 @@
 события и webhook URL — в [ADR-0027](../docs/adr/0027-github-integration.md#github-app-и-секреты). Без полного набора
 настройки интеграции отвечают `configured: false`, а вход через GitHub продолжает работать.
 Не печатайте `docker compose config` без `--quiet`: там пароль БД и секреты API.
+Автодеплой скрывает вывод Docker Compose и передаёт в Actions только название команды при ошибке.
+При ошибке `Docker Compose config failed` проверьте `stack.env` и `api.env` в закрытом терминале на VDS:
+даже с `--quiet` Compose может вывести часть некорректной строки при разборе env-файла.
 Переменные терминала имеют приоритет над env-файлом.
 
 Публичные порты — SSH, HTTP и HTTPS (22/80/443). API, БД, Redis и мониторинг не публикуют свои порты.
@@ -126,8 +129,8 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
 4. Пакет `ghcr.io/project-messenger/monorepo-app-api` должен быть **Private**, связан с репозиторием,
    Actions должен иметь право публикации. Публикация использует `GITHUB_TOKEN`.
 
-[Workflow](../.github/workflows/deploy-dev.yml) запускается после успешного push-CI main,
-раз в 15 минут и вручную с main. PR не запускает деплой. Выбирается последний успешный push-CI
+[Workflow](../.github/workflows/deploy-dev.yml) запускается после успешного push-CI main
+и вручную с main. PR не запускает деплой. Выбирается последний успешный push-CI
 по `run_number`; образ получает SHA-тег и фиксируется по digest с проверкой revision label.
 Существующие SHA-теги не пересобираются; не удаляйте нужные для отката образы.
 
@@ -136,8 +139,8 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
 ошибки миграции. Неудачный health не запускает автоматический откат. Только транспортные ошибки SSH
 (код 255) повторяются до пяти раз; отказ удалённой команды или записи локального результата завершает workflow
 без немедленного повтора миграции.
-После недоступности VDS доставку восстанавливает очередная сверка. Расписание Actions может задерживаться
-или отключаться GitHub при неактивности репозитория.
+После сбоя SSH доставку опубликованного образа восстанавливает [таймер на VDS](#резервная-сверка-на-vds).
+Если публикация образа не удалась, повторите запуск workflow вручную с main.
 Если SHA и digest совпадают с последним успешным деплоем, команда проверяет состояние всех постоянных
 сервисов Compose, внешний readiness и фактический образ API.
 При успехе миграции, Compose up и reload Nginx пропускаются (`UNCHANGED_SHA`);
@@ -148,13 +151,47 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
 Долгую миграцию сначала проверьте отдельно и согласуйте изменение лимита; таймаут не откатывает
 уже применённые предыдущими деплоями миграции.
 
+### Резервная сверка на VDS
+
+Таймер systemd запускает ту же доверенную команду примерно через две минуты после загрузки VDS и
+каждые 15 минут. Для этого нужны исходящие подключения к GitHub и GHCR. Если образ для зелёного CI
+ещё публикуется, следующая сверка повторит попытку. Если другой деплой или откат уже держит
+`deploy.lock`, таймер сразу пропускает сверку. В этом случае `flock` возвращает код 75, который
+systemd считает штатным. Если блокировка свободна, сервис запускает `deploy.mts --locked deploy`
+под ней. Запуски через SSH и откат ждут освобождения блокировки.
+`/etc/messenger-dev/deploy-paused` приостанавливает оба способа доставки.
+
+Обновите доверенную команду из проверенного `main`, затем доставьте оба файла из
+[`deploy/dev/systemd/`](./dev/systemd/) на VDS. Из каталога с этими файлами выполните:
+
+```sh
+sudo systemd-analyze verify ./messenger-dev-deploy.service ./messenger-dev-deploy.timer
+sudo install -o root -g root -m 644 messenger-dev-deploy.service messenger-dev-deploy.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now messenger-dev-deploy.timer
+systemctl list-timers messenger-dev-deploy.timer
+```
+
+Если VDS уже загрузился больше двух минут назад, первая сверка может начаться сразу после включения.
+После запуска от таймера проверьте, что при актуальном здоровом релизе выведен `UNCHANGED_SHA`,
+а при доставке новой версии `current.json` содержит ожидаемый SHA и `/api/ready` отвечает успешно:
+
+```sh
+sudo journalctl -u messenger-dev-deploy.service -n 50 --no-pager
+sudo cat /var/lib/messenger-dev/current.json
+curl --fail https://95.182.102.76/api/ready
+```
+
+Только таймер на VDS выполняет плановые сверки.
+Для остановки будущих сверок на VDS выполните `sudo systemctl disable --now messenger-dev-deploy.timer`.
+
 ### Лимит GitHub API на VDS
 
 Команда на VDS запускается через `env -i` и выбирает успешный CI без `GH_TOKEN`; токен Actions
 ей не передаётся. Токен входа в GHCR используется Docker отдельно. Анонимный GitHub REST API имеет
 [лимит 60 запросов в час на исходящий IP](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-unauthenticated-users).
-Один выбор версии читает от одной до десяти страниц, поэтому четыре плановые сверки в час — это
-4–40 запросов, плюс ручные запуски и другие обращения с того же IP.
+Один выбор версии читает от одной до десяти страниц. При интервале 15 минут таймер расходует
+4–40 запросов в час. Учитывайте также запуски после CI, ручные запуски и другие обращения с того же IP.
 
 При исчерпании лимита выбор версии и workflow завершаются ошибкой до обновления контейнеров;
 следующая плановая сверка попробует снова. Для диагностики выполните **на VDS**:

@@ -9,6 +9,7 @@ import request from 'supertest';
 import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
+import { MessagesService } from './../src/conversations/messages.service.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
 import {
@@ -42,7 +43,7 @@ interface MessageBody {
   seq: string;
   changeSeq: string;
   clientId: string;
-  kind: 'user' | 'system';
+  kind: 'user' | 'system' | 'integration';
   userId: string | null;
   text: string;
   savedFrom: { conversationId: string; messageId: string } | null;
@@ -439,6 +440,68 @@ describe('Reply threads (e2e, PostgreSQL, Redis)', () => {
     ).toEqual({ ok: false, error: 'invalid_payload' });
     const response = await replies(owner, group.id, system.id).expect(404);
     expect(response.body).not.toHaveProperty('errorCode');
+  });
+
+  it('allows replies to an integration root and counts integration replies in the summary', async () => {
+    const group = await createGroup(owner, [ann.id]);
+    const messages = first.app.get(MessagesService);
+    const root = await db.transaction((tx) =>
+      messages.addIntegrationMessage(
+        tx,
+        group.id,
+        'PR по задаче SITE-1 открыт.',
+      ),
+    );
+    expect(root).toMatchObject({
+      kind: 'integration',
+      userId: null,
+      parentId: null,
+      text: 'PR по задаче SITE-1 открыт.',
+    });
+    const integrationReply = await db.transaction((tx) =>
+      messages.addIntegrationMessage(
+        tx,
+        group.id,
+        'Проверки PR по задаче SITE-1 завершены.',
+        root.id,
+      ),
+    );
+    expect(integrationReply.parentId).toBe(root.id);
+
+    const annTab = await socketOf(ann);
+    const reply = await sent(annTab, group.id, 'Посмотрю', root.id);
+    expect(reply).toMatchObject({
+      kind: 'user',
+      userId: ann.id,
+      parentId: root.id,
+    });
+
+    const page = await history(ann, group.id).expect(200);
+    const roots = (page.body as PageBody).messages;
+    expect(roots).toHaveLength(1);
+    expect(roots[0]).toMatchObject({
+      id: root.id,
+      kind: 'integration',
+      userId: null,
+      replyCount: 2,
+      lastReplyAt: reply.createdAt,
+      replyParticipantIds: [ann.id],
+    });
+    const thread = await replies(ann, group.id, root.id).expect(200);
+    expect((thread.body as PageBody).messages).toMatchObject([
+      {
+        id: integrationReply.id,
+        kind: 'integration',
+        userId: null,
+        parentId: root.id,
+      },
+      {
+        id: reply.id,
+        kind: 'user',
+        userId: ann.id,
+        parentId: root.id,
+      },
+    ]);
   });
 
   describe('message:send with parentId', () => {

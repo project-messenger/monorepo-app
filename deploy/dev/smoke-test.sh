@@ -31,6 +31,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
 cat > "$scratch/stack.env" <<EOF
 API_IMAGE=${KAN47_TEST_IMAGE:-messenger-api:kan47}
 API_DOMAIN=localhost
+API_ENV_FILE=$scratch/api.env
 CORS_ORIGIN=http://localhost:3000
 POSTGRES_DB=messenger
 POSTGRES_USER=messenger
@@ -46,6 +47,8 @@ GRAFANA_PUBLIC_PORT=:$https_port
 COMPOSE_PROJECT_NAME=$project
 EOF
 chmod 600 "$scratch/stack.env"
+printf '%s\n' 'GITHUB_WEBHOOK_SECRET=smoke-webhook-secret' > "$scratch/api.env"
+chmod 600 "$scratch/api.env"
 mail_hash=$(printf '%s' "$password" | openssl passwd -apr1 -stdin)
 printf 'dev:%s\n' "$mail_hash" > "$scratch/mail.htpasswd"
 printf 'user = "dev:%s"\n' "$password" > "$scratch/mail-curl.conf"
@@ -82,6 +85,30 @@ headers=$(curl --silent --show-error -D - -o /dev/null "http://localhost:$http_p
 [[ "$headers" == *'Location: https://localhost/api/health'* ]]
 test "$(curl --fail --silent http://localhost:$http_port/.well-known/acme-challenge/probe)" = acme-ok
 echo 'PASS: HTTPS with certificate verification, API health, CORS, HTTP redirect and ACME webroot'
+# The GitHub webhook route accepts up to 2 MB through Nginx instead of the default 1 MB.
+node -e '
+  const { createHmac } = require("node:crypto");
+  const { writeFileSync } = require("node:fs");
+  const body = JSON.stringify({ zen: "x".repeat(1_300_000) });
+  const signature = createHmac("sha256", "smoke-webhook-secret").update(body).digest("hex");
+  writeFileSync(process.argv[1], body);
+  writeFileSync(process.argv[2], `sha256=${signature}`);
+  writeFileSync(process.argv[3], JSON.stringify({ zen: "x".repeat(2_200_000) }));
+' "$scratch/webhook-ok.json" "$scratch/webhook-ok.sig" "$scratch/webhook-large.json"
+test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+  -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: ping' \
+  -H 'X-GitHub-Delivery: smoke-webhook-1' \
+  -H "X-Hub-Signature-256: $(cat "$scratch/webhook-ok.sig")" \
+  --data-binary @"$scratch/webhook-ok.json" \
+  "https://localhost:$https_port/api/github/webhooks")" = 200
+test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+  -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  --data-binary @"$scratch/webhook-large.json" \
+  "https://localhost:$https_port/api/github/webhooks")" = 413
+echo 'PASS: GitHub webhook accepts a 1.3 MB body through Nginx and rejects a body over 2 MB'
 test "$(curl --silent --cacert "$scratch/tls/fullchain.pem" -o /dev/null -w '%{http_code}' "https://localhost:$https_port/mail/")" = 401
 curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
   "https://localhost:$https_port/mail/api/v1/info" > /dev/null
