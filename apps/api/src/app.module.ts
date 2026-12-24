@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { AuthModule } from './auth/auth.module.js';
 import { envSchema } from './config/env.schema.js';
 import { DatabaseModule } from './database/database.module.js';
+import { GithubModule } from './github/github.module.js';
 import { HealthModule } from './health/health.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
@@ -30,6 +31,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     WorkspacesModule,
     ProjectsModule,
     TasksModule,
+    GithubModule,
     RealtimeModule,
   ],
 })

@@ -1,4 +1,9 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { defineConfig } from 'vitest/config';
+
+const githubAppPrivateKey = generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+}).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },
@@ -26,6 +31,17 @@ export default defineConfig({
       GITHUB_CLIENT_SECRET: 'test-github-client-secret',
       GITHUB_OAUTH_CALLBACK_URL:
         'http://localhost:3001/api/auth/github/callback',
+      // GitHub App integration (KAN-139, ADR-0027). The private key is made
+      // for this test process; GitHub is mocked and no real token is issued.
+      GITHUB_APP_ID: '123456',
+      GITHUB_APP_SLUG: 'messenger-test',
+      GITHUB_APP_PRIVATE_KEY: Buffer.from(githubAppPrivateKey, 'utf8').toString(
+        'base64',
+      ),
+      GITHUB_TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+      GITHUB_WEBHOOK_SECRET: 'test-github-webhook-secret',
+      GITHUB_LINK_CALLBACK_URL:
+        'http://localhost:3001/api/auth/github/link/callback',
     },
   },
 });

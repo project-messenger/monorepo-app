@@ -64,7 +64,7 @@ interface MessageBody {
   seq: string;
   changeSeq: string;
   clientId: string;
-  kind: 'user' | 'system';
+  kind: 'user' | 'system' | 'integration';
   userId: string | null;
   text: string;
   createdAt: string;
@@ -1628,6 +1628,7 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
     expect(doc.components.schemas.Message.properties.kind.enum).toEqual([
       'user',
       'system',
+      'integration',
     ]);
   });
 });

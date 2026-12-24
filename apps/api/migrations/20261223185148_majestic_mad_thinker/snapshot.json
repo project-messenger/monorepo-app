@@ -1,0 +1,351 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "f7fe1f9c-0214-495a-9083-a2e9a8ffd625",
+  "prevIds": [
+    "5af8727f-2c09-4e00-9b92-04230bc29361"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_request_check_notifications"
+      ],
+      "writes": [
+        "s|tbl|public.github_pull_request_check_notifications",
+        "n|tbl|public.github_pull_request_check_notifications",
+        "e|tbl|public.github_pull_request_check_notifications",
+        "n|rel|public.github_pull_request_check_notifications",
+        "n|type|public.github_pull_request_check_notifications",
+        "n|rel|public.github_pull_request_check_notifications_pkey",
+        "n|rel|public.github_pull_request_check_notifications_unique"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.github_checks_state"
+      ]
+    },
+    {
+      "statementType": "drop_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_requests"
+      ],
+      "writes": [
+        "s|ck|public.github_pull_requests.github_pull_requests_checks_notified_state_has_sha",
+        "n|ck|public.github_pull_requests.github_pull_requests_checks_notified_state_has_sha",
+        "e|ck|public.github_pull_requests.github_pull_requests_checks_notified_state_has_sha",
+        "n|con|public.github_pull_requests.github_pull_requests_checks_notified_state_has_sha"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public",
+        "e|col|public.github_pull_requests.checks_notified_state",
+        "e|col|public.github_pull_requests.checks_notified_sha"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_pull_requests",
+        "reopened_processed_at"
+      ],
+      "writes": [
+        "s|col|public.github_pull_requests.reopened_processed_at",
+        "n|col|public.github_pull_requests.reopened_processed_at",
+        "e|col|public.github_pull_requests.reopened_processed_at"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_pull_requests",
+        "closed_processed_at"
+      ],
+      "writes": [
+        "s|col|public.github_pull_requests.closed_processed_at",
+        "n|col|public.github_pull_requests.closed_processed_at",
+        "e|col|public.github_pull_requests.closed_processed_at"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_pull_requests",
+        "checks_notified_sha"
+      ],
+      "writes": [
+        "s|col|public.github_pull_requests.checks_notified_sha",
+        "n|col|public.github_pull_requests.checks_notified_sha",
+        "e|col|public.github_pull_requests.checks_notified_sha"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_pull_requests",
+        "checks_notified_state"
+      ],
+      "writes": [
+        "s|col|public.github_pull_requests.checks_notified_state",
+        "n|col|public.github_pull_requests.checks_notified_state",
+        "e|col|public.github_pull_requests.checks_notified_state"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_pull_request_check_notifications"
+      ],
+      "writes": [
+        "s|fk|public.github_pull_request_check_notifications.github_pull_request_check_notifications_pull_request_fk",
+        "n|fk|public.github_pull_request_check_notifications.github_pull_request_check_notifications_pull_request_fk",
+        "e|fk|public.github_pull_request_check_notifications.github_pull_request_check_notifications_pull_request_fk",
+        "n|con|public.github_pull_request_check_notifications.github_pull_request_check_notifications_pull_request_fk"
+      ],
+      "reads": [
+        "n|tbl|public.github_pull_request_check_notifications",
+        "n|sch|public",
+        "n|tbl|public.github_pull_requests",
+        "n|sch|public",
+        "n|col|public.github_pull_request_check_notifications.pull_request_id",
+        "n|col|public.github_pull_requests.id",
+        "e|uniqueness|public.github_pull_requests.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "github_pull_request_check_notifications",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "pull_request_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "head_sha",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "state",
+        "type": "github_checks_state",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_requests",
+        "name": "reopened_processed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_requests",
+        "name": "closed_processed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "github_pull_request_check_notifications_pull_request_fk",
+        "nameExplicit": true,
+        "columns": [
+          "pull_request_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "github_pull_requests",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "github_pull_request_check_notifications_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "github_pull_request_check_notifications_unique",
+        "nameExplicit": true,
+        "columns": [
+          "pull_request_id",
+          "head_sha",
+          "state"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "github_pull_request_check_notifications_final_state",
+        "value": "\"state\" <> 'pending'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_pull_request_check_notifications",
+        "name": "github_pull_request_check_notifications_head_sha_length",
+        "value": "char_length(\"head_sha\") BETWEEN 40 AND 64",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"github_pull_requests\",\"checks_notified_sha\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"github_pull_requests\",\"checks_notified_state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"github_pull_requests\",\"github_pull_requests_checks_notified_state_has_sha\"]"
+    }
+  ]
+}

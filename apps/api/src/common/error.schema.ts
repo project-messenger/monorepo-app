@@ -72,6 +72,51 @@ export const ErrorCodeSchema = z
     // Retry after `Retry-After` seconds; the X-RateLimit-* headers describe
     // the counter that ran out.
     'rate_limited',
+    // 503 on GitHub integration endpoints: the GitHub App server settings are
+    // missing, so the action cannot call GitHub (ADR-0027).
+    'github_not_configured',
+    // 503 on GitHub integration endpoints: GitHub API is unreachable, timed
+    // out or rate-limited; retry later (ADR-0027).
+    'github_unavailable',
+    // 403 on actions that need the user's GitHub account (listing installation
+    // repositories, connecting a repository, manual PR actions on a private
+    // repository): no linked GitHub account or its token cannot be refreshed
+    // (ADR-0027). Connect GitHub and retry.
+    'github_authorization_required',
+    // 403 on manual PR actions for a private repository: the user's GitHub
+    // token cannot read this repository (ADR-0027). Task PR details answer 200
+    // with `access: repository_access_denied` instead.
+    'github_repository_access_denied',
+    // 404 on changing/disconnecting the GitHub connection: the project has no
+    // connected repository (ADR-0027).
+    'github_not_connected',
+    // 409 on connecting a repository: this project already has one
+    // (ADR-0027).
+    'github_already_connected',
+    // 409 on connecting a repository: it is connected to another project;
+    // one repository may be connected to only one project (ADR-0027).
+    'github_repository_taken',
+    // 404 on listing installation repositories: no such installation, or it
+    // is not accessible to the current user through their GitHub token
+    // (ADR-0027).
+    'github_installation_not_found',
+    // 403 on listing installation repositories or connecting a repository:
+    // GitHub refused the current user's GitHub account access to this
+    // installation (ADR-0027). An ordinary 403 is not an outage or a rate
+    // limit; those stay 503 `github_unavailable`.
+    'github_installation_access_denied',
+    // 404 on connecting a repository: it is not in the installation or not
+    // accessible to the current user (ADR-0027).
+    'github_repository_not_found',
+    // 404 on manually linking a pull request: GitHub has no such PR in the
+    // connected repository (ADR-0027).
+    'github_pull_request_not_found',
+    // 400 on manually linking a PR: the value is not a GitHub pull request
+    // URL of the connected repository (ADR-0027).
+    'github_pull_request_url_invalid',
+    // 409 on manually linking a PR: it is already linked to this task
+    // (ADR-0027).
+    'github_pull_request_already_linked',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

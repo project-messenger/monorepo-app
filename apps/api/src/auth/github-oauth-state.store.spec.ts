@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CONSUME_GITHUB_LINK_STATE_SCRIPT,
   CONSUME_GITHUB_OAUTH_STATE_SCRIPT,
+  GITHUB_LINK_OAUTH_STATE_KEY_PREFIX,
   GITHUB_OAUTH_STATE_KEY_PREFIX,
   GithubOAuthStateStore,
+  SAVE_GITHUB_LINK_STATE_SCRIPT,
   SAVE_GITHUB_OAUTH_STATE_SCRIPT,
+  githubLinkOAuthStateKey,
   githubOAuthStateKey,
   type GithubOAuthStateLogger,
   type GithubOAuthStateRedisClient,
@@ -33,6 +37,15 @@ class FakeRedisClient implements GithubOAuthStateRedisClient {
     }
     if (script === CONSUME_GITHUB_OAUTH_STATE_SCRIPT) {
       return this.values.delete(options.keys[0]) ? 1 : 0;
+    }
+    if (script === SAVE_GITHUB_LINK_STATE_SCRIPT) {
+      this.values.set(options.keys[0], options.arguments[1]);
+      return 1;
+    }
+    if (script === CONSUME_GITHUB_LINK_STATE_SCRIPT) {
+      if (this.values.get(options.keys[0]) !== options.arguments[0]) return 0;
+      this.values.delete(options.keys[0]);
+      return 1;
     }
     throw new Error('Unexpected script');
   };
@@ -111,6 +124,22 @@ describe('GithubOAuthStateStore', () => {
       CONSUME_GITHUB_OAUTH_STATE_SCRIPT,
       { keys: [key], arguments: [] },
     );
+  });
+
+  it('binds a link state to the user who started it and consumes it once', async () => {
+    const { store } = setup();
+    const user = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
+    const other = '0b8f3c52-6a1e-4c1d-9f2a-5e7b8c9d0a1b';
+
+    await expect(store.saveLink(STATE, user, 600_000)).resolves.toBe(true);
+    const key = githubLinkOAuthStateKey(STATE);
+    expect(key).toMatch(
+      new RegExp(`^${GITHUB_LINK_OAUTH_STATE_KEY_PREFIX}[0-9a-f]{64}$`),
+    );
+    expect(key).not.toContain(STATE);
+    await expect(store.consumeLink(STATE, other)).resolves.toBe(false);
+    await expect(store.consumeLink(STATE, user)).resolves.toBe(true);
+    await expect(store.consumeLink(STATE, user)).resolves.toBe(false);
   });
 
   it('fails closed when connecting fails, warns without the state and retries later', async () => {

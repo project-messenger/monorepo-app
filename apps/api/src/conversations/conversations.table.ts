@@ -168,6 +168,9 @@ export const conversations = pgTable(
     // A task's source points at one channel conversation with its kind, so
     // PostgreSQL needs the pair to be unique (KAN-122).
     unique('conversations_id_kind_unique').on(t.id, t.kind),
+    // A project's GitHub connection points at a channel of the same project
+    // (KAN-139, ADR-0027): the pair is the target of its composite FK.
+    unique('conversations_id_project_id_unique').on(t.id, t.projectId),
     // One self chat per user in a workspace (KAN-108). Groups and other kinds
     // are outside the predicate, so a user may own many groups.
     uniqueIndex('conversations_self_unique')
@@ -307,11 +310,11 @@ export const messages = pgTable(
       'messages_saved_from_pair',
       sql`(${t.savedFromConversationId} IS NULL) = (${t.savedFromMessageId} IS NULL)`,
     ),
-    // A user message has an author; a system message has none.
+    // A user message has an author; system and integration messages have none.
     check(
       'messages_author_by_kind',
       sql`(${t.kind} = 'user' AND ${t.userId} IS NOT NULL)
-        OR (${t.kind} = 'system' AND ${t.userId} IS NULL)`,
+        OR (${t.kind} IN ('system', 'integration') AND ${t.userId} IS NULL)`,
     ),
     // History pages by `seq`; unique also catches a counter bug.
     uniqueIndex('messages_conversation_seq_unique').on(t.conversationId, t.seq),
