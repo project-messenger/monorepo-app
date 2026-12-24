@@ -281,9 +281,12 @@ export class BoardService {
         }
         // A selected GitHub auto-transition would block the delete with a
         // foreign key error; the rule becomes "do not change" (KAN-139).
+        // Clearing a rule changes saved connection settings, so bump version
+        // in the same transaction to invalidate stale settings requests (KAN-145).
         await tx
           .update(githubConnections)
           .set({
+            version: sql`${githubConnections.version} + 1`,
             openedStatusId: sql`CASE WHEN ${githubConnections.openedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.openedStatusId} END`,
             reopenedStatusId: sql`CASE WHEN ${githubConnections.reopenedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.reopenedStatusId} END`,
             mergedStatusId: sql`CASE WHEN ${githubConnections.mergedStatusId} = ${columnId} THEN NULL ELSE ${githubConnections.mergedStatusId} END`,

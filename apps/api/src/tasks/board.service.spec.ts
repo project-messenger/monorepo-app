@@ -314,6 +314,7 @@ describe('BoardService', () => {
 
       expect(writes().map((query) => query.kind)).toEqual(['update', 'delete']);
       expect(writes()[0].args.set).toMatchObject({
+        version: expect.anything(),
         openedStatusId: expect.anything(),
         reopenedStatusId: expect.anything(),
         mergedStatusId: expect.anything(),
