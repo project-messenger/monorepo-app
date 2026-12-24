@@ -5,8 +5,6 @@ on:
     workflows: [Monorepo CI]
     types: [completed]
     branches: [main]
-  schedule:
-    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
