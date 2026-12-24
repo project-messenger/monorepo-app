@@ -827,11 +827,11 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     }
   });
 
-  it('clears a GitHub auto-transition when its board column is deleted', async () => {
+  it('clears a GitHub auto-transition and bumps the connection version when its board column is deleted', async () => {
     const project = await createProject();
     await linkGithub(adminCookie, defaultHandlerWithRepos());
     mockGithub(defaultHandlerWithRepos());
-    await signedIn()
+    const created = await signedIn()
       .post(`${project.github}/connection`)
       .send({
         installationId: INSTALLATION_ID,
@@ -845,11 +845,30 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       .expect(204);
 
     const settings = await signedIn().get(project.github).expect(200);
-    expect(settings.body.connection.autoTransitions).toEqual({
-      openedStatusId: null,
-      reopenedStatusId: null,
-      mergedStatusId: project.doneStatusId,
-      closedStatusId: null,
+    expect(settings.body.connection).toMatchObject({
+      id: created.body.id,
+      version: created.body.version + 1,
+      autoTransitions: {
+        openedStatusId: null,
+        reopenedStatusId: null,
+        mergedStatusId: project.doneStatusId,
+        closedStatusId: null,
+      },
+    });
+
+    const staleDelete = await signedIn()
+      .delete(`${project.github}/connection`)
+      .query({
+        expectedConnectionId: created.body.id,
+        expectedVersion: created.body.version,
+      })
+      .expect(409);
+    expect(staleDelete.body.errorCode).toBe('github_connection_conflict');
+
+    const afterConflict = await signedIn().get(project.github).expect(200);
+    expect(afterConflict.body.connection).toMatchObject({
+      id: created.body.id,
+      version: created.body.version + 1,
     });
   });
 

@@ -39,8 +39,10 @@ export const githubConnections = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     projectId: uuid('project_id').notNull(),
     // Optimistic concurrency version of the connection (KAN-145): starts at
-    // 1 and increments on every change of the row. PATCH and DELETE compare
-    // the expected connection id and version under the project lock.
+    // 1 and increments on settings changes (PATCH and clearing transition
+    // rules on column delete), not on webhook metadata/visibility updates.
+    // PATCH and DELETE compare the expected connection id and version under
+    // the project lock.
     version: integer('version').notNull().default(1),
     installationId: bigint('installation_id', { mode: 'string' }).notNull(),
     repositoryId: bigint('repository_id', { mode: 'string' }).notNull(),

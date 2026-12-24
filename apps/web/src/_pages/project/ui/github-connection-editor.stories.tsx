@@ -3,6 +3,7 @@ import { delay, http, HttpResponse } from "msw";
 
 import { createMswLoader } from "../../../../.storybook/msw-loader";
 
+import { useGithubControllerFindSettings } from "@/shared/api";
 import { GithubAccountCard } from "./github-account-card";
 import {
   GithubConnectionEditor,
@@ -33,13 +34,19 @@ type GithubConnectionEditorPreviewProps = Omit<
 function GithubConnectionEditorPreview(
   props: GithubConnectionEditorPreviewProps,
 ) {
+  const { workspaceId, projectId, connection: initialConnection } = props;
+  const settingsQuery = useGithubControllerFindSettings(workspaceId, projectId);
+  const connection = settingsQuery.data?.connection ?? initialConnection;
+
   return (
     <GithubConnectionEditor
+      key={`${connection.id}:${connection.version}`}
       {...props}
+      connection={connection}
       accountCard={
         <GithubAccountCard
-          workspaceId={props.workspaceId}
-          projectId={props.projectId}
+          workspaceId={workspaceId}
+          projectId={projectId}
           viewer={{ githubLogin: "octocat" }}
           canLink
         />
@@ -77,6 +84,7 @@ export const Default: Story = {
 export const Loading: Story = {
   loaders: [
     createMswLoader(
+      ...createGithubStoryApiHandlers(),
       http.get(githubStoryApi.channels, async () => {
         await delay("infinite");
         return HttpResponse.json([]);
@@ -92,6 +100,7 @@ export const Loading: Story = {
 export const Error: Story = {
   loaders: [
     createMswLoader(
+      ...createGithubStoryApiHandlers(),
       githubInternalErrorHandler(githubStoryApi.channels),
       githubInternalErrorHandler(githubStoryApi.statuses),
     ),
@@ -100,6 +109,10 @@ export const Error: Story = {
 
 export const EmptyChannels: Story = {
   loaders: [
-    createMswLoader(githubChannelsHandler([]), githubStatusesHandler()),
+    createMswLoader(
+      ...createGithubStoryApiHandlers(),
+      githubChannelsHandler([]),
+      githubStatusesHandler(),
+    ),
   ],
 };

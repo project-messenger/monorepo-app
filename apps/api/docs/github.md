@@ -16,14 +16,15 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   a transition, omitted PATCH fields stay unchanged; unique violations map to
   `github_already_connected` / `github_repository_taken`. PATCH (body) and DELETE (query) require
   `expectedConnectionId` and `expectedVersion`; a mismatch under the locked row is `409 github_connection_conflict`
-  with no writes or deletes. PATCH increments `version`; webhook metadata/visibility updates do not (KAN-145).
+  with no writes or deletes. PATCH increments `version`; clearing transition rules when a column is deleted
+  increments it in the same transaction; webhook metadata/visibility updates do not (KAN-145).
 - Repository metadata (`id`, `full_name`, `is_private`, `default_branch`, `html_url`) comes from GitHub after
   verifying the installation with the current user's token (`GET /user/installations`,
   `GET /user/installations/{id}/repositories`), never from the request body alone. `installation_id` from the Setup
   URL is untrusted.
 - On create, defaults are «На проверке» for opened/reopened, «Готово» for merged, `closedStatusId = null`; names
   match case-insensitively after trim. Missing defaults stay `null` («Не менять»). Deleting a board column clears
-  matching transition ids in the same transaction (KAN-121).
+  matching transition ids and increments `version` in the same transaction (KAN-121, KAN-145).
 - Private repository access is checked with the user's own token and the immutable GitHub repository id
   (`GithubRepositoryAccessService`); public metadata stays readable by project members. Missing authorization is
   `403 github_authorization_required`; a plain GitHub 403/404 is an access result, while other GitHub failures and
