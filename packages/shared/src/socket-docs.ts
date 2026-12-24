@@ -16,6 +16,10 @@ import {
   TaskMoveResultSchema,
 } from "./schemas/task.ts";
 import {
+  TypingChangedPayloadSchema,
+  TypingSetPayloadSchema,
+} from "./schemas/typing.ts";
+import {
   SocketExceptionSchema,
   type ClientToServerEvents,
   type ServerToClientEvents,
@@ -40,15 +44,21 @@ type ClientEventDoc<K extends keyof ClientToServerEvents> = {
     /** Descriptions of the schema's top-level fields, by field name. */
     fields: Readonly<Record<string, string>>;
   };
-  ack: {
-    schema: ZodType<Parameters<Parameters<ClientToServerEvents[K]>[1]>[0]>;
-    typeName: string;
-    /** Descriptions of the `ok: true` branch's fields, by field name. */
-    fields: Readonly<Record<string, string>>;
-    /** Descriptions of the `ok: false` branch's error codes. */
-    errorDescriptions?: Readonly<Record<string, string>>;
-  };
-};
+} & (Parameters<ClientToServerEvents[K]> extends [
+  unknown,
+  (answer: infer Ack) => void,
+]
+  ? {
+      ack: {
+        schema: ZodType<Ack>;
+        typeName: string;
+        /** Descriptions of the `ok: true` branch's fields, by field name. */
+        fields: Readonly<Record<string, string>>;
+        /** Descriptions of the `ok: false` branch's error codes. */
+        errorDescriptions?: Readonly<Record<string, string>>;
+      };
+    }
+  : { ack?: never });
 
 type ServerEventDoc<K extends keyof ServerToClientEvents> = {
   summary: string;
@@ -148,6 +158,25 @@ export const clientToServerEventDocs = {
       errorDescriptions: syncMessageErrorDescriptions,
     },
   },
+  "typing:set": {
+    summary:
+      "Сообщить, что пользователь печатает или перестал печатать в переписке. Событие эфемерное, в БД не сохраняется, отправляется без ack.",
+    notes: [
+      "Отправляется без ack: сервер не отвечает ни при успехе, ни при отказе (неверный payload, нет доступа или переписка только для чтения).",
+      "Сервер проверяет доступ к переписке так же, как `message:send` (включая `read_only` для DM, где собеседник вышел из пространства), и при отказе ничего не рассылает.",
+      "`typing:changed` получают все остальные сокеты в комнате `chat:<conversationId>`, кроме отправившего: другие участники и другие вкладки того же пользователя. Отправляющий сокет не получает ни `typing:changed`, ни ack.",
+      "В БД ничего не пишется, `seq` и `changeSeq` не меняются, в `message:sync` событие не попадает; повторная или задержанная доставка не критична.",
+      "Ограничение частоты отправки и локальный таймаут индикатора — на стороне фронтенда.",
+    ],
+    payload: {
+      schema: TypingSetPayloadSchema,
+      typeName: "TypingSetPayload",
+      fields: {
+        conversationId: "Id переписки.",
+        isTyping: "`true` — начал печатать, `false` — перестал печатать.",
+      },
+    },
+  },
 } satisfies { [K in keyof ClientToServerEvents]: ClientEventDoc<K> };
 
 export const serverToClientEventDocs = {
@@ -187,6 +216,24 @@ export const serverToClientEventDocs = {
         replyParticipantIds:
           "Для корня — уникальные `userId` авторов ответов, от недавних к ранним; у ответа всегда `[]`.",
         createdAt: "Время создания, ISO 8601.",
+      },
+    },
+  },
+  "typing:changed": {
+    summary: "Пользователь печатает или перестал печатать в переписке.",
+    notes: [
+      "Приходит сокетам комнаты `chat:<conversationId>`, кроме сокета, отправившего `typing:set`; другие вкладки этого же пользователя его тоже получают.",
+      "`typing:set` отправляется без ack: отправивший сокет не получает ни ответа на событие, ни `typing:changed`.",
+      "Событие эфемерное: не сохраняется в БД, не меняет `seq`/`changeSeq` и не приходит в `message:sync`; после переподключения не восстанавливается.",
+      "Повторная или задержанная доставка не критична: клиент сбрасывает индикатор по локальному таймауту.",
+    ],
+    payload: {
+      schema: TypingChangedPayloadSchema,
+      typeName: "TypingChangedPayload",
+      fields: {
+        conversationId: "Id переписки.",
+        userId: "Id пользователя, который печатает.",
+        isTyping: "`true` — печатает, `false` — перестал печатать.",
       },
     },
   },
