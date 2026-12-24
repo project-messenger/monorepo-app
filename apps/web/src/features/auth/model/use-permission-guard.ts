@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useParams, useRouter } from "next/navigation";
 
@@ -17,18 +17,22 @@ export type PermissionGuardState =
   | { kind: "denied" }
   | { kind: "allowed" };
 
-// Любая роль из кэша (достаточная и недостаточная) не даёт решения до
-// завершения свежей перепроверки после монтирования (включая уже идущий
-// запрос). При достаточной роли-кэше доступ сохраняется только при временной
-// ошибке фонового обновления (сеть/408/429/5xx); 401 и прочие не-временные
-// 4xx → error, 403/404 → denied (редирект на 403). При недостаточной роли
-// ошибка свежей проверки → error, не 403.
+// При первоначальной проверке кэш только удерживает loader до
+// `isFetchedAfterMount`: доступ выдаётся лишь после успешной свежей проверки
+// с достаточной ролью. Ошибка первоначальной проверки: 403/404 → denied,
+// остальные (включая 500, сеть, 408/429/401) → error. Сохранение доступа при
+// временной ошибке (сеть/408/429/5xx) работает только при фоновой
+// перепроверке уже открытой страницы: 403/404 → denied, 401 и прочие
+// не-временные 4xx → error. При недостаточной роли успешной проверки → denied.
 export function usePermissionGuard(
   allowedRoles: readonly WorkspaceRole[],
 ): PermissionGuardState {
   const params = useParams();
   const router = useRouter();
   const redirectedRef = useRef(false);
+  const [openedWorkspaceId, setOpenedWorkspaceId] = useState<string | null>(
+    null,
+  );
   const rawWorkspaceId = params.workspaceId;
   const workspaceId =
     typeof rawWorkspaceId === "string" && rawWorkspaceId.length > 0
@@ -45,6 +49,12 @@ export function usePermissionGuard(
   });
 
   const role = workspaceQuery.data?.role;
+  const errorStatus: number | null =
+    workspaceQuery.isError && workspaceQuery.error instanceof ApiError
+      ? workspaceQuery.error.status
+      : null;
+  const isAlreadyOpened =
+    workspaceId !== null && openedWorkspaceId === workspaceId;
   let state: PermissionGuardState;
   if (workspaceId === null) {
     state = { kind: "error" };
@@ -54,32 +64,38 @@ export function usePermissionGuard(
     // Любая роль из кэша не даёт решения до завершения свежей перепроверки
     // после монтирования (включая уже идущий запрос).
     state = { kind: "loading" };
-  } else if (allowedRoles.includes(role)) {
-    // Достаточная роль остаётся доступной только при временной ошибке
-    // фонового обновления (сеть/408/429/5xx) после проверки. 401 и прочие
-    // не-временные 4xx → error (fail closed, без редиректа), 403/404 → denied.
-    const refetchErrorStatus: number | null =
-      workspaceQuery.isError && workspaceQuery.error instanceof ApiError
-        ? workspaceQuery.error.status
-        : null;
-    if (
-      refetchErrorStatus === null ||
-      refetchErrorStatus >= 500 ||
-      refetchErrorStatus === 408 ||
-      refetchErrorStatus === 429
-    ) {
-      state = { kind: "allowed" };
-    } else if (refetchErrorStatus === 403 || refetchErrorStatus === 404) {
+  } else if (workspaceQuery.isError && !isAlreadyOpened) {
+    // Ошибка первоначальной проверки: children ещё не открыты, доступ по
+    // кэшу не выдаётся ни при 500, ни при сети/408/429/401.
+    if (errorStatus === 403 || errorStatus === 404) {
       state = { kind: "denied" };
     } else {
       state = { kind: "error" };
     }
   } else if (workspaceQuery.isError) {
-    // Если свежая перепроверка недостаточной роли упала, показываем ошибку,
-    // а не 403.
-    state = { kind: "error" };
+    // Ошибка фонового refetch уже открытой страницы: доступ сохраняется
+    // только при временной ошибке (сеть/408/429/5xx).
+    if (
+      errorStatus === null ||
+      errorStatus >= 500 ||
+      errorStatus === 408 ||
+      errorStatus === 429
+    ) {
+      state = { kind: "allowed" };
+    } else if (errorStatus === 403 || errorStatus === 404) {
+      state = { kind: "denied" };
+    } else {
+      state = { kind: "error" };
+    }
+  } else if (allowedRoles.includes(role)) {
+    state = { kind: "allowed" };
   } else {
     state = { kind: "denied" };
+  }
+
+  const nextOpenedWorkspaceId = state.kind === "allowed" ? workspaceId : null;
+  if (nextOpenedWorkspaceId !== openedWorkspaceId) {
+    setOpenedWorkspaceId(nextOpenedWorkspaceId);
   }
 
   useEffect(() => {

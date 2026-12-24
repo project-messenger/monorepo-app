@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ERROR_TEXT } from "../config/guard-messages";
 import { PermissionGuard } from "./permission-guard";
-import { getWorkspacesControllerFindOneQueryKey } from "@/shared/api";
+import { ApiError, getWorkspacesControllerFindOneQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
 
@@ -223,7 +223,7 @@ describe("PermissionGuard", () => {
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
   });
 
-  it("сохраняет доступ по кэшированной роли при ошибке фонового обновления", async () => {
+  it("показывает ошибку и не монтирует страницу при 500 первоначальной проверки по кэшу", async () => {
     const protectedEffect = vi.fn();
     const { releaseResponse, started } = deferredWorkspaceResponse(
       500,
@@ -245,19 +245,20 @@ describe("PermissionGuard", () => {
 
     releaseResponse();
 
-    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
-    expect(protectedEffect).toHaveBeenCalledTimes(1);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
 
     const queryState = queryClient.getQueryState(
       getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
     );
     expect(queryState?.status).toBe("error");
     expect(queryState?.data).toMatchObject({ id: WORKSPACE_A, role: "owner" });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
-  it("не сохраняет доступ по кэшированной роли при 403 фонового обновления", async () => {
+  it("не сохраняет доступ по кэшированной роли при 403 первоначальной проверки", async () => {
     const protectedEffect = vi.fn();
     const { releaseResponse, started } = deferredWorkspaceResponse(
       403,
@@ -287,7 +288,7 @@ describe("PermissionGuard", () => {
     expect(protectedEffect).not.toHaveBeenCalled();
   });
 
-  it("не сохраняет доступ по кэшированной роли при 401 фонового обновления", async () => {
+  it("не сохраняет доступ по кэшированной роли при 401 первоначальной проверки", async () => {
     const protectedEffect = vi.fn();
     const { releaseResponse, started } = deferredWorkspaceResponse(
       401,
@@ -316,7 +317,7 @@ describe("PermissionGuard", () => {
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
-  it("не сохраняет доступ по кэшированной роли при 404 фонового обновления", async () => {
+  it("не сохраняет доступ по кэшированной роли при 404 первоначальной проверки", async () => {
     const protectedEffect = vi.fn();
     const { releaseResponse, started } = deferredWorkspaceResponse(
       404,
@@ -346,7 +347,7 @@ describe("PermissionGuard", () => {
     expect(protectedEffect).not.toHaveBeenCalled();
   });
 
-  it("показывает ошибку вместо сохранения доступа при прочих не-временных 4xx фонового обновления", async () => {
+  it("показывает ошибку вместо сохранения доступа при прочих не-временных 4xx первоначальной проверки", async () => {
     const protectedEffect = vi.fn();
     const { releaseResponse, started } = deferredWorkspaceResponse(410, "Gone");
     const queryClient = createQueryClient();
@@ -372,7 +373,7 @@ describe("PermissionGuard", () => {
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
-  it("сохраняет доступ по кэшированной роли при временной 429 фонового обновления", async () => {
+  it("показывает ошибку и не монтирует страницу при 429 первоначальной проверки по кэшу", async () => {
     const protectedEffect = vi.fn();
     const { releaseResponse, started } = deferredWorkspaceResponse(
       429,
@@ -394,15 +395,16 @@ describe("PermissionGuard", () => {
 
     releaseResponse();
 
-    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
-    expect(protectedEffect).toHaveBeenCalledTimes(1);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
 
     const queryState = queryClient.getQueryState(
       getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
     );
     expect(queryState?.status).toBe("error");
     expect(queryState?.data).toMatchObject({ id: WORKSPACE_A, role: "owner" });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
@@ -578,5 +580,322 @@ describe("PermissionGuard", () => {
     expect(protectedEffect).toHaveBeenCalledTimes(1);
     expect(replaceMock).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([500, 429] as const)(
+    "сохраняет доступ при фоновой ошибке %i уже открытой страницы",
+    async (status) => {
+      const protectedEffect = vi.fn();
+      mockWorkspace(WORKSPACE_A, "owner");
+      const { queryClient } = renderGuard(
+        <ProtectedContent onMount={protectedEffect} />,
+      );
+
+      expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+      expect(protectedEffect).toHaveBeenCalledTimes(1);
+
+      server.use(
+        http.get(workspaceUrl(WORKSPACE_A), () =>
+          HttpResponse.json(
+            { statusCode: status, message: "Error" },
+            { status },
+          ),
+        ),
+      );
+
+      await act(async () => {
+        await queryClient.refetchQueries({
+          queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+        });
+      });
+
+      const queryState = queryClient.getQueryState(
+        getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      );
+      expect(queryState?.status).toBe("error");
+      expect(queryState?.data).toMatchObject({
+        id: WORKSPACE_A,
+        role: "owner",
+      });
+      expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
+      expect(protectedEffect).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(replaceMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([403, 404] as const)(
+    "перенаправляет на 403 при фоновой ошибке %i уже открытой страницы",
+    async (status) => {
+      const protectedEffect = vi.fn();
+      mockWorkspace(WORKSPACE_A, "owner");
+      const { queryClient } = renderGuard(
+        <ProtectedContent onMount={protectedEffect} />,
+      );
+
+      expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+      expect(protectedEffect).toHaveBeenCalledTimes(1);
+
+      server.use(
+        http.get(workspaceUrl(WORKSPACE_A), () =>
+          HttpResponse.json(
+            { statusCode: status, message: "Error" },
+            { status },
+          ),
+        ),
+      );
+
+      await act(async () => {
+        await queryClient.refetchQueries({
+          queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+        });
+      });
+
+      await waitFor(() =>
+        expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED),
+      );
+      expect(replaceMock).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+      expect(protectedEffect).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("показывает ошибку и размонтирует контент при фоновой 401 уже открытой страницы", async () => {
+    const protectedEffect = vi.fn();
+    mockWorkspace(WORKSPACE_A, "owner");
+    const { queryClient } = renderGuard(
+      <ProtectedContent onMount={protectedEffect} />,
+    );
+
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
+
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json(
+          { statusCode: 401, message: "Error" },
+          { status: 401 },
+        ),
+      ),
+    );
+
+    await act(async () => {
+      await queryClient.refetchQueries({
+        queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      });
+    });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403] as const)(
+    "не переоткрывает закрытую страницу при последующей временной ошибке после фоновой %i",
+    async (firstStatus) => {
+      const protectedEffect = vi.fn();
+      mockWorkspace(WORKSPACE_A, "owner");
+      const { queryClient } = renderGuard(
+        <ProtectedContent onMount={protectedEffect} />,
+      );
+
+      expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+      expect(protectedEffect).toHaveBeenCalledTimes(1);
+
+      server.use(
+        http.get(workspaceUrl(WORKSPACE_A), () =>
+          HttpResponse.json(
+            { statusCode: firstStatus, message: "Error" },
+            { status: firstStatus },
+          ),
+        ),
+      );
+
+      await act(async () => {
+        await queryClient.refetchQueries({
+          queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+        });
+      });
+
+      const firstQueryState = queryClient.getQueryState(
+        getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      );
+      expect(firstQueryState?.status).toBe("error");
+      expect(firstQueryState?.error).toBeInstanceOf(ApiError);
+      expect(firstQueryState?.error).toMatchObject({ status: firstStatus });
+
+      if (firstStatus === 401) {
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(ERROR_TEXT);
+        expect(replaceMock).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED),
+        );
+      }
+      expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+      expect(protectedEffect).toHaveBeenCalledTimes(1);
+
+      for (const status of [500, 429] as const) {
+        server.use(
+          http.get(workspaceUrl(WORKSPACE_A), () =>
+            HttpResponse.json(
+              { statusCode: status, message: "Error" },
+              { status },
+            ),
+          ),
+        );
+
+        await act(async () => {
+          await queryClient.refetchQueries({
+            queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+          });
+        });
+
+        const queryState = queryClient.getQueryState(
+          getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+        );
+        expect(queryState?.status).toBe("error");
+        expect(queryState?.error).toBeInstanceOf(ApiError);
+        expect(queryState?.error).toMatchObject({ status });
+        expect(queryState?.data).toMatchObject({ role: "owner" });
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(ERROR_TEXT);
+        expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+        expect(protectedEffect).toHaveBeenCalledTimes(1);
+        if (firstStatus === 401) {
+          expect(replaceMock).not.toHaveBeenCalled();
+        } else {
+          expect(replaceMock).toHaveBeenCalledTimes(1);
+        }
+      }
+    },
+  );
+
+  it("сохраняет доступ при фоновой сетевой ошибке уже открытой страницы", async () => {
+    const protectedEffect = vi.fn();
+    mockWorkspace(WORKSPACE_A, "owner");
+    const { queryClient } = renderGuard(
+      <ProtectedContent onMount={protectedEffect} />,
+    );
+
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
+
+    server.use(http.get(workspaceUrl(WORKSPACE_A), () => HttpResponse.error()));
+
+    await act(async () => {
+      await queryClient.refetchQueries({
+        queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      });
+    });
+
+    const queryState = queryClient.getQueryState(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+    );
+    expect(queryState?.status).toBe("error");
+    expect(queryState?.error).toBeInstanceOf(Error);
+    expect(queryState?.error).not.toBeInstanceOf(ApiError);
+    expect(queryState?.data).toMatchObject({ role: "owner" });
+    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("показывает ошибку и не монтирует страницу при сетевой ошибке первоначальной проверки по кэшу", async () => {
+    const protectedEffect = vi.fn();
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+    server.use(http.get(workspaceUrl(WORKSPACE_A), () => HttpResponse.error()));
+
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
+    const queryState = queryClient.getQueryState(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+    );
+    expect(queryState?.status).toBe("error");
+    expect(queryState?.error).toBeInstanceOf(Error);
+    expect(queryState?.error).not.toBeInstanceOf(ApiError);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("повторно проверяет права при возврате в уже открытое пространство", async () => {
+    let releaseWorkspaceB!: () => void;
+    let notifyWorkspaceBStarted!: () => void;
+    const workspaceBResponse = new Promise<void>((resolve) => {
+      releaseWorkspaceB = resolve;
+    });
+    const workspaceBStarted = new Promise<void>((resolve) => {
+      notifyWorkspaceBStarted = resolve;
+    });
+
+    mockWorkspace(WORKSPACE_A, "owner");
+    const protectedEffect = vi.fn();
+    const { queryClient, rerender } = renderGuard(
+      <ProtectedContent onMount={protectedEffect} />,
+    );
+
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
+
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_B), async () => {
+        notifyWorkspaceBStarted();
+        await workspaceBResponse;
+        return HttpResponse.json({
+          id: WORKSPACE_B,
+          name: "Orbital",
+          role: "owner",
+        });
+      }),
+    );
+
+    workspaceId = WORKSPACE_B;
+    rerender(
+      guardTree(queryClient, <ProtectedContent onMount={protectedEffect} />),
+    );
+
+    await workspaceBStarted;
+    expectLoader();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+
+    server.use(
+      http.get(workspaceUrl(WORKSPACE_A), () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    workspaceId = WORKSPACE_A;
+    rerender(
+      guardTree(queryClient, <ProtectedContent onMount={protectedEffect} />),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
+    const queryState = queryClient.getQueryState(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+    );
+    expect(queryState?.status).toBe("error");
+    expect(queryState?.error).toBeInstanceOf(ApiError);
+    expect(queryState?.error).toMatchObject({ status: 500 });
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
+    expect(replaceMock).not.toHaveBeenCalled();
+
+    releaseWorkspaceB();
   });
 });
