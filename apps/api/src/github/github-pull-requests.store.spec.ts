@@ -75,6 +75,7 @@ describe('upsertPullRequest equal-time state conflicts', () => {
     });
 
     expect(resolveCurrentState).toHaveBeenCalledOnce();
+    expect(resolveCurrentState).toHaveBeenCalledWith(existing);
     expect(result).toMatchObject({
       row: existing,
       stale: true,
@@ -94,6 +95,7 @@ describe('upsertPullRequest equal-time state conflicts', () => {
     });
 
     expect(resolveCurrentState).toHaveBeenCalledOnce();
+    expect(resolveCurrentState).toHaveBeenCalledWith(existing);
     expect(result).toMatchObject({ row: updated, stale: false });
     expect(queries).toHaveLength(2);
     expect(queries[1]?.args.set).toMatchObject({ state: 'closed' });

@@ -75,10 +75,12 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   id is a distinct transition) while the snapshot is newer than the marker or equal with another delivery id, and
   the PR is open or closed-without-merge respectively. When a snapshot has the same `updated_at` as the stored PR
   but a different state (open vs closed/merged), GitHub's current PR state is checked with a repository-scoped
-  installation token: a snapshot that differs from GitHub's state is stale and does not overwrite the PR or move
-  tasks. If GitHub is unavailable, the webhook answers `503` and the transaction rolls back the delivery and its
-  changes; GitHub does not retry failed deliveries automatically, so the delivery must be redelivered manually (or by
-  another retry mechanism), and the rollback makes that redelivery safe.
+  installation token before locking the project; under the lock the server rechecks that the connection and the
+  stored PR still match, and repeats the transaction if they changed, so waiting for GitHub does not hold the
+  project lock. A snapshot that differs from GitHub's state is stale and does not overwrite the PR or move tasks. If
+  GitHub is unavailable or the recheck retries are exhausted, the webhook answers `503` and the transaction rolls
+  back the delivery and its changes; GitHub does not retry failed deliveries automatically, so the delivery must be
+  redelivered manually (or by another retry mechanism), and the rollback makes that redelivery safe.
 - Non-archived tasks are auto-linked by `<project.key>-<number>` in the PR title/body; edits remove non-matching auto
   links (`task_pull_requests`), while manual and dismissed links stay untouched. Linked active tasks move by the
   connection's status ids after `lockProject()`, recording `task_history` with `author = null` and emitting

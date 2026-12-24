@@ -160,13 +160,27 @@ export interface GithubPullRequestUpsert {
   headChanged: boolean;
 }
 
+export function needsCurrentStateResolution(
+  existing: Pick<GithubPullRequestRow, 'state' | 'updatedAt'>,
+  snapshot: Pick<GithubPullRequestSnapshot, 'state' | 'merged' | 'updatedAt'>,
+): boolean {
+  if (snapshot.updatedAt.getTime() !== existing.updatedAt.getTime()) {
+    return false;
+  }
+  if (existing.state === 'merged' && !snapshot.merged) return false;
+  const snapshotState = snapshot.merged ? 'merged' : snapshot.state;
+  return existing.state !== snapshotState;
+}
+
 export interface GithubPullRequestUpsertOptions {
   /**
    * Reads GitHub's current PR state when a snapshot with the same `updated_at`
    * disagrees with the stored state. A snapshot that differs from GitHub's
    * current state is stale; otherwise the timestamp has no decisive order.
    */
-  resolveCurrentState?: () => Promise<GithubPullRequestRow['state']>;
+  resolveCurrentState?: (
+    existing: GithubPullRequestRow,
+  ) => Promise<GithubPullRequestRow['state']>;
 }
 
 export function repositoryFromConnection(
@@ -272,11 +286,10 @@ export async function upsertPullRequest(
       return { row: existing, stale: true, headChanged: false };
     }
     if (
-      snapshotTime === existingTime &&
-      existing.state !== values.state &&
-      options.resolveCurrentState
+      options.resolveCurrentState &&
+      needsCurrentStateResolution(existing, snapshot)
     ) {
-      const currentState = await options.resolveCurrentState();
+      const currentState = await options.resolveCurrentState(existing);
       if (currentState !== values.state) {
         return { row: existing, stale: true, headChanged: false };
       }

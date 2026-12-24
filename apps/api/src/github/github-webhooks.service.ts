@@ -38,6 +38,7 @@ import {
   activeLinkedTaskIds,
   checksColumns,
   CONNECTION_REPOSITORY_COLUMNS,
+  needsCurrentStateResolution,
   PR_COLUMNS,
   recomputeChecksSummary,
   upsertPullRequest,
@@ -73,6 +74,33 @@ const CLEARED_TOKENS = {
   tokenUpdatedAt: null,
 } as const;
 const MAX_ACTION_LENGTH = 100;
+/** Transaction attempts when a GitHub check raced with a concurrent write. */
+const PRECONDITION_RETRIES = 3;
+
+class PullRequestPreconditionChanged extends Error {
+  constructor() {
+    super('Pull request preconditions changed');
+    this.name = 'PullRequestPreconditionChanged';
+  }
+}
+
+async function withPreconditionRetry<T>(
+  run: () => Promise<T>,
+  attempts = PRECONDITION_RETRIES,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (
+        !(error instanceof PullRequestPreconditionChanged) ||
+        attempt >= attempts
+      ) {
+        throw error;
+      }
+    }
+  }
+}
 
 const CONNECTION_COLUMNS = {
   id: githubConnections.id,
@@ -105,6 +133,47 @@ type ConnectionRecord = GithubRepositorySource & {
 };
 
 type ProjectRecord = { id: string; key: string };
+
+interface PullRequestPreflight {
+  connection: ConnectionRecord | null;
+  existing: {
+    id: string;
+    state: GithubPullRequestRow['state'];
+    updatedAt: Date;
+  } | null;
+  currentState: GithubPullRequestRow['state'] | null;
+}
+
+function sameNullableTime(a: Date | null, b: Date | null): boolean {
+  return a === b || a?.getTime() === b?.getTime();
+}
+
+function sameConnection(a: ConnectionRecord, b: ConnectionRecord): boolean {
+  return (
+    a.id === b.id &&
+    a.projectId === b.projectId &&
+    a.installationId === b.installationId &&
+    a.repositoryId === b.repositoryId &&
+    a.repositoryFullName === b.repositoryFullName &&
+    a.repositoryPrivate === b.repositoryPrivate &&
+    a.repositoryDefaultBranch === b.repositoryDefaultBranch &&
+    a.repositoryHtmlUrl === b.repositoryHtmlUrl &&
+    sameNullableTime(
+      a.repositoryMetadataUpdatedAt,
+      b.repositoryMetadataUpdatedAt,
+    ) &&
+    sameNullableTime(
+      a.repositoryVisibilityUpdatedAt,
+      b.repositoryVisibilityUpdatedAt,
+    ) &&
+    a.createdAt.getTime() === b.createdAt.getTime() &&
+    a.channelId === b.channelId &&
+    a.openedStatusId === b.openedStatusId &&
+    a.reopenedStatusId === b.reopenedStatusId &&
+    a.mergedStatusId === b.mergedStatusId &&
+    a.closedStatusId === b.closedStatusId
+  );
+}
 
 interface WebhookEffects {
   taskUpdates: Array<{ projectId: string; task: TaskCard }>;
@@ -425,9 +494,11 @@ export class GithubWebhooksService {
 
     let effects: WebhookEffects | null;
     try {
-      effects = await withDeadlockRetry(() =>
-        this.db.transaction((tx) =>
-          this.process(tx, deliveryId, event, payload),
+      effects = await withPreconditionRetry(() =>
+        withDeadlockRetry(() =>
+          this.db.transaction((tx) =>
+            this.process(tx, deliveryId, event, payload),
+          ),
         ),
       );
     } catch (error) {
@@ -517,10 +588,24 @@ export class GithubWebhooksService {
     if (!action) throw invalidPayload();
     const repositoryId = parseRepositoryId(payload);
     const snapshot = parseSnapshot(payload.pull_request);
+    const metadata = parseOptionalRepositoryMetadata(payload.repository);
+    // Fetch GitHub's current PR state before locking the project: a slow
+    // GitHub call must not block task moves in this project. The lock holder
+    // rechecks the connection and saved PR before using the fetched state.
+    const preflight = await this.preflightPullRequest(
+      tx,
+      repositoryId,
+      snapshot,
+    );
     const context = await this.lockConnectionForRepository(tx, repositoryId);
     if (!context) return emptyEffects();
+    if (
+      !preflight.connection ||
+      !sameConnection(preflight.connection, context.connection)
+    ) {
+      throw new PullRequestPreconditionChanged();
+    }
     const { project, connection: initialConnection } = context;
-    const metadata = parseOptionalRepositoryMetadata(payload.repository);
     const connection = metadata
       ? await this.tightenConnectionRepository(tx, initialConnection, metadata)
       : initialConnection;
@@ -539,8 +624,19 @@ export class GithubWebhooksService {
       ? await activeLinkedTaskIds(tx, existingPr.id)
       : [];
     const upsert = await upsertPullRequest(tx, connection.id, snapshot, {
-      resolveCurrentState: () =>
-        this.fetchCurrentPullRequestState(connection, snapshot.number),
+      resolveCurrentState: async (existing) => {
+        if (
+          preflight.existing === null ||
+          preflight.currentState === null ||
+          existing.id !== preflight.existing.id ||
+          existing.state !== preflight.existing.state ||
+          existing.updatedAt.getTime() !==
+            preflight.existing.updatedAt.getTime()
+        ) {
+          throw new PullRequestPreconditionChanged();
+        }
+        return preflight.currentState;
+      },
     });
     const pullRequest = upsert.row;
     const effects = emptyEffects();
@@ -1074,6 +1170,41 @@ export class GithubWebhooksService {
       .limit(1);
     if (!connection || connection.repositoryId !== repositoryId) return null;
     return { project, connection };
+  }
+
+  private async preflightPullRequest(
+    tx: Transaction,
+    repositoryId: string,
+    snapshot: GithubPullRequestSnapshot,
+  ): Promise<PullRequestPreflight> {
+    const [connection] = await tx
+      .select(CONNECTION_COLUMNS)
+      .from(githubConnections)
+      .where(eq(githubConnections.repositoryId, repositoryId))
+      .limit(1);
+    if (!connection) {
+      return { connection: null, existing: null, currentState: null };
+    }
+    const [existing] = await tx
+      .select({
+        id: githubPullRequests.id,
+        state: githubPullRequests.state,
+        updatedAt: githubPullRequests.updatedAt,
+      })
+      .from(githubPullRequests)
+      .where(
+        and(
+          eq(githubPullRequests.connectionId, connection.id),
+          eq(githubPullRequests.number, snapshot.number),
+        ),
+      )
+      .limit(1);
+    const existingRow = existing ?? null;
+    const currentState =
+      existingRow && needsCurrentStateResolution(existingRow, snapshot)
+        ? await this.fetchCurrentPullRequestState(connection, snapshot.number)
+        : null;
+    return { connection, existing: existingRow, currentState };
   }
 
   private async fetchCurrentPullRequestState(

@@ -90,7 +90,7 @@ type GithubHandler = (
   url: string,
   init: RequestInit,
   calls: GithubCall[],
-) => Response | undefined;
+) => Response | undefined | Promise<Response | undefined>;
 
 function mockGithub(handler: GithubHandler) {
   const calls: GithubCall[] = [];
@@ -103,7 +103,7 @@ function mockGithub(handler: GithubHandler) {
             ? input.toString()
             : input.url;
       calls.push({ url, init });
-      const response = handler(url, init, calls);
+      const response = await handler(url, init, calls);
       if (!response) throw new Error(`Unexpected GitHub request: ${url}`);
       return response;
     },
@@ -2837,6 +2837,90 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       `PR по задаче ${task.key} открыт.`,
     ]);
   });
+
+  it('checks GitHub before locking the project and retries when the connection changes', async () => {
+    const project = await createProject();
+    await connectGithub(project);
+    await signedIn()
+      .patch(`${project.github}/connection`)
+      .send({ autoTransitions: { closedStatusId: project.openedStatusId } })
+      .expect(200);
+    const task = await createTask(project, 'Retry after connection change');
+    const title = `Retry after connection change ${task.key}`;
+    await sendWebhook(
+      'pull_request',
+      pullRequestPayload('opened', {
+        title,
+        body: '',
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    ).expect(200);
+
+    let markFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      markFetchStarted = resolve;
+    });
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const base = defaultHandlerWithRepos();
+    let pullsCalls = 0;
+    mockGithub(async (url, init, calls) => {
+      if (
+        url ===
+        `https://api.github.com/app/installations/${INSTALLATION_ID}/access_tokens`
+      ) {
+        return jsonResponse({
+          token: INSTALLATION_TOKEN,
+          expires_at: '2026-12-23T00:00:00Z',
+        });
+      }
+      if (url === 'https://api.github.com/repos/octo/messenger/pulls/55') {
+        pullsCalls += 1;
+        if (pullsCalls === 1) {
+          markFetchStarted();
+          await fetchGate;
+        }
+        return jsonResponse(
+          currentPullRequestBody('closed', {
+            updatedAt: '2026-12-22T12:00:00Z',
+          }),
+        );
+      }
+      return base(url, init, calls);
+    });
+
+    const webhook = sendWebhook(
+      'pull_request',
+      pullRequestPayload('closed', {
+        title,
+        body: '',
+        state: 'closed',
+        merged: false,
+        updatedAt: '2026-12-22T12:00:00Z',
+      }),
+    )
+      .expect(200)
+      .then((response) => response);
+    await fetchStarted;
+    // The webhook's GitHub request is pending. It must not hold the project
+    // lock while waiting: this PATCH updates the connection and runs to
+    // completion before GitHub answers.
+    await signedIn()
+      .patch(`${project.github}/connection`)
+      .send({ autoTransitions: { closedStatusId: project.doneStatusId } })
+      .expect(200);
+    expect(pullsCalls).toBe(1);
+    releaseFetch();
+    await webhook;
+    expect(pullsCalls).toBe(2);
+
+    const taskNow = await signedIn()
+      .get(`${project.tasksPath}/${task.id}`)
+      .expect(200);
+    expect(taskNow.body.status.id).toBe(project.doneStatusId);
+  }, 10000);
 
   it('keeps reopened when a same-time closed arrives last and GitHub is open', async () => {
     const project = await createProject();
