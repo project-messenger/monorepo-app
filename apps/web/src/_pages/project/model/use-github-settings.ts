@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import type {
   CreateGithubConnectionRequest,
   GithubConnection,
+  GithubControllerRemoveConnectionParams,
   GithubSettings,
   UpdateGithubConnectionRequest,
 } from "@/shared/api";
@@ -16,7 +17,10 @@ import {
   useGithubControllerUpdateConnection,
 } from "@/shared/api";
 
-import { githubSettingsErrorMessage } from "./github-settings";
+import {
+  githubSettingsErrorMessage,
+  isGithubSettingsOutdatedError,
+} from "./github-settings";
 
 function useApplyGithubConnection(workspaceId: string, projectId: string) {
   const queryClient = useQueryClient();
@@ -31,6 +35,22 @@ function useApplyGithubConnection(workspaceId: string, projectId: string) {
       settings === undefined ? settings : { ...settings, connection },
     );
     void queryClient.invalidateQueries({ queryKey });
+  };
+}
+
+function useReloadGithubSettingsOnOutdatedError(
+  workspaceId: string,
+  projectId: string,
+) {
+  const queryClient = useQueryClient();
+  const queryKey = getGithubControllerFindSettingsQueryKey(
+    workspaceId,
+    projectId,
+  );
+  return async (error: unknown) => {
+    if (isGithubSettingsOutdatedError(error)) {
+      await queryClient.invalidateQueries({ queryKey });
+    }
   };
 }
 
@@ -61,6 +81,10 @@ function useGithubConnect(workspaceId: string, projectId: string) {
 
 function useGithubUpdate(workspaceId: string, projectId: string) {
   const applyConnection = useApplyGithubConnection(workspaceId, projectId);
+  const reloadOnOutdatedError = useReloadGithubSettingsOnOutdatedError(
+    workspaceId,
+    projectId,
+  );
   const mutation = useGithubControllerUpdateConnection({
     mutation: { onSuccess: (connection) => applyConnection(connection) },
   });
@@ -72,6 +96,7 @@ function useGithubUpdate(workspaceId: string, projectId: string) {
       return true;
     } catch (error) {
       toast.error(githubSettingsErrorMessage(error));
+      await reloadOnOutdatedError(error);
       return false;
     }
   };
@@ -81,17 +106,22 @@ function useGithubUpdate(workspaceId: string, projectId: string) {
 
 function useGithubDisconnect(workspaceId: string, projectId: string) {
   const applyConnection = useApplyGithubConnection(workspaceId, projectId);
+  const reloadOnOutdatedError = useReloadGithubSettingsOnOutdatedError(
+    workspaceId,
+    projectId,
+  );
   const mutation = useGithubControllerRemoveConnection({
     mutation: { onSuccess: () => applyConnection(null) },
   });
 
-  const disconnect = async () => {
+  const disconnect = async (params: GithubControllerRemoveConnectionParams) => {
     try {
-      await mutation.mutateAsync({ id: workspaceId, projectId });
+      await mutation.mutateAsync({ id: workspaceId, projectId, params });
       toast.success("Репозиторий отключён");
       return true;
     } catch (error) {
       toast.error(githubSettingsErrorMessage(error));
+      await reloadOnOutdatedError(error);
       return false;
     }
   };

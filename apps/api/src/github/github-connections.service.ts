@@ -21,6 +21,7 @@ import { lockMembership } from '../workspaces/workspace-locks.js';
 import {
   githubAlreadyConnected,
   githubAuthorizationRequired,
+  githubConnectionConflict,
   githubInstallationAccessDenied,
   githubInstallationNotFound,
   githubNotConfigured,
@@ -41,6 +42,7 @@ import type {
   GithubInstallation,
   GithubRepository,
   GithubSettings,
+  RemoveGithubConnectionQuery,
   UpdateGithubConnectionRequest,
 } from './github.schema.js';
 import {
@@ -50,6 +52,8 @@ import {
 } from './github.table.js';
 
 const CONNECTION_COLUMNS = {
+  id: githubConnections.id,
+  version: githubConnections.version,
   repositoryId: githubConnections.repositoryId,
   repositoryFullName: githubConnections.repositoryFullName,
   repositoryPrivate: githubConnections.repositoryPrivate,
@@ -68,6 +72,8 @@ const CONNECTION_COLUMNS = {
 };
 
 interface ConnectionRecord {
+  id: string;
+  version: number;
   repositoryId: string;
   repositoryFullName: string;
   repositoryPrivate: boolean;
@@ -336,7 +342,14 @@ export class GithubConnectionsService {
         .limit(1)
         .for('update');
       if (!connection) throw githubNotConnected();
+      if (
+        connection.id !== body.expectedConnectionId ||
+        connection.version !== body.expectedVersion
+      ) {
+        throw githubConnectionConflict();
+      }
       const changes: Partial<typeof githubConnections.$inferInsert> = {
+        version: connection.version + 1,
         updatedAt: new Date(),
       };
       if (body.channelId !== undefined) {
@@ -376,8 +389,15 @@ export class GithubConnectionsService {
       const [updated] = await tx
         .update(githubConnections)
         .set(changes)
-        .where(eq(githubConnections.projectId, projectId))
+        .where(
+          and(
+            eq(githubConnections.projectId, projectId),
+            eq(githubConnections.id, connection.id),
+            eq(githubConnections.version, connection.version),
+          ),
+        )
         .returning(CONNECTION_COLUMNS);
+      if (!updated) throw githubConnectionConflict();
       return toConnection(updated);
     });
   }
@@ -386,11 +406,28 @@ export class GithubConnectionsService {
     userId: string,
     workspaceId: string,
     projectId: string,
+    query: RemoveGithubConnectionQuery,
   ): Promise<void> {
     const taskIds = await this.db.transaction(async (tx) => {
       await lockMembership(tx, userId, workspaceId);
       await requireProjectAdmin(tx, userId, workspaceId, projectId);
       await lockProject(tx, projectId);
+      const [connection] = await tx
+        .select({
+          id: githubConnections.id,
+          version: githubConnections.version,
+        })
+        .from(githubConnections)
+        .where(eq(githubConnections.projectId, projectId))
+        .limit(1)
+        .for('update');
+      if (!connection) throw githubNotConnected();
+      if (
+        connection.id !== query.expectedConnectionId ||
+        connection.version !== query.expectedVersion
+      ) {
+        throw githubConnectionConflict();
+      }
       const linked = await tx
         .selectDistinct({ taskId: taskPullRequests.taskId })
         .from(githubConnections)
@@ -405,16 +442,22 @@ export class GithubConnectionsService {
         .innerJoin(tasks, eq(tasks.id, taskPullRequests.taskId))
         .where(
           and(
-            eq(githubConnections.projectId, projectId),
+            eq(githubConnections.id, connection.id),
             isNull(taskPullRequests.dismissedAt),
             isNull(tasks.archivedAt),
           ),
         );
       const [deleted] = await tx
         .delete(githubConnections)
-        .where(eq(githubConnections.projectId, projectId))
+        .where(
+          and(
+            eq(githubConnections.projectId, projectId),
+            eq(githubConnections.id, connection.id),
+            eq(githubConnections.version, connection.version),
+          ),
+        )
         .returning({ id: githubConnections.id });
-      if (!deleted) throw githubNotConnected();
+      if (!deleted) throw githubConnectionConflict();
       return linked.map((row) => row.taskId);
     });
     if (taskIds.length > 0) {
@@ -515,6 +558,8 @@ async function loadProjectStatuses(
 
 function toConnection(row: ConnectionRecord): GithubConnection {
   return {
+    id: row.id,
+    version: row.version,
     repository: {
       id: row.repositoryId,
       fullName: row.repositoryFullName,

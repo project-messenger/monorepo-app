@@ -11,7 +11,11 @@ import { setupApp } from './../src/app.setup.js';
 import { GithubTokenCipher } from './../src/auth/github-token-cipher.js';
 import { userGithubAccounts } from './../src/auth/user-github-accounts.table.js';
 import type { Database } from './../src/database/database.js';
-import { githubConnections } from './../src/github/github.table.js';
+import {
+  githubConnections,
+  githubPullRequests,
+  taskPullRequests,
+} from './../src/github/github.table.js';
 import { users } from './../src/users/users.table.js';
 import {
   workspaceMembers,
@@ -220,6 +224,7 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
       openedStatusId: statusId('На проверке'),
       doneStatusId: statusId('Готово'),
       channelsPath: `${base}/channels`,
+      tasksPath: `${base}/tasks`,
       github: `${base}/github`,
     };
   }
@@ -306,6 +311,8 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
       })
       .expect(201);
     expect(created.body).toMatchObject({
+      id: expect.any(String),
+      version: 1,
       repository: {
         id: REPOSITORY_ID,
         fullName: 'octo/messenger',
@@ -329,6 +336,8 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
       .from(githubConnections)
       .where(eq(githubConnections.projectId, project.projectId));
     expect(row).toMatchObject({
+      id: created.body.id,
+      version: 1,
       installationId: INSTALLATION_ID,
       repositoryId: REPOSITORY_ID,
       repositoryFullName: 'octo/messenger',
@@ -347,6 +356,8 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
       .get(project.github)
       .expect(200);
     expect(connectionSettings.body.connection).toMatchObject({
+      id: created.body.id,
+      version: 1,
       repository: { id: REPOSITORY_ID },
       channelId: project.channelId,
     });
@@ -358,6 +369,8 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
     const updated = await signedIn(admin)
       .patch(`${project.github}/connection`)
       .send({
+        expectedConnectionId: created.body.id,
+        expectedVersion: created.body.version,
         channelId: secondChannel.body.id,
         autoTransitions: {
           reopenedStatusId: null,
@@ -366,6 +379,8 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
       })
       .expect(200);
     expect(updated.body).toMatchObject({
+      id: created.body.id,
+      version: 2,
       channelId: secondChannel.body.id,
       autoTransitions: {
         openedStatusId: project.openedStatusId,
@@ -379,12 +394,19 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
       .from(githubConnections)
       .where(eq(githubConnections.projectId, project.projectId));
     expect(updatedRow).toMatchObject({
+      version: 2,
       channelId: secondChannel.body.id,
       reopenedStatusId: null,
       closedStatusId: project.openedStatusId,
     });
 
-    await signedIn(admin).delete(`${project.github}/connection`).expect(204);
+    await signedIn(admin)
+      .delete(`${project.github}/connection`)
+      .query({
+        expectedConnectionId: created.body.id,
+        expectedVersion: updated.body.version as number,
+      })
+      .expect(204);
     const afterDelete = await signedIn(admin).get(project.github).expect(200);
     expect(afterDelete.body.connection).toBeNull();
     const rows = await db
@@ -395,8 +417,223 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
 
     const again = await signedIn(admin)
       .delete(`${project.github}/connection`)
+      .query({ expectedConnectionId: randomUUID(), expectedVersion: 1 })
       .expect(404);
     expect(again.body.errorCode).toBe('github_not_connected');
+  });
+
+  it('refuses a stale PATCH without overwriting newer connection edits', async () => {
+    const project = await createFixture();
+    await linkGithubTokens(admin.id);
+    mockGithub(defaultGithubHandler());
+    const created = await signedIn(admin)
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+    const secondChannel = await signedIn(admin)
+      .post(project.channelsPath)
+      .send({ name: 'GitHub updates' })
+      .expect(201);
+    await signedIn(admin)
+      .patch(`${project.github}/connection`)
+      .send({
+        expectedConnectionId: created.body.id,
+        expectedVersion: created.body.version,
+        channelId: secondChannel.body.id,
+      })
+      .expect(200);
+
+    const stale = await signedIn(admin)
+      .patch(`${project.github}/connection`)
+      .send({
+        expectedConnectionId: created.body.id,
+        expectedVersion: created.body.version,
+        channelId: project.channelId,
+      })
+      .expect(409);
+    expect(stale.body.errorCode).toBe('github_connection_conflict');
+
+    const settings = await signedIn(admin).get(project.github).expect(200);
+    expect(settings.body.connection).toMatchObject({
+      id: created.body.id,
+      version: 2,
+      channelId: secondChannel.body.id,
+    });
+    const [row] = await db
+      .select()
+      .from(githubConnections)
+      .where(eq(githubConnections.projectId, project.projectId));
+    expect(row).toMatchObject({
+      version: 2,
+      channelId: secondChannel.body.id,
+    });
+  });
+
+  it('refuses a stale PATCH after the connection was replaced', async () => {
+    const project = await createFixture();
+    await linkGithubTokens(admin.id);
+    mockGithub(defaultGithubHandler());
+    const original = await signedIn(admin)
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+    await signedIn(admin)
+      .delete(`${project.github}/connection`)
+      .query({
+        expectedConnectionId: original.body.id,
+        expectedVersion: original.body.version,
+      })
+      .expect(204);
+    const replacement = await signedIn(admin)
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+    expect(replacement.body.id).not.toBe(original.body.id);
+    const secondChannel = await signedIn(admin)
+      .post(project.channelsPath)
+      .send({ name: 'GitHub updates' })
+      .expect(201);
+
+    const stale = await signedIn(admin)
+      .patch(`${project.github}/connection`)
+      .send({
+        expectedConnectionId: original.body.id,
+        expectedVersion: original.body.version,
+        channelId: secondChannel.body.id,
+      })
+      .expect(409);
+    expect(stale.body.errorCode).toBe('github_connection_conflict');
+
+    const settings = await signedIn(admin).get(project.github).expect(200);
+    expect(settings.body.connection).toMatchObject({
+      id: replacement.body.id,
+      version: 1,
+      channelId: project.channelId,
+    });
+    const [row] = await db
+      .select()
+      .from(githubConnections)
+      .where(eq(githubConnections.projectId, project.projectId));
+    expect(row).toMatchObject({
+      id: replacement.body.id,
+      version: 1,
+      channelId: project.channelId,
+    });
+  });
+
+  it('refuses a stale DELETE and keeps replacement connection, PR and task link data', async () => {
+    const project = await createFixture();
+    await linkGithubTokens(admin.id);
+    mockGithub(defaultGithubHandler());
+    const original = await signedIn(admin)
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+    await signedIn(admin)
+      .delete(`${project.github}/connection`)
+      .query({
+        expectedConnectionId: original.body.id,
+        expectedVersion: original.body.version,
+      })
+      .expect(204);
+    const replacement = await signedIn(admin)
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+    const task = await signedIn(admin)
+      .post(project.tasksPath)
+      .send({ title: 'Linked PR task' })
+      .expect(201);
+    const now = new Date();
+    const [pr] = await db
+      .insert(githubPullRequests)
+      .values({
+        connectionId: replacement.body.id,
+        number: 77,
+        title: 'Linked PR',
+        htmlUrl: 'https://github.com/octo/messenger/pull/77',
+        authorLogin: 'octocat',
+        state: 'open',
+        headSha: 'a'.repeat(40),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+    const [link] = await db
+      .insert(taskPullRequests)
+      .values({
+        taskId: task.body.id as string,
+        pullRequestId: pr.id,
+        source: 'auto',
+      })
+      .returning();
+
+    const staleReplacement = await signedIn(admin)
+      .delete(`${project.github}/connection`)
+      .query({
+        expectedConnectionId: original.body.id,
+        expectedVersion: original.body.version,
+      })
+      .expect(409);
+    expect(staleReplacement.body.errorCode).toBe('github_connection_conflict');
+
+    const updated = await signedIn(admin)
+      .patch(`${project.github}/connection`)
+      .send({
+        expectedConnectionId: replacement.body.id,
+        expectedVersion: replacement.body.version,
+        autoTransitions: { reopenedStatusId: null },
+      })
+      .expect(200);
+    expect(updated.body.version).toBe(2);
+
+    const staleVersion = await signedIn(admin)
+      .delete(`${project.github}/connection`)
+      .query({
+        expectedConnectionId: replacement.body.id,
+        expectedVersion: replacement.body.version,
+      })
+      .expect(409);
+    expect(staleVersion.body.errorCode).toBe('github_connection_conflict');
+
+    const [connectionRow] = await db
+      .select()
+      .from(githubConnections)
+      .where(eq(githubConnections.projectId, project.projectId));
+    expect(connectionRow).toMatchObject({
+      id: replacement.body.id,
+      version: 2,
+    });
+    const [prRow] = await db
+      .select({ id: githubPullRequests.id })
+      .from(githubPullRequests)
+      .where(eq(githubPullRequests.id, pr.id));
+    expect(prRow).toEqual({ id: pr.id });
+    const [linkRow] = await db
+      .select({ id: taskPullRequests.id })
+      .from(taskPullRequests)
+      .where(eq(taskPullRequests.id, link.id));
+    expect(linkRow).toEqual({ id: link.id });
   });
 
   it('maps a plain GitHub 403 to access denied and a rate-limited 403 to unavailable', async () => {
@@ -473,11 +710,23 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
               channelId: project.channelId,
             }
           : method === 'patch'
-            ? { channelId: project.channelId }
+            ? {
+                expectedConnectionId: randomUUID(),
+                expectedVersion: 1,
+                channelId: project.channelId,
+              }
             : undefined;
       const send = (user: TestUser) => {
         const req = signedIn(user)[method](path);
-        return body ? req.send(body) : req;
+        if (!body) {
+          return method === 'delete'
+            ? req.query({
+                expectedConnectionId: randomUUID(),
+                expectedVersion: 1,
+              })
+            : req;
+        }
+        return req.send(body);
       };
       await send(developer).expect(403);
       await send(outsider).expect(404);
@@ -503,9 +752,26 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
 
     const missing = await signedIn(admin)
       .patch(`${project.github}/connection`)
-      .send({ channelId: project.channelId })
+      .send({
+        expectedConnectionId: randomUUID(),
+        expectedVersion: 1,
+        channelId: project.channelId,
+      })
       .expect(404);
     expect(missing.body.errorCode).toBe('github_not_connected');
+    const missingDelete = await signedIn(admin)
+      .delete(`${project.github}/connection`)
+      .query({ expectedConnectionId: randomUUID(), expectedVersion: 1 })
+      .expect(404);
+    expect(missingDelete.body.errorCode).toBe('github_not_connected');
+    const badDelete = await signedIn(admin)
+      .delete(`${project.github}/connection`)
+      .query({ expectedConnectionId: randomUUID(), expectedVersion: 'bad' })
+      .expect(400);
+    expect(badDelete.body).toMatchObject({
+      errorCode: 'validation_failed',
+      errors: [{ path: 'expectedVersion' }],
+    });
 
     await linkGithubTokens(admin.id);
     mockGithub(defaultGithubHandler());

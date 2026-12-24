@@ -6661,7 +6661,7 @@
         },
         "responses": {
           "200": {
-            "description": "The channel and/or auto-transitions are changed. Absent fields keep their value; `null` for a status disables that transition. The repository itself is changed only by disconnecting and connecting another one.",
+            "description": "The channel and/or auto-transitions are changed and `version` is incremented. Absent fields keep their value; `null` for a status disables that transition. The repository itself is changed only by disconnecting and connecting another one. `expectedConnectionId` and `expectedVersion` must match the connection loaded by the client; otherwise the request is refused with 409 `github_connection_conflict` and nothing is changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6671,7 +6671,7 @@
             }
           },
           "400": {
-            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: neither `channelId` nor an auto-transition field is given, `channelId` is not a channel of this project, or a status is not a status of this project.",
+            "description": "Invalid fields: `ValidationErrorResponse` with `errorCode: validation_failed` and `errors`. A body that is not valid JSON: `ErrorResponse` without `errorCode`. An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: `expectedConnectionId` is not a UUID, `expectedVersion` is not a positive integer, neither `channelId` nor an auto-transition field is given, `channelId` is not a channel of this project, or a status is not a status of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6702,6 +6702,16 @@
           },
           "404": {
             "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: the project has no connected GitHub repository: `errorCode: github_not_connected`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The connection was replaced or its settings changed since the client loaded them (`expectedConnectionId` or `expectedVersion` does not match): `errorCode: github_connection_conflict`. Nothing was changed; reload settings and retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6737,14 +6747,38 @@
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             }
+          },
+          {
+            "name": "expectedConnectionId",
+            "required": true,
+            "in": "query",
+            "description": "Id of the connection the confirmation was opened for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "description": "Id of the connection the confirmation was opened for."
+            }
+          },
+          {
+            "name": "expectedVersion",
+            "required": true,
+            "in": "query",
+            "description": "Version of the connection the confirmation was opened for. A mismatch answers 409 github_connection_conflict and deletes nothing.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Version of the connection the confirmation was opened for. A mismatch answers 409 github_connection_conflict and deletes nothing."
+            }
           }
         ],
         "responses": {
           "204": {
-            "description": "The repository is disconnected. Stored pull request data and task-PR links of this project are deleted with it; already posted channel messages and task history stay."
+            "description": "The repository is disconnected. Stored pull request data and task-PR links of this project are deleted with it; already posted channel messages and task history stay. `expectedConnectionId` and `expectedVersion` must match the connection confirmed by the user; otherwise the request is refused with 409 `github_connection_conflict` and nothing is deleted."
           },
           "400": {
-            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`.",
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: `expectedConnectionId` is not a UUID or `expectedVersion` is not a positive integer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6775,6 +6809,16 @@
           },
           "404": {
             "description": "No such workspace, or the current user is not a member. One answer for both, so it does not reveal which workspaces exist. Also: no such project in this workspace, or the current user is a workspace Member who is not in the project. One answer for all of them, so it does not reveal which projects exist. Also: the project has no connected GitHub repository: `errorCode: github_not_connected`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The connection was replaced or its settings changed since the client loaded them (`expectedConnectionId` or `expectedVersion` does not match): `errorCode: github_connection_conflict`. Nothing was changed; reload settings and retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7293,6 +7337,7 @@
           "github_not_connected",
           "github_already_connected",
           "github_repository_taken",
+          "github_connection_conflict",
           "github_installation_not_found",
           "github_installation_access_denied",
           "github_repository_not_found",
@@ -9347,6 +9392,18 @@
       "GithubConnection": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "Id of this connection. Pass it as `expectedConnectionId` to PATCH or DELETE so a stale form cannot change or remove a replacement connection."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Optimistic concurrency version. Pass it as `expectedVersion` to PATCH or DELETE; the server answers 409 github_connection_conflict if the connection has changed."
+          },
           "repository": {
             "$ref": "#/components/schemas/GithubRepository"
           },
@@ -9370,6 +9427,8 @@
           }
         },
         "required": [
+          "id",
+          "version",
           "repository",
           "channelId",
           "autoTransitions",
@@ -9544,6 +9603,18 @@
       "UpdateGithubConnectionRequest": {
         "type": "object",
         "properties": {
+          "expectedConnectionId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "Id of the connection the form was loaded for. A replacement connection has another id."
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Version of the connection the form was loaded for. A mismatch answers 409 github_connection_conflict and changes nothing."
+          },
           "channelId": {
             "type": "string",
             "format": "uuid",
@@ -9557,7 +9628,11 @@
               }
             ]
           }
-        }
+        },
+        "required": [
+          "expectedConnectionId",
+          "expectedVersion"
+        ]
       },
       "GithubTaskPullRequests": {
         "type": "object",

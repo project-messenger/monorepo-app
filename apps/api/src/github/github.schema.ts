@@ -127,6 +127,16 @@ export type GithubAutoTransitionsUpdate = z.infer<
 /** The connected repository of a project and its integration settings. */
 export const GithubConnectionSchema = z
   .object({
+    id: idSchema.describe(
+      'Id of this connection. Pass it as `expectedConnectionId` to PATCH or DELETE so a stale form cannot change or remove a replacement connection.',
+    ),
+    version: z
+      .number()
+      .int()
+      .min(1)
+      .describe(
+        'Optimistic concurrency version. Pass it as `expectedVersion` to PATCH or DELETE; the server answers 409 github_connection_conflict if the connection has changed.',
+      ),
     repository: GithubRepositorySchema,
     channelId: idSchema,
     autoTransitions: GithubAutoTransitionsSchema,
@@ -187,6 +197,16 @@ export type CreateGithubConnectionRequest = z.infer<
 
 export const UpdateGithubConnectionRequestSchema = z
   .object({
+    expectedConnectionId: idSchema.describe(
+      'Id of the connection the form was loaded for. A replacement connection has another id.',
+    ),
+    expectedVersion: z
+      .number()
+      .int()
+      .min(1)
+      .describe(
+        'Version of the connection the form was loaded for. A mismatch answers 409 github_connection_conflict and changes nothing.',
+      ),
     channelId: idSchema
       .describe('A channel of this project that receives PR notifications.')
       .optional(),
@@ -204,6 +224,27 @@ export const UpdateGithubConnectionRequestSchema = z
   .meta({ id: 'UpdateGithubConnectionRequest' });
 export type UpdateGithubConnectionRequest = z.infer<
   typeof UpdateGithubConnectionRequestSchema
+>;
+
+/**
+ * Query of `DELETE .../github/connection`: the connection the user confirmed.
+ * No `.meta({ id })`: Swagger expands inline object query schemas into
+ * separate query parameters; a `$ref` would hide them from OpenAPI/Orval.
+ */
+export const RemoveGithubConnectionQuerySchema = z.object({
+  expectedConnectionId: idSchema.describe(
+    'Id of the connection the confirmation was opened for.',
+  ),
+  expectedVersion: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .describe(
+      'Version of the connection the confirmation was opened for. A mismatch answers 409 github_connection_conflict and deletes nothing.',
+    ),
+});
+export type RemoveGithubConnectionQuery = z.infer<
+  typeof RemoveGithubConnectionQuerySchema
 >;
 
 /** An author of a pull request as shown on its card. */

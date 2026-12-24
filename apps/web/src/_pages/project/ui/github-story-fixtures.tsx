@@ -107,6 +107,8 @@ export const githubStoryStatuses: TaskStatus[] = [
 ];
 
 export const githubStoryConnection: GithubConnection = {
+  id: "6f1c1c3e-0000-4000-8000-000000000007",
+  version: 1,
   repository: githubStoryRepository,
   channelId: channelDiscussionsId,
   autoTransitions: {
@@ -134,12 +136,15 @@ export function githubSettingsHandler(
 
 function createStoryConnection(
   request: CreateGithubConnectionRequest,
+  id: string,
   updatedAt: string,
 ): GithubConnection {
   const repository =
     githubStoryRepositories.find((item) => item.id === request.repositoryId) ??
     githubStoryRepository;
   return {
+    id,
+    version: 1,
     repository,
     channelId: request.channelId,
     autoTransitions: {
@@ -167,6 +172,7 @@ function updateStoryConnection(
 ): GithubConnection {
   return {
     ...current,
+    version: current.version + 1,
     channelId: request.channelId ?? current.channelId,
     autoTransitions: {
       openedStatusId: statusAfterUpdate(
@@ -190,6 +196,17 @@ function updateStoryConnection(
   };
 }
 
+function githubStoryConflictResponse() {
+  return HttpResponse.json(
+    {
+      statusCode: 409,
+      message: "The GitHub connection has changed; reload settings and retry",
+      errorCode: "github_connection_conflict",
+    },
+    { status: 409 },
+  );
+}
+
 export function createGithubStoryApiHandlers(
   initialSettings: GithubSettings = githubStorySettings,
 ): RequestHandler[] {
@@ -198,7 +215,11 @@ export function createGithubStoryApiHandlers(
     http.get(githubStoryApi.settings, () => HttpResponse.json(currentSettings)),
     http.post(githubStoryApi.connection, async ({ request }) => {
       const body = (await request.json()) as CreateGithubConnectionRequest;
-      const connection = createStoryConnection(body, new Date().toISOString());
+      const connection = createStoryConnection(
+        body,
+        crypto.randomUUID(),
+        new Date().toISOString(),
+      );
       currentSettings = { ...currentSettings, connection };
       return HttpResponse.json(connection, { status: 201 });
     }),
@@ -209,12 +230,18 @@ export function createGithubStoryApiHandlers(
           {
             statusCode: 404,
             message: "GitHub connection not found",
-            errorCode: "github_connection_not_found",
+            errorCode: "github_not_connected",
           },
           { status: 404 },
         );
       }
       const body = (await request.json()) as UpdateGithubConnectionRequest;
+      if (
+        body.expectedConnectionId !== current.id ||
+        body.expectedVersion !== current.version
+      ) {
+        return githubStoryConflictResponse();
+      }
       const connection = updateStoryConnection(
         current,
         body,
@@ -223,7 +250,25 @@ export function createGithubStoryApiHandlers(
       currentSettings = { ...currentSettings, connection };
       return HttpResponse.json(connection);
     }),
-    http.delete(githubStoryApi.connection, () => {
+    http.delete(githubStoryApi.connection, ({ request }) => {
+      const current = currentSettings.connection;
+      if (!current) {
+        return HttpResponse.json(
+          {
+            statusCode: 404,
+            message: "GitHub connection not found",
+            errorCode: "github_not_connected",
+          },
+          { status: 404 },
+        );
+      }
+      const params = new URL(request.url).searchParams;
+      if (
+        params.get("expectedConnectionId") !== current.id ||
+        params.get("expectedVersion") !== String(current.version)
+      ) {
+        return githubStoryConflictResponse();
+      }
       currentSettings = { ...currentSettings, connection: null };
       return new HttpResponse(null, { status: 204 });
     }),
