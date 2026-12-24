@@ -43,7 +43,7 @@ export const Message = zod.object({
   seq: zod.string().regex(messageSeqRegExp),
   changeSeq: zod.string().regex(messageChangeSeqRegExp),
   clientId: zod.uuid().regex(messageClientIdRegExp),
-  kind: zod.enum(["user", "system"]),
+  kind: zod.enum(["user", "system", "integration"]),
   userId: zod.uuid().regex(messageUserIdRegExp).nullable(),
   text: zod.string(),
   savedFrom: zod.union([

@@ -57,7 +57,7 @@ export const MessagePage = zod.object({
       seq: zod.string().regex(messagePageMessagesItemSeqRegExp),
       changeSeq: zod.string().regex(messagePageMessagesItemChangeSeqRegExp),
       clientId: zod.uuid().regex(messagePageMessagesItemClientIdRegExp),
-      kind: zod.enum(["user", "system"]),
+      kind: zod.enum(["user", "system", "integration"]),
       userId: zod.uuid().regex(messagePageMessagesItemUserIdRegExp).nullable(),
       text: zod.string(),
       savedFrom: zod.union([

@@ -169,7 +169,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessagePageSchema,
     description:
-      'A page of the replies to a root user message, oldest first: the latest replies, or those before `beforeSeq`. An empty thread answers an empty `messages` array.',
+      'A page of the replies to a root user or integration message, oldest first: the latest replies, or those before `beforeSeq`. An empty thread answers an empty `messages` array.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -182,7 +182,7 @@ export class ConversationsController {
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
     description:
-      'No such conversation, or the current user is not in it or no longer a member of its workspace; or `messageId` is not a root user message of that conversation (a missing message, a reply or a system message). One answer for all.',
+      'No such conversation, or the current user is not in it or no longer a member of its workspace; or `messageId` is not a root user or integration message of that conversation (a missing message, a reply or a system message). One answer for all.',
   })
   findReplies(
     @CurrentUser() user: PublicUser,

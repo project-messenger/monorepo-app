@@ -1,4 +1,13 @@
-import { Controller, Get, type INestApplication, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  type INestApplication,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -11,6 +20,12 @@ class PingController {
   @Get()
   ping(@Req() req: { ip?: string }): { ip?: string } {
     return { ip: req.ip };
+  }
+
+  @Post('echo')
+  @HttpCode(HttpStatus.OK)
+  echo(@Body() body: unknown): unknown {
+    return body;
   }
 }
 
@@ -60,6 +75,34 @@ describe('setupApp', () => {
         .expect(200);
 
       expect(response.body.ip).toBe('203.0.113.9');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('keeps the default JSON body limit outside the GitHub webhook route', async () => {
+    const app = await createApp(0);
+    try {
+      await request(app.getHttpServer())
+        .post('/api/ping/echo')
+        .send({ value: 'ok' })
+        .expect(200);
+      await request(app.getHttpServer())
+        .post('/api/ping/echo')
+        .send({ value: 'x'.repeat(150_000) })
+        .expect(413);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('captures the webhook body only on the exact webhook path', async () => {
+    const app = await createApp(0);
+    try {
+      await request(app.getHttpServer())
+        .post('/api/github/webhooks/extra')
+        .send({ value: 'x'.repeat(150_000) })
+        .expect(413);
     } finally {
       await app.close();
     }

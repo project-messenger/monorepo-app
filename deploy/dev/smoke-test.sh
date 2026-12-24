@@ -31,6 +31,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
 cat > "$scratch/stack.env" <<EOF
 API_IMAGE=${KAN47_TEST_IMAGE:-messenger-api:kan47}
 API_DOMAIN=localhost
+API_ENV_FILE=$scratch/api.env
 CORS_ORIGIN=http://localhost:3000
 POSTGRES_DB=messenger
 POSTGRES_USER=messenger
@@ -46,6 +47,8 @@ GRAFANA_PUBLIC_PORT=:$https_port
 COMPOSE_PROJECT_NAME=$project
 EOF
 chmod 600 "$scratch/stack.env"
+printf '%s\n' 'GITHUB_WEBHOOK_SECRET=smoke-webhook-secret' > "$scratch/api.env"
+chmod 600 "$scratch/api.env"
 mail_hash=$(printf '%s' "$password" | openssl passwd -apr1 -stdin)
 printf 'dev:%s\n' "$mail_hash" > "$scratch/mail.htpasswd"
 printf 'user = "dev:%s"\n' "$password" > "$scratch/mail-curl.conf"
@@ -82,6 +85,30 @@ headers=$(curl --silent --show-error -D - -o /dev/null "http://localhost:$http_p
 [[ "$headers" == *'Location: https://localhost/api/health'* ]]
 test "$(curl --fail --silent http://localhost:$http_port/.well-known/acme-challenge/probe)" = acme-ok
 echo 'PASS: HTTPS with certificate verification, API health, CORS, HTTP redirect and ACME webroot'
+# The GitHub webhook route accepts up to 2 MB through Nginx instead of the default 1 MB.
+node -e '
+  const { createHmac } = require("node:crypto");
+  const { writeFileSync } = require("node:fs");
+  const body = JSON.stringify({ zen: "x".repeat(1_300_000) });
+  const signature = createHmac("sha256", "smoke-webhook-secret").update(body).digest("hex");
+  writeFileSync(process.argv[1], body);
+  writeFileSync(process.argv[2], `sha256=${signature}`);
+  writeFileSync(process.argv[3], JSON.stringify({ zen: "x".repeat(2_200_000) }));
+' "$scratch/webhook-ok.json" "$scratch/webhook-ok.sig" "$scratch/webhook-large.json"
+test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+  -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: ping' \
+  -H 'X-GitHub-Delivery: smoke-webhook-1' \
+  -H "X-Hub-Signature-256: $(cat "$scratch/webhook-ok.sig")" \
+  --data-binary @"$scratch/webhook-ok.json" \
+  "https://localhost:$https_port/api/github/webhooks")" = 200
+test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+  -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  --data-binary @"$scratch/webhook-large.json" \
+  "https://localhost:$https_port/api/github/webhooks")" = 413
+echo 'PASS: GitHub webhook accepts a 1.3 MB body through Nginx and rejects a body over 2 MB'
 test "$(curl --silent --cacert "$scratch/tls/fullchain.pem" -o /dev/null -w '%{http_code}' "https://localhost:$https_port/mail/")" = 401
 curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
   "https://localhost:$https_port/mail/api/v1/info" > /dev/null
@@ -230,14 +257,19 @@ if [[ "$logs" == *"$log_token"* ]]; then
   printf '%s\n' "$logs" | grep -F "$log_token" | sed "s/$log_token/[redacted-probe]/g" >&2
   exit 1
 fi
-# The GitHub OAuth callback carries the one-time code and state in the query.
+# The GitHub OAuth callbacks carry the one-time code and state in the query.
 oauth_code=$(openssl rand -hex 24)
 oauth_state=$(openssl rand -hex 24)
-test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' \
-  "http://localhost:$http_port/api/auth/github/callback?code=$oauth_code&state=$oauth_state")" = 308
+for callback in api/auth/github/callback api/auth/github/link/callback; do
+  test "$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{http_code}' \
+    "http://localhost:$http_port/$callback?code=$oauth_code&state=$oauth_state")" = 308
+done
 test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
   -o /dev/null -w '%{http_code}' \
   "https://localhost:$https_port/api/auth/github/callback?code=$oauth_code&state=$oauth_state")" = 302
+test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+  -o /dev/null -w '%{http_code}' \
+  "https://localhost:$https_port/api/auth/github/link/callback?code=$oauth_code&state=$oauth_state")" = 401
 # A closed port on the running API produces a deterministic connection-refused error.
 stack exec -T nginx sh -c "sed -i 's/api:3001/api:3999/' /etc/nginx/conf.d/default.conf && nginx -s reload"
 for attempt in {1..15}; do
@@ -247,9 +279,11 @@ for attempt in {1..15}; do
   sleep 1
 done
 test "$status" = 502
-test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
-  -o /dev/null -w '%{http_code}' \
-  "https://localhost:$https_port/api/auth/github/callback?code=$oauth_code&state=$oauth_state")" = 502
+for callback in api/auth/github/callback api/auth/github/link/callback; do
+  test "$(curl --silent --show-error --max-time 10 --cacert "$scratch/tls/fullchain.pem" \
+    -o /dev/null -w '%{http_code}' \
+    "https://localhost:$https_port/$callback?code=$oauth_code&state=$oauth_state")" = 502
+done
 stack exec -T nginx sh -c "sed -i 's/api:3999/api:3001/' /etc/nginx/conf.d/default.conf && nginx -s reload"
 logs=$(stack logs --no-color)
 if [[ "$logs" == *"$log_token"* ]]; then
@@ -268,6 +302,8 @@ done
 [[ "$logs" == *'/api/invitations/by-token/[redacted] 502'* ]]
 [[ "$logs" == *'/api/auth/github/callback 302'* ]]
 [[ "$logs" == *'/api/auth/github/callback 502'* ]]
+[[ "$logs" == *'/api/auth/github/link/callback 401'* ]]
+[[ "$logs" == *'/api/auth/github/link/callback 502'* ]]
 echo 'PASS: invitation tokens and OAuth code/state stay out of logs for redirects, 404 and upstream 502 responses'
 stack ps -a
 echo 'KAN-47/48/50/56 smoke test passed'
