@@ -48,6 +48,17 @@ function useCreateWorkspaceForm() {
     )?.id;
     try {
       const workspace = await createWorkspace.mutateAsync({ data: values });
+      // Ответ старой сессии не применяем: форма/тост/переход относятся уже к другой сессии.
+      const currentSessionVersion = getSessionVersion(queryClient);
+      const currentUserId = queryClient.getQueryData<User | null>(
+        sessionQueryKey,
+      )?.id;
+      if (
+        currentSessionVersion !== sessionVersionAtSubmit ||
+        currentUserId !== userIdAtSubmit
+      ) {
+        return;
+      }
       reset();
       void queryClient.invalidateQueries({
         queryKey: getWorkspacesControllerFindMineQueryKey(),

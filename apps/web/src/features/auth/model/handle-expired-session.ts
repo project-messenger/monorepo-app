@@ -28,7 +28,6 @@ export async function clearPrivateQueries(
 }
 
 const PROJECT_DRAFT_PREFIX = "create-project-draft:";
-const DIRECT_MESSAGE_DRAFTS_KEY = "direct-message-drafts";
 
 export function clearSessionStorage(): void {
   if (typeof window === "undefined") {
@@ -47,8 +46,6 @@ export function clearSessionStorage(): void {
     for (const key of keysToRemove) {
       window.sessionStorage.removeItem(key);
     }
-
-    window.sessionStorage.removeItem(DIRECT_MESSAGE_DRAFTS_KEY);
   } catch {
     return;
   }

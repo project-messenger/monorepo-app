@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -41,6 +41,48 @@ function mockWorkspace(id: string, role: "owner" | "admin" | "member") {
       HttpResponse.json({ id, name: "Orbital", role }),
     ),
   );
+}
+
+function deferredWorkspaceResponse(status: number, message: string) {
+  let releaseResponse!: () => void;
+  let notifyStarted!: () => void;
+  const responseGate = new Promise<void>((resolve) => {
+    releaseResponse = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    notifyStarted = resolve;
+  });
+
+  server.use(
+    http.get(workspaceUrl(WORKSPACE_A), async () => {
+      notifyStarted();
+      await responseGate;
+      return HttpResponse.json({ statusCode: status, message }, { status });
+    }),
+  );
+
+  return { releaseResponse, started };
+}
+
+function deferredWorkspaceSuccess(role: "owner" | "admin" | "member") {
+  let releaseResponse!: () => void;
+  let notifyStarted!: () => void;
+  const responseGate = new Promise<void>((resolve) => {
+    releaseResponse = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    notifyStarted = resolve;
+  });
+
+  server.use(
+    http.get(workspaceUrl(WORKSPACE_A), async () => {
+      notifyStarted();
+      await responseGate;
+      return HttpResponse.json({ id: WORKSPACE_A, name: "Orbital", role });
+    }),
+  );
+
+  return { releaseResponse, started };
 }
 
 function guardTree(queryClient: QueryClient, children: ReactNode) {
@@ -182,13 +224,10 @@ describe("PermissionGuard", () => {
   });
 
   it("сохраняет доступ по кэшированной роли при ошибке фонового обновления", async () => {
-    server.use(
-      http.get(workspaceUrl(WORKSPACE_A), () =>
-        HttpResponse.json(
-          { statusCode: 500, message: "Server error" },
-          { status: 500 },
-        ),
-      ),
+    const protectedEffect = vi.fn();
+    const { releaseResponse, started } = deferredWorkspaceResponse(
+      500,
+      "Server error",
     );
     const queryClient = createQueryClient();
     queryClient.setQueryData(
@@ -196,37 +235,33 @@ describe("PermissionGuard", () => {
       { id: WORKSPACE_A, name: "Orbital", role: "owner" },
     );
 
-    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
 
-    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
+    await started;
+    expectLoader();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
 
-    await queryClient.refetchQueries({
-      queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
-    });
+    releaseResponse();
+
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
 
     const queryState = queryClient.getQueryState(
       getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
     );
     expect(queryState?.status).toBe("error");
     expect(queryState?.data).toMatchObject({ id: WORKSPACE_A, role: "owner" });
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
   it("не сохраняет доступ по кэшированной роли при 403 фонового обновления", async () => {
-    server.use(
-      http.get(workspaceUrl(WORKSPACE_A), () =>
-        HttpResponse.json(
-          { statusCode: 403, message: "Forbidden" },
-          { status: 403 },
-        ),
-      ),
+    const protectedEffect = vi.fn();
+    const { releaseResponse, started } = deferredWorkspaceResponse(
+      403,
+      "Forbidden",
     );
     const queryClient = createQueryClient();
     queryClient.setQueryData(
@@ -234,28 +269,29 @@ describe("PermissionGuard", () => {
       { id: WORKSPACE_A, name: "Orbital", role: "owner" },
     );
 
-    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
 
-    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
+    await started;
+    expectLoader();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
 
-    await queryClient.refetchQueries({
-      queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
-    });
+    releaseResponse();
 
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED);
     });
+    expect(replaceMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
   });
 
   it("не сохраняет доступ по кэшированной роли при 401 фонового обновления", async () => {
-    server.use(
-      http.get(workspaceUrl(WORKSPACE_A), () =>
-        HttpResponse.json(
-          { statusCode: 401, message: "Unauthorized" },
-          { status: 401 },
-        ),
-      ),
+    const protectedEffect = vi.fn();
+    const { releaseResponse, started } = deferredWorkspaceResponse(
+      401,
+      "Unauthorized",
     );
     const queryClient = createQueryClient();
     queryClient.setQueryData(
@@ -263,16 +299,20 @@ describe("PermissionGuard", () => {
       { id: WORKSPACE_A, name: "Orbital", role: "owner" },
     );
 
-    renderGuard(<p>{PROTECTED_TEXT}</p>, queryClient);
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
 
-    expect(screen.getByText(PROTECTED_TEXT)).toBeVisible();
-
-    await queryClient.refetchQueries({
-      queryKey: getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
-    });
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(ERROR_TEXT);
+    await started;
+    expectLoader();
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
+
+    releaseResponse();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ERROR_TEXT);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
     expect(replaceMock).not.toHaveBeenCalled();
   });
 
@@ -396,5 +436,57 @@ describe("PermissionGuard", () => {
     expect(alert).toHaveTextContent(ERROR_TEXT);
     expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
     expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("не монтирует защищённую страницу по кэшированной роли, если на сервере роль уже недостаточна", async () => {
+    const protectedEffect = vi.fn();
+    const { releaseResponse, started } = deferredWorkspaceSuccess("member");
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
+
+    await started;
+    expectLoader();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(replaceMock).not.toHaveBeenCalled();
+
+    releaseResponse();
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(ROUTES.ACCESS_DENIED);
+    });
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("монтирует защищённую страницу после свежей проверки достаточной кэшированной роли", async () => {
+    const protectedEffect = vi.fn();
+    const { releaseResponse, started } = deferredWorkspaceSuccess("owner");
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(
+      getWorkspacesControllerFindOneQueryKey(WORKSPACE_A),
+      { id: WORKSPACE_A, name: "Orbital", role: "owner" },
+    );
+
+    renderGuard(<ProtectedContent onMount={protectedEffect} />, queryClient);
+
+    await started;
+    expectLoader();
+    expect(screen.queryByText(PROTECTED_TEXT)).not.toBeInTheDocument();
+    expect(protectedEffect).not.toHaveBeenCalled();
+
+    releaseResponse();
+
+    expect(await screen.findByText(PROTECTED_TEXT)).toBeVisible();
+    expect(protectedEffect).toHaveBeenCalledTimes(1);
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

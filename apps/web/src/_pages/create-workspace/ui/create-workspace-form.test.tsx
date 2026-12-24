@@ -452,6 +452,67 @@ describe("CreateWorkspaceForm", () => {
     expect(window.sessionStorage.getItem(draftKey)).toEqual(newerDraft);
   });
 
+  it("не применяет успешный ответ создания пространства после перезапуска сессии тем же пользователем", async () => {
+    let notifyRequestStarted!: () => void;
+    let releaseResponse!: () => void;
+    const requestStarted = new Promise<void>((resolve) => {
+      notifyRequestStarted = resolve;
+    });
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    server.use(
+      http.post(createWorkspaceUrl, async () => {
+        notifyRequestStarted();
+        await responseGate;
+        return HttpResponse.json(workspaceResponse, { status: 201 });
+      }),
+    );
+    const queryClient = renderForm();
+    const invalidateQueriesSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const sameUser: User = {
+      id: "6f1c1c3e-0000-4000-8000-00000000000f",
+      email: "same@company.ru",
+      name: "Один и тот же пользователь",
+    };
+    await act(async () => {
+      await storeSessionUser(queryClient, sameUser);
+    });
+    const user = await fillWorkspaceName();
+
+    await user.click(
+      screen.getByRole("button", { name: "Создать пространство" }),
+    );
+    await requestStarted;
+
+    // Пока запрос в полёте, пользователь вышел и вошёл заново тем же
+    // пользователем: версия сессии изменилась, хотя userId тот же.
+    await act(async () => {
+      await clearSession(queryClient);
+      await storeSessionUser(queryClient, sameUser);
+    });
+    releaseResponse();
+
+    // Дожидаемся, пока отправка завершится (кнопка снова активна),
+    // и только потом проверяем, что успешный ответ не применён.
+    await screen.findByRole("button", { name: "Создать пространство" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Создать пространство" }),
+      ).toBeEnabled();
+    });
+
+    expect(screen.getByLabelText("Название пространства")).toHaveValue(
+      "Orbital",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(invalidateQueriesSpy).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sameUser);
+  });
+
   it("ответ 401 по старой сессии не очищает кэш сессии другого пользователя без смены версии", async () => {
     let notifyRequestStarted!: () => void;
     let releaseResponse!: () => void;
@@ -512,5 +573,70 @@ describe("CreateWorkspaceForm", () => {
     expect(replace).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSessionUser);
+  });
+
+  it("не применяет успешный ответ создания пространства, если без смены версии сессии сменился пользователь", async () => {
+    let notifyRequestStarted!: () => void;
+    let releaseResponse!: () => void;
+    const requestStarted = new Promise<void>((resolve) => {
+      notifyRequestStarted = resolve;
+    });
+    const responseGate = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    server.use(
+      http.post(createWorkspaceUrl, async () => {
+        notifyRequestStarted();
+        await responseGate;
+        return HttpResponse.json(workspaceResponse, { status: 201 });
+      }),
+    );
+    const queryClient = renderForm();
+    const invalidateQueriesSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const oldSessionUser: User = {
+      id: "6f1c1c3e-0000-4000-8000-000000000010",
+      email: "old@company.ru",
+      name: "Старый пользователь",
+    };
+    await act(async () => {
+      await storeSessionUser(queryClient, oldSessionUser);
+    });
+    const user = await fillWorkspaceName();
+
+    await user.click(
+      screen.getByRole("button", { name: "Создать пространство" }),
+    );
+    await requestStarted;
+
+    // Пока запрос в полёте, кэш сессии заменили на другого пользователя
+    // без смены версии (как при входе в другой вкладке или обновлении /me).
+    const otherUser: User = {
+      id: "6f1c1c3e-0000-4000-8000-000000000011",
+      email: "other@company.ru",
+      name: "Другой пользователь",
+    };
+    await act(async () => {
+      queryClient.setQueryData(sessionQueryKey, otherUser);
+    });
+    releaseResponse();
+
+    // Дожидаемся, пока отправка завершится (кнопка снова активна),
+    // и только потом проверяем, что успешный ответ не применён.
+    await screen.findByRole("button", { name: "Создать пространство" });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Создать пространство" }),
+      ).toBeEnabled();
+    });
+
+    expect(screen.getByLabelText("Название пространства")).toHaveValue(
+      "Orbital",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(invalidateQueriesSpy).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(otherUser);
   });
 });
