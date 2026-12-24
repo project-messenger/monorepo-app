@@ -26,6 +26,7 @@ export const GITHUB_SETTINGS_TEXTS = {
   accountUnavailable:
     "Подключение аккаунта станет доступно после настройки GitHub App на сервере.",
   accountLinkLabel: "Подключить GitHub",
+  reconnectAccountLabel: "Подключить GitHub заново",
   installTitle: "Установите GitHub App",
   installDescription:
     "Установите приложение на нужный аккаунт или организацию, затем вернитесь сюда — установка появится в списке.",
@@ -150,6 +151,13 @@ export function resolveActiveInstallationId(options: {
   }
   if (installationsLoaded) return installations[0]?.id ?? null;
   return selectedInstallationId;
+}
+
+export function isGithubAuthorizationRequiredError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    errorCodeOf(error) === "github_authorization_required"
+  );
 }
 
 export function githubSettingsErrorMessage(error: unknown): string {

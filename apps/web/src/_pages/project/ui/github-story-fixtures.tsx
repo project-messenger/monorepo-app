@@ -167,6 +167,19 @@ export function githubInternalErrorHandler(url: string) {
   );
 }
 
+export function githubAuthorizationRequiredHandler(url: string) {
+  return http.get(url, () =>
+    HttpResponse.json(
+      {
+        statusCode: 403,
+        message: "Connect a GitHub account to continue",
+        errorCode: "github_authorization_required",
+      },
+      { status: 403 },
+    ),
+  );
+}
+
 export function GithubProjectStory(props: PropsWithChildren) {
   const [queryClient] = useState(
     () =>

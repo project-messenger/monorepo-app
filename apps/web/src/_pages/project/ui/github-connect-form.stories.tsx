@@ -6,6 +6,7 @@ import { createMswLoader } from "../../../../.storybook/msw-loader";
 import { GithubConnectForm } from "./github-connect-form";
 import {
   GithubProjectStory,
+  githubAuthorizationRequiredHandler,
   githubChannelsHandler,
   githubInstallationsHandler,
   githubInternalErrorHandler,
@@ -69,6 +70,15 @@ export const Error: Story = {
     createMswLoader(
       githubChannelsHandler(),
       githubInternalErrorHandler(githubStoryApi.installations),
+    ),
+  ],
+};
+
+export const AuthorizationRequired: Story = {
+  loaders: [
+    createMswLoader(
+      githubChannelsHandler(),
+      githubAuthorizationRequiredHandler(githubStoryApi.installations),
     ),
   ],
 };

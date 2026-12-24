@@ -17,8 +17,11 @@ import { Spinner } from "@/shared/ui/spinner";
 import { Typography } from "@/shared/ui/typography";
 
 import {
+  buildGithubAccountLinkUrl,
   GITHUB_SETTINGS_TEXTS,
+  githubAccountReturnToPath,
   githubSettingsErrorMessage,
+  isGithubAuthorizationRequiredError,
   resolveActiveInstallationId,
 } from "../model/github-settings";
 import { useGithubConnect } from "../model/use-github-settings";
@@ -107,6 +110,13 @@ function GithubConnectForm(props: GithubConnectFormProps) {
     query: { enabled: hasGithubAccount },
   });
   const { connect, isPending } = useGithubConnect(workspaceId, projectId);
+  const reconnectHref = buildGithubAccountLinkUrl(
+    githubAccountReturnToPath(
+      workspaceId,
+      projectId,
+      activeInstallationId ?? initial ?? undefined,
+    ),
+  );
 
   function changeInstallation(value: string) {
     setSelectedInstallationId(value);
@@ -162,6 +172,12 @@ function GithubConnectForm(props: GithubConnectFormProps) {
     channelsQuery.error !== null
       ? githubSettingsErrorMessage(channelsQuery.error)
       : null;
+  const installationsAuthorizationRequired = isGithubAuthorizationRequiredError(
+    installationsQuery.error,
+  );
+  const repositoriesAuthorizationRequired = isGithubAuthorizationRequiredError(
+    repositoriesQuery.error,
+  );
   const installationOptions = installations.map((installation) => ({
     value: installation.id,
     label: `${installation.accountLogin} · ${installation.accountType}`,
@@ -230,14 +246,26 @@ function GithubConnectForm(props: GithubConnectFormProps) {
                       {GITHUB_SETTINGS_TEXTS.installationsError}:{" "}
                       {installationsError}
                     </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void installationsQuery.refetch()}
-                    >
-                      {GITHUB_SETTINGS_TEXTS.retryLabel}
-                    </Button>
+                    {installationsAuthorizationRequired ? (
+                      <a
+                        href={reconnectHref}
+                        className={buttonVariants({
+                          size: "sm",
+                          variant: "outline",
+                        })}
+                      >
+                        {GITHUB_SETTINGS_TEXTS.reconnectAccountLabel}
+                      </a>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void installationsQuery.refetch()}
+                      >
+                        {GITHUB_SETTINGS_TEXTS.retryLabel}
+                      </Button>
+                    )}
                   </AlertDescription>
                 </Alert>
               )}
@@ -311,14 +339,26 @@ function GithubConnectForm(props: GithubConnectFormProps) {
                           {GITHUB_SETTINGS_TEXTS.repositoriesError}:{" "}
                           {repositoriesError}
                         </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void repositoriesQuery.refetch()}
-                        >
-                          {GITHUB_SETTINGS_TEXTS.retryLabel}
-                        </Button>
+                        {repositoriesAuthorizationRequired ? (
+                          <a
+                            href={reconnectHref}
+                            className={buttonVariants({
+                              size: "sm",
+                              variant: "outline",
+                            })}
+                          >
+                            {GITHUB_SETTINGS_TEXTS.reconnectAccountLabel}
+                          </a>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void repositoriesQuery.refetch()}
+                          >
+                            {GITHUB_SETTINGS_TEXTS.retryLabel}
+                          </Button>
+                        )}
                       </AlertDescription>
                     </Alert>
                   )}

@@ -537,6 +537,110 @@ describe("ProjectPage GitHub settings", () => {
     expect(
       screen.getAllByRole("button", { name: "Повторить" }).length,
     ).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.queryByRole("link", { name: "Подключить GitHub заново" }),
+    ).toBeNull();
+  });
+
+  it("предлагает заново подключить GitHub при отзыве доступа к установкам", async () => {
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () =>
+        HttpResponse.json(
+          {
+            statusCode: 403,
+            message: "Connect a GitHub account to continue",
+            errorCode: "github_authorization_required",
+          },
+          { status: 403 },
+        ),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+    );
+
+    renderProject({ installationId: secondInstallationId });
+
+    expect(
+      await screen.findByText(/Подключите GitHub-аккаунт и повторите действие/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Подключён аккаунт @octocat")).toBeInTheDocument();
+    const reconnect = screen.getByRole("link", {
+      name: "Подключить GitHub заново",
+    });
+    const href = new URL(reconnect.getAttribute("href") ?? "");
+    expect(href.pathname).toBe("/api/auth/github/link");
+    expect(href.searchParams.get("returnTo")).toBe(
+      `/${workspaceId}/projects/${projectId}/github?installationId=${secondInstallationId}`,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Повторить" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("предлагает заново подключить GitHub при отзыве доступа к репозиториям", async () => {
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings()),
+      ),
+      http.get(installationsPath(), () =>
+        HttpResponse.json([
+          ...installations,
+          {
+            id: secondInstallationId,
+            accountLogin: "octo-org",
+            accountType: "Organization",
+          },
+        ]),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/installations/${secondInstallationId}/repositories`,
+        () =>
+          HttpResponse.json(
+            {
+              statusCode: 403,
+              message: "Connect a GitHub account to continue",
+              errorCode: "github_authorization_required",
+            },
+            { status: 403 },
+          ),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+    );
+
+    renderProject({ installationId: secondInstallationId });
+
+    expect(
+      await screen.findByText(/Не удалось загрузить репозитории/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Подключите GitHub-аккаунт и повторите действие/),
+    ).toBeInTheDocument();
+    const reconnect = screen.getByRole("link", {
+      name: "Подключить GitHub заново",
+    });
+    const href = new URL(reconnect.getAttribute("href") ?? "");
+    expect(href.pathname).toBe("/api/auth/github/link");
+    expect(href.searchParams.get("returnTo")).toBe(
+      `/${workspaceId}/projects/${projectId}/github?installationId=${secondInstallationId}`,
+    );
   });
 
   it("показывает несколько установок и загружает репозитории выбранной", async () => {

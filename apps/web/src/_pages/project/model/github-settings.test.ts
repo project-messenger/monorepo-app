@@ -12,6 +12,7 @@ import {
   githubAccountReturnToPath,
   githubResultVariant,
   githubSettingsErrorMessage,
+  isGithubAuthorizationRequiredError,
   resolveActiveInstallationId,
   statusSelectOptions,
   toStatusSelectValue,
@@ -51,6 +52,22 @@ describe("githubSettingsErrorMessage", () => {
     );
     expect(githubSettingsErrorMessage(new ApiError(400, {}))).toBe(
       "Проверьте введённые данные",
+    );
+  });
+
+  it("распознаёт необходимость заново подключить GitHub", () => {
+    expect(
+      isGithubAuthorizationRequiredError(
+        new ApiError(403, { errorCode: "github_authorization_required" }),
+      ),
+    ).toBe(true);
+    expect(
+      isGithubAuthorizationRequiredError(
+        new ApiError(403, { errorCode: "github_installation_access_denied" }),
+      ),
+    ).toBe(false);
+    expect(isGithubAuthorizationRequiredError(new Error("offline"))).toBe(
+      false,
     );
   });
 });
