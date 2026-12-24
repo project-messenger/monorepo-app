@@ -10,6 +10,7 @@ import {
 } from "./github-connection-editor";
 import {
   GithubProjectStory,
+  createGithubStoryApiHandlers,
   githubChannelsHandler,
   githubInternalErrorHandler,
   githubStatusesHandler,
@@ -18,7 +19,11 @@ import {
   githubStoryIds,
 } from "./github-story-fixtures";
 
-const readyHandlers = [githubChannelsHandler(), githubStatusesHandler()];
+const readyHandlers = [
+  ...createGithubStoryApiHandlers(),
+  githubChannelsHandler(),
+  githubStatusesHandler(),
+];
 
 type GithubConnectionEditorPreviewProps = Omit<
   GithubConnectionEditorProps,

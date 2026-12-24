@@ -6,6 +6,7 @@ import { createMswLoader } from "../../../../.storybook/msw-loader";
 import { GithubConnectForm } from "./github-connect-form";
 import {
   GithubProjectStory,
+  createGithubStoryApiHandlers,
   githubAuthorizationRequiredHandler,
   githubChannelsHandler,
   githubInstallationsHandler,
@@ -16,6 +17,7 @@ import {
 } from "./github-story-fixtures";
 
 const readyHandlers = [
+  ...createGithubStoryApiHandlers(),
   githubInstallationsHandler(),
   githubRepositoriesHandler(),
   githubChannelsHandler(),

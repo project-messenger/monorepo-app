@@ -4,11 +4,13 @@ import { useState, type PropsWithChildren } from "react";
 
 import type {
   Channel,
+  CreateGithubConnectionRequest,
   GithubConnection,
   GithubInstallation,
   GithubRepository,
   GithubSettings,
   TaskStatus,
+  UpdateGithubConnectionRequest,
 } from "@/shared/api";
 import { API_URL } from "@/shared/config";
 
@@ -34,6 +36,7 @@ export const githubStoryIds = {
 
 export const githubStoryApi = {
   settings: `${baseUrl}/github`,
+  connection: `${baseUrl}/github/connection`,
   installations: `${baseUrl}/github/installations`,
   repositories: (installationId: string) =>
     `${baseUrl}/github/installations/${installationId}/repositories`,
@@ -127,6 +130,104 @@ export function githubSettingsHandler(
   settings: GithubSettings = githubStorySettings,
 ): RequestHandler {
   return http.get(githubStoryApi.settings, () => HttpResponse.json(settings));
+}
+
+function createStoryConnection(
+  request: CreateGithubConnectionRequest,
+  updatedAt: string,
+): GithubConnection {
+  const repository =
+    githubStoryRepositories.find((item) => item.id === request.repositoryId) ??
+    githubStoryRepository;
+  return {
+    repository,
+    channelId: request.channelId,
+    autoTransitions: {
+      openedStatusId: request.autoTransitions?.openedStatusId ?? null,
+      reopenedStatusId: request.autoTransitions?.reopenedStatusId ?? null,
+      mergedStatusId: request.autoTransitions?.mergedStatusId ?? null,
+      closedStatusId: request.autoTransitions?.closedStatusId ?? null,
+    },
+    createdAt: githubStoryConnection.createdAt,
+    updatedAt,
+  };
+}
+
+function statusAfterUpdate(
+  current: string | null,
+  next: string | null | undefined,
+) {
+  return next === undefined ? current : (next ?? null);
+}
+
+function updateStoryConnection(
+  current: GithubConnection,
+  request: UpdateGithubConnectionRequest,
+  updatedAt: string,
+): GithubConnection {
+  return {
+    ...current,
+    channelId: request.channelId ?? current.channelId,
+    autoTransitions: {
+      openedStatusId: statusAfterUpdate(
+        current.autoTransitions.openedStatusId,
+        request.autoTransitions?.openedStatusId,
+      ),
+      reopenedStatusId: statusAfterUpdate(
+        current.autoTransitions.reopenedStatusId,
+        request.autoTransitions?.reopenedStatusId,
+      ),
+      mergedStatusId: statusAfterUpdate(
+        current.autoTransitions.mergedStatusId,
+        request.autoTransitions?.mergedStatusId,
+      ),
+      closedStatusId: statusAfterUpdate(
+        current.autoTransitions.closedStatusId,
+        request.autoTransitions?.closedStatusId,
+      ),
+    },
+    updatedAt,
+  };
+}
+
+export function createGithubStoryApiHandlers(
+  initialSettings: GithubSettings = githubStorySettings,
+): RequestHandler[] {
+  let currentSettings = initialSettings;
+  return [
+    http.get(githubStoryApi.settings, () => HttpResponse.json(currentSettings)),
+    http.post(githubStoryApi.connection, async ({ request }) => {
+      const body = (await request.json()) as CreateGithubConnectionRequest;
+      const connection = createStoryConnection(body, new Date().toISOString());
+      currentSettings = { ...currentSettings, connection };
+      return HttpResponse.json(connection, { status: 201 });
+    }),
+    http.patch(githubStoryApi.connection, async ({ request }) => {
+      const current = currentSettings.connection;
+      if (!current) {
+        return HttpResponse.json(
+          {
+            statusCode: 404,
+            message: "GitHub connection not found",
+            errorCode: "github_connection_not_found",
+          },
+          { status: 404 },
+        );
+      }
+      const body = (await request.json()) as UpdateGithubConnectionRequest;
+      const connection = updateStoryConnection(
+        current,
+        body,
+        new Date().toISOString(),
+      );
+      currentSettings = { ...currentSettings, connection };
+      return HttpResponse.json(connection);
+    }),
+    http.delete(githubStoryApi.connection, () => {
+      currentSettings = { ...currentSettings, connection: null };
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ];
 }
 
 export function githubInstallationsHandler(

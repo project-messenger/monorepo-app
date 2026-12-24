@@ -5,6 +5,7 @@ import { createMswLoader } from "../../../../.storybook/msw-loader";
 
 import {
   GithubProjectStory,
+  createGithubStoryApiHandlers,
   githubChannelsHandler,
   githubInstallationsHandler,
   githubInternalErrorHandler,
@@ -18,7 +19,7 @@ import {
 import { GithubSettingsPanel } from "./github-settings-panel";
 
 const connectedHandlers = [
-  githubSettingsHandler(),
+  ...createGithubStoryApiHandlers(),
   githubInstallationsHandler(),
   githubRepositoriesHandler(),
   githubChannelsHandler(),
@@ -26,7 +27,10 @@ const connectedHandlers = [
 ];
 
 const disconnectedHandlers = [
-  githubSettingsHandler({ ...githubStorySettings, connection: null }),
+  ...createGithubStoryApiHandlers({
+    ...githubStorySettings,
+    connection: null,
+  }),
   githubInstallationsHandler(),
   githubRepositoriesHandler(),
   githubChannelsHandler(),
