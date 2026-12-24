@@ -1,0 +1,186 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse, type RequestHandler } from "msw";
+import { useState, type PropsWithChildren } from "react";
+
+import type {
+  Channel,
+  GithubConnection,
+  GithubInstallation,
+  GithubRepository,
+  GithubSettings,
+  TaskStatus,
+} from "@/shared/api";
+import { API_URL } from "@/shared/config";
+
+const workspaceId = "6f1c1c3e-0000-4000-8000-000000000001";
+const projectId = "6f1c1c3e-0000-4000-8000-000000000002";
+const channelDiscussionsId = "6f1c1c3e-0000-4000-8000-000000000003";
+const channelReleasesId = "6f1c1c3e-0000-4000-8000-000000000004";
+const statusReviewId = "6f1c1c3e-0000-4000-8000-000000000005";
+const statusDoneId = "6f1c1c3e-0000-4000-8000-000000000006";
+
+const baseUrl = `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`;
+
+export const githubStoryIds = {
+  workspaceId,
+  projectId,
+  channelDiscussionsId,
+  channelReleasesId,
+  statusReviewId,
+  statusDoneId,
+  installationId: "123456789",
+  secondInstallationId: "111222333",
+} as const;
+
+export const githubStoryApi = {
+  settings: `${baseUrl}/github`,
+  installations: `${baseUrl}/github/installations`,
+  repositories: (installationId: string) =>
+    `${baseUrl}/github/installations/${installationId}/repositories`,
+  channels: `${baseUrl}/channels`,
+  statuses: `${baseUrl}/tasks/statuses`,
+} as const;
+
+export const githubStoryRepository: GithubRepository = {
+  id: "987654321",
+  fullName: "octo/messenger",
+  isPrivate: true,
+  defaultBranch: "main",
+  htmlUrl: "https://github.com/octo/messenger",
+};
+
+export const githubStoryRepositories: GithubRepository[] = [
+  githubStoryRepository,
+  {
+    id: "123123123",
+    fullName: "octo/public-site",
+    isPrivate: false,
+    defaultBranch: "main",
+    htmlUrl: "https://github.com/octo/public-site",
+  },
+];
+
+export const githubStoryInstallations: GithubInstallation[] = [
+  {
+    id: githubStoryIds.installationId,
+    accountLogin: "octocat",
+    accountType: "User",
+  },
+  {
+    id: githubStoryIds.secondInstallationId,
+    accountLogin: "octo-org",
+    accountType: "Organization",
+  },
+];
+
+export const githubStoryChannels: Channel[] = [
+  {
+    id: channelDiscussionsId,
+    workspaceId,
+    projectId,
+    name: "Обсуждения",
+    isPrivate: false,
+    isMember: true,
+    lastChangeSeq: "0",
+    lastMessageAt: null,
+    createdAt: "2026-12-22T10:00:00Z",
+  },
+  {
+    id: channelReleasesId,
+    workspaceId,
+    projectId,
+    name: "Релизы",
+    isPrivate: false,
+    isMember: true,
+    lastChangeSeq: "0",
+    lastMessageAt: null,
+    createdAt: "2026-12-22T10:00:00Z",
+  },
+];
+
+export const githubStoryStatuses: TaskStatus[] = [
+  { id: statusReviewId, name: "На проверке" },
+  { id: statusDoneId, name: "Готово" },
+];
+
+export const githubStoryConnection: GithubConnection = {
+  repository: githubStoryRepository,
+  channelId: channelDiscussionsId,
+  autoTransitions: {
+    openedStatusId: statusReviewId,
+    reopenedStatusId: statusReviewId,
+    mergedStatusId: statusDoneId,
+    closedStatusId: null,
+  },
+  createdAt: "2026-12-22T10:00:00Z",
+  updatedAt: "2026-12-22T10:00:00Z",
+};
+
+export const githubStorySettings: GithubSettings = {
+  configured: true,
+  installUrl: "https://github.com/apps/messenger-test/installations/new",
+  viewer: { githubLogin: "octocat" },
+  connection: githubStoryConnection,
+};
+
+export function githubSettingsHandler(
+  settings: GithubSettings = githubStorySettings,
+): RequestHandler {
+  return http.get(githubStoryApi.settings, () => HttpResponse.json(settings));
+}
+
+export function githubInstallationsHandler(
+  installations: GithubInstallation[] = githubStoryInstallations,
+): RequestHandler {
+  return http.get(githubStoryApi.installations, () =>
+    HttpResponse.json(installations),
+  );
+}
+
+export function githubRepositoriesHandler(
+  repositories: GithubRepository[] = githubStoryRepositories,
+): RequestHandler {
+  return http.get(
+    `${baseUrl}/github/installations/:installationId/repositories`,
+    () => HttpResponse.json(repositories),
+  );
+}
+
+export function githubChannelsHandler(
+  channels: Channel[] = githubStoryChannels,
+): RequestHandler {
+  return http.get(githubStoryApi.channels, () => HttpResponse.json(channels));
+}
+
+export function githubStatusesHandler(
+  statuses: TaskStatus[] = githubStoryStatuses,
+): RequestHandler {
+  return http.get(githubStoryApi.statuses, () => HttpResponse.json(statuses));
+}
+
+export function githubInternalErrorHandler(url: string) {
+  return http.get(url, () =>
+    HttpResponse.json(
+      { statusCode: 500, message: "Internal server error" },
+      { status: 500 },
+    ),
+  );
+}
+
+export function GithubProjectStory(props: PropsWithChildren) {
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      }),
+  );
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      {props.children}
+    </QueryClientProvider>
+  );
+}

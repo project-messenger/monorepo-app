@@ -27,6 +27,7 @@ import { SingleSelect } from "@/shared/ui/single-select";
 import { Typography } from "@/shared/ui/typography";
 
 import {
+  buildGithubConnectionUpdate,
   fromStatusSelectValue,
   GITHUB_SETTINGS_TEXTS,
   statusSelectOptions,
@@ -82,10 +83,20 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
   }));
   const statusOptions = statusSelectOptions(statuses);
   const canEditStatuses = statusesQuery.isSuccess;
+  const updateRequest = buildGithubConnectionUpdate(connection, {
+    channelId,
+    autoTransitions: {
+      openedStatusId: fromStatusSelectValue(openedStatusId),
+      reopenedStatusId: fromStatusSelectValue(reopenedStatusId),
+      mergedStatusId: fromStatusSelectValue(mergedStatusId),
+      closedStatusId: fromStatusSelectValue(closedStatusId),
+    },
+  });
   const canSave =
     channelsQuery.isSuccess &&
     channels.length > 0 &&
     statusesQuery.isSuccess &&
+    updateRequest !== null &&
     !isUpdating;
 
   async function save() {
@@ -93,16 +104,9 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
       setValidationError(GITHUB_SETTINGS_TEXTS.channelRequired);
       return;
     }
+    if (updateRequest === null) return;
     setValidationError(null);
-    await update({
-      channelId,
-      autoTransitions: {
-        openedStatusId: fromStatusSelectValue(openedStatusId),
-        reopenedStatusId: fromStatusSelectValue(reopenedStatusId),
-        mergedStatusId: fromStatusSelectValue(mergedStatusId),
-        closedStatusId: fromStatusSelectValue(closedStatusId),
-      },
-    });
+    await update(updateRequest);
   }
 
   async function confirmDisconnect() {
@@ -128,7 +132,7 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
                   connection.repository.fullName,
                 )}
               >
-                <Typography as="span" variant="body" className="font-medium">
+                <Typography as="span" variant="body">
                   {connection.repository.fullName}
                 </Typography>
                 <ExternalLink aria-hidden className="size-4" />
@@ -192,6 +196,7 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
                   variant="settings"
                   options={channelOptions}
                   value={channelId}
+                  disabled={isUpdating}
                   invalid={validationError !== null}
                   onValueChange={(value) => {
                     setChannelId(value);
@@ -258,7 +263,7 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
                     variant="settings"
                     options={statusOptions}
                     value={openedStatusId}
-                    disabled={!canEditStatuses}
+                    disabled={!canEditStatuses || isUpdating}
                     onValueChange={setOpenedStatusId}
                   />
                 </Field>
@@ -271,7 +276,7 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
                     variant="settings"
                     options={statusOptions}
                     value={reopenedStatusId}
-                    disabled={!canEditStatuses}
+                    disabled={!canEditStatuses || isUpdating}
                     onValueChange={setReopenedStatusId}
                   />
                 </Field>
@@ -284,7 +289,7 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
                     variant="settings"
                     options={statusOptions}
                     value={mergedStatusId}
-                    disabled={!canEditStatuses}
+                    disabled={!canEditStatuses || isUpdating}
                     onValueChange={setMergedStatusId}
                   />
                 </Field>
@@ -297,7 +302,7 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
                     variant="settings"
                     options={statusOptions}
                     value={closedStatusId}
-                    disabled={!canEditStatuses}
+                    disabled={!canEditStatuses || isUpdating}
                     onValueChange={setClosedStatusId}
                   />
                 </Field>

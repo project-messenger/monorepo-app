@@ -422,6 +422,11 @@ describe("WorkspaceSidebar", () => {
       "href",
       ROUTES.workspaceProject(orbitalId, PROJECT.id),
     );
+    expect(screen.getByText(PROJECT.name)).toHaveClass(
+      "min-w-0",
+      "flex-1",
+      "truncate",
+    );
     expect(
       screen.queryByRole("link", { name: "Доска задач" }),
     ).not.toBeInTheDocument();

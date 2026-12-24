@@ -1,6 +1,9 @@
 "use client";
 
-import { useGithubControllerFindSettings } from "@/shared/api";
+import {
+  normalizeGithubInstallationId,
+  useGithubControllerFindSettings,
+} from "@/shared/api";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
@@ -68,6 +71,9 @@ type GithubSettingsAccessProps = {
 function GithubSettingsAccess(props: GithubSettingsAccessProps) {
   const { workspaceId, projectId, initialInstallationId, githubResult } = props;
   const settingsQuery = useGithubControllerFindSettings(workspaceId, projectId);
+  const normalizedInstallationId = normalizeGithubInstallationId(
+    initialInstallationId,
+  );
 
   if (settingsQuery.isPending) {
     return (
@@ -124,6 +130,7 @@ function GithubSettingsAccess(props: GithubSettingsAccessProps) {
               projectId={projectId}
               viewer={settings.viewer}
               canLink={settings.configured}
+              initialInstallationId={normalizedInstallationId}
               result={githubResult}
             />
           }
@@ -135,6 +142,7 @@ function GithubSettingsAccess(props: GithubSettingsAccessProps) {
             projectId={projectId}
             viewer={settings.viewer}
             canLink={settings.configured}
+            initialInstallationId={normalizedInstallationId}
             result={githubResult}
           />
           {settings.configured && (
@@ -143,7 +151,7 @@ function GithubSettingsAccess(props: GithubSettingsAccessProps) {
               projectId={projectId}
               installUrl={settings.installUrl}
               hasGithubAccount={settings.viewer.githubLogin !== null}
-              initialInstallationId={initialInstallationId}
+              initialInstallationId={normalizedInstallationId}
             />
           )}
         </>

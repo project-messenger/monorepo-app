@@ -378,12 +378,7 @@ describe("ProjectPage GitHub settings", () => {
     await waitFor(() => {
       expect(updatedBody).toEqual({
         channelId: channelB,
-        autoTransitions: {
-          openedStatusId: statusReview,
-          reopenedStatusId: statusReview,
-          mergedStatusId: null,
-          closedStatusId: null,
-        },
+        autoTransitions: { mergedStatusId: null },
       });
     });
 
@@ -402,6 +397,112 @@ describe("ProjectPage GitHub settings", () => {
       await screen.findByText(GITHUB_SETTINGS_TEXTS.installTitle),
     ).toBeInTheDocument();
     expect(toastSuccess).toHaveBeenCalledWith("Репозиторий отключён");
+  });
+
+  it("сохраняет ID установки в returnTo ссылки подключения GitHub-аккаунта", async () => {
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () => HttpResponse.json(settings({ viewer: { githubLogin: null } })),
+      ),
+      http.get(installationsPath(), () => HttpResponse.json(installations)),
+    );
+
+    renderProject({ installationId: " 999666333 " });
+    const link = await screen.findByRole("link", {
+      name: /Подключить GitHub/,
+    });
+    const href = new URL(link.getAttribute("href") ?? "");
+    expect(href.searchParams.get("returnTo")).toBe(
+      `/${workspaceId}/projects/${projectId}/github?installationId=999666333`,
+    );
+  });
+
+  it("блокирует селекты во время сохранения и применяет обновлённые настройки", async () => {
+    let saved = false;
+    let markPatchStarted!: () => void;
+    const patchStarted = new Promise<void>((resolve) => {
+      markPatchStarted = resolve;
+    });
+    let releasePatch!: () => void;
+    const patchGate = new Promise<void>((resolve) => {
+      releasePatch = resolve;
+    });
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () =>
+          HttpResponse.json(
+            settings({
+              connection: connection(
+                saved
+                  ? {
+                      channelId: channelB,
+                      updatedAt: "2026-12-22T10:01:00Z",
+                    }
+                  : {},
+              ),
+            }),
+          ),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/channels`,
+        () => HttpResponse.json(channels),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/tasks/statuses`,
+        () => HttpResponse.json(statuses),
+      ),
+      http.patch(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github/connection`,
+        async () => {
+          markPatchStarted();
+          await patchGate;
+          saved = true;
+          return HttpResponse.json(
+            connection({
+              channelId: channelB,
+              updatedAt: "2026-12-22T10:01:00Z",
+            }),
+          );
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+    renderProject();
+
+    const channelSelect = await screen.findByLabelText("Канал уведомлений");
+    await user.click(channelSelect);
+    await user.click(await screen.findByRole("option", { name: "Релизы" }));
+    const mergedSelect = await screen.findByLabelText("PR влит");
+    await waitFor(() => expect(mergedSelect).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+    await patchStarted;
+
+    await waitFor(() => expect(channelSelect).toBeDisabled());
+    expect(mergedSelect).toBeDisabled();
+    await user.click(mergedSelect);
+    expect(
+      screen.queryByRole("option", { name: "Не менять" }),
+    ).not.toBeInTheDocument();
+
+    releasePatch();
+    await waitFor(() => {
+      expect(screen.getByLabelText("Канал уведомлений")).toBeEnabled();
+    });
+    expect(screen.getByLabelText("Канал уведомлений")).toHaveTextContent(
+      "Релизы",
+    );
+    expect(screen.getByLabelText("PR влит")).toBeEnabled();
   });
 
   it("показывает ошибки загрузки репозиториев и каналов с возможностью повторить", async () => {

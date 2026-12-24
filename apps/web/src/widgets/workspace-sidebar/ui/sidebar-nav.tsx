@@ -130,7 +130,7 @@ function ProjectNavItem(props: ProjectNavItemProps) {
         isCurrent={isSamePath(pathname, project.href)}
         className={TOP_LEVEL_LINK_CLASSNAME}
       >
-        {project.label}
+        <span className="min-w-0 flex-1 truncate">{project.label}</span>
       </NavLink>
 
       {project.role === "project_admin" && (

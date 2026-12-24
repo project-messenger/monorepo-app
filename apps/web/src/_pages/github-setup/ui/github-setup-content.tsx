@@ -117,7 +117,7 @@ function GithubSetupContent(props: GithubSetupContentProps) {
             : GITHUB_SETUP_TEXTS.missingInstallation}
         </Typography>
         {installationId && (
-          <Typography as="p" variant="body-small" className="font-medium">
+          <Typography as="p" variant="body-small">
             {GITHUB_SETUP_TEXTS.installationId(installationId)}
           </Typography>
         )}

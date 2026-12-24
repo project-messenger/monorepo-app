@@ -1,4 +1,10 @@
-import { ApiError } from "@/shared/api";
+import {
+  ApiError,
+  type GithubAutoTransitions,
+  type GithubConnection,
+  type GithubViewer,
+  type UpdateGithubConnectionRequest,
+} from "@/shared/api";
 import { API_URL, ROUTES } from "@/shared/config";
 
 import type { SingleSelectOption } from "@/shared/ui/single-select";
@@ -98,8 +104,12 @@ export function githubAccountResultIsSuccess(
 export function githubAccountReturnToPath(
   workspaceId: string,
   projectId: string,
+  installationId?: string,
 ): string {
-  return ROUTES.workspaceProjectGithub(workspaceId, projectId);
+  const path = ROUTES.workspaceProjectGithub(workspaceId, projectId);
+  if (!installationId) return path;
+  const params = new URLSearchParams({ installationId });
+  return `${path}?${params.toString()}`;
 }
 
 export function buildGithubAccountLinkUrl(returnTo: string): string {
@@ -185,6 +195,61 @@ export function githubResultVariant(
 ): "success" | "destructive" | null {
   if (!githubAccountResultMessage(result)) return null;
   return githubAccountResultIsSuccess(result) ? "success" : "destructive";
+}
+
+/**
+ * Показывает результат OAuth только как сообщение о прошлом переходе:
+ * успех не подтверждает текущую привязку, если GitHub-аккаунт не подключён.
+ */
+export function githubAccountResultForViewer(
+  result: string | undefined,
+  viewer: GithubViewer,
+): { text: string; variant: "success" | "destructive" } | null {
+  const text = githubAccountResultMessage(result);
+  const variant = githubResultVariant(result);
+  if (!text || !variant) return null;
+  if (githubAccountResultIsSuccess(result) && viewer.githubLogin === null) {
+    return null;
+  }
+  return { text, variant };
+}
+
+export type GithubConnectionDraft = {
+  channelId: string;
+  autoTransitions: GithubAutoTransitions;
+};
+
+/**
+ * PATCH только изменённых полей: неизменённые настройки другого
+ * администратора не перезаписываются устаревшим снимком формы.
+ */
+export function buildGithubConnectionUpdate(
+  connection: GithubConnection,
+  draft: GithubConnectionDraft,
+): UpdateGithubConnectionRequest | null {
+  const update: UpdateGithubConnectionRequest = {};
+  if (draft.channelId !== connection.channelId) {
+    update.channelId = draft.channelId;
+  }
+  const autoTransitions: NonNullable<
+    UpdateGithubConnectionRequest["autoTransitions"]
+  > = {};
+  for (const key of [
+    "openedStatusId",
+    "reopenedStatusId",
+    "mergedStatusId",
+    "closedStatusId",
+  ] as const) {
+    if (draft.autoTransitions[key] !== connection.autoTransitions[key]) {
+      autoTransitions[key] = draft.autoTransitions[key];
+    }
+  }
+  if (Object.values(autoTransitions).some((value) => value !== undefined)) {
+    update.autoTransitions = autoTransitions;
+  }
+  return update.channelId === undefined && update.autoTransitions === undefined
+    ? null
+    : update;
 }
 
 export function statusSelectOptions(

@@ -4,14 +4,18 @@ import { ApiError } from "@/shared/api";
 
 import {
   buildGithubAccountLinkUrl,
+  buildGithubConnectionUpdate,
   fromStatusSelectValue,
   GITHUB_NO_STATUS_VALUE,
+  githubAccountResultForViewer,
   githubAccountResultMessage,
+  githubAccountReturnToPath,
   githubResultVariant,
   githubSettingsErrorMessage,
   resolveActiveInstallationId,
   statusSelectOptions,
   toStatusSelectValue,
+  type GithubConnectionDraft,
 } from "./github-settings";
 
 describe("githubSettingsErrorMessage", () => {
@@ -70,6 +74,81 @@ describe("github account link", () => {
     expect(githubResultVariant("connected")).toBe("success");
     expect(githubResultVariant("oauth_failed")).toBe("destructive");
     expect(githubResultVariant("unknown")).toBeNull();
+  });
+
+  it("не подтверждает успех OAuth без текущей привязки аккаунта", () => {
+    expect(
+      githubAccountResultForViewer("connected", { githubLogin: null }),
+    ).toBeNull();
+    expect(
+      githubAccountResultForViewer("connected", { githubLogin: "octocat" }),
+    ).toEqual({ text: "GitHub-аккаунт подключён.", variant: "success" });
+    expect(
+      githubAccountResultForViewer("access_denied", { githubLogin: null }),
+    ).toEqual({
+      text: "Подключение GitHub отменено: доступ не предоставлен.",
+      variant: "destructive",
+    });
+  });
+
+  it("сохраняет ID установки в returnTo страницы настроек", () => {
+    expect(githubAccountReturnToPath("ws", "pr")).toBe(
+      "/ws/projects/pr/github",
+    );
+    expect(githubAccountReturnToPath("ws", "pr", "123456789")).toBe(
+      "/ws/projects/pr/github?installationId=123456789",
+    );
+  });
+});
+
+describe("buildGithubConnectionUpdate", () => {
+  const connection = {
+    repository: {
+      id: "123",
+      fullName: "octo/messenger",
+      isPrivate: true,
+      defaultBranch: "main",
+      htmlUrl: "https://github.com/octo/messenger",
+    },
+    channelId: "channel-1",
+    autoTransitions: {
+      openedStatusId: "status-open",
+      reopenedStatusId: "status-open",
+      mergedStatusId: "status-done",
+      closedStatusId: null,
+    },
+    createdAt: "2026-12-22T10:00:00Z",
+    updatedAt: "2026-12-22T10:00:00Z",
+  };
+  const draft: GithubConnectionDraft = {
+    channelId: "channel-1",
+    autoTransitions: { ...connection.autoTransitions },
+  };
+
+  it("не отправляет неизменённые поля", () => {
+    expect(buildGithubConnectionUpdate(connection, draft)).toBeNull();
+    expect(
+      buildGithubConnectionUpdate(connection, {
+        ...draft,
+        channelId: "channel-2",
+        autoTransitions: { ...draft.autoTransitions, mergedStatusId: null },
+      }),
+    ).toEqual({
+      channelId: "channel-2",
+      autoTransitions: { mergedStatusId: null },
+    });
+  });
+
+  it("отправляет только изменённые переходы, включая явный null", () => {
+    expect(
+      buildGithubConnectionUpdate(connection, {
+        ...draft,
+        autoTransitions: {
+          ...draft.autoTransitions,
+          closedStatusId: "status-closed",
+        },
+      }),
+    ).toEqual({ autoTransitions: { closedStatusId: "status-closed" } });
   });
 });
 

@@ -13,8 +13,7 @@ import { Typography } from "@/shared/ui/typography";
 import {
   buildGithubAccountLinkUrl,
   GITHUB_SETTINGS_TEXTS,
-  githubAccountResultMessage,
-  githubResultVariant,
+  githubAccountResultForViewer,
   githubAccountReturnToPath,
 } from "../model/github-settings";
 
@@ -23,15 +22,22 @@ type GithubAccountCardProps = {
   projectId: string;
   viewer: GithubViewer;
   canLink: boolean;
+  initialInstallationId?: string;
   result?: string;
 };
 
 function GithubAccountCard(props: GithubAccountCardProps) {
-  const { workspaceId, projectId, viewer, canLink, result } = props;
-  const resultText = githubAccountResultMessage(result);
-  const resultVariant = githubResultVariant(result);
+  const {
+    workspaceId,
+    projectId,
+    viewer,
+    canLink,
+    initialInstallationId,
+    result,
+  } = props;
+  const resultAlert = githubAccountResultForViewer(result, viewer);
   const linkHref = buildGithubAccountLinkUrl(
-    githubAccountReturnToPath(workspaceId, projectId),
+    githubAccountReturnToPath(workspaceId, projectId, initialInstallationId),
   );
 
   let content: ReactNode;
@@ -72,9 +78,9 @@ function GithubAccountCard(props: GithubAccountCardProps) {
         </Typography>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {resultText && resultVariant && (
-          <Alert variant={resultVariant}>
-            <AlertTitle>{resultText}</AlertTitle>
+        {resultAlert && (
+          <Alert variant={resultAlert.variant}>
+            <AlertTitle>{resultAlert.text}</AlertTitle>
           </Alert>
         )}
         {content}
