@@ -1037,6 +1037,10 @@ async function requireAccessibleChannelMessage(
   conversationId: string,
   messageId: string,
 ): Promise<void> {
+  // Lock the source message FOR SHARE until the task is inserted: a
+  // concurrent soft delete is a non-key update, so it waits for this
+  // transaction and then clears the new task's source; if the delete
+  // committed first, the re-checked WHERE finds `deleted_at` and answers 404.
   const [message] = await tx
     .select({ id: messages.id })
     .from(messages)
@@ -1075,7 +1079,8 @@ async function requireAccessibleChannelMessage(
           isNotNull(conversationMembers.userId),
         ),
       ),
-    );
+    )
+    .for('share', { of: messages });
   if (!message) throw deleteSourceMessageNotFound();
 }
 

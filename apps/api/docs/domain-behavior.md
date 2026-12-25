@@ -45,7 +45,9 @@ are bigint decimal strings with step 1024, appended at the maximum of the target
 `<project.key>-<number>`. `statusId` must be a status of the same project and `assigneeId` a member of the same
 project, both checked in the transaction and answered 400; otherwise 404. A `source` is `{ conversationId, messageId }`
 of a channel in the same project that the caller may currently read (`requireAccessibleChannelMessage()` follows
-closed-channel membership and ignores soft-deleted messages), otherwise the same 404; a later soft delete clears both
+closed-channel membership, ignores soft-deleted messages and locks the source row `FOR SHARE` until the task is
+inserted, so a concurrent soft delete waits and then clears the new link, or the check answers 404 if the delete
+finished first), otherwise the same 404; a later soft delete clears both
 source columns in the same transaction (KAN-153; a physical delete also has `ON DELETE SET NULL`) leaving the task,
 and project members see the source only as ids even without access to the closed channel. `PATCH` records one `task_history` row per field whose value really changes (no row on no-op;
 checklist changes are not in history; author is null for automatic changes), storing status/user `{ id, label }`

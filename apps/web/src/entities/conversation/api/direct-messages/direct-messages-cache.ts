@@ -108,11 +108,20 @@ function refreshDirectMessagesLists(
   }
 }
 
+type UpdateDirectMessagesOptions = {
+  /**
+   * Правка и удаление не меняют время последнего сообщения в переписке:
+   * `lastMessageAt` остаётся прежним, обновляется только `lastChangeSeq`.
+   */
+  preserveLastMessageAt?: boolean;
+};
+
 /** Обновляет список переписок при получении сообщения. */
 function updateDirectMessagesCache(
   queryClient: QueryClient,
   message: Message,
   isCurrent: () => boolean,
+  { preserveLastMessageAt = false }: UpdateDirectMessagesOptions = {},
 ): void {
   if (!isCurrent()) {
     return;
@@ -159,7 +168,9 @@ function updateDirectMessagesCache(
           ? {
               ...item,
               lastChangeSeq: message.changeSeq,
-              lastMessageAt: message.createdAt,
+              lastMessageAt: preserveLastMessageAt
+                ? item.lastMessageAt
+                : message.createdAt,
             }
           : item,
       )

@@ -552,13 +552,13 @@ describe('Message edit and delete (e2e, PostgreSQL, Redis)', () => {
         edit(ann, dm.id, original.id, 'Second').expect(200),
       ]);
       const changes = [firstEdit.body, secondEdit.body] as MessageBody[];
-      expect(changes[0].changeSeq).not.toBe(changes[1].changeSeq);
-      expect(BigInt(changes[0].changeSeq)).toBe(
+      const changeSeqs = changes
+        .map((change) => BigInt(change.changeSeq))
+        .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+      expect(changeSeqs).toEqual([
         BigInt(original.changeSeq) + 1n,
-      );
-      expect(BigInt(changes[1].changeSeq)).toBe(
         BigInt(original.changeSeq) + 2n,
-      );
+      ]);
 
       const latest = changes.reduce((left, right) =>
         BigInt(left.changeSeq) > BigInt(right.changeSeq) ? left : right,

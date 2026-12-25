@@ -145,6 +145,29 @@ describe("Обновление списка личных переписок", ()
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("сохраняет lastMessageAt при правке или удалении сообщения", () => {
+    observeList();
+
+    updateDirectMessagesCache(
+      queryClient,
+      {
+        ...message,
+        text: "",
+        deletedAt: "2026-12-20T10:00:00.000Z",
+      },
+      () => true,
+      { preserveLastMessageAt: true },
+    );
+
+    expect(getList()).toEqual([
+      second,
+      {
+        ...first,
+        lastChangeSeq: message.changeSeq,
+      },
+    ]);
+  });
+
   it("загружает список при получении сообщения неизвестной переписки", async () => {
     const newConversation: DirectMessage = {
       ...first,
