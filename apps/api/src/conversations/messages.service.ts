@@ -793,11 +793,6 @@ export class MessagesService {
     return row?.kind ?? null;
   }
 
-  /**
-   * A saved message by author and clientId, without its thread summary: a
-   * retry with another conversation returns invalid_payload, so the caller
-   * checks the conversation before summarizing a root.
-   */
   private async findMessageInConversation(
     db: Database | Transaction,
     conversationId: string,
@@ -816,6 +811,11 @@ export class MessagesService {
     return row;
   }
 
+  /**
+   * A saved message by author and clientId, without its thread summary: a
+   * retry with another conversation returns invalid_payload, so the caller
+   * checks the conversation before summarizing a root.
+   */
   private async findByClientId(
     db: Database | Transaction,
     userId: string,
