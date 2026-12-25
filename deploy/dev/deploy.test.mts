@@ -356,10 +356,69 @@ fs.closeSync(fd); fs.unlinkSync(marker); fs.appendFileSync(log, 'activated\\n');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+await it('skips a busy timer tick and propagates worker failures once the lock is free', () => {
+  const service = fs.readFileSync(join(import.meta.dirname, 'systemd/messenger-dev-deploy.service'), 'utf8');
+  const start = service.match(/^ExecStart=(.+)$/m);
+  assert(start);
+  const [flock, ...args] = start[1].split(' ');
+  const lockIndex = args.indexOf('/var/lib/messenger-dev/deploy.lock');
+  assert(lockIndex > 0);
+  assert.deepEqual(args.slice(lockIndex + 1), [
+    '/usr/bin/env', '-i', 'PATH=/usr/bin:/bin', 'HOME=/root', '/usr/bin/node',
+    '/usr/local/lib/messenger-dev/deploy.mts', '--locked', 'deploy',
+  ]);
+  assert.match(service, /^SuccessExitStatus=75$/m);
+  const root = fs.mkdtempSync(join(tmpdir(), 'kan144-timer-'));
+  try {
+    const lock = join(root, 'deploy.lock');
+    const tick = [...args.slice(0, lockIndex), lock, 'false'];
+    // The outer flock holds the lock for the entire simulated timer tick.
+    const busy = spawnSync(flock, [lock, flock, ...tick], { timeout: 5000 });
+    assert.ifError(busy.error);
+    assert.equal(busy.status, 75);
+    assert.equal(spawnSync(flock, tick).status, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 await it('subprocesses receive literal arguments and reject failure', () => {
   const literal = '$(touch should-not-exist); `exit 1`';
   assert.equal(run([process.execPath, '-e', 'console.log(process.argv[1])', literal], { capture: true }), literal);
   assert.throws(() => run([process.execPath, '-e', 'process.exit(1)']));
+});
+
+await it('keeps secrets from a malformed api.env out of Compose deployment logs', () => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'kan49-compose-'));
+  try {
+    const secret = 'fixture-oauth-secret';
+    fs.writeFileSync(join(root, 'stack.env'), '');
+    fs.writeFileSync(join(root, 'api.env'), `GITHUB_CLIENT_SECRET=\n${secret}’\n`);
+    fs.writeFileSync(join(root, 'docker'), `#!${process.execPath}
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+const args = process.argv.slice(2);
+const envFile = join(dirname(args[args.indexOf('--env-file') + 1]), 'api.env');
+const malformedLine = readFileSync(envFile, 'utf8').split('\\n')[1];
+console.log(malformedLine);
+console.error('failed to read api.env: line 2: unexpected character in variable name "' + malformedLine + '"');
+process.exitCode = 1;
+`, { mode: 0o755 });
+    const worker = `
+import { Deployment } from ${JSON.stringify(new URL('./deploy.mts', import.meta.url).href)};
+const engine = new Deployment();
+engine.settings = process.argv[1];
+engine[process.argv[2]]('fixture-release', 'fixture-image', 'https://fixture.example.test/api/ready');
+`;
+    for (const phase of ['apply', 'verify']) {
+      const result = spawnSync(process.execPath, ['--input-type=module', '-e', worker, root, phase], {
+        encoding: 'utf8', timeout: 10_000, env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert(!result.stderr.includes(secret), 'Compose error leaked the fixture secret');
+      assert.match(result.stderr, /Docker Compose config failed/);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 await it('installed wrapper rejects caller arguments before invoking deployment', () => {

@@ -530,6 +530,47 @@ describe('MessagesService', () => {
     });
   });
 
+  describe('checkTypingAccess', () => {
+    it('returns false without access', async () => {
+      const messages = service([[]]);
+
+      expect(await messages.checkTypingAccess(me, conversationId)).toBe(false);
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(1);
+    });
+
+    it('returns false when the other person has left the workspace', async () => {
+      const messages = service([[conversation], []]);
+
+      expect(await messages.checkTypingAccess(me, conversationId)).toBe(false);
+      expect(writes()).toEqual([]);
+    });
+
+    it('allows typing in a DM whose other person is still in the workspace', async () => {
+      const messages = service([[conversation], [{ userId: other }]]);
+
+      expect(await messages.checkTypingAccess(me, conversationId)).toBe(true);
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(2);
+    });
+
+    it('does not check a DM counterpart for a self chat', async () => {
+      const messages = service([[selfConversation]]);
+
+      expect(await messages.checkTypingAccess(me, conversationId)).toBe(true);
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(1);
+    });
+
+    it('rejects when the database fails', async () => {
+      const messages = service([]);
+
+      await expect(
+        messages.checkTypingAccess(me, conversationId),
+      ).rejects.toThrow('fakeDatabase: no answer left for a select');
+    });
+  });
+
   describe('sync', () => {
     const request = { conversationId, afterChangeSeq: '1' };
 
@@ -646,6 +687,96 @@ describe('MessagesService', () => {
         createdAt,
       });
       expect(insert.args.values).toHaveProperty('clientId');
+    });
+  });
+
+  describe('addIntegrationMessage', () => {
+    it('writes an integration root without an author', async () => {
+      const fake = fakeDatabase([
+        [{ lastSeq: '5', lastMessageAt: createdAt }],
+        [
+          row('5', {
+            kind: 'integration',
+            userId: null,
+            clientId: '00000000-0000-4000-8000-000000000002',
+            text: 'PR открыт.',
+          }),
+        ],
+      ]);
+      const messages = new MessagesService(fake.db);
+
+      const message = await messages.addIntegrationMessage(
+        fake.db as never,
+        conversationId,
+        'PR открыт.',
+      );
+
+      expect(message).toMatchObject({
+        id: 'm-5',
+        seq: '5',
+        changeSeq: '5',
+        kind: 'integration',
+        userId: null,
+        text: 'PR открыт.',
+        parentId: null,
+        replyCount: 0,
+      });
+      const [update, insert] = fake.queries;
+      expect(update.kind).toBe('update');
+      expect(insert.kind).toBe('insert');
+      expect(insert.args.values).toMatchObject({
+        conversationId,
+        kind: 'integration',
+        userId: null,
+        seq: '5',
+        changeSeq: '5',
+        text: 'PR открыт.',
+        parentId: null,
+        createdAt,
+      });
+    });
+
+    it('replies under a root message and refuses a missing or nested parent', async () => {
+      const fake = fakeDatabase([
+        [{ id: 'm-4' }],
+        [{ lastSeq: '5', lastMessageAt: createdAt }],
+        [
+          row('5', {
+            kind: 'integration',
+            userId: null,
+            clientId: '00000000-0000-4000-8000-000000000003',
+            text: 'Проверки завершены.',
+            parentId: 'm-4',
+          }),
+        ],
+      ]);
+      const messages = new MessagesService(fake.db);
+
+      const reply = await messages.addIntegrationMessage(
+        fake.db as never,
+        conversationId,
+        'Проверки завершены.',
+        'm-4',
+      );
+
+      expect(reply).toMatchObject({
+        kind: 'integration',
+        userId: null,
+        parentId: 'm-4',
+      });
+      const empty = fakeDatabase([[]]);
+      const missing = new MessagesService(empty.db);
+      const error: unknown = await missing
+        .addIntegrationMessage(
+          empty.db as never,
+          conversationId,
+          'Ответ',
+          'm-404',
+        )
+        .catch((err: unknown) => err);
+      expect(empty.queries.filter((q) => q.kind !== 'select')).toEqual([]);
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(404);
     });
   });
 

@@ -16,6 +16,35 @@ describe("SingleSelect", () => {
     expect(screen.getByRole("combobox")).toHaveTextContent("Второй");
   });
 
+  it("показывает выбранный пункт после выбора в неконтролируемом режиме", async () => {
+    const user = userEvent.setup();
+    render(<SingleSelect options={options} />);
+
+    const trigger = screen.getByRole("combobox");
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Второй" }));
+
+    expect(trigger).toHaveTextContent("Второй");
+  });
+
+  it("сбрасывает контролируемое значение в undefined", () => {
+    const { rerender } = render(
+      <SingleSelect options={options} value="second" placeholder="Выберите" />,
+    );
+    expect(screen.getByRole("combobox")).toHaveTextContent("Второй");
+
+    rerender(
+      <SingleSelect
+        options={options}
+        value={undefined}
+        placeholder="Выберите"
+      />,
+    );
+
+    expect(screen.getByRole("combobox")).toHaveTextContent("Выберите");
+    expect(screen.getByRole("combobox")).not.toHaveTextContent("Второй");
+  });
+
   it("показывает placeholder, когда значения нет", () => {
     render(<SingleSelect options={options} placeholder="Выберите" />);
 

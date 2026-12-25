@@ -485,7 +485,12 @@ describe("AuthGuard", () => {
     );
     setup("protected");
 
-    expect(screen.getByRole("status")).toHaveTextContent("Загрузка…");
+    const status = screen.getByRole("status", { name: "Загрузка" });
+    expect(status).toHaveAttribute("data-slot", "loader");
+    expect(status.querySelectorAll('[data-slot="loader-square"]')).toHaveLength(
+      7,
+    );
+    expect(screen.queryByText("Загрузка…")).not.toBeInTheDocument();
     expect(screen.queryByText("контент")).not.toBeInTheDocument();
 
     expect(await screen.findByText("контент")).toBeInTheDocument();

@@ -61,6 +61,7 @@ export function fakeDatabase(answers: unknown[][]) {
 
   interface FakeDb {
     select(fields?: unknown): object;
+    selectDistinct(fields?: unknown): object;
     selectDistinctOn(): object;
     insert(): object;
     update(): object;
@@ -74,6 +75,8 @@ export function fakeDatabase(answers: unknown[][]) {
 
   const db: FakeDb = {
     select: (fields?: unknown) =>
+      statement('select', fields === undefined ? {} : { select: fields }),
+    selectDistinct: (fields?: unknown) =>
       statement('select', fields === undefined ? {} : { select: fields }),
     selectDistinctOn: () => statement('select'),
     insert: () => statement('insert'),

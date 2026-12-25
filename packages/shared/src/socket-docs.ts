@@ -1,4 +1,5 @@
 import { z, type ZodType } from "zod";
+import { GithubPullRequestsUpdatedPayloadSchema } from "./schemas/github.ts";
 import {
   MessageSchema,
   SendMessageAckSchema,
@@ -14,6 +15,10 @@ import {
   TaskDeletedPayloadSchema,
   TaskMoveResultSchema,
 } from "./schemas/task.ts";
+import {
+  TypingChangedPayloadSchema,
+  TypingSetPayloadSchema,
+} from "./schemas/typing.ts";
 import {
   SocketExceptionSchema,
   type ClientToServerEvents,
@@ -39,15 +44,21 @@ type ClientEventDoc<K extends keyof ClientToServerEvents> = {
     /** Descriptions of the schema's top-level fields, by field name. */
     fields: Readonly<Record<string, string>>;
   };
-  ack: {
-    schema: ZodType<Parameters<Parameters<ClientToServerEvents[K]>[1]>[0]>;
-    typeName: string;
-    /** Descriptions of the `ok: true` branch's fields, by field name. */
-    fields: Readonly<Record<string, string>>;
-    /** Descriptions of the `ok: false` branch's error codes. */
-    errorDescriptions?: Readonly<Record<string, string>>;
-  };
-};
+} & (Parameters<ClientToServerEvents[K]> extends [
+  unknown,
+  (answer: infer Ack) => void,
+]
+  ? {
+      ack: {
+        schema: ZodType<Ack>;
+        typeName: string;
+        /** Descriptions of the `ok: true` branch's fields, by field name. */
+        fields: Readonly<Record<string, string>>;
+        /** Descriptions of the `ok: false` branch's error codes. */
+        errorDescriptions?: Readonly<Record<string, string>>;
+      };
+    }
+  : { ack?: never });
 
 type ServerEventDoc<K extends keyof ServerToClientEvents> = {
   summary: string;
@@ -147,6 +158,26 @@ export const clientToServerEventDocs = {
       errorDescriptions: syncMessageErrorDescriptions,
     },
   },
+  "typing:set": {
+    summary:
+      "Сообщить, что пользователь печатает или перестал печатать в переписке. Событие эфемерное, в БД не сохраняется, отправляется без ack.",
+    notes: [
+      "Отправляется без ack: сервер не отвечает ни при успехе, ни при отказе (неверный payload, нет доступа или переписка только для чтения).",
+      "Сервер проверяет доступ к переписке так же, как `message:send` (включая `read_only` для DM, где собеседник вышел из пространства), и при отказе ничего не рассылает.",
+      "`typing:changed` получают все остальные сокеты в комнате `chat:<conversationId>`, кроме отправившего: другие участники и другие вкладки того же пользователя. Отправляющий сокет не получает ни `typing:changed`, ни ack.",
+      "Другие вкладки автора получают `typing:changed` с его `userId`: клиент должен пропускать события, где `userId` совпадает с текущим пользователем, иначе покажет «вы печатаете».",
+      "В БД ничего не пишется, `seq` и `changeSeq` не меняются, в `message:sync` событие не попадает; повторная или задержанная доставка не критична.",
+      "Ограничение частоты отправки и локальный таймаут индикатора — на стороне фронтенда.",
+    ],
+    payload: {
+      schema: TypingSetPayloadSchema,
+      typeName: "TypingSetPayload",
+      fields: {
+        conversationId: "Id переписки.",
+        isTyping: "`true` — начал печатать, `false` — перестал печатать.",
+      },
+    },
+  },
 } satisfies { [K in keyof ClientToServerEvents]: ClientEventDoc<K> };
 
 export const serverToClientEventDocs = {
@@ -171,8 +202,9 @@ export const serverToClientEventDocs = {
         changeSeq: "Номер последнего изменения в переписке.",
         clientId:
           "UUID, который создал отправитель; по нему сопоставить с ожидающим сообщением.",
-        kind: "`user` — написал человек, `system` — создал сервер.",
-        userId: "Автор сообщения; `null` для системного.",
+        kind: "`user` — написал человек, `system` — создал сервер, `integration` — событие GitHub без автора.",
+        userId:
+          "Автор сообщения; `null` для системного или integration-сообщения.",
         text: "Текст сообщения.",
         savedFrom:
           "Источник сохранённой копии `{ conversationId, messageId }` или `null`. Ссылка не даёт доступа к оригиналу; если оригинал недоступен или удалён, копия текста остаётся (при удалении `savedFrom` становится `null`, и копия приходит в `message:sync` с новым `changeSeq`).",
@@ -185,6 +217,25 @@ export const serverToClientEventDocs = {
         replyParticipantIds:
           "Для корня — уникальные `userId` авторов ответов, от недавних к ранним; у ответа всегда `[]`.",
         createdAt: "Время создания, ISO 8601.",
+      },
+    },
+  },
+  "typing:changed": {
+    summary: "Пользователь печатает или перестал печатать в переписке.",
+    notes: [
+      "Приходит сокетам комнаты `chat:<conversationId>`, кроме сокета, отправившего `typing:set`; другие вкладки этого же пользователя его тоже получают.",
+      "Другие вкладки автора тоже получают событие с его `userId`: клиент должен пропускать события, где `userId` совпадает с текущим пользователем, иначе покажет «вы печатаете».",
+      "`typing:set` отправляется без ack: отправивший сокет не получает ни ответа на событие, ни `typing:changed`.",
+      "Событие эфемерное: не сохраняется в БД, не меняет `seq`/`changeSeq` и не приходит в `message:sync`; после переподключения не восстанавливается.",
+      "Повторная или задержанная доставка не критична: клиент сбрасывает индикатор по локальному таймауту.",
+    ],
+    payload: {
+      schema: TypingChangedPayloadSchema,
+      typeName: "TypingChangedPayload",
+      fields: {
+        conversationId: "Id переписки.",
+        userId: "Id пользователя, который печатает.",
+        isTyping: "`true` — печатает, `false` — перестал печатать.",
       },
     },
   },
@@ -225,8 +276,7 @@ export const serverToClientEventDocs = {
           "Позиция в колонке, десятичная строка `bigint`; сортировка колонки — по `(position, id)`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
-        source:
-          "Источник `{ conversationId, messageId }` или `null`.",
+        source: "Источник `{ conversationId, messageId }` или `null`.",
         blockedReason:
           "Причина блокировки (1–200 символов) или `null`, если задача не заблокирована.",
         archivedAt:
@@ -260,8 +310,7 @@ export const serverToClientEventDocs = {
           "Позиция в колонке, десятичная строка `bigint`; сортировка колонки — по `(position, id)`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
-        source:
-          "Источник `{ conversationId, messageId }` или `null`.",
+        source: "Источник `{ conversationId, messageId }` или `null`.",
         blockedReason:
           "Причина блокировки (1–200 символов) или `null`, если задача не заблокирована.",
         archivedAt:
@@ -320,8 +369,7 @@ export const serverToClientEventDocs = {
         status: "Статус (колонка) задачи `{ id, name }`.",
         priority: "Приоритет: `low`, `medium`, `high` или `urgent`.",
         dueDate: "Срок `YYYY-MM-DD` или `null`.",
-        position:
-          "Новая позиция в конце колонки, десятичная строка `bigint`.",
+        position: "Новая позиция в конце колонки, десятичная строка `bigint`.",
         assignee: "Исполнитель `{ id, name }` или `null`.",
         author: "Автор `{ id, name }`.",
         source: "Источник `{ conversationId, messageId }` или `null`.",
@@ -377,7 +425,24 @@ export const serverToClientEventDocs = {
       fields: {
         id: "Id колонки (статуса).",
         name: "Название колонки.",
-        position: "Позиция колонки в порядке доски, десятичная строка `bigint`.",
+        position:
+          "Позиция колонки в порядке доски, десятичная строка `bigint`.",
+      },
+    },
+  },
+  "github:pull_requests_updated": {
+    summary:
+      "Связи задач с PR или данные связанных PR изменились. Отправляется в `project:<projectId>` после коммита.",
+    notes: [
+      "Событие не содержит деталей PR: ни названия, ни автора, ни проверок, ни ссылки. По нему фронтенд перезапрашивает `GET /api/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-requests`, где доступ к приватному репозиторию проверяется для текущего пользователя.",
+      "Автоматические переходы статуса задачи приходят отдельным существующим событием `task:updated`.",
+    ],
+    payload: {
+      schema: GithubPullRequestsUpdatedPayloadSchema,
+      typeName: "GithubPullRequestsUpdatedPayload",
+      fields: {
+        taskIds:
+          "Id задач, у которых изменились связанные PR; непустой массив. Порядок не задан.",
       },
     },
   },

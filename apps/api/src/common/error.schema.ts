@@ -96,6 +96,11 @@ export const ErrorCodeSchema = z
     // 409 on connecting a repository: it is connected to another project;
     // one repository may be connected to only one project (ADR-0027).
     'github_repository_taken',
+    // 409 on changing/disconnecting the GitHub connection: the expected
+    // connection id or version no longer matches, so the connection was
+    // replaced or its settings changed (KAN-145, ADR-0027). Nothing is
+    // changed; reload settings and retry.
+    'github_connection_conflict',
     // 404 on listing installation repositories: no such installation, or it
     // is not accessible to the current user through their GitHub token
     // (ADR-0027).

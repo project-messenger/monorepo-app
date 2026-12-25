@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { GithubPullRequestsUpdatedPayload } from './schemas/github.ts';
 import type {
   Message,
   SendMessageAck,
@@ -13,6 +14,10 @@ import type {
   TaskDeletedPayload,
   TaskMoveResult,
 } from './schemas/task.ts';
+import type {
+  TypingChangedPayload,
+  TypingSetPayload,
+} from './schemas/typing.ts';
 
 /**
  * Why the server refused a connection: the client gets it as
@@ -63,6 +68,13 @@ export interface ClientToServerEvents {
     payload: SyncMessagesPayload,
     ack: (answer: SyncMessagesAck) => void,
   ) => void;
+  /**
+   * Started or stopped typing in a conversation (KAN-142), fire-and-forget:
+   * no ack, accepted or rejected. Ephemeral: no database write, no counters,
+   * not in `message:sync`. The server checks access like `message:send` and
+   * sends `typing:changed` to the other sockets in the conversation room.
+   */
+  'typing:set': (payload: TypingSetPayload) => void;
 }
 
 /**
@@ -77,6 +89,8 @@ export interface ServerToClientEvents {
    * `message:sync`. An older or repeated number is not a gap.
    */
   'message:new': (message: Message) => void;
+  /** A user started or stopped typing in a conversation (KAN-142). */
+  'typing:changed': (payload: TypingChangedPayload) => void;
   'notification:changed': (change: NotificationChanged) => void;
   /** A task was created in the project (KAN-121). */
   'task:created': (task: TaskCard) => void;
@@ -92,6 +106,13 @@ export interface ServerToClientEvents {
   'task:moved': (payload: TaskMoveResult) => void;
   /** The project's columns in their new order after a column mutation. */
   'board:columns_updated': (columns: BoardColumn[]) => void;
+  /**
+   * Pull requests linked to tasks changed (ADR-0027). No PR details are in
+   * the event: refetch the task's pull requests over HTTP.
+   */
+  'github:pull_requests_updated': (
+    payload: GithubPullRequestsUpdatedPayload,
+  ) => void;
   /** See `SocketExceptionSchema`. */
   exception: (error: SocketException) => void;
 }

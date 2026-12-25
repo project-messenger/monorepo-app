@@ -1,11 +1,14 @@
+import { describe, expect, it } from 'vitest';
 import {
   CreateGithubConnectionRequestSchema,
   GithubInstallationIdSchema,
   LinkGithubPullRequestRequestSchema,
+  RemoveGithubConnectionQuerySchema,
   UpdateGithubConnectionRequestSchema,
 } from './github.schema.js';
 
 const CHANNEL = '0b8f3c52-6a1e-4c1d-9f2a-5e7b8c9d0a1b';
+const CONNECTION = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
 const STATUS = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
 
 describe('GithubInstallationIdSchema', () => {
@@ -68,38 +71,97 @@ describe('CreateGithubConnectionRequestSchema', () => {
 });
 
 describe('UpdateGithubConnectionRequestSchema', () => {
+  const expected = {
+    expectedConnectionId: CONNECTION,
+    expectedVersion: 1,
+  };
+
   it('accepts a channel, a transition, or several transitions', () => {
     expect(
-      UpdateGithubConnectionRequestSchema.parse({ channelId: CHANNEL }),
-    ).toEqual({ channelId: CHANNEL });
+      UpdateGithubConnectionRequestSchema.parse({
+        ...expected,
+        channelId: CHANNEL,
+      }),
+    ).toEqual({ ...expected, channelId: CHANNEL });
     expect(
       UpdateGithubConnectionRequestSchema.parse({
+        ...expected,
         autoTransitions: { closedStatusId: null },
       }),
-    ).toEqual({ autoTransitions: { closedStatusId: null } });
+    ).toEqual({ ...expected, autoTransitions: { closedStatusId: null } });
     expect(
       UpdateGithubConnectionRequestSchema.parse({
+        ...expected,
         channelId: CHANNEL,
         autoTransitions: { openedStatusId: STATUS },
       }),
     ).toEqual({
+      ...expected,
       channelId: CHANNEL,
       autoTransitions: { openedStatusId: STATUS },
     });
   });
 
-  it.each([{}, { autoTransitions: {} }])(
-    'rejects %j without a field to change',
-    (body) => {
-      const result = UpdateGithubConnectionRequestSchema.safeParse(body);
-
-      expect(result.success).toBe(false);
-      expect(result.error?.issues[0]).toMatchObject({
-        path: [],
-        code: 'custom',
-      });
+  it.each([
+    { expectedConnectionId: CONNECTION, expectedVersion: 1 },
+    {
+      expectedConnectionId: CONNECTION,
+      expectedVersion: 1,
+      autoTransitions: {},
     },
-  );
+  ])('rejects %j without a field to change', (body) => {
+    const result = UpdateGithubConnectionRequestSchema.safeParse(body);
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]).toMatchObject({
+      path: [],
+      code: 'custom',
+    });
+  });
+
+  it('requires the expected connection id and a positive integer version', () => {
+    const missing = UpdateGithubConnectionRequestSchema.safeParse({
+      channelId: CHANNEL,
+    });
+    expect(missing.success).toBe(false);
+    expect(missing.error?.issues.map((issue) => issue.path[0])).toEqual([
+      'expectedConnectionId',
+      'expectedVersion',
+    ]);
+
+    for (const expectedVersion of [0, -1, 1.5, 'one']) {
+      expect(
+        UpdateGithubConnectionRequestSchema.safeParse({
+          expectedConnectionId: CONNECTION,
+          expectedVersion,
+          channelId: CHANNEL,
+        }).success,
+      ).toBe(false);
+    }
+  });
+});
+
+describe('RemoveGithubConnectionQuerySchema', () => {
+  it('coerces the decimal version from the query string', () => {
+    expect(
+      RemoveGithubConnectionQuerySchema.parse({
+        expectedConnectionId: CONNECTION,
+        expectedVersion: '3',
+      }),
+    ).toEqual({ expectedConnectionId: CONNECTION, expectedVersion: 3 });
+  });
+
+  it.each([
+    { expectedConnectionId: CONNECTION },
+    { expectedVersion: '1' },
+    { expectedConnectionId: CONNECTION, expectedVersion: '0' },
+    { expectedConnectionId: CONNECTION, expectedVersion: '1.5' },
+    { expectedConnectionId: CONNECTION, expectedVersion: 'one' },
+  ])('rejects %j', (query) => {
+    expect(RemoveGithubConnectionQuerySchema.safeParse(query).success).toBe(
+      false,
+    );
+  });
 });
 
 describe('LinkGithubPullRequestRequestSchema', () => {

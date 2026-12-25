@@ -200,6 +200,42 @@ describe("OverviewPage", () => {
       expect.stringContaining("уже не действует"),
     );
   });
+  it("shows the centered loader while the session is pending", async () => {
+    let releaseSession = () => {};
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve;
+    });
+    server.use(
+      http.get(`${base}/auth/me`, async () => {
+        await sessionGate;
+        return HttpResponse.json(user);
+      }),
+    );
+    renderPage();
+    try {
+      const loader = await screen.findByRole("status", { name: "Загрузка" });
+      expect(loader).toHaveAttribute("data-slot", "loader");
+      expect(loader).toHaveClass(
+        "flex",
+        "w-full",
+        "items-center",
+        "justify-center",
+        "min-h-dvh",
+      );
+      expect(
+        loader.querySelectorAll('[data-slot="loader-square"]'),
+      ).toHaveLength(7);
+      expect(screen.queryByText("Загрузка…")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("heading", { level: 1 }),
+      ).not.toBeInTheDocument();
+    } finally {
+      releaseSession();
+    }
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(
+      "Соберите команду",
+    );
+  });
   it("retries a session error without exposing the overview", async () => {
     server.use(
       http.get(

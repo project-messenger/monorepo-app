@@ -25,6 +25,7 @@ const meta = {
       control: "select",
       options: [
         "display-hero",
+        "display-error",
         "display-auth",
         "display-cta",
         "heading-landing",

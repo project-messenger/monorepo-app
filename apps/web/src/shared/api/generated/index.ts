@@ -5,6 +5,7 @@ export * from "./conversations/conversations.ts";
 export * from "./github/github.ts";
 export * from "./github-auth/github-auth.ts";
 export * from "./github-auth-link/github-auth-link.ts";
+export * from "./github-task-pull-requests/github-task-pull-requests.ts";
 export * from "./groups/groups.ts";
 export * from "./health/health.ts";
 export * from "./invitations/invitations.ts";
