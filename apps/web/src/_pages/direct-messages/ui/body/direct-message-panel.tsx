@@ -1,14 +1,15 @@
 import type { ReactNode } from "react";
 
-import { ApiError, useSession, type DirectMessageUser } from "@/shared/api";
+import { ApiError } from "@/shared/api";
+import type { DirectMessageUser, useSession } from "@/shared/api";
 import { Typography } from "@/shared/ui/typography";
 import { Button } from "@/shared/ui/button";
 
-import { MessageList } from "../messages/message-list";
+import { MessageList } from "../messages/message-list/message-list";
 import { MessageComposer } from "../message-composer/message-composer";
 import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
-import { useMessageHistory } from "../../model/queries/use-message-history";
+import type { useMessageHistory } from "../../model/queries/use-message-history";
 import { DirectMessageConnectionStatus } from "./connection-status";
 import { useDirectMessageComposer } from "../../model/composer/use-direct-message-composer";
 import { DirectMessageSendError } from "../errors/direct-message-send-error";
@@ -17,16 +18,24 @@ import { getMessageSendError } from "../../model/errors/error-messages";
 type DirectMessagePanelProps = {
   conversationId: string;
   otherUser: DirectMessageUser;
+  sessionQuery: ReturnType<typeof useSession>;
+  historyQuery: ReturnType<typeof useMessageHistory>;
+  openThreadId: string | null;
+  onOpenThread: (messageId: string) => void;
 };
 
 /** Основная панель личной переписки. */
 function DirectMessagePanel(props: DirectMessagePanelProps) {
-  const { conversationId, otherUser } = props;
+  const {
+    conversationId,
+    otherUser,
+    sessionQuery,
+    historyQuery,
+    openThreadId,
+    onOpenThread,
+  } = props;
 
-  const sessionQuery = useSession();
   const currentUser = sessionQuery.data;
-
-  const historyQuery = useMessageHistory(conversationId, !!currentUser);
 
   const composer = useDirectMessageComposer(
     currentUser?.id,
@@ -42,7 +51,16 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
 
   const entries =
     currentUser && historyQuery.data
-      ? buildMessageListEntries(historyQuery.data.pages, currentUser, otherUser)
+      ? buildMessageListEntries(
+          historyQuery.data.pages,
+          currentUser,
+          otherUser,
+          undefined,
+          {
+            openThreadId,
+            onOpenThread,
+          },
+        )
       : [];
 
   const historyErrorStatus =
@@ -51,7 +69,9 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
       : undefined;
 
   const hasAccessError =
-    historyErrorStatus === 401 || historyErrorStatus === 404;
+    historyErrorStatus === 401 ||
+    historyErrorStatus === 403 ||
+    historyErrorStatus === 404;
 
   const isLoading =
     sessionQuery.isPending || (!!currentUser && historyQuery.isPending);

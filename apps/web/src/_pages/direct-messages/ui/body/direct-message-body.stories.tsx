@@ -3,8 +3,11 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 
 import { cn } from "@/shared/lib/utils";
 
-import { DIRECT_MESSAGE_DEMO_ENTRIES } from "../../config/demo-messages";
-import { MessageList } from "../messages/message-list";
+import {
+  DIRECT_MESSAGE_DEMO_ENTRIES,
+  THREAD_DEMO_ENTRIES,
+} from "../../config/demo-messages";
+import { MessageList } from "../messages/message-list/message-list";
 import { MessageComposer } from "../message-composer/message-composer";
 import { ThreadPanel } from "../thread/thread-panel";
 import { DirectMessageBody } from "./direct-message-body";
@@ -30,7 +33,10 @@ function DirectMessageBodyPreview(props: DirectMessageBodyPreviewProps) {
       <DirectMessageBody
         thread={
           isThreadOpen ? (
-            <ThreadPanel onClose={() => setIsThreadOpen(false)} />
+            <ThreadPanel
+              entries={THREAD_DEMO_ENTRIES}
+              onClose={() => setIsThreadOpen(false)}
+            />
           ) : undefined
         }
       >

@@ -32,12 +32,12 @@ type UserIdentityProps = {
   variant: "header" | "message" | "incoming-message" | "outgoing-message";
   meta?: ReactNode;
   children?: ReactNode;
+  actions?: ReactNode;
 };
 
 /** Аватар, имя и дополнительная информация о пользователе. */
 function UserIdentity(props: UserIdentityProps) {
-  const { name, variant, meta, children } = props;
-
+  const { name, variant, meta, actions, children } = props;
   const isHeader = variant === "header";
   const isBubble =
     variant === "incoming-message" || variant === "outgoing-message";
@@ -59,6 +59,7 @@ function UserIdentity(props: UserIdentityProps) {
           </Typography>
 
           {!isBubble && meta && <div className="shrink-0">{meta}</div>}
+          {actions && <div className="shrink-0">{actions}</div>}
         </div>
 
         {children}

@@ -3,7 +3,7 @@ import { ru } from "date-fns/locale";
 
 import type { DirectMessageUser, MessagePage, User } from "@/shared/api";
 
-import type { MessageListEntry } from "../ui/messages/message-list";
+import type { MessageListEntry } from "../ui/messages/message-list/message-list";
 import { getMessageAuthorName } from "./get-message-author-name";
 
 /** Формирует подпись разделителя сообщений по датам. */
@@ -23,12 +23,18 @@ function getDateLabel(date: Date, today: Date): string {
     : format(date, "d MMMM yyyy", { locale: ru });
 }
 
+type ThreadOptions = {
+  openThreadId: string | null;
+  onOpenThread: (messageId: string) => void;
+};
+
 /** Преобразует страницы истории в элементы списка сообщений. */
 function buildMessageListEntries(
   pages: readonly MessagePage[],
   currentUser: User | null | undefined,
   otherUser: DirectMessageUser,
   today = new Date(),
+  threadOptions?: ThreadOptions,
 ): MessageListEntry[] {
   const messages = [...pages]
     .reverse()
@@ -57,6 +63,11 @@ function buildMessageListEntries(
         ? "outgoing-message"
         : "incoming-message";
 
+    const canOpenThread =
+      !!currentUser &&
+      (message.kind === "user" || message.kind === "integration") &&
+      (otherUser.isMember || message.replyCount > 0);
+
     entries.push({
       type: "message",
       id: message.id,
@@ -65,12 +76,17 @@ function buildMessageListEntries(
           message.kind === "system" || !currentUser
             ? "message"
             : userMessageVariant,
-        authorName: getMessageAuthorName(
-          message.userId,
-          currentUser,
-          otherUser,
-        ),
+        authorName:
+          message.kind === "integration"
+            ? "Интеграция"
+            : getMessageAuthorName(message.userId, currentUser, otherUser),
         message,
+        replyCount: message.replyCount,
+        isThreadSelected: message.id === threadOptions?.openThreadId,
+        onOpenThread:
+          canOpenThread && threadOptions
+            ? () => threadOptions.onOpenThread(message.id)
+            : undefined,
       },
     });
   }

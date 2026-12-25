@@ -10,7 +10,7 @@ import { DIRECT_MESSAGE_UNAVAILABLE_MESSAGE } from "../model/errors/error-messag
 import { useDirectMessage } from "../model/queries/use-direct-message";
 import { DirectMessageHeader } from "./header/direct-message-header";
 import { DirectMessageBody } from "./body/direct-message-body";
-import { DirectMessagePanel } from "./body/direct-message-panel";
+import { DirectMessageConversation } from "./direct-message-conversation";
 import { DirectMessageQueryError } from "./errors/direct-message-query-error";
 import { useAvailableHeight } from "../model/layout/use-available-height";
 
@@ -81,13 +81,11 @@ function DirectMessageContent(props: DirectMessageContentProps) {
             otherUser={conversation.otherUser}
           />
 
-          <DirectMessageBody>
-            <DirectMessagePanel
-              key={conversation.id}
-              conversationId={conversation.id}
-              otherUser={conversation.otherUser}
-            />
-          </DirectMessageBody>
+          <DirectMessageConversation
+            key={conversation.id}
+            conversationId={conversation.id}
+            otherUser={conversation.otherUser}
+          />
         </>
       ) : (
         <>

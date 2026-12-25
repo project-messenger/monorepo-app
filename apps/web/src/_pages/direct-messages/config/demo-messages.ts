@@ -1,4 +1,4 @@
-import type { MessageListEntry } from "../ui/messages/message-list";
+import type { MessageListEntry } from "../ui/messages/message-list/message-list";
 
 /** Демонстрационные данные основной переписки. */
 const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [

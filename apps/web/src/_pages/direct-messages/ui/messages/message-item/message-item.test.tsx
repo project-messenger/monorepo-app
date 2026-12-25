@@ -1,7 +1,10 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MessageItem } from "./message-item";
+import userEvent from "@testing-library/user-event";
+
+import { TooltipProvider } from "@/shared/ui/tooltip";
 
 const message = {
   text: "Первая строка\nВторая строка",
@@ -66,21 +69,31 @@ describe("MessageItem", () => {
     expect(screen.getByText("2")).toBeVisible();
   });
 
-  it("отображает количество ответов и неактивную кнопку открытия ветки", () => {
+  it("отображает реакции, количество ответов и отдельную кнопку открытия ветки", async () => {
+    const user = userEvent.setup();
+    const onOpenThread = vi.fn();
+
     render(
-      <MessageItem
-        authorName="Максим Волков"
-        message={message}
-        replyCount={3}
-      />,
+      <TooltipProvider>
+        <MessageItem
+          authorName="Максим Волков"
+          message={message}
+          reactionCount={2}
+          replyCount={3}
+          onOpenThread={onOpenThread}
+        />
+      </TooltipProvider>,
     );
 
-    const button = screen.getByRole("button", {
-      name: "3 ответа · Открыть ветку",
-    });
+    expect(screen.getByText("2")).toBeVisible();
+    expect(screen.getByText("3 ответа")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Действия" }),
+    ).toBeInTheDocument();
 
-    expect(button).toBeVisible();
-    expect(button).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Открыть ветку" }));
+
+    expect(onOpenThread).toHaveBeenCalledOnce();
   });
 
   it("выделяет выбранное сообщение", () => {
@@ -99,5 +112,23 @@ describe("MessageItem", () => {
     render(<MessageItem authorName="Максим Волков" message={message} />);
 
     expect(screen.getByRole("article")).not.toHaveClass("bg-muted");
+  });
+
+  it("отображает меню действий у сообщения без ответов", () => {
+    render(
+      <TooltipProvider>
+        <MessageItem
+          authorName="Максим Волков"
+          message={message}
+          onOpenThread={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Действия" }),
+    ).toBeInTheDocument();
+
+    expect(screen.queryByText("0 ответов")).not.toBeInTheDocument();
   });
 });
