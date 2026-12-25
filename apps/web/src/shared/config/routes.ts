@@ -14,6 +14,12 @@ export const ROUTES = {
   /** Страница проекта: `/:workspaceId/projects/:projectId`. */
   workspaceProject: (workspaceId: string, projectId: string) =>
     `/${workspaceId}/projects/${projectId}`,
+  /** Список задач проекта: `/:workspaceId/projects/:projectId/tasks` (KAN-119, временно). */
+  workspaceProjectTasks: (workspaceId: string, projectId: string) =>
+    `/${workspaceId}/projects/${projectId}/tasks`,
+  /** Создание отдельной задачи проекта: `/:workspaceId/projects/:projectId/tasks/new` (KAN-119). */
+  workspaceProjectNewTask: (workspaceId: string, projectId: string) =>
+    `/${workspaceId}/projects/${projectId}/tasks/new`,
   /** Настройки GitHub проекта: `/:workspaceId/projects/:projectId/github`. */
   workspaceProjectGithub: (workspaceId: string, projectId: string) =>
     `/${workspaceId}/projects/${projectId}/github`,

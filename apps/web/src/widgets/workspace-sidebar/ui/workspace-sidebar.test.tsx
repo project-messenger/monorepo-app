@@ -1358,4 +1358,71 @@ describe("WorkspaceSidebar", () => {
       ROUTES.workspaceDirectMessage(orbitalId, directMessages[0].id),
     );
   });
+
+  it("показывает участнику проекта (developer) ссылки Задачи и Создать задачу без GitHub", async () => {
+    const tasksHref = `/${orbitalId}/projects/${PROJECT.id}/tasks`;
+    const newTaskHref = `${tasksHref}/new`;
+
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json([{ ...PROJECT, role: "developer" }]),
+      ),
+    );
+    pathname = ROUTES.workspaceProject(orbitalId, PROJECT.id);
+    renderSidebar();
+
+    const tasksLink = await screen.findByRole("link", { name: "Задачи" });
+    expect(tasksLink).toHaveAttribute("href", tasksHref);
+    expect(
+      screen.getByRole("link", { name: "Создать задачу" }),
+    ).toHaveAttribute("href", newTaskHref);
+    expect(screen.queryByRole("link", { name: "Доска задач" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "GitHub" })).toBeNull();
+  });
+
+  it("подсвечивает только Создать задачу на странице создания задачи, не подсвечивая Задачи и проект", async () => {
+    const tasksHref = `/${orbitalId}/projects/${PROJECT.id}/tasks`;
+    const newTaskHref = `${tasksHref}/new`;
+
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json([{ ...PROJECT, role: "project_admin" }]),
+      ),
+    );
+    pathname = newTaskHref;
+    renderSidebar();
+
+    const newTaskLink = await screen.findByRole("link", {
+      name: "Создать задачу",
+    });
+    expect(newTaskLink).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Задачи" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(
+      screen.getByRole("link", { name: PROJECT.name }),
+    ).not.toHaveAttribute("aria-current");
+  });
+
+  it("не показывает ссылки Задачи и Создать задачу для проекта с role null (не участник)", async () => {
+    mockApi();
+    server.use(
+      http.get(`${API_URL}/api/workspaces/:workspaceId/projects`, () =>
+        HttpResponse.json([{ ...PROJECT, role: null }]),
+      ),
+    );
+    renderSidebar();
+
+    await screen.findByRole("link", { name: PROJECT.name });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: PROJECT.name }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Задачи" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Создать задачу" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "GitHub" })).toBeNull();
+    });
+  });
 });

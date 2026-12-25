@@ -24,6 +24,9 @@ import { SidebarDirectMessages } from "./sidebar-direct-messages";
 const ERROR_TEXT = "Не удалось загрузить";
 const STATUS_ROW_CLASSNAME = "px-2 py-1.5";
 const TOP_LEVEL_LINK_CLASSNAME = "pl-2";
+// Временные пункты задач до появления навигации доски (KAN-120).
+const PROJECT_TASKS_LABEL = "Задачи";
+const PROJECT_NEW_TASK_LABEL = "Создать задачу";
 
 type NavLinkProps = {
   href: string;
@@ -121,6 +124,12 @@ type ProjectNavItemProps = {
 
 function ProjectNavItem(props: ProjectNavItemProps) {
   const { workspaceId, pathname, project } = props;
+  const tasksHref = ROUTES.workspaceProjectTasks(workspaceId, project.id);
+  const newTaskHref = ROUTES.workspaceProjectNewTask(workspaceId, project.id);
+  const isProjectMember = project.role !== null;
+  const isProjectAdmin = project.role === "project_admin";
+  const isTasksCurrent = isSamePath(pathname, tasksHref);
+  const isNewTaskCurrent = isSamePath(pathname, newTaskHref);
   const githubHref = ROUTES.workspaceProjectGithub(workspaceId, project.id);
 
   return (
@@ -133,16 +142,28 @@ function ProjectNavItem(props: ProjectNavItemProps) {
         <span className="min-w-0 flex-1 truncate">{project.label}</span>
       </NavLink>
 
-      {project.role === "project_admin" && (
+      {isProjectMember && (
         <ul className="flex flex-col gap-0.5">
           <li>
-            <NavLink
-              href={githubHref}
-              isCurrent={isSamePath(pathname, githubHref)}
-            >
-              GitHub
+            <NavLink href={tasksHref} isCurrent={isTasksCurrent}>
+              {PROJECT_TASKS_LABEL}
             </NavLink>
           </li>
+          <li>
+            <NavLink href={newTaskHref} isCurrent={isNewTaskCurrent}>
+              {PROJECT_NEW_TASK_LABEL}
+            </NavLink>
+          </li>
+          {isProjectAdmin && (
+            <li>
+              <NavLink
+                href={githubHref}
+                isCurrent={isSamePath(pathname, githubHref)}
+              >
+                GitHub
+              </NavLink>
+            </li>
+          )}
         </ul>
       )}
     </li>
