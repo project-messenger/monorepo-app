@@ -52,6 +52,8 @@ const message: Message = {
   userId: first.otherUser.id,
   text: "Новое сообщение",
   savedFrom: null,
+  editedAt: null,
+  deletedAt: null,
   parentId: null,
   replyCount: 0,
   lastReplyAt: null,

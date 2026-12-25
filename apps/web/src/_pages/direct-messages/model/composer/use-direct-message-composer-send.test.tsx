@@ -52,6 +52,8 @@ const sentResult: SendMessageResult = {
     kind: "user",
     userId: USER_ID,
     savedFrom: null,
+    editedAt: null,
+    deletedAt: null,
     parentId: null,
     replyCount: 0,
     lastReplyAt: null,

@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { and, eq, isNotNull, or } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, or } from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
 import { projectMembers } from '../projects/projects.table.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
@@ -95,12 +95,15 @@ export async function findAccessibleConversation(
 }
 
 /**
- * The message, if `userId` may read its conversation now. The same
- * accessibility filter as findAccessibleConversation() is part of this one
- * statement, so the access check and the message read see one snapshot
- * (KAN-108): a message that became visible only after access was lost cannot
- * pass this check. `lock`: `FOR KEY SHARE` of the message row only, to keep
- * it from being deleted until the caller writes its copy.
+ * The message, if `userId` may read its conversation now and the message is
+ * not soft-deleted. The same accessibility filter as
+ * findAccessibleConversation() is part of this one statement, so the access
+ * check and the message read see one snapshot (KAN-108): a message that became
+ * visible only after access was lost cannot pass this check. `lock`:
+ * `FOR SHARE` of the message row only, so a physical delete and a soft delete
+ * (a non-key update) wait until the caller writes its copy; a soft delete then
+ * clears the new copy's link, and a copy waiting on it re-checks `deleted_at`
+ * and answers not_found.
  */
 export async function findAccessibleMessage(
   db: Database | Transaction,
@@ -138,12 +141,11 @@ export async function findAccessibleMessage(
       and(
         eq(messages.conversationId, conversationId),
         eq(messages.id, messageId),
+        isNull(messages.deletedAt),
         accessibilityFilter(userId),
       ),
     );
-  const [row] = lock
-    ? await query.for('key share', { of: messages })
-    : await query;
+  const [row] = lock ? await query.for('share', { of: messages }) : await query;
   return row;
 }
 

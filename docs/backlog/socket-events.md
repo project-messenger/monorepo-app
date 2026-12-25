@@ -20,7 +20,7 @@ Realtime в ТЗ — socket.io. Swagger описывает только HTTP, п
 `message:new` и `exception` — схемы в `packages/shared/src/schemas/message.ts`, проверка прав на каждое событие,
 выход из комнат после исключения, `clientId` против дублей. Осталось — в задачах своих функций:
 
-- [ ] `message:updated` и поля `editedAt`, `deletedAt` — задача правки и удаления сообщений.
+- [x] `message:updated` и поля `editedAt`, `deletedAt` — правка и мягкое удаление сообщений (KAN-148, KAN-153).
 - [ ] `reactions` — задача реакций.
 - [x] Ответы в ветках: `parentId`, `replyCount`, `lastReplyAt` и `replyParticipantIds` у `Message` (KAN-123).
 - [ ] `ai:stream` — задача ИИ-ассистента.

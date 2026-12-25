@@ -478,6 +478,8 @@ describe('RealtimeGateway', () => {
       userId: 'user-1',
       kind: 'user',
       savedFrom: null,
+      editedAt: null,
+      deletedAt: null,
       parentId: null,
       replyCount: 0,
       lastReplyAt: null,

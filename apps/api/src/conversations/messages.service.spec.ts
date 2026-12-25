@@ -1,7 +1,8 @@
 import { HttpException } from '@nestjs/common';
-import { DrizzleQueryError } from 'drizzle-orm';
+import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import { conversations } from './conversations.table.js';
 import { MessagesService, SYNC_PAGE_SIZE } from './messages.service.js';
 
 // The database is fake (test/fake-database.ts): the lock, the snapshot and the
@@ -40,6 +41,8 @@ describe('MessagesService', () => {
     kind: 'user' as const,
     userId: me,
     text: 'Hi',
+    editedAt: null as Date | null,
+    deletedAt: null as Date | null,
     savedFromConversationId: null as string | null,
     savedFromMessageId: null as string | null,
     parentId: null as string | null,
@@ -69,6 +72,8 @@ describe('MessagesService', () => {
             messageId: r.savedFromMessageId,
           }
         : null,
+    editedAt: r.editedAt?.toISOString() ?? null,
+    deletedAt: r.deletedAt?.toISOString() ?? null,
     parentId: r.parentId,
     replyCount: summary.replyCount ?? 0,
     lastReplyAt: summary.lastReplyAt ?? null,
@@ -76,11 +81,13 @@ describe('MessagesService', () => {
     createdAt: r.createdAt.toISOString(),
   });
 
+  const rooms = { emitUpdatedMessage: vi.fn() };
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
-    return new MessagesService(fake.db);
+    rooms.emitUpdatedMessage.mockClear();
+    return new MessagesService(fake.db, rooms as never);
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
   const payload = { conversationId, clientId, text: 'Hi' };
@@ -433,7 +440,7 @@ describe('MessagesService', () => {
       function racing(answers: unknown[][], err: Error) {
         const fake = fakeDatabase(answers);
         Object.assign(fake.db, { transaction: () => Promise.reject(err) });
-        return new MessagesService(fake.db);
+        return new MessagesService(fake.db, rooms as never);
       }
 
       it('returns the message saved by the other try', async () => {
@@ -503,7 +510,7 @@ describe('MessagesService', () => {
           return transaction(...args);
         },
       });
-      const messages = new MessagesService(fake.db);
+      const messages = new MessagesService(fake.db, rooms as never);
 
       expect(await messages.send(me, payload)).toEqual({
         ok: true,
@@ -519,7 +526,7 @@ describe('MessagesService', () => {
       const err = new DrizzleQueryError('insert …', [], cause);
       const fake = fakeDatabase([]);
       Object.assign(fake.db, { transaction: () => Promise.reject(err) });
-      const messages = new MessagesService(fake.db);
+      const messages = new MessagesService(fake.db, rooms as never);
 
       expect(
         await messages.send(me, {
@@ -527,6 +534,291 @@ describe('MessagesService', () => {
           savedFrom: { conversationId: sourceConversationId, messageId: '7' },
         }),
       ).toEqual({ ok: false, error: 'not_found' });
+    });
+  });
+
+  describe('edit', () => {
+    const editedAt = new Date('2026-12-01T12:30:00Z');
+    const updated = () =>
+      row('2', { changeSeq: '4', text: 'Edited', editedAt });
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('answers 404 without access and writes nothing', async () => {
+      const messages = service([[]]);
+
+      const error = await errorOf(
+        messages.edit(me, conversationId, 'm-2', 'x'),
+      );
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(404);
+      expect(writes()).toEqual([]);
+      expect(rooms.emitUpdatedMessage).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a missing message', async () => {
+      const messages = service([[conversation], []]);
+
+      const error = await errorOf(
+        messages.edit(me, conversationId, 'm-2', 'x'),
+      );
+
+      expect((error as HttpException).getStatus()).toBe(404);
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 403 for a message of another author', async () => {
+      const messages = service([[conversation], [row('2', { userId: other })]]);
+
+      const error = await errorOf(
+        messages.edit(me, conversationId, 'm-2', 'x'),
+      );
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(403);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'message_not_author',
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 409 for a system or integration message', async () => {
+      for (const kind of ['system', 'integration'] as const) {
+        const messages = service([
+          [conversation],
+          [row('2', { kind, userId: null })],
+        ]);
+
+        const error = await errorOf(
+          messages.edit(me, conversationId, 'm-2', 'x'),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'message_not_editable',
+        });
+        expect(writes()).toEqual([]);
+      }
+    });
+
+    it('answers 409 for a deleted message', async () => {
+      const messages = service([
+        [conversation],
+        [row('2', { text: '', deletedAt: editedAt })],
+      ]);
+
+      const error = await errorOf(
+        messages.edit(me, conversationId, 'm-2', 'x'),
+      );
+
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'message_not_editable',
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('updates text, editedAt and changeSeq, keeps the summary and emits', async () => {
+      const current = row('2');
+      const summary = {
+        parentId: current.id,
+        replyCount: 1,
+        lastReplyAt: editedAt,
+      };
+      const messages = service([
+        [conversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [updated()],
+        [summary],
+        [
+          {
+            parentId: current.id,
+            userId: other,
+            createdAt: editedAt,
+            seq: '3',
+            id: 'm-3',
+          },
+        ],
+      ]);
+
+      const message = await messages.edit(
+        me,
+        conversationId,
+        current.id,
+        'Edited',
+      );
+
+      expect(message).toEqual(
+        asMessage(updated(), {
+          replyCount: 1,
+          lastReplyAt: editedAt.toISOString(),
+          replyParticipantIds: [other],
+        }),
+      );
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(writes()[0].args.set).toEqual({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+      });
+      expect(writes()[1].args.set).toEqual({
+        text: 'Edited',
+        editedAt: sql`clock_timestamp()`,
+        changeSeq: '4',
+      });
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
+    });
+
+    it('emits to the owner room in a self chat', async () => {
+      const current = row('2', { parentId: 'm-1' });
+      const saved = { ...current, changeSeq: '4', text: 'Edited', editedAt };
+      const messages = service([
+        [selfConversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [saved],
+      ]);
+
+      const message = await messages.edit(
+        me,
+        conversationId,
+        current.id,
+        'Edited',
+      );
+
+      expect(message).toEqual(asMessage(saved));
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, me);
+    });
+  });
+
+  describe('remove', () => {
+    const deletedAt = new Date('2026-12-01T12:40:00Z');
+    const editedAt = new Date('2026-12-01T12:30:00Z');
+    const tombstone = (overrides: object = {}) =>
+      row('2', {
+        changeSeq: '4',
+        text: '',
+        editedAt,
+        deletedAt,
+        ...overrides,
+      });
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('answers 404 without access and writes nothing', async () => {
+      const messages = service([[]]);
+
+      const error = await errorOf(messages.remove(me, conversationId, 'm-2'));
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(404);
+      expect(writes()).toEqual([]);
+      expect(rooms.emitUpdatedMessage).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a missing message', async () => {
+      const messages = service([[conversation], []]);
+
+      const error = await errorOf(messages.remove(me, conversationId, 'm-2'));
+
+      expect((error as HttpException).getStatus()).toBe(404);
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 403 for a message of another author', async () => {
+      const messages = service([[conversation], [row('2', { userId: other })]]);
+
+      const error = await errorOf(messages.remove(me, conversationId, 'm-2'));
+
+      expect((error as HttpException).getStatus()).toBe(403);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'message_not_author',
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 409 for a system or integration message', async () => {
+      for (const kind of ['system', 'integration'] as const) {
+        const messages = service([
+          [conversation],
+          [row('2', { kind, userId: null })],
+        ]);
+
+        const error = await errorOf(messages.remove(me, conversationId, 'm-2'));
+
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'message_not_deletable',
+        });
+        expect(writes()).toEqual([]);
+      }
+    });
+
+    it('leaves a tombstone, clears saved copies and task sources, and emits', async () => {
+      const current = row('2', { editedAt });
+      const messages = service([
+        [conversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [tombstone()],
+        [],
+        [],
+        [],
+        [],
+      ]);
+
+      const message = await messages.remove(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(tombstone()));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'update',
+        'update',
+      ]);
+      expect(writes()[1].args.set).toEqual({
+        text: '',
+        deletedAt: sql`clock_timestamp()`,
+        changeSeq: '4',
+      });
+      expect(writes()[2].args.set).toEqual({
+        savedFromConversationId: null,
+        savedFromMessageId: null,
+      });
+      expect(writes()[3].args.set).toEqual({
+        sourceConversationId: null,
+        sourceMessageId: null,
+      });
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
+    });
+
+    it('returns the same tombstone without writing or emitting on a repeat', async () => {
+      const deleted = tombstone();
+      const messages = service([[conversation], [deleted], [], []]);
+
+      const message = await messages.remove(me, conversationId, deleted.id);
+
+      expect(message).toEqual(asMessage(deleted));
+      expect(writes()).toEqual([]);
+      expect(rooms.emitUpdatedMessage).not.toHaveBeenCalled();
+    });
+
+    it('emits to the owner room in a self chat', async () => {
+      const current = row('2', { parentId: 'm-1' });
+      const saved = tombstone({ parentId: 'm-1' });
+      const messages = service([
+        [selfConversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [saved],
+        [],
+        [],
+      ]);
+
+      const message = await messages.remove(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(saved));
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, me);
     });
   });
 
@@ -650,7 +942,7 @@ describe('MessagesService', () => {
           }),
         ],
       ]);
-      const messages = new MessagesService(fake.db);
+      const messages = new MessagesService(fake.db, rooms as never);
 
       const message = await messages.addSystemMessage(
         fake.db as never,
@@ -703,7 +995,7 @@ describe('MessagesService', () => {
           }),
         ],
       ]);
-      const messages = new MessagesService(fake.db);
+      const messages = new MessagesService(fake.db, rooms as never);
 
       const message = await messages.addIntegrationMessage(
         fake.db as never,
@@ -750,7 +1042,7 @@ describe('MessagesService', () => {
           }),
         ],
       ]);
-      const messages = new MessagesService(fake.db);
+      const messages = new MessagesService(fake.db, rooms as never);
 
       const reply = await messages.addIntegrationMessage(
         fake.db as never,
@@ -765,7 +1057,7 @@ describe('MessagesService', () => {
         parentId: 'm-4',
       });
       const empty = fakeDatabase([[]]);
-      const missing = new MessagesService(empty.db);
+      const missing = new MessagesService(empty.db, rooms as never);
       const error: unknown = await missing
         .addIntegrationMessage(
           empty.db as never,

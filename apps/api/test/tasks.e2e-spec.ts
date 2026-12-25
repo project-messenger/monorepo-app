@@ -1729,7 +1729,7 @@ describe('Tasks (e2e)', () => {
       expect(list.body).toEqual([]);
     });
 
-    it('clears source with the deleted message and keeps the task', async () => {
+    it('clears source with the soft-deleted message and keeps the task', async () => {
       const open = await defaultChannelOf();
       const messageId = await createMessage(open, owner.id, 'Delete me');
       const created = await createTask(owner, {
@@ -1738,7 +1738,14 @@ describe('Tasks (e2e)', () => {
         source: { conversationId: open, messageId },
       });
 
-      await db.delete(messages).where(eq(messages.id, messageId));
+      const deleted = await http(owner)
+        .delete(`/api/conversations/${open}/messages/${messageId}`)
+        .expect(200);
+      expect(deleted.body).toMatchObject({
+        id: messageId,
+        text: '',
+        deletedAt: expect.any(String),
+      });
 
       const fetched = await http(owner).get(taskPath(created.id)).expect(200);
       expect(fetched.body).toMatchObject({
@@ -1750,6 +1757,15 @@ describe('Tasks (e2e)', () => {
       const list = await http(owner).get(tasksPath()).expect(200);
       expect(list.body).toHaveLength(1);
       expect(list.body[0].source).toBeNull();
+
+      // A soft-deleted message is gone for new tasks too.
+      await http(owner)
+        .post(tasksPath())
+        .send({
+          title: 'From a tombstone',
+          source: { conversationId: open, messageId },
+        })
+        .expect(404);
     });
   });
 

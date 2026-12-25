@@ -1066,6 +1066,7 @@ async function requireAccessibleChannelMessage(
       and(
         eq(messages.conversationId, conversationId),
         eq(messages.id, messageId),
+        isNull(messages.deletedAt),
         eq(conversations.kind, 'channel'),
         eq(conversations.projectId, projectId),
         isNotNull(projectMembers.userId),

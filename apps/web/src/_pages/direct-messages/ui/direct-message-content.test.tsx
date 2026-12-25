@@ -63,6 +63,8 @@ function createPage(id: string, text: string): MessagePage {
         userId: currentUser.id,
         text,
         savedFrom: null,
+        editedAt: null,
+        deletedAt: null,
         parentId: null,
         replyCount: 0,
         lastReplyAt: null,

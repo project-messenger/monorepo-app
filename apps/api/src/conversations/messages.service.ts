@@ -8,7 +8,12 @@ import type {
   SyncMessagesAck,
   SyncMessagesPayload,
 } from '@app/shared';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
@@ -17,6 +22,8 @@ import {
   isForeignKeyViolation,
   isUniqueViolation,
 } from '../database/constraint-violation.js';
+import { RealtimeRooms } from '../realtime/realtime-rooms.js';
+import { tasks } from '../tasks/tasks.table.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import {
   conversationNotFound,
@@ -55,6 +62,8 @@ const messageColumns = {
   kind: messages.kind,
   userId: messages.userId,
   text: messages.text,
+  editedAt: messages.editedAt,
+  deletedAt: messages.deletedAt,
   savedFromConversationId: messages.savedFromConversationId,
   savedFromMessageId: messages.savedFromMessageId,
   parentId: messages.parentId,
@@ -70,6 +79,8 @@ type MessageRow = {
   kind: MessageKind;
   userId: string | null;
   text: string;
+  editedAt: Date | null;
+  deletedAt: Date | null;
   savedFromConversationId: string | null;
   savedFromMessageId: string | null;
   parentId: string | null;
@@ -103,7 +114,10 @@ const SNAPSHOT = {
  */
 @Injectable()
 export class MessagesService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly rooms: RealtimeRooms,
+  ) {}
 
   /**
    * Saves a message, or returns the one saved with the same `clientId`
@@ -206,6 +220,172 @@ export class MessagesService {
   }
 
   /**
+   * Edits the author's live user message (KAN-148). Access, authorship, kind
+   * and state are checked after the conversation row lock, so concurrent
+   * edits and deletes are serialized in commit order. Takes the next
+   * conversation number for `changeSeq`, keeps `seq`, `createdAt`, `parentId`
+   * and `savedFrom`, and emits `message:updated` after the commit. A
+   * read-only DM still allows the author to edit their own message. Mentions
+   * and their notifications are not implemented yet; when they are added,
+   * this transaction must recalculate them from the new text.
+   */
+  async edit(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    text: string,
+  ): Promise<Message> {
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+          { lock: true },
+        );
+        if (!conversation) throw conversationNotFound();
+        const current = await this.findMessageInConversation(
+          tx,
+          conversationId,
+          messageId,
+        );
+        if (!current) throw messageNotFound();
+        if (current.kind !== 'user') throw messageNotEditable();
+        if (current.userId !== userId) throw messageNotAuthor();
+        if (current.deletedAt !== null) throw messageNotEditable();
+
+        const [{ lastSeq }] = await tx
+          .update(conversations)
+          .set({ lastSeq: sql`${conversations.lastSeq} + 1` })
+          .where(eq(conversations.id, conversationId))
+          .returning({ lastSeq: conversations.lastSeq });
+        const [row] = await tx
+          .update(messages)
+          .set({
+            text,
+            editedAt: sql`clock_timestamp()`,
+            changeSeq: lastSeq,
+          })
+          .where(
+            and(
+              eq(messages.id, messageId),
+              eq(messages.conversationId, conversationId),
+            ),
+          )
+          .returning(messageColumns);
+        if (!row) throw messageNotFound();
+        return {
+          message: await this.withThreadSummary(tx, row),
+          conversationKind: conversation.kind,
+        };
+      }),
+    );
+    this.rooms.emitUpdatedMessage(
+      result.message,
+      result.conversationKind === 'self' ? userId : undefined,
+    );
+    return result.message;
+  }
+
+  /**
+   * Soft-deletes the author's user message (KAN-153, ADR-0011): the row stays
+   * with empty text, `deletedAt` set, the same `seq` and a new `changeSeq`;
+   * there is no restore. Repeating the delete by the author returns the same
+   * tombstone without a new counter number or event. Soft delete does not
+   * fire physical-delete actions, so it clears saved copies' `savedFrom`
+   * links (the existing trigger gives each copy a new `changeSeq` and its
+   * conversation a new counter number) and task sources in the same
+   * transaction. Mentions and mention notifications, reactions, pins, unread
+   * counters and other message-linked data added later must be cleared here
+   * too.
+   */
+  async remove(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<Message> {
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+          { lock: true },
+        );
+        if (!conversation) throw conversationNotFound();
+        const current = await this.findMessageInConversation(
+          tx,
+          conversationId,
+          messageId,
+        );
+        if (!current) throw messageNotFound();
+        if (current.kind !== 'user') throw messageNotDeletable();
+        if (current.userId !== userId) throw messageNotAuthor();
+        if (current.deletedAt !== null) {
+          return {
+            message: await this.withThreadSummary(tx, current),
+            conversationKind: conversation.kind,
+            changed: false,
+          };
+        }
+
+        const [{ lastSeq }] = await tx
+          .update(conversations)
+          .set({ lastSeq: sql`${conversations.lastSeq} + 1` })
+          .where(eq(conversations.id, conversationId))
+          .returning({ lastSeq: conversations.lastSeq });
+        const [row] = await tx
+          .update(messages)
+          .set({
+            text: '',
+            deletedAt: sql`clock_timestamp()`,
+            changeSeq: lastSeq,
+          })
+          .where(
+            and(
+              eq(messages.id, messageId),
+              eq(messages.conversationId, conversationId),
+            ),
+          )
+          .returning(messageColumns);
+        if (!row) throw messageNotFound();
+
+        await tx
+          .update(messages)
+          .set({ savedFromConversationId: null, savedFromMessageId: null })
+          .where(
+            and(
+              eq(messages.savedFromConversationId, conversationId),
+              eq(messages.savedFromMessageId, messageId),
+            ),
+          );
+        await tx
+          .update(tasks)
+          .set({ sourceConversationId: null, sourceMessageId: null })
+          .where(
+            and(
+              eq(tasks.sourceConversationId, conversationId),
+              eq(tasks.sourceMessageId, messageId),
+            ),
+          );
+
+        return {
+          message: await this.withThreadSummary(tx, row),
+          conversationKind: conversation.kind,
+          changed: true,
+        };
+      }),
+    );
+    if (result.changed) {
+      this.rooms.emitUpdatedMessage(
+        result.message,
+        result.conversationKind === 'self' ? userId : undefined,
+      );
+    }
+    return result.message;
+  }
+
+  /**
    * Whether the user may announce typing in the conversation (KAN-142): the
    * same rules as sending a message — the user is in the conversation and
    * still in its workspace, and a DM is not read-only because the other
@@ -288,6 +468,7 @@ export class MessagesService {
             eq(messages.id, parentId),
             eq(messages.conversationId, conversationId),
             isNull(messages.parentId),
+            isNull(messages.deletedAt),
             inArray(messages.kind, ['user', 'integration']),
           ),
         )
@@ -421,11 +602,12 @@ export class MessagesService {
     { conversationId, clientId, text, savedFrom, parentId }: SendMessagePayload,
   ): Promise<SendMessageResult> {
     // Saving a copy is allowed only in the personal self chat (KAN-108). The
-    // source message is checked and locked FOR KEY SHARE before the self chat
-    // row: deleting the source clears existing copies and its trigger updates
-    // the copy conversation's counter, so locking the self chat first would
-    // let a deletion and a copy send wait for each other. The stored columns
-    // stay generic, so forwarding can allow other target kinds later.
+    // source message is checked and locked FOR SHARE (blocking physical and
+    // soft deletion) before the self chat row: deleting the source clears
+    // existing copies and its trigger updates the copy conversation's
+    // counter, so locking the self chat first would let a deletion and a copy
+    // send wait for each other. The stored columns stay generic, so
+    // forwarding can allow other target kinds later.
     let savedText: string | undefined;
     if (savedFrom) {
       const target = await findAccessibleConversation(
@@ -438,14 +620,15 @@ export class MessagesService {
         return { ok: false, error: 'invalid_payload' };
       }
       // Access to the source and its message are checked in one statement,
-      // against one snapshot, and locked FOR KEY SHARE before the target: a
-      // concurrent source deletion finishes first (its ON DELETE SET NULL and
-      // trigger update wait for nothing here), then this check finds no row
-      // and answers not_found. It also cannot copy a message that became
-      // visible only after access to the source was revoked (READ COMMITTED
-      // would give a second SELECT a newer snapshot). The copy's text comes
-      // from the source row, not from the client payload, so the server
-      // guarantees the saved copy matches the original.
+      // against one snapshot, and locked FOR SHARE before the target: a
+      // concurrent physical or soft source deletion waits for this copy (its
+      // trigger update waits for nothing here) or finishes first, after which
+      // this check re-reads `deleted_at` and answers not_found. It also cannot
+      // copy a message that became visible only after access to the source
+      // was revoked (READ COMMITTED would give a second SELECT a newer
+      // snapshot). The copy's text comes from the source row, not from the
+      // client payload, so the server guarantees the saved copy matches the
+      // original.
       const sourceMessage = await findAccessibleMessage(
         tx,
         userId,
@@ -494,6 +677,7 @@ export class MessagesService {
             eq(messages.id, parentId),
             eq(messages.conversationId, conversationId),
             isNull(messages.parentId),
+            isNull(messages.deletedAt),
             inArray(messages.kind, ['user', 'integration']),
           ),
         );
@@ -616,6 +800,24 @@ export class MessagesService {
    * retry with another conversation returns invalid_payload, so the caller
    * checks the conversation before summarizing a root.
    */
+  private async findMessageInConversation(
+    db: Database | Transaction,
+    conversationId: string,
+    messageId: string,
+  ): Promise<MessageRow | undefined> {
+    const [row] = await db
+      .select(messageColumns)
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          eq(messages.id, messageId),
+        ),
+      )
+      .limit(1);
+    return row;
+  }
+
   private async findByClientId(
     db: Database | Transaction,
     userId: string,
@@ -785,6 +987,24 @@ function messageNotFound() {
   return new NotFoundException('Message not found');
 }
 
+function messageNotAuthor() {
+  return new ForbiddenException('Only the author can change this message', {
+    errorCode: 'message_not_author',
+  });
+}
+
+function messageNotEditable() {
+  return new ConflictException('Message cannot be edited', {
+    errorCode: 'message_not_editable',
+  });
+}
+
+function messageNotDeletable() {
+  return new ConflictException('Message cannot be deleted', {
+    errorCode: 'message_not_deletable',
+  });
+}
+
 // The database gives a Date; the contract has an ISO string. The two source
 // columns become one nullable `savedFrom` object (never leak the raw columns).
 // `summary` is computed for roots by withThreadSummaries(); replies and system
@@ -809,6 +1029,8 @@ function toMessage(
             messageId: row.savedFromMessageId,
           }
         : null,
+    editedAt: row.editedAt?.toISOString() ?? null,
+    deletedAt: row.deletedAt?.toISOString() ?? null,
     parentId: row.parentId,
     replyCount: summary.replyCount,
     lastReplyAt: summary.lastReplyAt?.toISOString() ?? null,

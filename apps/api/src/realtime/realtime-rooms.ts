@@ -76,6 +76,19 @@ export class RealtimeRooms {
     this.server.to(chatRoom(conversationId)).emit('message:new', message);
   }
 
+  /**
+   * Sends `message:updated` after an HTTP edit or soft delete commits
+   * (KAN-148, KAN-153). Goes to every socket in the conversation room,
+   * including the author's other tabs. A self chat also sends to the owner's
+   * user room, like `message:new`, in case its room subscription was lost.
+   */
+  emitUpdatedMessage(message: Message, selfUserId?: string): void {
+    if (!this.server) return;
+    const rooms = [chatRoom(message.conversationId)];
+    if (selfUserId !== undefined) rooms.push(userRoom(selfUserId));
+    this.server.to(rooms).emit('message:updated', message);
+  }
+
   /** Board and task events of a project go to `project:<projectId>`. */
   emitTaskCreated(projectId: string, task: TaskCard): void {
     if (!this.server) return;
