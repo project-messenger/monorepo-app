@@ -45,9 +45,11 @@ export function useAuthGuard(
   const redirectedRef = useRef(false);
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const normalizedPathname =
+    pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   const isAuthenticatedRouteAllowed =
     mode === "guest" &&
-    options.allowAuthenticatedOnPaths?.includes(pathname) === true;
+    options.allowAuthenticatedOnPaths?.includes(normalizedPathname) === true;
 
   useEffect(() => {
     if (isAuthenticatedRouteAllowed) {

@@ -75,16 +75,25 @@ beforeEach(() => {
 });
 
 describe("AuthGuard", () => {
-  it("guest guard allows an authenticated user on the password reset route", () => {
-    pathname = ROUTES.RESET_PASSWORD;
-    setup("guest", {
-      session: user,
-      allowAuthenticatedOnPaths: [ROUTES.RESET_PASSWORD],
-    });
+  it.each([
+    ["reset password", `${ROUTES.RESET_PASSWORD}/`],
+    ["forgot password", `${ROUTES.FORGOT_PASSWORD}/`],
+  ])(
+    "guest guard allows an authenticated user on the %s route with a trailing slash",
+    (_name, routePath) => {
+      pathname = routePath;
+      setup("guest", {
+        session: user,
+        allowAuthenticatedOnPaths: [
+          ROUTES.FORGOT_PASSWORD,
+          ROUTES.RESET_PASSWORD,
+        ],
+      });
 
-    expect(screen.getByText("контент")).toBeInTheDocument();
-    expect(replace).not.toHaveBeenCalled();
-  });
+      expect(screen.getByText("контент")).toBeInTheDocument();
+      expect(replace).not.toHaveBeenCalled();
+    },
+  );
 
   it("resets its redirect state after bypassing the reset route", async () => {
     server.use(http.get(meUrl, () => HttpResponse.json(user)));
