@@ -206,6 +206,26 @@ export class MessagesService {
   }
 
   /**
+   * Whether the user may announce typing in the conversation (KAN-142): the
+   * same rules as sending a message — the user is in the conversation and
+   * still in its workspace, and a DM is not read-only because the other
+   * person left the workspace. Read-only: no lock and no writes. Throws only
+   * when the database fails.
+   */
+  async checkTypingAccess(
+    userId: string,
+    conversationId: string,
+  ): Promise<boolean> {
+    const conversation = await findAccessibleConversation(
+      this.db,
+      userId,
+      conversationId,
+    );
+    if (!conversation) return false;
+    return this.canWriteConversation(this.db, conversation, userId);
+  }
+
+  /**
    * Writes a system message inside the caller's transaction (KAN-106): the
    * server chooses the text, the author is none. The caller broadcasts it as
    * `message:new` after the commit (`RealtimeRooms.emitNewMessage`).
@@ -482,21 +502,8 @@ export class MessagesService {
 
     // A direct conversation is read-only once the other person has left the
     // workspace (ADR-0019).
-    const otherId =
-      conversation.dmUserA === userId
-        ? conversation.dmUserB
-        : conversation.dmUserA;
-    if (otherId !== null) {
-      const [other] = await tx
-        .select({ userId: workspaceMembers.userId })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, conversation.workspaceId),
-            eq(workspaceMembers.userId, otherId),
-          ),
-        );
-      if (!other) return { ok: false, error: 'read_only' };
+    if (!(await this.canWriteConversation(tx, conversation, userId))) {
+      return { ok: false, error: 'read_only' };
     }
 
     // `clock_timestamp()`, not `now()`: `now()` is when the transaction
@@ -560,6 +567,37 @@ export class MessagesService {
     return existing
       ? this.retryAnswer(tx, existing, conversationId, target.kind)
       : { ok: false, error: 'not_found' };
+  }
+
+  /**
+   * Whether the user may write in the conversation: a DM is read-only once
+   * the other person has left the workspace (ADR-0019); other kinds have no
+   * such check.
+   */
+  private async canWriteConversation(
+    db: Database | Transaction,
+    conversation: {
+      workspaceId: string;
+      dmUserA: string | null;
+      dmUserB: string | null;
+    },
+    userId: string,
+  ): Promise<boolean> {
+    const otherId =
+      conversation.dmUserA === userId
+        ? conversation.dmUserB
+        : conversation.dmUserA;
+    if (otherId === null) return true;
+    const [other] = await db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, conversation.workspaceId),
+          eq(workspaceMembers.userId, otherId),
+        ),
+      );
+    return other !== undefined;
   }
 
   private async conversationKindOf(
