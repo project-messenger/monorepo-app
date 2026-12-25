@@ -792,7 +792,7 @@ describe('MessagesService', () => {
       expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
     });
 
-    it('returns the same tombstone without writing or emitting on a repeat', async () => {
+    it('returns the same tombstone without writing and re-emits it on a repeat', async () => {
       const deleted = tombstone();
       const messages = service([[conversation], [deleted], [], []]);
 
@@ -800,7 +800,7 @@ describe('MessagesService', () => {
 
       expect(message).toEqual(asMessage(deleted));
       expect(writes()).toEqual([]);
-      expect(rooms.emitUpdatedMessage).not.toHaveBeenCalled();
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
     });
 
     it('emits to the owner room in a self chat', async () => {

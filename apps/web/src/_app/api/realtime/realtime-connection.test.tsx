@@ -538,7 +538,7 @@ describe("RealtimeConnection", () => {
         name: "Максим",
         isMember: true,
       },
-      lastChangeSeq: "0",
+      lastChangeSeq: "1",
       lastMessageAt: "2026-12-19T11:00:00.000Z",
       createdAt: "2026-12-19T09:00:00.000Z",
     };

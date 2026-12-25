@@ -213,7 +213,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new event. Saved copies lose `savedFrom`, task sources lose their message reference, and all sockets in the conversation room get `message:updated`.',
+      'The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, and all sockets in the conversation room get `message:updated`.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

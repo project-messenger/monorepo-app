@@ -45,8 +45,9 @@ are bigint decimal strings with step 1024, appended at the maximum of the target
 `<project.key>-<number>`. `statusId` must be a status of the same project and `assigneeId` a member of the same
 project, both checked in the transaction and answered 400; otherwise 404. A `source` is `{ conversationId, messageId }`
 of a channel in the same project that the caller may currently read (`requireAccessibleChannelMessage()` follows
-closed-channel membership, ignores soft-deleted messages and locks the source row `FOR SHARE` until the task is
-inserted, so a concurrent soft delete waits and then clears the new link, or the check answers 404 if the delete
+closed-channel membership, ignores soft-deleted messages and locks the conversation `FOR KEY SHARE` and then the
+source row `FOR SHARE` until the task is inserted, matching the conversation-then-message order of message edits and
+deletes, so a concurrent soft delete waits and then clears the new link, or the check answers 404 if the delete
 finished first), otherwise the same 404; a later soft delete clears both
 source columns in the same transaction (KAN-153; a physical delete also has `ON DELETE SET NULL`) leaving the task,
 and project members see the source only as ids even without access to the closed channel. `PATCH` records one `task_history` row per field whose value really changes (no row on no-op;
@@ -254,9 +255,10 @@ transaction (the existing trigger bumps their `changeSeq` and counter) and clear
 `sourceMessageId`; deleted messages are excluded from saved-copy sources, task sources, new replies, and later
 mention/reaction/pin/unread/notification features must exclude and clear them as well (extension points are noted
 in `MessagesService.edit`/`remove`). Repeating a delete by the author returns the same tombstone without a counter
-bump or event. After commit, `RealtimeRooms.emitUpdatedMessage()` broadcasts `message:updated` with the whole
-current `Message` to `chat:<conversationId>` (and `user:<ownerId>` for self chats), so other instances and the
-author's other tabs receive it; it is not emitted for an idempotent delete or a refused mutation.
+bump and re-emits `message:updated` with the same state (like a repeated send, so a retry can recover a missed
+broadcast; clients ignore an equal `changeSeq`). After commit, `RealtimeRooms.emitUpdatedMessage()` broadcasts
+`message:updated` with the whole current `Message` to `chat:<conversationId>` (and `user:<ownerId>` for self chats),
+so other instances and the author's other tabs receive it; it is not emitted for a refused mutation.
 
 ## Rate limiting
 

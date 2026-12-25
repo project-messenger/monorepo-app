@@ -1037,14 +1037,18 @@ async function requireAccessibleChannelMessage(
   conversationId: string,
   messageId: string,
 ): Promise<void> {
-  // Lock the source message FOR SHARE until the task is inserted: a
-  // concurrent soft delete is a non-key update, so it waits for this
-  // transaction and then clears the new task's source; if the delete
-  // committed first, the re-checked WHERE finds `deleted_at` and answers 404.
-  const [message] = await tx
-    .select({ id: messages.id })
-    .from(messages)
-    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+  // Lock the conversation FOR KEY SHARE first, then the source message FOR
+  // SHARE: message edits and soft deletes lock the conversation FOR UPDATE
+  // and only then update the message. Locking the message first would
+  // deadlock with a delete at the task INSERT, whose foreign-key check needs
+  // KEY SHARE on the conversation. FOR SHARE on the message (not KEY SHARE)
+  // is still required: a soft delete is a non-key update, so it waits for
+  // this transaction and then clears the new task's source; if the delete
+  // committed first, the message check below finds `deleted_at` and answers
+  // 404. The INSERT's own KEY SHARE is compatible with the one held here.
+  const [channel] = await tx
+    .select({ id: conversations.id })
+    .from(conversations)
     .innerJoin(
       workspaceMembers,
       and(
@@ -1068,9 +1072,7 @@ async function requireAccessibleChannelMessage(
     )
     .where(
       and(
-        eq(messages.conversationId, conversationId),
-        eq(messages.id, messageId),
-        isNull(messages.deletedAt),
+        eq(conversations.id, conversationId),
         eq(conversations.kind, 'channel'),
         eq(conversations.projectId, projectId),
         isNotNull(projectMembers.userId),
@@ -1078,6 +1080,19 @@ async function requireAccessibleChannelMessage(
           eq(conversations.isPrivate, false),
           isNotNull(conversationMembers.userId),
         ),
+      ),
+    )
+    .for('key share', { of: conversations });
+  if (!channel) throw deleteSourceMessageNotFound();
+
+  const [message] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.id, messageId),
+        isNull(messages.deletedAt),
       ),
     )
     .for('share', { of: messages });

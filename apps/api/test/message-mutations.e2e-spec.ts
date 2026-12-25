@@ -660,10 +660,15 @@ describe('Message edit and delete (e2e, PostgreSQL, Redis)', () => {
 
       const again = await remove(ann, dm.id, root.id).expect(200);
       expect(again.body).toEqual(tombstone);
+      expect(await bobTab.waitFor('message:updated', 2)).toEqual(tombstone);
+      expect(await annTab.waitFor('message:updated', 2)).toEqual(tombstone);
+      expect(await annOtherTab.waitFor('message:updated', 2)).toEqual(
+        tombstone,
+      );
       await settle();
-      expect(bobTab.received('message:updated')).toHaveLength(1);
-      expect(annTab.received('message:updated')).toHaveLength(1);
-      expect(annOtherTab.received('message:updated')).toHaveLength(1);
+      expect(bobTab.received('message:updated')).toHaveLength(2);
+      expect(annTab.received('message:updated')).toHaveLength(2);
+      expect(annOtherTab.received('message:updated')).toHaveLength(2);
     });
 
     it('returns a deleted reply as a tombstone in its thread', async () => {
@@ -742,7 +747,7 @@ describe('Message edit and delete (e2e, PostgreSQL, Redis)', () => {
       });
     });
 
-    it('serializes concurrent deletes: both return the same tombstone and one event', async () => {
+    it('serializes concurrent deletes: both return the same tombstone and republish it', async () => {
       const dm = await openDm(ann, bob);
       const annTab = await socketOf(ann);
       const bobTab = await socketOf(bob, second);
@@ -757,8 +762,9 @@ describe('Message edit and delete (e2e, PostgreSQL, Redis)', () => {
       const tombstone = firstDelete.body as MessageBody;
       expect(BigInt(tombstone.changeSeq)).toBe(BigInt(message.changeSeq) + 1n);
       expect(await bobTab.waitFor('message:updated')).toEqual(tombstone);
+      expect(await bobTab.waitFor('message:updated', 2)).toEqual(tombstone);
       await settle();
-      expect(bobTab.received('message:updated')).toHaveLength(1);
+      expect(bobTab.received('message:updated')).toHaveLength(2);
     });
   });
 });

@@ -1857,6 +1857,7 @@ describe('Tasks (e2e)', () => {
     it('clears the source of a task created while the delete waits on the row lock', async () => {
       const open = await defaultChannelOf();
       const messageId = await createMessage(open, owner.id, 'Source');
+      const [status] = await statusesOf();
       let locked!: (pid: number) => void;
       let allowRelease!: () => void;
       const lockedPromise = new Promise<number>((resolve) => {
@@ -1870,11 +1871,17 @@ describe('Tasks (e2e)', () => {
           sql`select pg_backend_pid() as pid`,
           'objects',
         )) as { pid: number }[];
-        // Only INSERT/UPDATE/DELETE wait on this table lock; SELECTs still
-        // pass. The task create therefore gets past the source FOR SHARE
-        // check and blocks at its INSERT, while the delete waits on that
-        // FOR SHARE.
-        await tx.execute(sql`lock table tasks in exclusive mode`);
+        // Lock only the status row this task uses, not the whole tasks table:
+        // parallel e2e files keep writing tasks. The create reads the status
+        // and takes the conversation FOR KEY SHARE and message FOR SHARE, then
+        // blocks at its INSERT on the status foreign-key check; the delete
+        // waits on the conversation FOR UPDATE. Releasing the row lets the
+        // create commit and the delete clear the new task's source.
+        await tx
+          .select({ id: taskStatuses.id })
+          .from(taskStatuses)
+          .where(eq(taskStatuses.id, status.id))
+          .for('update');
         locked(rows[0].pid);
         await mayRelease;
       });

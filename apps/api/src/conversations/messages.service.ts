@@ -291,10 +291,12 @@ export class MessagesService {
    * Soft-deletes the author's user message (KAN-153, ADR-0011): the row stays
    * with empty text, `deletedAt` set, the same `seq` and a new `changeSeq`;
    * there is no restore. Repeating the delete by the author returns the same
-   * tombstone without a new counter number or event. Soft delete does not
-   * fire physical-delete actions, so it clears saved copies' `savedFrom`
-   * links (the existing trigger gives each copy a new `changeSeq` and its
-   * conversation a new counter number) and task sources in the same
+   * tombstone without a new counter number and re-emits `message:updated`
+   * with the same `changeSeq` (like a repeated send): clients ignore an
+   * equal `changeSeq`, and a retry can recover a missed broadcast. Soft
+   * delete does not fire physical-delete actions, so it clears saved copies'
+   * `savedFrom` links (the existing trigger gives each copy a new `changeSeq`
+   * and its conversation a new counter number) and task sources in the same
    * transaction. Mentions and mention notifications, reactions, pins, unread
    * counters and other message-linked data added later must be cleared here
    * too.
@@ -325,7 +327,6 @@ export class MessagesService {
           return {
             message: await this.withThreadSummary(tx, current),
             conversationKind: conversation.kind,
-            changed: false,
           };
         }
 
@@ -372,16 +373,13 @@ export class MessagesService {
         return {
           message: await this.withThreadSummary(tx, row),
           conversationKind: conversation.kind,
-          changed: true,
         };
       }),
     );
-    if (result.changed) {
-      this.rooms.emitUpdatedMessage(
-        result.message,
-        result.conversationKind === 'self' ? userId : undefined,
-      );
-    }
+    this.rooms.emitUpdatedMessage(
+      result.message,
+      result.conversationKind === 'self' ? userId : undefined,
+    );
     return result.message;
   }
 

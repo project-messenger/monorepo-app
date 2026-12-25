@@ -150,10 +150,24 @@ function updateDirectMessagesCache(
 
     found = true;
 
-    if (
-      hasAccessError(query) ||
-      BigInt(message.changeSeq) <= BigInt(conversation.lastChangeSeq)
-    ) {
+    const changeSeq = BigInt(message.changeSeq);
+    const lastChangeSeq = BigInt(conversation.lastChangeSeq);
+    const isGap = changeSeq > lastChangeSeq + BigInt(1);
+    // Повтор старого сообщения приходит как message:new с актуальным
+    // changeSeq (после правки или удаления); это не новое сообщение, поэтому
+    // время последнего сообщения переписки не перезаписывается.
+    const keepsLastMessageAt =
+      preserveLastMessageAt || message.seq !== message.changeSeq;
+
+    if (hasAccessError(query) || changeSeq <= lastChangeSeq) {
+      continue;
+    }
+
+    // Правка или удаление с пропущенным номером: между изменениями могло
+    // прийти новое сообщение, изменившее lastMessageAt. Перечитываем список,
+    // а не продвигаем кэш со старым временем.
+    if (keepsLastMessageAt && isGap) {
+      refreshDirectMessagesQuery(queryClient, query, isCurrent);
       continue;
     }
 
@@ -168,7 +182,7 @@ function updateDirectMessagesCache(
           ? {
               ...item,
               lastChangeSeq: message.changeSeq,
-              lastMessageAt: preserveLastMessageAt
+              lastMessageAt: keepsLastMessageAt
                 ? item.lastMessageAt
                 : message.createdAt,
             }
