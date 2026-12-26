@@ -56,8 +56,8 @@ describe("HomePage", () => {
       );
       for (const label of [
         "Мои задачи",
-        "Запроса на проверку",
-        "Новых упоминания",
+        "Запросов на проверку",
+        "Новых упоминаний",
       ]) {
         expect(main.getByText(label)).toBeVisible();
       }

@@ -10,6 +10,7 @@ import { NavigationItem } from "@/shared/ui/navigation-item";
 import { HouseIcon } from "lucide-react";
 
 import { canCreateProject } from "../model/sidebar-access";
+import { isSamePath } from "../lib/is-same-path";
 import { useWorkspaceSidebarData } from "../model/use-workspace-sidebar-data";
 
 import { SidebarFooter } from "./sidebar-footer";
@@ -66,7 +67,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
 
       <NavigationItem
         render={<NextLink href={ROUTES.HOME} />}
-        variant={pathname === ROUTES.HOME ? "selected" : "default"}
+        variant={isSamePath(pathname, ROUTES.HOME) ? "selected" : "default"}
         className="shrink-0 pl-2"
         onClick={onNavigate}
       >

@@ -13,6 +13,7 @@ import {
 } from "@/shared/ui/metric-card";
 
 import { metrics } from "../config/metrics";
+import { useCurrentDate } from "../model/use-current-date";
 
 const dateFormatter = new Intl.DateTimeFormat("ru-RU", {
   weekday: "long",
@@ -22,7 +23,7 @@ const dateFormatter = new Intl.DateTimeFormat("ru-RU", {
 
 function HomeContent() {
   const session = useAuth();
-  const date = dateFormatter.format(new Date());
+  const date = dateFormatter.format(useCurrentDate());
   const formattedDate = date.charAt(0).toUpperCase() + date.slice(1);
 
   return (
