@@ -635,6 +635,7 @@ describe('MessagesService', () => {
       const messages = service([
         [conversation],
         [current],
+        [],
         [{ lastSeq: '4' }],
         [updated()],
         [summary],
@@ -681,6 +682,7 @@ describe('MessagesService', () => {
       const messages = service([
         [selfConversation],
         [current],
+        [],
         [{ lastSeq: '4' }],
         [saved],
       ]);
@@ -1424,6 +1426,7 @@ describe('MessagesService', () => {
       const messages = service([
         [groupConversation],
         [current],
+        [],
         [{ id: mentioned, name: 'Bob' }],
         [{ lastSeq: '4' }],
         [edited],
@@ -1485,10 +1488,12 @@ describe('MessagesService', () => {
       const messages = service([
         [groupConversation],
         [current],
+        [{ userId: mentioned }],
         [{ lastSeq: '4' }],
         [edited],
         [],
         [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: mentioned, name: 'Bob' }],
       ]);
 
       const message = await messages.edit(
@@ -1530,6 +1535,7 @@ describe('MessagesService', () => {
       const messages = service([
         [groupConversation],
         [current],
+        [{ userId: mentioned }],
         [{ id: mentioned, name: 'Bob' }],
         [{ lastSeq: '4' }],
         [edited],
@@ -1551,7 +1557,7 @@ describe('MessagesService', () => {
 
     it('answers 400 validation_failed when an edit mentions an inaccessible user', async () => {
       const current = authored('2', { parentId: 'm-1', text: 'Hi' });
-      const messages = service([[groupConversation], [current], []]);
+      const messages = service([[groupConversation], [current], [], []]);
 
       const error = await errorOf(
         messages.edit(
@@ -1592,6 +1598,7 @@ describe('MessagesService', () => {
         [],
         [],
         [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: mentioned, name: 'Bob' }],
       ]);
 
       const message = await messages.remove(sender, conversationId, current.id);
@@ -1615,6 +1622,139 @@ describe('MessagesService', () => {
           messageId: current.id,
         },
       );
+    });
+
+    it('creates stored rows on edit for a token that predates message_mentions', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(mentioned)}`,
+      });
+      const newText = `Hello ${token(mentioned)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [],
+        [{ id: mentioned, name: 'Bob' }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+      ]);
+
+      const message = await messages.edit(
+        sender,
+        conversationId,
+        current.id,
+        newText,
+      );
+
+      expect(message).toEqual(
+        asMessage(edited, {}, [{ userId: mentioned, name: 'Bob' }]),
+      );
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: current.id, conversationId, userId: mentioned },
+      ]);
+      expect(writes()[3].args.values).toEqual([
+        {
+          recipientId: mentioned,
+          type: 'mention',
+          conversationId,
+          messageId: current.id,
+          actorId: sender,
+        },
+      ]);
+    });
+
+    it('keeps copied mentions on a saved-copy edit after the source link is cleared', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(outsider)}`,
+      });
+      const newText = `Hello ${token(outsider)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [selfConversation],
+        [current],
+        [{ userId: outsider }],
+        [{ id: outsider, name: 'Outsider' }],
+        [{ lastSeq: '4' }],
+        [edited],
+      ]);
+
+      expect(
+        await messages.edit(sender, conversationId, current.id, newText),
+      ).toEqual(
+        asMessage(edited, {}, [{ userId: outsider, name: 'Outsider' }]),
+      );
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('rejects a new inaccessible mention on a saved-copy edit', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: 'Hi',
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([[selfConversation], [current], [], []]);
+
+      const error = await errorOf(
+        messages.edit(
+          sender,
+          conversationId,
+          current.id,
+          `Hi ${token(outsider)}`,
+        ),
+      );
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(400);
+      expect(writes()).toEqual([]);
+    });
+
+    it('does not emit removed to a mention recipient who lost access on edit', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(mentioned)}`,
+      });
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: 'Edited',
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ userId: mentioned }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+        [],
+      ]);
+
+      await messages.edit(sender, conversationId, current.id, 'Edited');
+
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
     });
 
     it('loads current mention names in text order for history pages', async () => {

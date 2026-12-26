@@ -81,14 +81,19 @@ export function extractMentionUserIds(text: string): string[] {
     if (char === "`") {
       let run = 1;
       while (text[index + run] === "`") run += 1;
-      const closing = findClosingBackticks(text, index + run, run);
+      if (isFenceOpening(text, index, run)) {
+        const closing = findClosingFence(text, index + run, run);
+        // An unclosed fenced block runs to the end of the text.
+        if (closing === -1) return ids;
+        index = closing;
+        continue;
+      }
+      const closing = findClosingInlineBackticks(text, index + run, run);
       if (closing !== -1) {
         index = closing + run;
         continue;
       }
-      // An unclosed fenced block runs to the end of the text; an unclosed
-      // inline backtick is ordinary text.
-      if (run >= 3) return ids;
+      // An unclosed inline backtick is ordinary text.
       index += run;
       continue;
     }
@@ -113,11 +118,56 @@ export function extractMentionUserIds(text: string): string[] {
 }
 
 /**
- * The index of the closing backtick run after `from`, or `-1`. An inline code
- * span closes with a run of the same length; a fenced block (3+ backticks)
- * closes with a run of at least the same length.
+ * Whether the backtick run at `index` opens a fenced code block: it starts a
+ * line with up to three spaces of indentation, has at least three backticks,
+ * and its info string has no backtick (CommonMark fenced code block).
  */
-function findClosingBackticks(text: string, from: number, run: number) {
+function isFenceOpening(text: string, index: number, run: number): boolean {
+  if (run < 3) return false;
+  const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+  if (!/^ {0,3}$/.test(text.slice(lineStart, index))) return false;
+  const lineEnd = text.indexOf("\n", index + run);
+  const info = text.slice(
+    index + run,
+    lineEnd === -1 ? text.length : lineEnd,
+  );
+  return !info.includes("`");
+}
+
+/**
+ * The index just after the closing fence run of a fenced block after `from`,
+ * or `-1`. The closing fence is its own line: up to three spaces, a run of at
+ * least `run` backticks, and only whitespace after it.
+ */
+function findClosingFence(text: string, from: number, run: number): number {
+  let lineStart = text.indexOf("\n", from);
+  if (lineStart === -1) return -1;
+  lineStart += 1;
+  while (lineStart <= text.length) {
+    const lineEnd = text.indexOf("\n", lineStart);
+    const line = text.slice(
+      lineStart,
+      lineEnd === -1 ? text.length : lineEnd,
+    );
+    const match = /^( {0,3})(`+)[ \t\r]*$/.exec(line);
+    if (match && match[2] && match[2].length >= run) {
+      return lineStart + (match[1]?.length ?? 0) + match[2].length;
+    }
+    if (lineEnd === -1) break;
+    lineStart = lineEnd + 1;
+  }
+  return -1;
+}
+
+/**
+ * The index of the closing backtick run after `from`, or `-1`. An inline code
+ * span closes with a run of exactly the same length.
+ */
+function findClosingInlineBackticks(
+  text: string,
+  from: number,
+  run: number,
+): number {
   let index = from;
   while (index < text.length) {
     if (text[index] !== "`") {
@@ -126,7 +176,7 @@ function findClosingBackticks(text: string, from: number, run: number) {
     }
     let length = 1;
     while (text[index + length] === "`") length += 1;
-    if (length === run || (run >= 3 && length >= run)) return index;
+    if (length === run) return index;
     index += length;
   }
   return -1;

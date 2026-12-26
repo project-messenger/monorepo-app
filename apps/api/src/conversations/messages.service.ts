@@ -260,11 +260,13 @@ export class MessagesService {
    * `parentId` and `savedFrom`, and emits `message:updated` after the commit.
    * A read-only DM still allows the author to edit their own message.
    *
-   * Mentions are recalculated from the new text in the same transaction:
-   * mentioned users must be participants with access to the conversation (a
-   * saved copy keeps the mentions of its copied text without re-checking or
-   * notifying). Removed mentions delete their notifications, new mentions
-   * create notifications, and both emit `notification:changed` after commit.
+   * Mentions are recalculated from the new text against stored rows in the
+   * same transaction: mentioned users must be participants with access to the
+   * conversation (a saved copy in a self chat keeps mentions already in its
+   * text without re-checking access and never notifies). Removed mentions
+   * delete their notifications, new mentions create notifications, and both
+   * emit `notification:changed` after commit (removed only to recipients who
+   * still have access).
    */
   async edit(
     userId: string,
@@ -293,23 +295,37 @@ export class MessagesService {
         if (current.userId !== userId) throw messageNotAuthor();
         if (current.deletedAt !== null) throw messageNotEditable();
 
+        const storedMentionIds = await this.loadMessageMentionIds(
+          tx,
+          messageId,
+        );
+        const storedMentionSet = new Set(storedMentionIds);
         const savedCopy = current.savedFromConversationId !== null;
+        // A saved copy in a self chat may keep mentions already in its text
+        // without access to the self chat (they came from the source
+        // conversation). The savedFrom link is cleared when the source is
+        // deleted, but the stored mention rows and copied text remain, so the
+        // exception does not depend on savedFrom alone. New tokens are still
+        // checked against the self chat, which only the owner can access.
+        const copiedMentionIds =
+          conversation.kind === 'self' &&
+          (savedCopy || storedMentionIds.length > 0)
+            ? new Set(extractMentionUserIds(current.text))
+            : undefined;
         const resolvedMentions = await this.resolveMentions(
           tx,
           conversationId,
           text,
-          !savedCopy,
+          { validateAccess: true, preservedIds: copiedMentionIds },
         );
         if (resolvedMentions === null) throw invalidMentionsError();
-        const oldMentionIds = extractMentionUserIds(current.text);
-        const oldMentionSet = new Set(oldMentionIds);
         const newMentionSet = new Set(resolvedMentions.map(({ id }) => id));
-        const removedMentionIds = oldMentionIds.filter(
+        const removedMentionIds = storedMentionIds.filter(
           (id) => !newMentionSet.has(id),
         );
         const addedMentionIds = resolvedMentions
           .map(({ id }) => id)
-          .filter((id) => !oldMentionSet.has(id));
+          .filter((id) => !storedMentionSet.has(id));
 
         const [{ lastSeq }] = await tx
           .update(conversations)
@@ -355,7 +371,7 @@ export class MessagesService {
             .onConflictDoNothing();
         }
 
-        if (!savedCopy) {
+        if (conversation.kind !== 'self') {
           const removedRecipients = removedMentionIds.filter(
             (id) => id !== userId,
           );
@@ -373,17 +389,32 @@ export class MessagesService {
                 id: notifications.id,
                 recipientId: notifications.recipientId,
               });
-            for (const notification of deletedNotifications) {
-              notificationChanges.push({
-                userId: notification.recipientId,
-                change: {
-                  kind: 'removed',
-                  type: 'mention',
-                  notificationId: notification.id,
-                  conversationId,
-                  messageId,
-                },
-              });
+            if (deletedNotifications.length > 0) {
+              // Do not signal a recipient who already lost access to the
+              // conversation: their notification is hidden from GET, and a
+              // later event must not reveal activity in a closed channel.
+              const accessibleRecipients = await this.accessibleRecipients(
+                tx,
+                conversationId,
+                deletedNotifications.map(
+                  (notification) => notification.recipientId,
+                ),
+              );
+              for (const notification of deletedNotifications) {
+                if (!accessibleRecipients.has(notification.recipientId)) {
+                  continue;
+                }
+                notificationChanges.push({
+                  userId: notification.recipientId,
+                  change: {
+                    kind: 'removed',
+                    type: 'mention',
+                    notificationId: notification.id,
+                    conversationId,
+                    messageId,
+                  },
+                });
+              }
             }
           }
           const addedRecipients = addedMentionIds.filter((id) => id !== userId);
@@ -536,17 +567,29 @@ export class MessagesService {
               id: notifications.id,
               recipientId: notifications.recipientId,
             });
-          for (const notification of removedNotifications) {
-            notificationChanges.push({
-              userId: notification.recipientId,
-              change: {
-                kind: 'removed',
-                type: 'mention',
-                notificationId: notification.id,
-                conversationId,
-                messageId,
-              },
-            });
+          if (removedNotifications.length > 0) {
+            // Recipients who lost access to the conversation get no removed
+            // event: the notification is already hidden from them.
+            const accessibleRecipients = await this.accessibleRecipients(
+              tx,
+              conversationId,
+              removedNotifications.map(
+                (notification) => notification.recipientId,
+              ),
+            );
+            for (const notification of removedNotifications) {
+              if (!accessibleRecipients.has(notification.recipientId)) continue;
+              notificationChanges.push({
+                userId: notification.recipientId,
+                change: {
+                  kind: 'removed',
+                  type: 'mention',
+                  notificationId: notification.id,
+                  conversationId,
+                  messageId,
+                },
+              });
+            }
           }
         }
 
@@ -874,7 +917,7 @@ export class MessagesService {
       tx,
       conversationId,
       messageText,
-      savedFrom === undefined,
+      { validateAccess: savedFrom === undefined },
     );
     if (resolvedMentions === null) {
       return { ok: false, error: 'invalid_payload' };
@@ -1106,35 +1149,88 @@ export class MessagesService {
   /**
    * Resolves `<@userId>` tokens to users with current names in text order.
    * With `validateAccess` every mentioned user must exist and be able to read
-   * the conversation now (the same rule as conversation-access.ts); `null`
-   * means at least one token names an unknown or inaccessible user. Without
-   * it (a saved copy) only existing users are kept.
+   * the conversation now (the same rule as conversation-access.ts), except
+   * ids in `preservedIds`: copied mentions in a saved copy stay without
+   * re-checking conversation access (only existing users are kept). Without
+   * `validateAccess` (copying a saved message) only existing users are kept.
+   * `null` means at least one token names an unknown or inaccessible user.
    */
   private async resolveMentions(
     db: Database | Transaction,
     conversationId: string,
     text: string,
-    validateAccess: boolean,
+    {
+      validateAccess,
+      preservedIds,
+    }: {
+      validateAccess: boolean;
+      preservedIds?: ReadonlySet<string>;
+    } = { validateAccess: true },
   ): Promise<ResolvedMention[] | null> {
     const ids = extractMentionUserIds(text);
     if (ids.length === 0) return [];
-    const found = validateAccess
-      ? await findAccessibleUsers(db, conversationId, ids)
-      : await db
+    const preserved = validateAccess ? preservedIds : undefined;
+    const found: { id: string; name: string }[] = [];
+    if (validateAccess) {
+      const accessibleIds = ids.filter((id) => !preserved?.has(id));
+      const accessible = await findAccessibleUsers(
+        db,
+        conversationId,
+        accessibleIds,
+      );
+      found.push(...accessible);
+      const preservedInText = ids.filter((id) => preserved?.has(id));
+      if (preservedInText.length > 0) {
+        found.push(
+          ...(await db
+            .select({ id: users.id, name: users.name })
+            .from(users)
+            .where(inArray(users.id, preservedInText))),
+        );
+      }
+    } else {
+      found.push(
+        ...(await db
           .select({ id: users.id, name: users.name })
           .from(users)
-          .where(inArray(users.id, ids));
+          .where(inArray(users.id, ids))),
+      );
+    }
     const byId = new Map(found.map((user) => [user.id, user]));
     const resolved: ResolvedMention[] = [];
     for (const id of ids) {
       const user = byId.get(id);
       if (!user) {
-        if (validateAccess) return null;
+        if (validateAccess && !preserved?.has(id)) return null;
         continue;
       }
       resolved.push(user);
     }
     return resolved;
+  }
+
+  /** Among `recipientIds`, those who may still read the conversation. */
+  private async accessibleRecipients(
+    db: Database | Transaction,
+    conversationId: string,
+    recipientIds: readonly string[],
+  ): Promise<Set<string>> {
+    const found = await findAccessibleUsers(db, conversationId, [
+      ...new Set(recipientIds),
+    ]);
+    return new Set(found.map((user) => user.id));
+  }
+
+  /** Stored mention ids of one message, the source of truth for edit diffs. */
+  private async loadMessageMentionIds(
+    db: Database | Transaction,
+    messageId: string,
+  ): Promise<string[]> {
+    const rows = await db
+      .select({ userId: messageMentions.userId })
+      .from(messageMentions)
+      .where(eq(messageMentions.messageId, messageId));
+    return rows.map((row) => row.userId);
   }
 
   /**

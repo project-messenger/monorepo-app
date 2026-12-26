@@ -38,6 +38,28 @@ test("supports multiple backtick runs and unclosed code spans", () => {
   );
 });
 
+test("consumes a closing fence run longer than the opening run", () => {
+  const text = [
+    "```text",
+    "x",
+    "````",
+    `<@${ann}> \`tail\``,
+  ].join("\n");
+  assert.deepEqual(extractMentionUserIds(text), [ann]);
+});
+
+test("closes a fenced block only with a closing fence line", () => {
+  const text = [
+    "```ts",
+    'const fence = "```";',
+    "  ``` not a closing fence",
+    `const mention = "<@${bob}>";`,
+    "  ```  ",
+    `<@${ann}>`,
+  ].join("\n");
+  assert.deepEqual(extractMentionUserIds(text), [ann]);
+});
+
 test("treats malformed tokens, HTML and UUID-looking text as ordinary text", () => {
   assert.deepEqual(
     extractMentionUserIds(

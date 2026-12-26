@@ -41,6 +41,7 @@ describe('InvitationsService', () => {
   const config = { get: () => frontend };
   const passwords = new PasswordHasher({ logN: 10 });
   let queries: FakeQuery[];
+  let realtime: RealtimeRooms;
   let logError: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -54,6 +55,7 @@ describe('InvitationsService', () => {
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
+    realtime = new RealtimeRooms();
     return new InvitationsService(
       fake.db,
       mail as unknown as MailService,
@@ -62,7 +64,7 @@ describe('InvitationsService', () => {
       passwords,
       signInService as unknown as SignInService,
       conversations as unknown as ConversationsService,
-      new RealtimeRooms(),
+      realtime,
     );
   }
   const writes = (kind: string) =>
@@ -275,7 +277,7 @@ describe('InvitationsService', () => {
       [{ workspaceId: workspace.id }],
       lockedWorkspace,
       [],
-      [{ email, role: 'admin' }],
+      [{ id: invitation.id, email, role: 'admin' }],
     ];
 
     it('adds the user with the invitation’s role', async () => {
@@ -303,6 +305,40 @@ describe('InvitationsService', () => {
       );
     });
 
+    it('emits removed with the notification id when the invitation had one', async () => {
+      const invitations = service([
+        [{ workspaceId: workspace.id }],
+        [workspace],
+        [{ id: 'notification-1' }],
+        [{ id: invitation.id, email: inviter.email, role: 'admin' }],
+        [],
+      ]);
+      const emit = vi.spyOn(realtime, 'emitNotificationChanged');
+
+      await invitations.accept(inviter, invitation.id);
+
+      expect(emit).toHaveBeenCalledExactlyOnceWith(inviter.id, {
+        kind: 'removed',
+        type: 'workspace_invitation',
+        notificationId: 'notification-1',
+        invitationId: invitation.id,
+      });
+    });
+
+    it('emits removed with a null notification id when there was no row', async () => {
+      const invitations = service([...taken(inviter.email), []]);
+      const emit = vi.spyOn(realtime, 'emitNotificationChanged');
+
+      await invitations.accept(inviter, invitation.id);
+
+      expect(emit).toHaveBeenCalledExactlyOnceWith(inviter.id, {
+        kind: 'removed',
+        type: 'workspace_invitation',
+        notificationId: null,
+        invitationId: invitation.id,
+      });
+    });
+
     it('answers 403 invitation_email_mismatch for another email', async () => {
       const invitations = service(taken('someone@example.test'));
 
@@ -324,6 +360,39 @@ describe('InvitationsService', () => {
       ).toMatchObject({ status: 404 });
       expect(writes('insert')).toEqual([]);
       expect(conversations.joinWorkspaceRooms).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('decline', () => {
+    it('emits removed with notificationId null when there was no notification row', async () => {
+      const invitations = service([[], [{ id: invitation.id }]]);
+      const emit = vi.spyOn(realtime, 'emitNotificationChanged');
+
+      await invitations.decline(inviter, invitation.id);
+
+      expect(emit).toHaveBeenCalledExactlyOnceWith(inviter.id, {
+        kind: 'removed',
+        type: 'workspace_invitation',
+        notificationId: null,
+        invitationId: invitation.id,
+      });
+    });
+
+    it('emits removed with the notification id when there was a row', async () => {
+      const invitations = service([
+        [{ id: 'notification-1' }],
+        [{ id: invitation.id }],
+      ]);
+      const emit = vi.spyOn(realtime, 'emitNotificationChanged');
+
+      await invitations.decline(inviter, invitation.id);
+
+      expect(emit).toHaveBeenCalledExactlyOnceWith(inviter.id, {
+        kind: 'removed',
+        type: 'workspace_invitation',
+        notificationId: 'notification-1',
+        invitationId: invitation.id,
+      });
     });
   });
 

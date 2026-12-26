@@ -352,14 +352,14 @@ export class InvitationsService {
       )
       .returning({ id: invitations.id });
     if (!deleted) throw invitationNotFound();
-    if (notification) {
-      this.realtime.emitNotificationChanged(user.id, {
-        kind: 'removed',
-        type: 'workspace_invitation',
-        notificationId: notification.id,
-        invitationId,
-      });
-    }
+    // Always signal the other tabs, even when the invitation was created
+    // before the email was verified and has no notification row.
+    this.realtime.emitNotificationChanged(user.id, {
+      kind: 'removed',
+      type: 'workspace_invitation',
+      notificationId: notification?.id ?? null,
+      invitationId,
+    });
   }
 
   // The recipient, by the token from the email link.
@@ -463,14 +463,14 @@ export class InvitationsService {
     // After the commit: someone removed before and invited again gets the
     // messages of their old direct conversations on open sockets at once,
     // without reconnecting (ADR-0019).
-    if (notificationId) {
-      this.realtime.emitNotificationChanged(user.id, {
-        kind: 'removed',
-        type: 'workspace_invitation',
-        notificationId,
-        invitationId,
-      });
-    }
+    // Always signal the other tabs, even when the invitation was created
+    // before the email was verified and has no notification row.
+    this.realtime.emitNotificationChanged(user.id, {
+      kind: 'removed',
+      type: 'workspace_invitation',
+      notificationId: notificationId ?? null,
+      invitationId,
+    });
     await this.conversations.joinWorkspaceRooms(user.id, workspace.id);
     return workspace;
   }

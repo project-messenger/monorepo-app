@@ -4,12 +4,14 @@ import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
+import { messageMentions } from './../src/conversations/conversations.table.js';
 import type { Database } from './../src/database/database.js';
+import { notifications as notificationsTable } from './../src/notifications/notifications.table.js';
 import { users } from './../src/users/users.table.js';
 import {
   workspaceMembers,
@@ -542,6 +544,95 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
       expect(bobTab.received('notification:changed')).toHaveLength(2);
     });
 
+    it('stores mention rows on edit for a legacy message that had none', async () => {
+      const groupId = await createGroup([ann.id]);
+      const ownerTab = await socketOf(owner);
+      const message = await sent(ownerTab, groupId, `Hi ${mention(ann.id)}`);
+      await db
+        .delete(messageMentions)
+        .where(eq(messageMentions.messageId, message.id));
+      await db
+        .delete(notificationsTable)
+        .where(
+          and(
+            eq(notificationsTable.type, 'mention'),
+            eq(notificationsTable.messageId, message.id),
+          ),
+        );
+
+      const updated = await edit(
+        owner,
+        groupId,
+        message.id,
+        `Hello ${mention(ann.id)}`,
+      ).expect(200);
+      expect(updated.body.mentions).toEqual([
+        { userId: ann.id, name: 'Ann Member' },
+      ]);
+      const list = await history(owner, groupId).expect(200);
+      expect(
+        (list.body as { messages: MessageBody[] }).messages[0]?.mentions,
+      ).toEqual([{ userId: ann.id, name: 'Ann Member' }]);
+      expect(
+        await db
+          .select({ userId: messageMentions.userId })
+          .from(messageMentions)
+          .where(eq(messageMentions.messageId, message.id)),
+      ).toEqual([{ userId: ann.id }]);
+      expect((await notifications(ann).expect(200)).body).toHaveLength(1);
+    });
+
+    it('keeps copied mentions on a saved-copy edit after the source message is deleted', async () => {
+      const groupId = await createGroup([ann.id]);
+      const ownerTab = await socketOf(owner);
+      const original = await sent(ownerTab, groupId, `Hi ${mention(ann.id)}`);
+      const self = await http(owner)
+        .get(`/api/workspaces/${workspaceId}/self-chat`)
+        .expect(200);
+      const selfId = self.body.id as string;
+      const ack = (await ownerTab.emitWithAck('message:send', {
+        conversationId: selfId,
+        clientId: randomUUID(),
+        text: 'Ignored client copy',
+        savedFrom: { conversationId: groupId, messageId: original.id },
+      })) as { ok: boolean; message: MessageBody };
+      expect(ack.ok).toBe(true);
+      const copy = ack.message;
+      expect(copy).toMatchObject({
+        text: `Hi ${mention(ann.id)}`,
+        mentions: [{ userId: ann.id, name: 'Ann Member' }],
+        savedFrom: { conversationId: groupId, messageId: original.id },
+      });
+
+      await remove(owner, groupId, original.id).expect(200);
+      const list = await history(owner, selfId).expect(200);
+      expect(
+        (list.body as { messages: MessageBody[] }).messages[0],
+      ).toMatchObject({
+        id: copy.id,
+        savedFrom: null,
+        mentions: [{ userId: ann.id, name: 'Ann Member' }],
+      });
+
+      const updated = await edit(
+        owner,
+        selfId,
+        copy.id,
+        `Updated ${mention(ann.id)}`,
+      ).expect(200);
+      expect(updated.body.mentions).toEqual([
+        { userId: ann.id, name: 'Ann Member' },
+      ]);
+      const rejected = await edit(
+        owner,
+        selfId,
+        copy.id,
+        `Updated ${mention(ann.id)} ${mention(bob.id)}`,
+      ).expect(400);
+      expect(rejected.body).toMatchObject({ errorCode: 'validation_failed' });
+      expect((await notifications(ann).expect(200)).body).toEqual([]);
+    });
+
     it('rejects an edit that mentions an inaccessible user and leaves the message unchanged', async () => {
       const dmId = await openDm(ann);
       const ownerTab = await socketOf(owner);
@@ -716,6 +807,16 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         .expect(204);
       expect((await notifications(ann).expect(200)).body).toEqual([]);
       await history(ann, channelId).expect(404);
+
+      // A removed mention must not tell the excluded recipient about later
+      // activity in the closed channel: edit the message to drop the mention
+      // and check no `removed` event reaches Ann's open tab.
+      const eventsBefore = annTab.received('notification:changed').length;
+      await edit(owner, channelId, message.id, 'Secret solved').expect(200);
+      await settle();
+      expect(annTab.received('notification:changed')).toHaveLength(
+        eventsBefore,
+      );
     });
   });
 });

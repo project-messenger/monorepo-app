@@ -279,7 +279,10 @@ conversation to all mentioned ids in one query. An unknown id or a user without 
 `invalid_payload` and an edit with `400 validation_failed` (path `text`). Duplicate tokens of one user collapse into
 one mention; self-mention is stored but creates no notification. A saved copy in a self chat uses its copied source
 text instead of the client text and keeps existing-user mentions without re-checking conversation access; neither
-saving nor editing a saved copy creates mention notifications.
+saving nor editing a saved copy creates mention notifications. Editing a saved copy keeps mentions already present in
+its text (including after the source is deleted and `savedFrom` is cleared, when stored mention rows remain), but new
+tokens must pass the normal access check; in a self chat that only allows the owner. Legacy messages with tokens but no
+stored rows get rows created on edit by diffing against `message_mentions` rather than the old text.
 
 `notifications` (KAN-79, KAN-154) now has enum `notification_type` values `workspace_invitation` and `mention` (the
 migration rebuilds the enum because Drizzle applies all migrations in one transaction); `invitation_id` is nullable
@@ -289,10 +292,12 @@ and mention rows use `conversation_id`, `message_id`, `actor_id` (message author
 `notifications_mention_unique (recipient_id, message_id) WHERE type = 'mention'` for idempotency, and
 `notifications_message_id_idx` for cleanup. Mention notifications are inserted in the same transaction as the new
 message or the edited mention set, only for recipients other than the author; `edit` diffs the old and new mention
-ids, deletes mention rows/notifications for gone users and inserts ones for added users; `remove` deletes all
+ids (against stored `message_mentions` rows, the source of truth; legacy rows missing for old tokens are inserted on
+edit), deletes mention rows/notifications for gone users and inserts ones for added users; `remove` deletes all
 message mentions and mention notifications; no duplicate notification is created. After commit, recipients get
 `notification:changed` (`kind: created|removed`, `type: mention`, `notificationId`, `conversationId`, `messageId`)
-via `RealtimeRooms.emitNotificationChanged()`.
+via `RealtimeRooms.emitNotificationChanged()`; a `removed` event is skipped for a recipient who no longer has access to
+the conversation (their notification is already hidden from `GET`).
 
 `NotificationSchema` is a discriminated union by `type`: `workspace_invitation` carries `data.invitationId` and
 `data.workspace`, `mention` carries `data.conversationId`, `data.messageId` and `data.author { id, name }`;
@@ -300,8 +305,10 @@ via `RealtimeRooms.emitNotificationChanged()`.
 recipient and mention notifications only while `accessibilityFilter(recipientId)` still allows reading that
 conversation (losing access to a closed channel or workspace hides it; the notification itself never grants access).
 `PATCH /api/notifications/:id/read` checks ownership, returns the first read time and emits the type-specific `read`
-event; invitation create/cancel/decline/accept/revoke events also carry `type: workspace_invitation` and the
-notification id.
+event only on the first read (a repeated PATCH returns the original `readAt` without another event); invitation
+create/cancel/decline/accept/revoke events also carry `type: workspace_invitation` and the notification id. Accept and
+decline always emit `removed` for the user's other tabs; `notificationId` is `null` when the invitation had no
+notification row (it was created before the recipient verified their email).
 
 ## Rate limiting
 

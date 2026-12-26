@@ -14,7 +14,10 @@ export const NotificationChangedSchema = z.discriminatedUnion("type", [
   z.object({
     kind: NotificationChangeKindSchema,
     type: z.literal("workspace_invitation"),
-    notificationId: z.uuid(),
+    // Null when the invitation had no notification row (created before the
+    // recipient verified their email); accept/decline still notify open tabs
+    // to refresh the invitation list.
+    notificationId: z.uuid().nullable(),
     invitationId: z.uuid(),
   }),
   z.object({
