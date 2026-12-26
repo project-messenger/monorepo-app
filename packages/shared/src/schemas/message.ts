@@ -79,6 +79,13 @@ export function extractMentionUserIds(text: string): string[] {
   while (index < text.length) {
     const char = text[index];
     if (char === "`") {
+      // An odd number of backslashes escapes this backtick (CommonMark), so
+      // it is plain text. Only this backtick is skipped: after `\`` the next
+      // backtick can still start a code span.
+      if (isEscapedAt(text, index)) {
+        index += 1;
+        continue;
+      }
       let run = 1;
       while (text[index + run] === "`") run += 1;
       if (isFenceOpening(text, index, run)) {
@@ -115,6 +122,19 @@ export function extractMentionUserIds(text: string): string[] {
     index += 1;
   }
   return ids;
+}
+
+/**
+ * Whether the character at `index` is escaped by a backslash outside a code
+ * span. Only an odd run of backslashes escapes it: two backslashes are one
+ * escaped backslash and leave the next character unescaped (CommonMark).
+ */
+function isEscapedAt(text: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
 }
 
 /**

@@ -82,6 +82,26 @@ test("closes a fenced block only with a closing fence line", () => {
   assert.deepEqual(extractMentionUserIds(text), [ann]);
 });
 
+test("respects CommonMark backslash escapes before backticks", () => {
+  // One backslash escapes the backtick, so the mention is outside code.
+  assert.deepEqual(
+    extractMentionUserIds(`\\\`<@${ann}> plain \`tail\``),
+    [ann],
+  );
+  // Two backslashes do not escape the backtick: the mention stays in code.
+  assert.deepEqual(
+    extractMentionUserIds(`\\\\\`<@${ann}>\` <@${bob}>`),
+    [bob],
+  );
+  // Only the first backtick is escaped; the next starts a code span.
+  assert.deepEqual(
+    extractMentionUserIds(`\\\`\`<@${ann}>\` <@${bob}>`),
+    [bob],
+  );
+  // Backslashes inside code spans do not escape the closing backtick.
+  assert.deepEqual(extractMentionUserIds(`\`a\\\` <@${ann}>\``), [ann]);
+});
+
 test("treats malformed tokens, HTML and UUID-looking text as ordinary text", () => {
   assert.deepEqual(
     extractMentionUserIds(
