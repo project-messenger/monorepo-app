@@ -276,6 +276,7 @@ describe('MessagesService', () => {
       const messages = service([
         [selfConversation],
         [{ id: '7', text: 'Original text' }],
+        [],
         [selfConversation],
         [],
         [{ lastSeq: '4', lastMessageAt: createdAt }],
@@ -1374,7 +1375,7 @@ describe('MessagesService', () => {
       },
     );
 
-    it('keeps mentions of a saved copy without re-checking access or notifying', async () => {
+    it('copies stored mentions of a saved source without re-checking access or notifying', async () => {
       const sourceText = `Original ${token(mentioned)} ${token(outsider)}`;
       const saved = authored('4', {
         clientId,
@@ -1385,9 +1386,9 @@ describe('MessagesService', () => {
       const messages = service([
         [selfConversation],
         [{ id: '7', text: sourceText }],
+        [{ userId: mentioned, name: 'Bob' }],
         [selfConversation],
         [],
-        [{ id: mentioned, name: 'Bob' }],
         [{ lastSeq: '4', lastMessageAt: createdAt }],
         [saved],
         [],
@@ -1411,6 +1412,38 @@ describe('MessagesService', () => {
       expect(writes()[2].args.values).toEqual([
         { messageId: saved.id, conversationId, userId: mentioned },
       ]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('saves a legacy source copy with no stored mentions and creates no mention rows', async () => {
+      const sourceText = `Original ${token(outsider)}`;
+      const saved = authored('4', {
+        clientId,
+        text: sourceText,
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([
+        [selfConversation],
+        [{ id: '7', text: sourceText }],
+        [],
+        [selfConversation],
+        [],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+      ]);
+
+      expect(
+        await messages.send(sender, {
+          ...payload,
+          text: 'ignored',
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'insert']);
       expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
     });
 
@@ -1722,6 +1755,29 @@ describe('MessagesService', () => {
           conversationId,
           current.id,
           `Hi ${token(outsider)}`,
+        ),
+      );
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(400);
+      expect(writes()).toEqual([]);
+    });
+
+    it('does not preserve a legacy saved-copy token that has no stored mention row', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(outsider)}`,
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([[selfConversation], [current], [], []]);
+
+      const error = await errorOf(
+        messages.edit(
+          sender,
+          conversationId,
+          current.id,
+          `Hello ${token(outsider)}`,
         ),
       );
 

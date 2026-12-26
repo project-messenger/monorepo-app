@@ -262,8 +262,8 @@ export class MessagesService {
    *
    * Mentions are recalculated from the new text against stored rows in the
    * same transaction: mentioned users must be participants with access to the
-   * conversation (a saved copy in a self chat keeps mentions already in its
-   * text without re-checking access and never notifies). Removed mentions
+   * conversation (a saved copy in a self chat keeps its stored mentions
+   * without re-checking access and never notifies). Removed mentions
    * delete their notifications, new mentions create notifications, and both
    * emit `notification:changed` after commit (removed only to recipients who
    * still have access).
@@ -300,23 +300,21 @@ export class MessagesService {
           messageId,
         );
         const storedMentionSet = new Set(storedMentionIds);
-        const savedCopy = current.savedFromConversationId !== null;
-        // A saved copy in a self chat may keep mentions already in its text
-        // without access to the self chat (they came from the source
-        // conversation). The savedFrom link is cleared when the source is
-        // deleted, but the stored mention rows and copied text remain, so the
-        // exception does not depend on savedFrom alone. New tokens are still
+        // A saved copy in a self chat may keep its stored mentions without
+        // access to the self chat (they came from the source conversation).
+        // The savedFrom link is cleared when the source is deleted, but the
+        // stored rows remain, so the exception uses stored rows rather than
+        // savedFrom or tokens re-parsed from the text. New tokens are still
         // checked against the self chat, which only the owner can access.
-        const copiedMentionIds =
-          conversation.kind === 'self' &&
-          (savedCopy || storedMentionIds.length > 0)
-            ? new Set(extractMentionUserIds(current.text))
+        const preservedMentionIds =
+          conversation.kind === 'self' && storedMentionIds.length > 0
+            ? storedMentionSet
             : undefined;
         const resolvedMentions = await this.resolveMentions(
           tx,
           conversationId,
           text,
-          { validateAccess: true, preservedIds: copiedMentionIds },
+          preservedMentionIds,
         );
         if (resolvedMentions === null) throw invalidMentionsError();
         const newMentionSet = new Set(resolvedMentions.map(({ id }) => id));
@@ -833,6 +831,7 @@ export class MessagesService {
     // send wait for each other. The stored columns stay generic, so
     // forwarding can allow other target kinds later.
     let savedText: string | undefined;
+    let savedMentions: ResolvedMention[] | undefined;
     if (savedFrom) {
       const target = await findAccessibleConversation(
         tx,
@@ -869,6 +868,11 @@ export class MessagesService {
         );
       }
       savedText = sourceMessage.text;
+      savedMentions = await this.loadStoredMentions(
+        tx,
+        sourceMessage.id,
+        sourceMessage.text,
+      );
     }
 
     // Locked first: sends to one conversation take numbers one at a time, in
@@ -909,16 +913,14 @@ export class MessagesService {
     }
 
     // Mentions (KAN-154): only participants with access to this conversation
-    // may be mentioned. A saved copy keeps the mentions of its copied text
-    // without re-checking access and without notifying anyone. A rejected
-    // mention leaves the conversation counter untouched.
+    // may be mentioned. A saved copy takes the source message's stored mention
+    // rows, not tokens re-parsed from its text (legacy messages without rows
+    // keep mentions []), without re-checking access and without notifying
+    // anyone. A rejected mention leaves the conversation counter untouched.
     const messageText = savedText ?? text;
-    const resolvedMentions = await this.resolveMentions(
-      tx,
-      conversationId,
-      messageText,
-      { validateAccess: savedFrom === undefined },
-    );
+    const resolvedMentions =
+      savedMentions ??
+      (await this.resolveMentions(tx, conversationId, messageText));
     if (resolvedMentions === null) {
       return { ok: false, error: 'invalid_payload' };
     }
@@ -1148,52 +1150,29 @@ export class MessagesService {
 
   /**
    * Resolves `<@userId>` tokens to users with current names in text order.
-   * With `validateAccess` every mentioned user must exist and be able to read
-   * the conversation now (the same rule as conversation-access.ts), except
-   * ids in `preservedIds`: copied mentions in a saved copy stay without
-   * re-checking conversation access (only existing users are kept). Without
-   * `validateAccess` (copying a saved message) only existing users are kept.
-   * `null` means at least one token names an unknown or inaccessible user.
+   * Every mentioned user must exist and be able to read the conversation now
+   * (the same rule as conversation-access.ts), except ids in `preservedIds`:
+   * stored mentions of a saved copy in a self chat stay without re-checking
+   * conversation access (only existing users are kept). `null` means at least
+   * one token names an unknown or inaccessible user.
    */
   private async resolveMentions(
     db: Database | Transaction,
     conversationId: string,
     text: string,
-    {
-      validateAccess,
-      preservedIds,
-    }: {
-      validateAccess: boolean;
-      preservedIds?: ReadonlySet<string>;
-    } = { validateAccess: true },
+    preservedIds?: ReadonlySet<string>,
   ): Promise<ResolvedMention[] | null> {
     const ids = extractMentionUserIds(text);
     if (ids.length === 0) return [];
-    const preserved = validateAccess ? preservedIds : undefined;
-    const found: { id: string; name: string }[] = [];
-    if (validateAccess) {
-      const accessibleIds = ids.filter((id) => !preserved?.has(id));
-      const accessible = await findAccessibleUsers(
-        db,
-        conversationId,
-        accessibleIds,
-      );
-      found.push(...accessible);
-      const preservedInText = ids.filter((id) => preserved?.has(id));
-      if (preservedInText.length > 0) {
-        found.push(
-          ...(await db
-            .select({ id: users.id, name: users.name })
-            .from(users)
-            .where(inArray(users.id, preservedInText))),
-        );
-      }
-    } else {
+    const accessibleIds = ids.filter((id) => !preservedIds?.has(id));
+    const found = await findAccessibleUsers(db, conversationId, accessibleIds);
+    const preservedInText = ids.filter((id) => preservedIds?.has(id));
+    if (preservedInText.length > 0) {
       found.push(
         ...(await db
           .select({ id: users.id, name: users.name })
           .from(users)
-          .where(inArray(users.id, ids))),
+          .where(inArray(users.id, preservedInText))),
       );
     }
     const byId = new Map(found.map((user) => [user.id, user]));
@@ -1201,7 +1180,7 @@ export class MessagesService {
     for (const id of ids) {
       const user = byId.get(id);
       if (!user) {
-        if (validateAccess && !preserved?.has(id)) return null;
+        if (!preservedIds?.has(id)) return null;
         continue;
       }
       resolved.push(user);
@@ -1231,6 +1210,30 @@ export class MessagesService {
       .from(messageMentions)
       .where(eq(messageMentions.messageId, messageId));
     return rows.map((row) => row.userId);
+  }
+
+  /**
+   * Stored mentions of one message with current display names, in the same
+   * order as loadMentions(). Used for saved copies: the source's rows are the
+   * source of truth, not tokens parsed from its text.
+   */
+  private async loadStoredMentions(
+    db: Database | Transaction,
+    messageId: string,
+    text: string,
+  ): Promise<ResolvedMention[]> {
+    const rows = await db
+      .select({ userId: messageMentions.userId, name: users.name })
+      .from(messageMentions)
+      .innerJoin(users, eq(users.id, messageMentions.userId))
+      .where(eq(messageMentions.messageId, messageId));
+    const names = new Map(rows.map((row) => [row.userId, row.name]));
+    const mentions: ResolvedMention[] = [];
+    for (const id of orderedMentionIds(text, names)) {
+      const name = names.get(id);
+      if (name !== undefined) mentions.push({ id, name });
+    }
+    return mentions;
   }
 
   /**
@@ -1275,21 +1278,8 @@ export class MessagesService {
     for (const row of candidates) {
       const names = namesByMessage.get(row.id);
       if (!names || names.size === 0) continue;
-      const orderedIds: string[] = [];
-      const seen = new Set<string>();
-      for (const id of extractMentionUserIds(row.text)) {
-        if (names.has(id) && !seen.has(id)) {
-          seen.add(id);
-          orderedIds.push(id);
-        }
-      }
-      // A stored mention missing from the text would be stale; keep it for
-      // diagnostics instead of silently dropping it.
-      for (const id of [...names.keys()].sort()) {
-        if (!seen.has(id)) orderedIds.push(id);
-      }
       const list: MessageMention[] = [];
-      for (const id of orderedIds) {
+      for (const id of orderedMentionIds(row.text, names)) {
         const name = names.get(id);
         if (name !== undefined) list.push({ userId: id, name });
       }
@@ -1493,6 +1483,28 @@ function invalidMentionsError() {
 
 function toMentionList(mentions: readonly ResolvedMention[]): MessageMention[] {
   return mentions.map(({ id, name }) => ({ userId: id, name }));
+}
+
+/**
+ * Ids from `names`, ordered by mention tokens in `text`, then any stored ids
+ * missing from the text (stale rows) sorted for stable diagnostics.
+ */
+function orderedMentionIds(
+  text: string,
+  names: ReadonlyMap<string, string>,
+): string[] {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  for (const id of extractMentionUserIds(text)) {
+    if (names.has(id) && !seen.has(id)) {
+      seen.add(id);
+      ordered.push(id);
+    }
+  }
+  for (const id of [...names.keys()].sort()) {
+    if (!seen.has(id)) ordered.push(id);
+  }
+  return ordered;
 }
 
 // The database gives a Date; the contract has an ISO string. The two source

@@ -175,7 +175,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps valid mentions of its copied text without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated`, and affected recipients get `notification:changed` (`created` or `removed`) after commit. History, replies and `message:sync` return the updated message.',
+      'The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps stored mentions from its source without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated`, and affected recipients get `notification:changed` (`created` or `removed`) after commit. History, replies and `message:sync` return the updated message.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

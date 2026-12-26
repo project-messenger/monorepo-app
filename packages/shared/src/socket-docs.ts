@@ -68,6 +68,10 @@ type ServerEventDoc<K extends keyof ServerToClientEvents> = {
     typeName: string;
     /** Descriptions of the schema's top-level fields, by field name. */
     fields: Readonly<Record<string, string>>;
+    /** Field description overrides per union variant, by discriminator. */
+    variantFields?: Readonly<
+      Record<string, Readonly<Record<string, string>>>
+    >;
   };
 };
 
@@ -306,12 +310,18 @@ export const serverToClientEventDocs = {
         kind: "Создано (`created`), прочитано (`read`) или удалено (`removed`).",
         type: "Тип уведомления: `workspace_invitation` или `mention`.",
         notificationId:
-          "Id созданного, прочитанного или удалённого уведомления; `null`, если приглашение было создано без строки уведомления.",
+          "Id созданного, прочитанного или удалённого уведомления.",
         invitationId:
           "UUID входящего приглашения (вариант `type: workspace_invitation`).",
         conversationId: "Id переписки с упоминанием (вариант `type: mention`).",
         messageId:
           "Id сообщения с упоминанием, десятичная строка (вариант `type: mention`).",
+      },
+      variantFields: {
+        workspace_invitation: {
+          notificationId:
+            "Id созданного, прочитанного или удалённого уведомления; `null`, если приглашение было создано без строки уведомления.",
+        },
       },
     },
   },

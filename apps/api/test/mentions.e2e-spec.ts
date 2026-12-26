@@ -582,6 +582,61 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
       expect((await notifications(ann).expect(200)).body).toHaveLength(1);
     });
 
+    it('copies a legacy source without inventing mentions for tokens that had no rows', async () => {
+      const groupId = await createGroup([ann.id]);
+      const ownerTab = await socketOf(owner);
+      const original = await sent(ownerTab, groupId, `Hi ${mention(ann.id)}`);
+      await db
+        .delete(messageMentions)
+        .where(eq(messageMentions.messageId, original.id));
+      await db
+        .delete(notificationsTable)
+        .where(
+          and(
+            eq(notificationsTable.type, 'mention'),
+            eq(notificationsTable.messageId, original.id),
+          ),
+        );
+      const self = await http(owner)
+        .get(`/api/workspaces/${workspaceId}/self-chat`)
+        .expect(200);
+      const selfId = self.body.id as string;
+
+      const ack = (await ownerTab.emitWithAck('message:send', {
+        conversationId: selfId,
+        clientId: randomUUID(),
+        text: 'Ignored client copy',
+        savedFrom: { conversationId: groupId, messageId: original.id },
+      })) as { ok: boolean; message: MessageBody };
+      expect(ack.ok).toBe(true);
+      expect(ack.message).toMatchObject({
+        text: `Hi ${mention(ann.id)}`,
+        mentions: [],
+        savedFrom: { conversationId: groupId, messageId: original.id },
+      });
+      expect(
+        await db
+          .select({ userId: messageMentions.userId })
+          .from(messageMentions)
+          .where(eq(messageMentions.messageId, ack.message.id)),
+      ).toEqual([]);
+      expect((await notifications(ann).expect(200)).body).toEqual([]);
+
+      // The legacy token is not a stored mention of the copy either: an edit
+      // cannot turn it into a mention or reveal a user name from another chat.
+      const rejected = await edit(
+        owner,
+        selfId,
+        ack.message.id,
+        `Hello ${mention(ann.id)}`,
+      ).expect(400);
+      expect(rejected.body).toMatchObject({ errorCode: 'validation_failed' });
+      const list = await history(owner, selfId).expect(200);
+      expect(
+        (list.body as { messages: MessageBody[] }).messages[0],
+      ).toMatchObject({ id: ack.message.id, mentions: [] });
+    });
+
     it('keeps copied mentions on a saved-copy edit after the source message is deleted', async () => {
       const groupId = await createGroup([ann.id]);
       const ownerTab = await socketOf(owner);

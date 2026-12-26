@@ -38,6 +38,28 @@ test("supports multiple backtick runs and unclosed code spans", () => {
   );
 });
 
+test("stops an inline code span at a paragraph break", () => {
+  const text = `start \`unclosed\n\n<@${ann}> and \`tail\``;
+  assert.deepEqual(extractMentionUserIds(text), [ann]);
+});
+
+test("keeps an inline code span within one paragraph across a line break", () => {
+  const text = `\`multi\nline <@${bob}>\` <@${ann}>`;
+  assert.deepEqual(extractMentionUserIds(text), [ann]);
+});
+
+test("stops an inline backtick before a fenced code block", () => {
+  const text = [
+    "`stray",
+    "```ts",
+    "const s = `code`;",
+    `<@${bob}>`,
+    "```",
+    `<@${ann}>`,
+  ].join("\n");
+  assert.deepEqual(extractMentionUserIds(text), [ann]);
+});
+
 test("consumes a closing fence run longer than the opening run", () => {
   const text = [
     "```text",

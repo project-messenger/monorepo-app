@@ -32,6 +32,10 @@ type EventDoc = {
     schema: ZodType;
     typeName: string;
     fields: Readonly<Record<string, string>>;
+    /** Field description overrides per variant of a union, by discriminator. */
+    variantFields?: Readonly<
+      Record<string, Readonly<Record<string, string>>>
+    >;
   };
   ack?: {
     schema: ZodType;
@@ -163,6 +167,9 @@ function renderFieldTable(
 function renderPayloadTables(
   schema: JsonSchema,
   descriptions: Readonly<Record<string, string>>,
+  variantDescriptions?: Readonly<
+    Record<string, Readonly<Record<string, string>>>
+  >,
 ): string {
   const union = schema.anyOf ?? schema.oneOf;
   if (!union) return renderFieldTable(schema, descriptions);
@@ -173,7 +180,11 @@ function renderPayloadTables(
         typeof discriminator === "string"
           ? `Вариант \`type: ${discriminator}\`:`
           : "Вариант:";
-      return `${title}\n\n${renderFieldTable(branch, descriptions)}`;
+      const fields =
+        typeof discriminator === "string"
+          ? { ...descriptions, ...variantDescriptions?.[discriminator] }
+          : descriptions;
+      return `${title}\n\n${renderFieldTable(branch, fields)}`;
     })
     .join("\n\n");
 }
@@ -258,7 +269,11 @@ function renderServerEvent(name: string, doc: EventDoc): string {
     "",
     `**Payload — \`${doc.payload.typeName}\`**`,
     "",
-    renderPayloadTables(fields, doc.payload.fields),
+    renderPayloadTables(
+      fields,
+      doc.payload.fields,
+      doc.payload.variantFields,
+    ),
   );
 
   return lines.join("\n");

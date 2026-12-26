@@ -161,7 +161,8 @@ function findClosingFence(text: string, from: number, run: number): number {
 
 /**
  * The index of the closing backtick run after `from`, or `-1`. An inline code
- * span closes with a run of exactly the same length.
+ * span closes with a run of exactly the same length and cannot cross a
+ * paragraph break (a blank line) or the start of a fenced code block.
  */
 function findClosingInlineBackticks(
   text: string,
@@ -170,6 +171,17 @@ function findClosingInlineBackticks(
 ): number {
   let index = from;
   while (index < text.length) {
+    if (text[index] === "\n") {
+      const nextLine = index + 1;
+      if (
+        isBlankLineAt(text, nextLine) ||
+        isFenceOpeningAtLine(text, nextLine)
+      ) {
+        return -1;
+      }
+      index += 1;
+      continue;
+    }
     if (text[index] !== "`") {
       index += 1;
       continue;
@@ -180,6 +192,28 @@ function findClosingInlineBackticks(
     index += length;
   }
   return -1;
+}
+
+/** Whether the line at `lineStart` is empty or only spaces and tabs. */
+function isBlankLineAt(text: string, lineStart: number): boolean {
+  let index = lineStart;
+  while (
+    index < text.length &&
+    (text[index] === " " || text[index] === "\t" || text[index] === "\r")
+  ) {
+    index += 1;
+  }
+  return index === text.length || text[index] === "\n";
+}
+
+/** Whether the line at `lineStart` opens a fenced code block. */
+function isFenceOpeningAtLine(text: string, lineStart: number): boolean {
+  let index = lineStart;
+  while (index - lineStart < 3 && text[index] === " ") index += 1;
+  if (text[index] !== "`") return false;
+  let run = 1;
+  while (text[index + run] === "`") run += 1;
+  return isFenceOpening(text, index, run);
 }
 
 /**

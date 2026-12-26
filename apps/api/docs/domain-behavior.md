@@ -278,11 +278,13 @@ On `message:send` and `edit`, mentioned users are validated inside the message t
 conversation to all mentioned ids in one query. An unknown id or a user without current access rejects the send with
 `invalid_payload` and an edit with `400 validation_failed` (path `text`). Duplicate tokens of one user collapse into
 one mention; self-mention is stored but creates no notification. A saved copy in a self chat uses its copied source
-text instead of the client text and keeps existing-user mentions without re-checking conversation access; neither
-saving nor editing a saved copy creates mention notifications. Editing a saved copy keeps mentions already present in
-its text (including after the source is deleted and `savedFrom` is cleared, when stored mention rows remain), but new
-tokens must pass the normal access check; in a self chat that only allows the owner. Legacy messages with tokens but no
-stored rows get rows created on edit by diffing against `message_mentions` rather than the old text.
+text instead of the client text and copies the source message's stored `message_mentions` rows, not tokens re-parsed
+from its text: a legacy source without rows yields a copy with `mentions: []`. Mention names are read from `users`
+without re-checking access to the self chat; neither saving nor editing a saved copy creates mention notifications.
+Editing a saved copy keeps its stored mentions (including after the source is deleted and `savedFrom` is cleared,
+when the stored rows remain) without re-checking access, but new tokens must pass the normal access check; in a self
+chat that only allows the owner, and a token without a stored row is not preserved. Legacy messages with tokens but
+no stored rows get rows created on edit by diffing against `message_mentions` rather than the old text.
 
 `notifications` (KAN-79, KAN-154) now has enum `notification_type` values `workspace_invitation` and `mention` (the
 migration rebuilds the enum because Drizzle applies all migrations in one transaction); `invitation_id` is nullable
