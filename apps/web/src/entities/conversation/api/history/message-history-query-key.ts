@@ -1,4 +1,7 @@
-import { getConversationsControllerFindMessagesQueryKey } from "@/shared/api";
+import {
+  getConversationsControllerFindMessagesQueryKey,
+  getConversationsControllerFindRepliesQueryKey,
+} from "@/shared/api";
 
 /** Ключ кэша истории конкретной переписки. */
 function getMessageHistoryQueryKey(conversationId: string) {
@@ -8,4 +11,12 @@ function getMessageHistoryQueryKey(conversationId: string) {
   ] as const;
 }
 
-export { getMessageHistoryQueryKey };
+/** Ключ кэша истории конкретной ветки обсуждения. */
+function getThreadHistoryQueryKey(conversationId: string, parentId: string) {
+  return [
+    ...getConversationsControllerFindRepliesQueryKey(conversationId, parentId),
+    "infinite",
+  ] as const;
+}
+
+export { getMessageHistoryQueryKey, getThreadHistoryQueryKey };

@@ -158,4 +158,52 @@ describe("buildMessageListEntries", () => {
 
     expect(pages[0].messages).toHaveLength(3);
   });
+
+  it("формирует историю конкретной ветки без действий открытия вложенных веток", () => {
+    const rootMessage = createMessage("1", otherUser.id, today);
+
+    const replyMessage: Message = {
+      ...createMessage("2", currentUser.id, today),
+      parentId: rootMessage.id,
+    };
+
+    const otherThreadReply: Message = {
+      ...createMessage("3", otherUser.id, today),
+      parentId: "another-root",
+    };
+
+    const pages: MessagePage[] = [
+      {
+        messages: [rootMessage, replyMessage, otherThreadReply],
+        hasMore: false,
+        lastChangeSeq: "3",
+      },
+    ];
+
+    const entries = buildMessageListEntries(
+      pages,
+      currentUser,
+      otherUser,
+      today,
+      {
+        parentId: rootMessage.id,
+      },
+    );
+
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "date-2026-12-18",
+      "message-2",
+    ]);
+
+    expect(entries[1]).toMatchObject({
+      type: "message",
+      item: {
+        variant: "message",
+        authorName: currentUser.name,
+        replyCount: 0,
+        isThreadSelected: false,
+        onOpenThread: undefined,
+      },
+    });
+  });
 });

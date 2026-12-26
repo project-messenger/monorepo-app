@@ -11,6 +11,11 @@ type DirectMessageQueryError = {
   canRetry: boolean;
 };
 
+/** Проверяет, недоступна ли история сообщений пользователю. */
+function isMessageHistoryAccessError(error: unknown): boolean {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status);
+}
+
 /** Определяет текст ошибки загрузки переписки и возможность повторного запроса. */
 function getDirectMessageQueryError(error: unknown): DirectMessageQueryError {
   if (!(error instanceof ApiError)) {
@@ -108,4 +113,5 @@ export {
   getDirectMessageQueryError,
   getMessageTextValidationError,
   getMessageSendError,
+  isMessageHistoryAccessError,
 };

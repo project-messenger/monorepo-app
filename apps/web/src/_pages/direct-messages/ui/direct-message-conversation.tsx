@@ -1,12 +1,12 @@
 import { useState } from "react";
 
-import { ApiError, useSession, type DirectMessageUser } from "@/shared/api";
+import { useSession, type DirectMessageUser } from "@/shared/api";
 
-import { getMessageAuthorName } from "../lib/get-message-author-name";
+import { isMessageHistoryAccessError } from "../model/errors/error-messages";
 import { useMessageHistory } from "../model/queries/use-message-history";
 import { DirectMessageBody } from "./body/direct-message-body";
 import { DirectMessagePanel } from "./body/direct-message-panel";
-import { ThreadPanel } from "./thread/thread-panel";
+import { ThreadConversation } from "./thread/thread-conversation";
 
 type DirectMessageConversationProps = {
   conversationId: string;
@@ -24,9 +24,7 @@ function DirectMessageConversation(props: DirectMessageConversationProps) {
 
   const historyQuery = useMessageHistory(conversationId, !!currentUser);
 
-  const hasAccessError =
-    historyQuery.error instanceof ApiError &&
-    [401, 403, 404].includes(historyQuery.error.status);
+  const hasAccessError = isMessageHistoryAccessError(historyQuery.error);
 
   const threadRoot =
     openThreadId !== null && currentUser && !hasAccessError
@@ -44,32 +42,13 @@ function DirectMessageConversation(props: DirectMessageConversationProps) {
     <DirectMessageBody
       thread={
         threadRoot && currentUser ? (
-          <ThreadPanel
+          <ThreadConversation
             key={threadRoot.id}
-            entries={[
-              {
-                type: "message",
-                id: threadRoot.id,
-                item: {
-                  authorName:
-                    threadRoot.kind === "integration"
-                      ? "Интеграция"
-                      : getMessageAuthorName(
-                          threadRoot.userId,
-                          currentUser,
-                          otherUser,
-                        ),
-                  message: threadRoot,
-                },
-              },
-              {
-                type: "thread-replies",
-                id: `thread-replies-${threadRoot.id}`,
-                count: threadRoot.replyCount,
-              },
-            ]}
+            conversationId={conversationId}
+            threadRoot={threadRoot}
+            currentUser={currentUser}
+            otherUser={otherUser}
             onClose={() => setOpenThreadId(null)}
-            composerDisabled
           />
         ) : undefined
       }

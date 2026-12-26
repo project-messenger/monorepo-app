@@ -1,29 +1,13 @@
 "use client";
 
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useConversationHistory } from "./use-conversation-history";
 
-import { getMessageHistoryQueryKey } from "@/entities/conversation";
-import { conversationsControllerFindMessages } from "@/shared/api";
-
-/** Получение истории сообщений с возможностью загрузки старых сообщений. */
+/** Получение истории корневых сообщений переписки. */
 function useMessageHistory(conversationId: string, enabled = true) {
-  return useInfiniteQuery({
-    queryKey: getMessageHistoryQueryKey(conversationId),
-    meta: {
-      messageHistoryConversationId: conversationId,
-    },
+  return useConversationHistory({
+    conversationId,
+    parentId: null,
     enabled,
-    initialPageParam: null as string | null,
-
-    queryFn: ({ pageParam, signal }) =>
-      conversationsControllerFindMessages(
-        conversationId,
-        pageParam === null ? undefined : { beforeSeq: pageParam },
-        { signal },
-      ),
-
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore ? lastPage.messages[0]?.seq : undefined,
   });
 }
 

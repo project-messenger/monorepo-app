@@ -23,23 +23,28 @@ function getDateLabel(date: Date, today: Date): string {
     : format(date, "d MMMM yyyy", { locale: ru });
 }
 
-type ThreadOptions = {
-  openThreadId: string | null;
-  onOpenThread: (messageId: string) => void;
+type MessageListOptions = {
+  parentId?: string | null;
+  openThreadId?: string | null;
+  onOpenThread?: (messageId: string) => void;
 };
 
-/** Преобразует страницы истории в элементы списка сообщений. */
+/** Преобразует страницы истории переписки или ветки в элементы списка. */
 function buildMessageListEntries(
   pages: readonly MessagePage[],
   currentUser: User | null | undefined,
   otherUser: DirectMessageUser,
   today = new Date(),
-  threadOptions?: ThreadOptions,
+  options: MessageListOptions = {},
 ): MessageListEntry[] {
+  const { parentId = null, openThreadId, onOpenThread } = options;
+
+  const isThread = parentId !== null;
+
   const messages = [...pages]
     .reverse()
     .flatMap((page) => page.messages)
-    .filter((message) => message.parentId === null);
+    .filter((message) => message.parentId === parentId);
 
   const entries: MessageListEntry[] = [];
   let previousDateKey: string | undefined;
@@ -64,6 +69,7 @@ function buildMessageListEntries(
         : "incoming-message";
 
     const canOpenThread =
+      !isThread &&
       !!currentUser &&
       (message.kind === "user" || message.kind === "integration") &&
       (otherUser.isMember || message.replyCount > 0);
@@ -73,7 +79,7 @@ function buildMessageListEntries(
       id: message.id,
       item: {
         variant:
-          message.kind === "system" || !currentUser
+          isThread || message.kind === "system" || !currentUser
             ? "message"
             : userMessageVariant,
         authorName:
@@ -81,11 +87,11 @@ function buildMessageListEntries(
             ? "Интеграция"
             : getMessageAuthorName(message.userId, currentUser, otherUser),
         message,
-        replyCount: message.replyCount,
-        isThreadSelected: message.id === threadOptions?.openThreadId,
+        replyCount: isThread ? 0 : message.replyCount,
+        isThreadSelected: !isThread && message.id === openThreadId,
         onOpenThread:
-          canOpenThread && threadOptions
-            ? () => threadOptions.onOpenThread(message.id)
+          canOpenThread && onOpenThread
+            ? () => onOpenThread(message.id)
             : undefined,
       },
     });

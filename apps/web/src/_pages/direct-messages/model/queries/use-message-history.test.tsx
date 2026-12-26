@@ -6,9 +6,13 @@ import { describe, expect, it } from "vitest";
 import type { Message, MessagePage } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
-import { getMessageHistoryQueryKey } from "@/entities/conversation";
+import {
+  getMessageHistoryQueryKey,
+  getThreadHistoryQueryKey,
+} from "@/entities/conversation";
 
 import { useMessageHistory } from "./use-message-history";
+import { useThreadHistory } from "./use-thread-history";
 
 const conversationId = "6f1c1c3e-0000-4000-8000-000000000001";
 const messagesUrl = `${API_URL}/api/conversations/${conversationId}/messages`;
@@ -178,5 +182,126 @@ describe("useMessageHistory", () => {
     unmount();
 
     expect(query?.isActive()).toBe(false);
+  });
+
+  describe("useThreadHistory", () => {
+    it("независимо загружает историю веток и не изменяет кэш основной переписки", async () => {
+      const firstParentId = "101";
+      const secondParentId = "102";
+
+      const firstReplyPage: MessagePage = {
+        ...latestPage,
+        messages: [
+          {
+            ...createMessage("9007199254740993"),
+            parentId: firstParentId,
+          },
+        ],
+      };
+
+      const olderReplyPage: MessagePage = {
+        ...olderPage,
+        messages: [
+          {
+            ...createMessage("9007199254740992"),
+            parentId: firstParentId,
+          },
+        ],
+      };
+
+      const secondReplyPage: MessagePage = {
+        ...olderPage,
+        messages: [
+          {
+            ...createMessage("9007199254740991"),
+            parentId: secondParentId,
+          },
+        ],
+      };
+
+      const cursors: (string | null)[] = [];
+
+      server.use(
+        http.get(messagesUrl, () => HttpResponse.json(latestPage)),
+
+        http.get(`${messagesUrl}/${firstParentId}/replies`, ({ request }) => {
+          const beforeSeq = new URL(request.url).searchParams.get("beforeSeq");
+
+          cursors.push(beforeSeq);
+
+          return HttpResponse.json(
+            beforeSeq === null ? firstReplyPage : olderReplyPage,
+          );
+        }),
+
+        http.get(`${messagesUrl}/${secondParentId}/replies`, () =>
+          HttpResponse.json(secondReplyPage),
+        ),
+      );
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+
+      const { result, rerender } = renderHook(
+        ({ parentId }) => ({
+          main: useMessageHistory(conversationId),
+          thread: useThreadHistory(conversationId, parentId),
+        }),
+        {
+          initialProps: { parentId: firstParentId },
+          wrapper: ({ children }) => (
+            <QueryClientProvider client={queryClient}>
+              {children}
+            </QueryClientProvider>
+          ),
+        },
+      );
+
+      await waitFor(() => {
+        expect(result.current.main.isSuccess).toBe(true);
+        expect(result.current.thread.isSuccess).toBe(true);
+      });
+
+      expect(result.current.thread.data?.pages).toEqual([firstReplyPage]);
+
+      await act(async () => {
+        await result.current.thread.fetchNextPage();
+      });
+
+      await waitFor(() => {
+        expect(result.current.thread.hasNextPage).toBe(false);
+
+        expect(result.current.thread.data?.pages).toEqual([
+          firstReplyPage,
+          olderReplyPage,
+        ]);
+      });
+
+      expect(cursors).toEqual([null, "9007199254740993"]);
+
+      const firstThreadHistory = result.current.thread.data;
+
+      rerender({ parentId: secondParentId });
+
+      await waitFor(() => {
+        expect(result.current.thread.data?.pages).toEqual([secondReplyPage]);
+      });
+
+      expect(result.current.main.data?.pages).toEqual([latestPage]);
+
+      expect(
+        queryClient.getQueryData(
+          getThreadHistoryQueryKey(conversationId, firstParentId),
+        ),
+      ).toEqual(firstThreadHistory);
+
+      const threadQuery = queryClient.getQueryCache().find({
+        queryKey: getThreadHistoryQueryKey(conversationId, secondParentId),
+        exact: true,
+      });
+
+      expect(threadQuery?.meta?.messageHistoryConversationId).toBeUndefined();
+    });
   });
 });

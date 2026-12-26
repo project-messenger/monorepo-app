@@ -34,7 +34,13 @@ function DirectMessageBodyPreview(props: DirectMessageBodyPreviewProps) {
         thread={
           isThreadOpen ? (
             <ThreadPanel
-              entries={THREAD_DEMO_ENTRIES}
+              history={<MessageList entries={THREAD_DEMO_ENTRIES} />}
+              composer={
+                <MessageComposer
+                  variant="thread"
+                  placeholder="Ответить в ветке…"
+                />
+              }
               onClose={() => setIsThreadOpen(false)}
             />
           ) : undefined
