@@ -24,6 +24,15 @@ export function NewPasswordForm({ token }: { token: string }) {
   } = useNewPasswordForm(token);
 
   if (completionState !== null) {
+    let completionMessage: string;
+    if (completionState === "active-session") {
+      completionMessage = passwordResetCopy.reset.activeSessionSuccess;
+    } else if (completionState === "session-check-failed") {
+      completionMessage = passwordResetCopy.reset.sessionCheckFailedSuccess;
+    } else {
+      completionMessage = passwordResetCopy.reset.requestUnknown;
+    }
+
     return (
       <>
         <Typography
@@ -31,9 +40,7 @@ export function NewPasswordForm({ token }: { token: string }) {
           variant="body-small"
           className="text-muted-foreground"
         >
-          {completionState === "active-session"
-            ? passwordResetCopy.reset.activeSessionSuccess
-            : passwordResetCopy.reset.sessionCheckFailedSuccess}
+          {completionMessage}
         </Typography>
         <Button
           className="mt-4 w-full justify-between"
@@ -44,7 +51,7 @@ export function NewPasswordForm({ token }: { token: string }) {
           {passwordResetCopy.reset.returnToApp}
           <ArrowRight data-icon="inline-end" aria-hidden="true" />
         </Button>
-        {completionState === "session-check-failed" && <ReturnToLoginLink />}
+        {completionState !== "active-session" && <ReturnToLoginLink />}
       </>
     );
   }

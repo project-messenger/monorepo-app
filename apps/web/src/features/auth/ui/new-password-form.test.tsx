@@ -222,6 +222,49 @@ describe("NewPasswordForm", () => {
     expect(toastSuccess).not.toHaveBeenCalled();
   });
 
+  it("rechecks the session and explains an unknown result after a lost reset response", async () => {
+    const user = userEvent.setup();
+    const sessionUser = {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    };
+    const privateProjects = ["project-1"];
+    const sessionCheck = vi.fn();
+    server.use(http.post(resetPasswordUrl, () => HttpResponse.error()));
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, sessionUser);
+    queryClient.setQueryData(["private-projects"], privateProjects);
+    renderForm(
+      "account-reset-token",
+      queryClient,
+      http.get(meUrl, () => {
+        sessionCheck();
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Не удалось подтвердить результат смены пароля. Попробуйте войти с новым паролем.",
+    );
+    await vi.waitFor(() => expect(sessionCheck).toHaveBeenCalledOnce());
+    expect(
+      screen.getByRole("link", { name: "Вернуться ко входу" }),
+    ).toHaveAttribute("href", "/login");
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+    expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+    expect(toastError).not.toHaveBeenCalled();
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+
   it("offers an explicit login action when the session check fails", async () => {
     const user = userEvent.setup();
     const sessionUser = {
@@ -694,7 +737,7 @@ describe("NewPasswordForm", () => {
     expect(routerReplace).not.toHaveBeenCalled();
   });
 
-  it("uses a generic toast for forbidden-origin and network failures", async () => {
+  it("uses a generic toast for forbidden origin and an unknown-result status for network failure", async () => {
     const user = userEvent.setup();
     server.use(
       http.post(resetPasswordUrl, () =>
@@ -724,6 +767,10 @@ describe("NewPasswordForm", () => {
     server.use(http.post(resetPasswordUrl, () => HttpResponse.error()));
     await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
 
-    await vi.waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Не удалось подтвердить результат смены пароля. Попробуйте войти с новым паролем.",
+    );
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(routerReplace).not.toHaveBeenCalled();
   });
 });

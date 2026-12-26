@@ -46,7 +46,7 @@ export function useNewPasswordForm(token: string) {
   const router = useRouter();
   const [isHandlingSubmit, setIsHandlingSubmit] = useState(false);
   const [completionState, setCompletionState] = useState<
-    "active-session" | "session-check-failed" | null
+    "active-session" | "session-check-failed" | "request-unknown" | null
   >(null);
 
   useEffect(() => {
@@ -124,6 +124,38 @@ export function useNewPasswordForm(token: string) {
         router.replace(ROUTES.LOGIN);
       } catch (caught) {
         if (requestId !== requestGeneration.current) return;
+
+        if (caught instanceof TypeError) {
+          try {
+            const previousSessionUser = queryClient.getQueryData<User | null>(
+              sessionQueryKey,
+            );
+            await queryClient.cancelQueries({ queryKey: sessionQueryKey });
+            if (requestId !== requestGeneration.current) return;
+            await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+            if (requestId !== requestGeneration.current) return;
+
+            const sessionState = queryClient.getQueryState(sessionQueryKey);
+            const sessionUser = queryClient.getQueryData<User | null>(
+              sessionQueryKey,
+            );
+            if (sessionState?.error != null || sessionUser === undefined) {
+              await clearSession(queryClient);
+            } else if (sessionUser === null) {
+              await clearSession(queryClient);
+            } else if (previousSessionUser?.id !== sessionUser.id) {
+              await storeSessionUser(queryClient, sessionUser);
+            }
+            if (requestId !== requestGeneration.current) return;
+          } catch {
+            if (requestId !== requestGeneration.current) return;
+            await clearSession(queryClient);
+            if (requestId !== requestGeneration.current) return;
+          }
+
+          setCompletionState("request-unknown");
+          return;
+        }
 
         const errorCode = authErrorCodeOf(caught);
         if (errorCode === "validation_failed") {
