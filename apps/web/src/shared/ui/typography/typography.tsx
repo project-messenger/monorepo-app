@@ -7,6 +7,8 @@ const typographyVariants = cva("", {
     variant: {
       "display-hero":
         "text-display-hero max-sm:text-display-hero-mobile sm:max-lg:text-display-hero-tablet",
+      "display-error":
+        "text-display-error max-sm:text-display-error-mobile sm:max-lg:text-display-error-tablet",
       "display-auth": "text-display-auth",
       "display-cta": "text-display-cta-mobile lg:text-display-cta",
       "heading-landing": "text-heading-landing-mobile lg:text-heading-landing",

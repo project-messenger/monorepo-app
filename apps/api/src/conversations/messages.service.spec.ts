@@ -530,6 +530,47 @@ describe('MessagesService', () => {
     });
   });
 
+  describe('checkTypingAccess', () => {
+    it('returns false without access', async () => {
+      const messages = service([[]]);
+
+      expect(await messages.checkTypingAccess(me, conversationId)).toBe(false);
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(1);
+    });
+
+    it('returns false when the other person has left the workspace', async () => {
+      const messages = service([[conversation], []]);
+
+      expect(await messages.checkTypingAccess(me, conversationId)).toBe(false);
+      expect(writes()).toEqual([]);
+    });
+
+    it('allows typing in a DM whose other person is still in the workspace', async () => {
+      const messages = service([[conversation], [{ userId: other }]]);
+
+      expect(await messages.checkTypingAccess(me, conversationId)).toBe(true);
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(2);
+    });
+
+    it('does not check a DM counterpart for a self chat', async () => {
+      const messages = service([[selfConversation]]);
+
+      expect(await messages.checkTypingAccess(me, conversationId)).toBe(true);
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(1);
+    });
+
+    it('rejects when the database fails', async () => {
+      const messages = service([]);
+
+      await expect(
+        messages.checkTypingAccess(me, conversationId),
+      ).rejects.toThrow('fakeDatabase: no answer left for a select');
+    });
+  });
+
   describe('sync', () => {
     const request = { conversationId, afterChangeSeq: '1' };
 

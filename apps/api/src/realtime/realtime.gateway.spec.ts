@@ -31,11 +31,13 @@ describe('RealtimeGateway', () => {
   const leaveChannelRooms = vi.fn();
   const sendWithKind = vi.fn();
   const sync = vi.fn();
+  const checkTypingAccess = vi.fn();
   let rooms: RealtimeRooms;
   let attach: MockInstance<RealtimeRooms['attach']>;
   let endings: SessionEndings;
   let gateway: RealtimeGateway;
   let server: ReturnType<typeof fakeServer>;
+  let warn: ReturnType<typeof vi.spyOn<Logger, 'warn'>>;
 
   function fakeServer() {
     const disconnectSockets = vi.fn();
@@ -89,7 +91,9 @@ describe('RealtimeGateway', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.useFakeTimers({ now });
-    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    warn = vi
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
     accessibleIds.mockResolvedValue([]);
     projectAccessibleIds.mockResolvedValue([]);
     leaveProjectRooms.mockResolvedValue(undefined);
@@ -108,7 +112,7 @@ describe('RealtimeGateway', () => {
       } as unknown as ProjectRoomsService,
       { accessibleIds } as unknown as ConversationsService,
       { leaveChannelRooms } as unknown as ChannelsService,
-      { sendWithKind, sync } as unknown as MessagesService,
+      { sendWithKind, sync, checkTypingAccess } as unknown as MessagesService,
     );
     server = fakeServer();
     gateway.afterInit(server as unknown as AppServer);
@@ -639,6 +643,126 @@ describe('RealtimeGateway', () => {
       answer([payload.conversationId]);
       await connecting;
       expect(await sending).toEqual({ ok: true, message });
+    });
+  });
+
+  describe('typing:set', () => {
+    const payload = {
+      conversationId: '2b0c9f3e-6a52-4a8e-9a43-2c1b0f8f7d11',
+      isTyping: true,
+    };
+
+    async function connected() {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      const socket = fakeSocket();
+      await gateway.handleConnection(socket as unknown as AppSocket);
+      return socket;
+    }
+
+    it('checks access and broadcasts typing:changed to the room except the sender', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+
+      expect(checkTypingAccess).toHaveBeenCalledWith(
+        'user-1',
+        payload.conversationId,
+      );
+      expect(socket.to).toHaveBeenCalledWith(`chat:${payload.conversationId}`);
+      expect(socket.emit).toHaveBeenCalledWith('typing:changed', {
+        conversationId: payload.conversationId,
+        userId: 'user-1',
+        isTyping: true,
+      });
+    });
+
+    it('broadcasts a stop typing event', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        isTyping: false,
+      });
+
+      expect(socket.emit).toHaveBeenCalledWith('typing:changed', {
+        ...payload,
+        isTyping: false,
+        userId: 'user-1',
+      });
+    });
+
+    it('ignores a payload that does not match the schema', async () => {
+      const socket = await connected();
+
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        isTyping: 'yes',
+      });
+
+      expect(checkTypingAccess).not.toHaveBeenCalled();
+      expect(socket.to).not.toHaveBeenCalled();
+      expect(socket.emit).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing to the room when the user has no access', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(false);
+
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+
+      expect(socket.to).not.toHaveBeenCalled();
+      expect(socket.emit).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing to the room in a read-only conversation', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(false);
+
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+
+      expect(socket.to).not.toHaveBeenCalled();
+      expect(socket.emit).not.toHaveBeenCalled();
+    });
+
+    it('logs and sends nothing when the database fails', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockRejectedValue(new Error('connection refused'));
+
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+
+      expect(socket.to).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        'typing:set failed: connection refused',
+      );
+    });
+
+    it('waits until the socket is in the rooms of its conversations', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      checkTypingAccess.mockResolvedValue(true);
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const setting = gateway.setTyping(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(checkTypingAccess).not.toHaveBeenCalled();
+
+      answer([payload.conversationId]);
+      await connecting;
+      await setting;
+      expect(checkTypingAccess).toHaveBeenCalledTimes(1);
     });
   });
 

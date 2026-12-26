@@ -53,6 +53,7 @@ export * from "./githubAutoTransitionsUpdate.zod.ts";
 export * from "./githubChecksState.zod.ts";
 export * from "./githubConnection.zod.ts";
 export * from "./githubControllerCreateConnectionBody.zod.ts";
+export * from "./githubControllerRemoveConnectionParams.zod.ts";
 export * from "./githubControllerUpdateConnectionBody.zod.ts";
 export * from "./githubInstallation.zod.ts";
 export * from "./githubPullRequest.zod.ts";

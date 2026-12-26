@@ -43,6 +43,7 @@ export const ErrorResponse = zod.object({
       "github_not_connected",
       "github_already_connected",
       "github_repository_taken",
+      "github_connection_conflict",
       "github_installation_not_found",
       "github_installation_access_denied",
       "github_repository_not_found",
