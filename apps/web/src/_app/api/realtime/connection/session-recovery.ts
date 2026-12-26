@@ -6,7 +6,12 @@ import {
   sessionQueryKey,
   type User,
 } from "@/shared/api";
-import { isPrivateQuery } from "@/features/auth";
+import {
+  bumpSessionVersion,
+  clearSession,
+  getSessionVersion,
+  storeSessionUser,
+} from "@/features/auth";
 
 type SessionRecoveryResult =
   "valid" | "expired" | "changed" | "unavailable" | "cancelled";
@@ -17,9 +22,11 @@ async function recoverSession(
   userId: string,
   signal: AbortSignal,
 ): Promise<SessionRecoveryResult> {
+  const startingSessionVersion = getSessionVersion(queryClient);
   function isCurrentSession() {
     return (
       !signal.aborted &&
+      getSessionVersion(queryClient) === startingSessionVersion &&
       queryClient.getQueryData<User | null>(sessionQueryKey)?.id === userId
     );
   }
@@ -49,25 +56,16 @@ async function recoverSession(
   }
 
   if (user?.id === userId) {
+    // Успешная проверка также делает более раннюю очистку устаревшей.
+    bumpSessionVersion(queryClient);
     return "valid";
   }
-
-  await queryClient.cancelQueries({
-    predicate: (query) =>
-      query.queryKey[0] === sessionQueryKey[0] || isPrivateQuery(query),
-  });
-
-  if (!isCurrentSession()) {
-    return "cancelled";
+  if (user) {
+    return (await storeSessionUser(queryClient, user))
+      ? "changed"
+      : "cancelled";
   }
-
-  queryClient.removeQueries({
-    predicate: isPrivateQuery,
-  });
-
-  queryClient.setQueryData(sessionQueryKey, user);
-
-  return user ? "changed" : "expired";
+  return (await clearSession(queryClient)) ? "expired" : "cancelled";
 }
 
 export { recoverSession };

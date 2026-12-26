@@ -6,7 +6,7 @@ import {
   clearPrivateQueries,
   clearSessionStorage,
 } from "./handle-expired-session";
-import { bumpSessionVersion } from "./session-version";
+import { bumpSessionVersion, getSessionVersion } from "./session-version";
 
 /**
  * Записывает пользователя в кэш сессии после входа: отменяет активные
@@ -18,14 +18,16 @@ import { bumpSessionVersion } from "./session-version";
 export async function storeSessionUser(
   queryClient: QueryClient,
   user: User,
-): Promise<void> {
+): Promise<boolean> {
   // Новая сессия получает новую версию, чтобы поздние ответы и состояние форм
   // старой сессии не переносились в новую, даже если пользователь тот же.
-  bumpSessionVersion(queryClient);
+  const operationVersion = bumpSessionVersion(queryClient);
+  const isCurrent = () => getSessionVersion(queryClient) === operationVersion;
+  await queryClient.cancelQueries({ queryKey: sessionQueryKey });
+  if (!isCurrent()) return false;
+  if (!(await clearPrivateQueries(queryClient, isCurrent))) return false;
+  if (!isCurrent()) return false;
   clearSessionStorage();
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: sessionQueryKey }),
-    clearPrivateQueries(queryClient),
-  ]);
   queryClient.setQueryData(sessionQueryKey, user);
+  return true;
 }

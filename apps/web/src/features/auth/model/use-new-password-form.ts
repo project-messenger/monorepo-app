@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 
 import {
+  ApiError,
   sessionQueryKey,
   useAuthControllerResetPassword,
   type User,
@@ -54,6 +55,7 @@ export function useNewPasswordForm(token: string) {
       currentToken.current = token;
       reset({ password: "" });
       setIsHandlingSubmit(false);
+      setCompletionState(null);
     }
 
     return () => {
@@ -70,6 +72,9 @@ export function useNewPasswordForm(token: string) {
 
     submitInFlight.current = true;
     const requestId = ++requestGeneration.current;
+    const previousSessionUser = queryClient.getQueryData<User | null>(
+      sessionQueryKey,
+    );
     setIsHandlingSubmit(true);
     const submitValidatedForm = validateForm(async (data) => {
       clearErrors("password");
@@ -78,44 +83,22 @@ export function useNewPasswordForm(token: string) {
         await resetPassword.mutateAsync({
           data: { ...data, token },
         });
-        if (requestId !== requestGeneration.current) return;
-
-        const previousSessionUser = queryClient.getQueryData<User | null>(
-          sessionQueryKey,
+        const sessionResult = await reconcileSessionAfterReset(
+          queryClient,
+          previousSessionUser,
         );
-
-        // The token may belong to another account than the one signed in in
-        // this browser. Recheck /me before deciding whether to clear the local
-        // session and send the user to login.
-        await queryClient.cancelQueries({ queryKey: sessionQueryKey });
         if (requestId !== requestGeneration.current) return;
 
-        await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
-        if (requestId !== requestGeneration.current) return;
-
-        const sessionState = queryClient.getQueryState(sessionQueryKey);
-        const sessionUser = queryClient.getQueryData<User | null>(
-          sessionQueryKey,
-        );
-        if (sessionState?.error != null || sessionUser === undefined) {
-          // После reset нельзя оставлять приватный кэш доступным, если
-          // текущую сессию не удалось подтвердить через /me.
-          await clearSession(queryClient);
-          if (requestId !== requestGeneration.current) return;
+        if (sessionResult === "unknown") {
+          // Guard блокирует protected-контент при ошибке /me; сохраняем
+          // сессию, приватный кэш и черновики для повторной проверки.
           setCompletionState("session-check-failed");
           return;
         }
-        if (sessionUser !== null) {
-          if (previousSessionUser?.id !== sessionUser.id) {
-            await storeSessionUser(queryClient, sessionUser);
-            if (requestId !== requestGeneration.current) return;
-          }
+        if (sessionResult === "active") {
           setCompletionState("active-session");
           return;
         }
-
-        await clearSession(queryClient);
-        if (requestId !== requestGeneration.current) return;
 
         toast.success(
           passwordResetCopy.reset.requestSuccess,
@@ -123,39 +106,13 @@ export function useNewPasswordForm(token: string) {
         );
         router.replace(ROUTES.LOGIN);
       } catch (caught) {
-        if (requestId !== requestGeneration.current) return;
-
-        if (caught instanceof TypeError) {
-          try {
-            const previousSessionUser = queryClient.getQueryData<User | null>(
-              sessionQueryKey,
-            );
-            await queryClient.cancelQueries({ queryKey: sessionQueryKey });
-            if (requestId !== requestGeneration.current) return;
-            await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
-            if (requestId !== requestGeneration.current) return;
-
-            const sessionState = queryClient.getQueryState(sessionQueryKey);
-            const sessionUser = queryClient.getQueryData<User | null>(
-              sessionQueryKey,
-            );
-            if (sessionState?.error != null || sessionUser === undefined) {
-              await clearSession(queryClient);
-            } else if (sessionUser === null) {
-              await clearSession(queryClient);
-            } else if (previousSessionUser?.id !== sessionUser.id) {
-              await storeSessionUser(queryClient, sessionUser);
-            }
-            if (requestId !== requestGeneration.current) return;
-          } catch {
-            if (requestId !== requestGeneration.current) return;
-            await clearSession(queryClient);
-            if (requestId !== requestGeneration.current) return;
-          }
-
+        if (isUncertainResetResult(caught)) {
+          await reconcileSessionAfterReset(queryClient, previousSessionUser);
+          if (requestId !== requestGeneration.current) return;
           setCompletionState("request-unknown");
           return;
         }
+        if (requestId !== requestGeneration.current) return;
 
         const errorCode = authErrorCodeOf(caught);
         if (errorCode === "validation_failed") {
@@ -207,4 +164,32 @@ export function useNewPasswordForm(token: string) {
     completionState,
     onFormSubmit,
   };
+}
+
+async function reconcileSessionAfterReset(
+  queryClient: ReturnType<typeof useQueryClient>,
+  previousSessionUser: User | null | undefined,
+): Promise<"active" | "ended" | "unknown"> {
+  await queryClient.cancelQueries({ queryKey: sessionQueryKey });
+  await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+
+  const sessionState = queryClient.getQueryState(sessionQueryKey);
+  const sessionUser = queryClient.getQueryData<User | null>(sessionQueryKey);
+  if (sessionState?.error != null || sessionUser === undefined)
+    return "unknown";
+  if (sessionUser === null) {
+    await clearSession(queryClient);
+    return "ended";
+  }
+  if (previousSessionUser?.id !== sessionUser.id) {
+    await storeSessionUser(queryClient, sessionUser);
+  }
+  return "active";
+}
+
+function isUncertainResetResult(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    (error instanceof ApiError && error.status >= 500)
+  );
 }

@@ -135,8 +135,8 @@ describe("useLogout", () => {
     server.use(
       http.post(logoutUrl, () => new HttpResponse(null, { status: 204 })),
     );
-    let resolveCleanup: () => void = () => undefined;
-    const cleanup = new Promise<void>((resolve) => {
+    let resolveCleanup: (cleared: boolean) => void = () => undefined;
+    const cleanup = new Promise<boolean>((resolve) => {
       resolveCleanup = resolve;
     });
     vi.mocked(clearSession).mockImplementationOnce(() => cleanup);
@@ -153,7 +153,7 @@ describe("useLogout", () => {
     expect(settled).toBe(false);
 
     await act(async () => {
-      resolveCleanup();
+      resolveCleanup(true);
       await promise;
     });
     expect(settled).toBe(true);
@@ -163,8 +163,8 @@ describe("useLogout", () => {
     server.use(
       http.post(logoutUrl, () => new HttpResponse(null, { status: 401 })),
     );
-    let resolveCleanup: () => void = () => undefined;
-    const cleanup = new Promise<void>((resolve) => {
+    let resolveCleanup: (cleared: boolean) => void = () => undefined;
+    const cleanup = new Promise<boolean>((resolve) => {
       resolveCleanup = resolve;
     });
     vi.mocked(clearSession).mockImplementationOnce(() => cleanup);
@@ -187,7 +187,7 @@ describe("useLogout", () => {
     expect(settled).toBe(false);
 
     await act(async () => {
-      resolveCleanup();
+      resolveCleanup(true);
       await promise;
     });
     expect(settled).toBe(true);

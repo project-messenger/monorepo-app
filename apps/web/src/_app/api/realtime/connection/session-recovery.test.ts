@@ -1,10 +1,11 @@
 import { QueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { sessionQueryKey, type User } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
+import { clearSession } from "@/features/auth";
 
 import { recoverSession } from "./session-recovery";
 
@@ -58,6 +59,43 @@ describe("recoverSession", () => {
 
     expect(result).toBe("valid");
     expect(requests).toBe(1);
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
+    expect(queryClient.getQueryData(chatsQueryKey)).toEqual(previousChats);
+  });
+
+  it("не даёт поздней очистке затереть сессию, подтверждённую recovery", async () => {
+    server.use(http.get(meUrl, () => HttpResponse.json(user)));
+
+    const { queryClient, controller } = setup();
+    let releaseClear!: () => void;
+    let clearStarted!: () => void;
+    const clearGate = new Promise<void>((resolve) => {
+      releaseClear = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      clearStarted = resolve;
+    });
+    const cancelQueries = queryClient.cancelQueries.bind(queryClient);
+    let deferFirstCancel = true;
+    vi.spyOn(queryClient, "cancelQueries").mockImplementation(
+      async (filters) => {
+        if (deferFirstCancel) {
+          deferFirstCancel = false;
+          clearStarted();
+          await clearGate;
+        }
+        return cancelQueries(filters);
+      },
+    );
+
+    const clearing = clearSession(queryClient);
+    await started;
+    expect(await recoverSession(queryClient, user.id, controller.signal)).toBe(
+      "valid",
+    );
+
+    releaseClear();
+    expect(await clearing).toBe(false);
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
     expect(queryClient.getQueryData(chatsQueryKey)).toEqual(previousChats);
   });

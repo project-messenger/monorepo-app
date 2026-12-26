@@ -4,7 +4,9 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SendMessagePayload } from "@app/shared";
 
+import { useDirectMessageDraftStore } from "@/entities/conversation";
 import {
   AuthGuard,
   AuthProvider,
@@ -37,6 +39,14 @@ const meUrl = `${API_URL}/api/auth/me`;
 
 afterEach(() => {
   vi.clearAllMocks();
+  useDirectMessageDraftStore.setState({
+    userId: null,
+    drafts: {},
+    pendingMessages: {},
+    sendStates: {},
+    isInitialized: false,
+  });
+  useDirectMessageDraftStore.persist.clearStorage();
 });
 
 function renderForm(
@@ -178,6 +188,48 @@ describe("NewPasswordForm", () => {
     ]);
   });
 
+  it("resets the completion state when the reset token changes", async () => {
+    const user = userEvent.setup();
+    const sessionUser = {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    };
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+      http.get(meUrl, () => HttpResponse.json(sessionUser)),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, sessionUser);
+    const tree = (token: string) => (
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <NewPasswordForm token={token} />
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(tree("token-a"));
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Пароль для аккаунта из письма изменён. Текущая сессия осталась активной.",
+    );
+
+    rerender(tree("token-b"));
+
+    expect(await screen.findByLabelText("Новый пароль")).toHaveValue("");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Сохранить пароль" }),
+    ).toBeInTheDocument();
+  });
+
   it("clears the previous user's private cache when /me returns another user", async () => {
     const user = userEvent.setup();
     const previousSessionUser = {
@@ -274,6 +326,12 @@ describe("NewPasswordForm", () => {
     };
     const privateProjects = ["project-1", "project-2"];
     const sessionCheck = vi.fn();
+    const conversationId = "conversation-1";
+    const pendingPayload: SendMessagePayload = {
+      conversationId,
+      clientId: "client-1",
+      text: "Сообщение в отправке",
+    };
     server.use(
       http.post(
         resetPasswordUrl,
@@ -285,6 +343,13 @@ describe("NewPasswordForm", () => {
     });
     queryClient.setQueryData(sessionQueryKey, sessionUser);
     queryClient.setQueryData(["private-projects"], privateProjects);
+    useDirectMessageDraftStore.getState().setUser(sessionUser.id);
+    useDirectMessageDraftStore
+      .getState()
+      .setDraft(sessionUser.id, conversationId, "Черновик сообщения");
+    useDirectMessageDraftStore
+      .getState()
+      .startSend(sessionUser.id, pendingPayload);
     renderForm(
       "account-reset-token",
       queryClient,
@@ -311,8 +376,18 @@ describe("NewPasswordForm", () => {
       screen.getByRole("link", { name: "Вернуться ко входу" }),
     ).toHaveAttribute("href", "/login");
     expect(routerReplace).not.toHaveBeenCalled();
-    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
-    expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sessionUser);
+    expect(queryClient.getQueryData(["private-projects"])).toEqual(
+      privateProjects,
+    );
+    expect(useDirectMessageDraftStore.getState()).toMatchObject({
+      userId: sessionUser.id,
+      drafts: { [conversationId]: "Черновик сообщения" },
+      pendingMessages: {
+        [conversationId]: { payload: pendingPayload },
+      },
+      sendStates: { [conversationId]: { status: "sending" } },
+    });
   });
 
   it("does not render cached private data behind the protected guard after the session check fails", async () => {
@@ -376,13 +451,14 @@ describe("NewPasswordForm", () => {
     rerender(renderRoute("protected"));
 
     expect(screen.queryByText("project-1, project-2")).not.toBeInTheDocument();
-    await vi.waitFor(() =>
-      expect(routerReplace).toHaveBeenCalledWith(
-        "/login?returnTo=%2Freset-password",
-      ),
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Не удалось проверить сессию. Попробуйте ещё раз.",
     );
-    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
-    expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sessionUser);
+    expect(queryClient.getQueryData(["private-projects"])).toEqual(
+      privateProjects,
+    );
   });
 
   it("disables the password field and submit button while the request is pending", async () => {
@@ -568,10 +644,7 @@ describe("NewPasswordForm", () => {
           if (sessionRequestCount === 1) {
             return HttpResponse.json(previousSession);
           }
-          return HttpResponse.json(
-            { statusCode: 401, message: "Unauthorized" },
-            { status: 401 },
-          );
+          return HttpResponse.json(newSession);
         }),
       );
 
@@ -604,12 +677,15 @@ describe("NewPasswordForm", () => {
 
       rerender(tree("hidden"));
       // Simulate signing in as another user while the old reset request is
-      // still pending. If its late success is handled, session invalidation
-      // will call /me again and the configured 401 will clear this session.
+      // still pending. A late success must reconcile this session and clear
+      // the previous user's private data without redirecting the new session.
       queryClient.setQueryData(sessionQueryKey, newSession);
       releaseRequest();
       await responseSent;
       await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      if (responseType === "success") {
+        await vi.waitFor(() => expect(sessionRequestCount).toBe(2));
+      }
       rerender(tree("visible"));
       await vi.waitFor(() =>
         expect(screen.getByLabelText("Новый пароль")).toHaveValue(""),
@@ -618,11 +694,17 @@ describe("NewPasswordForm", () => {
       expect(routerReplace).not.toHaveBeenCalled();
       expect(toastSuccess).not.toHaveBeenCalled();
       expect(toastError).not.toHaveBeenCalled();
-      expect(sessionRequestCount).toBe(1);
-      expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSession);
-      expect(queryClient.getQueryData(["private-projects"])).toEqual([
-        "private-project",
-      ]);
+      if (responseType === "success") {
+        expect(sessionRequestCount).toBe(2);
+        expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSession);
+        expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+      } else {
+        expect(sessionRequestCount).toBe(1);
+        expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSession);
+        expect(queryClient.getQueryData(["private-projects"])).toEqual([
+          "private-project",
+        ]);
+      }
     },
   );
 
@@ -773,4 +855,55 @@ describe("NewPasswordForm", () => {
     expect(toastError).toHaveBeenCalledTimes(1);
     expect(routerReplace).not.toHaveBeenCalled();
   });
+
+  it.each([502, 504])(
+    "rechecks the session and shows an unknown result after HTTP %s",
+    async (status) => {
+      const user = userEvent.setup();
+      const sessionCheck = vi.fn();
+      const sessionUser = {
+        id: "user-1",
+        email: "user@example.com",
+        name: "User",
+      };
+      server.use(
+        http.post(resetPasswordUrl, () =>
+          HttpResponse.json(
+            { statusCode: status, message: "Proxy failure" },
+            { status },
+          ),
+        ),
+      );
+      const queryClient = new QueryClient({
+        defaultOptions: { mutations: { retry: false } },
+      });
+      queryClient.setQueryData(sessionQueryKey, sessionUser);
+      queryClient.setQueryData(["private-projects"], ["project-1"]);
+      renderForm(
+        "account-reset-token",
+        queryClient,
+        http.get(meUrl, () => {
+          sessionCheck();
+          return HttpResponse.json(
+            { statusCode: 401, message: "Unauthorized" },
+            { status: 401 },
+          );
+        }),
+      );
+
+      await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+      await user.click(
+        screen.getByRole("button", { name: "Сохранить пароль" }),
+      );
+
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Не удалось подтвердить результат смены пароля. Попробуйте войти с новым паролем.",
+      );
+      await vi.waitFor(() => expect(sessionCheck).toHaveBeenCalledOnce());
+      expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+      expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+      expect(toastError).not.toHaveBeenCalled();
+      expect(routerReplace).not.toHaveBeenCalled();
+    },
+  );
 });

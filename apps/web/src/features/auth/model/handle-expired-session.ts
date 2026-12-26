@@ -5,7 +5,7 @@ import { sessionQueryKey } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
 import { markLogoutRedirect } from "./logout-redirect";
-import { bumpSessionVersion } from "./session-version";
+import { bumpSessionVersion, getSessionVersion } from "./session-version";
 
 type SessionRouter = Pick<ReturnType<typeof useRouter>, "replace">;
 
@@ -22,9 +22,12 @@ export function isPrivateQuery(query: Query): boolean {
  */
 export async function clearPrivateQueries(
   queryClient: QueryClient,
-): Promise<void> {
+  isCurrent: () => boolean = () => true,
+): Promise<boolean> {
   await queryClient.cancelQueries({ predicate: isPrivateQuery });
+  if (!isCurrent()) return false;
   queryClient.removeQueries({ predicate: isPrivateQuery });
+  return true;
 }
 
 const PROJECT_DRAFT_PREFIX = "create-project-draft:";
@@ -55,21 +58,23 @@ export function clearSessionStorage(): void {
 export async function clearSession(
   queryClient: QueryClient,
   options?: { explicitLogout?: boolean },
-): Promise<void> {
+): Promise<boolean> {
   // Очистка завершает текущую сессию и сразу меняет версию, чтобы параллельный
   // вход уже считался новой сессией.
-  bumpSessionVersion(queryClient);
+  const operationVersion = bumpSessionVersion(queryClient);
+  const isCurrent = () => getSessionVersion(queryClient) === operationVersion;
   // Поздний ответ /api/auth/me не должен перезаписать null и воскресить сессию.
-  await Promise.all([
-    queryClient.cancelQueries({ queryKey: sessionQueryKey }),
-    clearPrivateQueries(queryClient),
-  ]);
+  await queryClient.cancelQueries({ queryKey: sessionQueryKey });
+  if (!isCurrent()) return false;
+  if (!(await clearPrivateQueries(queryClient, isCurrent))) return false;
+  if (!isCurrent()) return false;
   // Черновики форм в sessionStorage не должны переживать выход или истечение сессии.
   clearSessionStorage();
   // Ставим признак после очистки: она же удаляет устаревший признак прошлого
   // выхода перед истечением следующей сессии.
   if (options?.explicitLogout === true) markLogoutRedirect(queryClient);
   queryClient.setQueryData(sessionQueryKey, null);
+  return true;
 }
 
 /**
@@ -81,6 +86,5 @@ export async function handleExpiredSession(
   router: SessionRouter,
   redirectTo: string = ROUTES.LOGIN,
 ): Promise<void> {
-  await clearSession(queryClient);
-  router.replace(redirectTo);
+  if (await clearSession(queryClient)) router.replace(redirectTo);
 }

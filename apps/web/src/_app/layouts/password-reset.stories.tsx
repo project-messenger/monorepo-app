@@ -37,6 +37,17 @@ const resetPasswordSuccessHandler = http.post(
   () => new HttpResponse(null, { status: 204 }),
 );
 
+const invalidResetTokenHandler = http.post(RESET_PASSWORD_URL, () =>
+  HttpResponse.json(
+    {
+      statusCode: 400,
+      errorCode: "invalid_reset_token",
+      message: "Internal reset token details",
+    },
+    { status: 400 },
+  ),
+);
+
 const resetPasswordErrorHandler = http.post(RESET_PASSWORD_URL, () =>
   HttpResponse.json(
     { statusCode: 500, message: "Internal server details" },
@@ -103,6 +114,11 @@ export const NewPassword: Story = {
 export const InvalidLink: Story = {
   args: { screen: "invalid-link" },
   loaders: [createMswLoader(guestSessionHandler)],
+};
+
+export const InvalidTokenResponse: Story = {
+  args: { screen: "new-password", token: "invalid-storybook-token" },
+  loaders: [createMswLoader(guestSessionHandler, invalidResetTokenHandler)],
 };
 
 export const RequestError: Story = {
