@@ -175,11 +175,11 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The message was edited: `text` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `savedFrom` and the thread summary stay. `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated`. History, replies and `message:sync` return the updated message.',
+      'The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps valid mentions of its copied text without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated`, and affected recipients get `notification:changed` (`created` or `removed`) after commit. History, replies and `message:sync` return the updated message.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
-    description: `${BAD_REQUEST} ${BAD_ID} Also: \`text\` is empty after trim, longer than 4000 characters or contains NUL.`,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: \`text\` is empty after trim, longer than 4000 characters, contains NUL, or mentions an unknown or inaccessible user (\`validation_failed\`, path \`text\`).`,
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
@@ -213,7 +213,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, and all sockets in the conversation room get `message:updated`.',
+      'The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, no `mentions` (`[]`), the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, mention rows and mention notifications are cleared, and recipients get `notification:changed` (`removed`) after commit; all sockets in the conversation room get `message:updated`.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

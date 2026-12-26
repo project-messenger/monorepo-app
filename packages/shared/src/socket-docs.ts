@@ -206,6 +206,8 @@ export const serverToClientEventDocs = {
         userId:
           "Автор сообщения; `null` для системного или integration-сообщения.",
         text: "Текст сообщения: исходный Markdown-подмножества с упоминаниями `<@userId>` (правила — [Форматирование сообщений](./message-formatting.md)); сервер не рендерит HTML. Удалённое сообщение приходит с пустой строкой.",
+        mentions:
+          "Актуальные упоминания сообщения: уникальные по `userId` пары `{ userId, name }` с текущим отображаемым именем пользователя; у `system`, `integration` и удалённых сообщений всегда `[]`.",
         savedFrom:
           "Источник сохранённой копии `{ conversationId, messageId }` или `null`. Ссылка не даёт доступа к оригиналу; если оригинал недоступен или удалён, копия текста остаётся (при удалении `savedFrom` становится `null`, и копия приходит в `message:sync` с новым `changeSeq`).",
         editedAt:
@@ -249,6 +251,8 @@ export const serverToClientEventDocs = {
         userId:
           "Автор сообщения; `null` для системного или integration-сообщения.",
         text: "Текст сообщения: исходный Markdown-подмножества с упоминаниями `<@userId>` (правила — [Форматирование сообщений](./message-formatting.md)); пустая строка у удалённого сообщения.",
+        mentions:
+          "Актуальные упоминания сообщения: уникальные по `userId` пары `{ userId, name }`; после правки список пересчитан, у удалённого сообщения всегда `[]`.",
         savedFrom:
           "Источник сохранённой копии `{ conversationId, messageId }` или `null`.",
         editedAt:
@@ -287,16 +291,26 @@ export const serverToClientEventDocs = {
     },
   },
   "notification:changed": {
-    summary: "Изменилось уведомление о приглашении. Событие получают все соединения адресата.",
+    summary:
+      "Уведомление адресата создано, прочитано или удалено (приглашение или упоминание). Событие получают все соединения адресата.",
     notes: [
       "Событие отправляется после фиксации изменения в БД. Перечитайте уведомления и входящие приглашения по HTTP также после подключения и переподключения.",
+      "`type` совпадает с `type` уведомления в `GET /api/notifications`: `workspace_invitation` содержит `invitationId`, `mention` — `conversationId` и `messageId` для перехода к сообщению. Уведомление об упоминании не даёт доступа к переписке: откроется она только при действующем доступе пользователя.",
+      "Событие приходит и когда упоминание удалено правкой сообщения или мягким удалением сообщения (`kind: removed`): уберите уведомление из локального списка по `notificationId`.",
     ],
     payload: {
       schema: NotificationChangedSchema,
       typeName: "NotificationChanged",
       fields: {
         kind: "Создано (`created`), прочитано (`read`) или удалено (`removed`).",
-        invitationId: "UUID входящего приглашения.",
+        type: "Тип уведомления: `workspace_invitation` или `mention`.",
+        notificationId:
+          "Id созданного, прочитанного или удалённого уведомления.",
+        invitationId:
+          "UUID входящего приглашения (вариант `type: workspace_invitation`).",
+        conversationId: "Id переписки с упоминанием (вариант `type: mention`).",
+        messageId:
+          "Id сообщения с упоминанием, десятичная строка (вариант `type: mention`).",
       },
     },
   },

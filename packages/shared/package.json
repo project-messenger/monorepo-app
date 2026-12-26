@@ -7,7 +7,7 @@
   "types": "./src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/generate-socket-docs.test.ts",
+    "test": "node --test scripts/generate-socket-docs.test.ts scripts/message-mentions.test.ts",
     "docs:generate": "node scripts/generate-socket-docs.ts",
     "docs:check": "node scripts/generate-socket-docs.ts --check"
   },

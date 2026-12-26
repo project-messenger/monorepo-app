@@ -446,18 +446,25 @@ describe('Invitations (e2e)', () => {
         }
         const [first, second, unrelated] = sockets;
         const invitationId = await createInvitation();
+        const { body } = await signedIn(invitee).get(path).expect(200);
+        const notificationId = body[0].id as string;
         const tabs = [first, second];
         for (const tab of tabs) {
           expect(await tab.waitFor(event)).toEqual({
             kind: 'created',
+            type: 'workspace_invitation',
+            notificationId,
             invitationId,
           });
         }
-        const { body } = await signedIn(invitee).get(path).expect(200);
-        await signedIn(invitee).patch(`${path}/${body[0].id}/read`).expect(200);
+        await signedIn(invitee)
+          .patch(`${path}/${notificationId}/read`)
+          .expect(200);
         for (const tab of tabs) {
           expect(await tab.waitFor(event, 2)).toEqual({
             kind: 'read',
+            type: 'workspace_invitation',
+            notificationId,
             invitationId,
           });
         }
@@ -467,6 +474,8 @@ describe('Invitations (e2e)', () => {
         for (const tab of tabs) {
           expect(await tab.waitFor(event, 3)).toEqual({
             kind: 'removed',
+            type: 'workspace_invitation',
+            notificationId,
             invitationId,
           });
         }

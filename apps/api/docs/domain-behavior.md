@@ -187,6 +187,7 @@ membership leave the joined rooms at once (fail closed). There is no background 
 could read membership after a return and join after the next removal's leave, leaving an excluded socket in the room
 if the process stops before its re-check. A member who is still in the workspace may miss events until reconnecting or
 opening the chat (`message:sync` catches up). Two remote orderings are possible:
+
 - A late `socketsLeave` after a join from another instance can leave a DM socket out of `chat:<id>` until the socket
   reconnects or the chat is opened again (`openDirectMessage`/`openSelfChat` reconcile for an active member);
   `message:sync` catches up. In a self chat `message:send` additionally broadcasts `message:new` only for
@@ -201,14 +202,13 @@ opening the chat (`message:sync` catches up). Two remote orderings are possible:
   `openDirectMessage()`/`openSelfChat()` return 404 before any room reconciliation, so opening the chat does
   not remove that subscription; reconnecting the socket does (the old connection closes and the new one gets
   only current rooms). History, send and `message:sync` still check access in the DB, not in the room.
-An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
-from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
-The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
-subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
-only to `chat:<id>`. Account deletion is not implemented yet
-(ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
-`owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
-
+  An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
+  from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
+  The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
+  subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
+  only to `chat:<id>`. Account deletion is not implemented yet
+  (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
+  `owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
 ## Threads
 
@@ -253,12 +253,55 @@ same `MessageTextSchema` rules as sending (trimmed 1–4000 characters including
 and `message:sync` and never expose the old text. Deleting also clears `savedFrom` on saved copies in the same
 transaction (the existing trigger bumps their `changeSeq` and counter) and clears `tasks.sourceConversationId` /
 `sourceMessageId`; deleted messages are excluded from saved-copy sources, task sources, new replies, and later
-mention/reaction/pin/unread/notification features must exclude and clear them as well (extension points are noted
-in `MessagesService.edit`/`remove`). Repeating a delete by the author returns the same tombstone without a counter
+reaction/pin/unread/notification features must exclude and clear them as well (mention rows and mention
+notifications are already handled as described below; extension points are noted in `MessagesService.edit`/`remove`).
+Repeating a delete by the author returns the same tombstone without a counter
 bump and re-emits `message:updated` with the same state (like a repeated send, so a retry can recover a missed
 broadcast; clients ignore an equal `changeSeq`). After commit, `RealtimeRooms.emitUpdatedMessage()` broadcasts
 `message:updated` with the whole current `Message` to `chat:<conversationId>` (and `user:<ownerId>` for self chats),
 so other instances and the author's other tabs receive it; it is not emitted for a refused mutation.
+
+## Mentions and mention notifications (KAN-154)
+
+Mentions are `<@uuid>` tokens in user message text (`extractMentionUserIds()` in `@app/shared`, see
+[`docs/message-formatting.md`](../../../docs/message-formatting.md)); tokens inside inline/fenced code are ordinary
+text. `message_mentions` stores the current mentions of a message: `(message_id, user_id)` primary key,
+`conversation_id` kept equal to the message's conversation by a composite FK `(conversation_id, message_id) →
+messages(conversation_id, id) ON DELETE CASCADE`, `user_id → users(id) ON DELETE CASCADE`, indexes
+`message_mentions_user_id_idx (user_id, conversation_id)` and `message_mentions_conversation_id_idx
+(conversation_id, user_id)`, plus `created_at`. `Message.mentions` is a required array of unique `{ userId, name }`
+with the user's current display name, ordered by tokens in the text; it is loaded in one batched query per page
+(`loadMentions()`), and is `[]` for `system`, `integration` and soft-deleted messages.
+
+On `message:send` and `edit`, mentioned users are validated inside the message transaction by
+`findAccessibleUsers()` (`conversation-access.ts`), which applies the same `accessibilityFilter` as reading the
+conversation to all mentioned ids in one query. An unknown id or a user without current access rejects the send with
+`invalid_payload` and an edit with `400 validation_failed` (path `text`). Duplicate tokens of one user collapse into
+one mention; self-mention is stored but creates no notification. A saved copy in a self chat uses its copied source
+text instead of the client text and keeps existing-user mentions without re-checking conversation access; neither
+saving nor editing a saved copy creates mention notifications.
+
+`notifications` (KAN-79, KAN-154) now has enum `notification_type` values `workspace_invitation` and `mention` (the
+migration rebuilds the enum because Drizzle applies all migrations in one transaction); `invitation_id` is nullable
+and mention rows use `conversation_id`, `message_id`, `actor_id` (message author) with a CHECK
+`notifications_type_fields` enforcing exactly the fields of each type, a composite FK
+`(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, a partial unique index
+`notifications_mention_unique (recipient_id, message_id) WHERE type = 'mention'` for idempotency, and
+`notifications_message_id_idx` for cleanup. Mention notifications are inserted in the same transaction as the new
+message or the edited mention set, only for recipients other than the author; `edit` diffs the old and new mention
+ids, deletes mention rows/notifications for gone users and inserts ones for added users; `remove` deletes all
+message mentions and mention notifications; no duplicate notification is created. After commit, recipients get
+`notification:changed` (`kind: created|removed`, `type: mention`, `notificationId`, `conversationId`, `messageId`)
+via `RealtimeRooms.emitNotificationChanged()`.
+
+`NotificationSchema` is a discriminated union by `type`: `workspace_invitation` carries `data.invitationId` and
+`data.workspace`, `mention` carries `data.conversationId`, `data.messageId` and `data.author { id, name }`;
+`NotificationReadSchema` stays `{ id, readAt }`. `GET /api/notifications` lists invitation notifications for the
+recipient and mention notifications only while `accessibilityFilter(recipientId)` still allows reading that
+conversation (losing access to a closed channel or workspace hides it; the notification itself never grants access).
+`PATCH /api/notifications/:id/read` checks ownership, returns the first read time and emits the type-specific `read`
+event; invitation create/cancel/decline/accept/revoke events also carry `type: workspace_invitation` and the
+notification id.
 
 ## Rate limiting
 

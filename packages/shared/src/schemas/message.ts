@@ -51,6 +51,100 @@ export const MessageTextSchema = z
 // A UUID in lower case, as PostgreSQL returns it (see idSchema in apps/api).
 const IdSchema = z.uuid().toLowerCase();
 
+// A mention in user text is a literal `<@userId>` token, where `userId` is a
+// UUID. Inside inline code and fenced code blocks tokens are plain text and
+// are not mentions (docs/message-formatting.md).
+const MENTION_UUID =
+  "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const MENTION_UUID_EXACT = new RegExp(`^${MENTION_UUID}$`);
+
+/**
+ * The mention token for a user: `<@userId>`, with the UUID in lower case.
+ * The one place that fixes the token format for clients and the server.
+ */
+export function mentionToken(userId: string): string {
+  return `<@${userId.toLowerCase()}>`;
+}
+
+/**
+ * Unique user ids mentioned in `text`, in order of first appearance and in
+ * lower case. Duplicate tokens of the same user collapse into one id. Code
+ * spans and fenced code blocks are skipped: mentions are not recognized
+ * there. A token whose contents are not a UUID is ordinary text.
+ */
+export function extractMentionUserIds(text: string): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "`") {
+      let run = 1;
+      while (text[index + run] === "`") run += 1;
+      const closing = findClosingBackticks(text, index + run, run);
+      if (closing !== -1) {
+        index = closing + run;
+        continue;
+      }
+      // An unclosed fenced block runs to the end of the text; an unclosed
+      // inline backtick is ordinary text.
+      if (run >= 3) return ids;
+      index += run;
+      continue;
+    }
+    if (char === "<" && text[index + 1] === "@") {
+      const end = text.indexOf(">", index + 2);
+      if (end !== -1) {
+        const candidate = text.slice(index + 2, end);
+        if (MENTION_UUID_EXACT.test(candidate)) {
+          const id = candidate.toLowerCase();
+          if (!seen.has(id)) {
+            seen.add(id);
+            ids.push(id);
+          }
+          index = end + 1;
+          continue;
+        }
+      }
+    }
+    index += 1;
+  }
+  return ids;
+}
+
+/**
+ * The index of the closing backtick run after `from`, or `-1`. An inline code
+ * span closes with a run of the same length; a fenced block (3+ backticks)
+ * closes with a run of at least the same length.
+ */
+function findClosingBackticks(text: string, from: number, run: number) {
+  let index = from;
+  while (index < text.length) {
+    if (text[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    let length = 1;
+    while (text[index + length] === "`") length += 1;
+    if (length === run || (run >= 3 && length >= run)) return index;
+    index += length;
+  }
+  return -1;
+}
+
+/**
+ * A user mentioned in a message, for rendering `<@userId>`: the id and the
+ * user's current display name. Only participants with access to the
+ * conversation can be mentioned.
+ */
+export const MessageMentionSchema = z
+  .object({
+    userId: IdSchema,
+    name: z.string(),
+  })
+  .meta({ id: "MessageMention" });
+export type MessageMention = z.infer<typeof MessageMentionSchema>;
+
 /** Messages have a positive bigint `id`, sent as a decimal string. */
 export const MessageIdSchema = z
   .string()
@@ -117,6 +211,12 @@ export const MessageSchema = z
      * never renders HTML.
      */
     text: z.string(),
+    /**
+     * Mentioned participants, unique by `userId`, with current display names
+     * (KAN-154). Self-mentions are included; system, integration and deleted
+     * messages have an empty list. Parse `<@userId>` tokens from `text`.
+     */
+    mentions: z.array(MessageMentionSchema),
     /** The source of a saved copy; `null` for an ordinary message. */
     savedFrom: SavedFromSchema.nullable(),
     /** When the message was last edited; `null` if it was never edited. */
@@ -151,10 +251,11 @@ export type Message = z.infer<typeof MessageSchema>;
  *
  * - `invalid_payload`: the payload failed its schema, the `clientId` was
  *   already used for a message in another conversation, `savedFrom` was sent
- *   to a conversation other than the user's own self chat, or `parentId` is
+ *   to a conversation other than the user's own self chat, `parentId` is
  *   not a root user or integration message of the same conversation (a reply
  *   to a reply, a system or deleted message, or a message of another
- *   conversation). A bug in the client; don't retry.
+ *   conversation), or a `<@userId>` mention names a nonexistent user or a
+ *   user without access to this conversation. A bug in the client; don't retry.
  * - `not_found`: no such conversation, or the user is not in it or no longer
  *   in its workspace; or `savedFrom` points to a source conversation or
  *   message the user cannot read. One answer for all.

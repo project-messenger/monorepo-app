@@ -84,6 +84,7 @@ export * from "./loginRequest.zod.ts";
 export * from "./membersControllerTransferOwnershipBody.zod.ts";
 export * from "./membersControllerUpdateRoleBody.zod.ts";
 export * from "./message.zod.ts";
+export * from "./messageMention.zod.ts";
 export * from "./messagePage.zod.ts";
 export * from "./moveTaskRequest.zod.ts";
 export * from "./notification.zod.ts";

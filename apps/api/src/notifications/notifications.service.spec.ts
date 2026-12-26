@@ -23,7 +23,12 @@ describe('NotificationsService', () => {
       id: notificationId,
       type: 'workspace_invitation',
       invitationId,
-      workspace,
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      conversationId: null,
+      messageId: null,
+      authorId: null,
+      authorName: null,
       createdAt,
     };
     const { service } = setup([
@@ -46,8 +51,54 @@ describe('NotificationsService', () => {
     ]);
   });
 
-  it('broadcasts the change on the first read', async () => {
-    const { service, emit } = setup([[{ invitationId, readAt }]]);
+  it('maps mention navigation data, author and read timestamps to the response', async () => {
+    const conversationId = 'conversation';
+    const messageId = '42';
+    const author = { id: 'author', name: 'Ann' };
+    const { service } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'mention',
+          invitationId: null,
+          workspaceId: null,
+          workspaceName: null,
+          conversationId,
+          messageId,
+          authorId: author.id,
+          authorName: author.name,
+          createdAt,
+          readAt: null,
+        },
+      ],
+    ]);
+
+    await expect(service.findMine(userId)).resolves.toEqual([
+      {
+        id: notificationId,
+        type: 'mention',
+        data: { conversationId, messageId, author },
+        createdAt: createdAt.toISOString(),
+        readAt: null,
+      },
+    ]);
+  });
+
+  it('broadcasts the mention ids on the first read', async () => {
+    const conversationId = 'conversation';
+    const messageId = '42';
+    const { service, emit } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'mention',
+          invitationId: null,
+          conversationId,
+          messageId,
+          readAt,
+        },
+      ],
+    ]);
 
     await expect(service.markRead(userId, notificationId)).resolves.toEqual({
       id: notificationId,
@@ -55,6 +106,35 @@ describe('NotificationsService', () => {
     });
     expect(emit).toHaveBeenCalledExactlyOnceWith(userId, {
       kind: 'read',
+      type: 'mention',
+      notificationId,
+      conversationId,
+      messageId,
+    });
+  });
+
+  it('broadcasts the change on the first read', async () => {
+    const { service, emit } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'workspace_invitation',
+          invitationId,
+          conversationId: null,
+          messageId: null,
+          readAt,
+        },
+      ],
+    ]);
+
+    await expect(service.markRead(userId, notificationId)).resolves.toEqual({
+      id: notificationId,
+      readAt: readAt.toISOString(),
+    });
+    expect(emit).toHaveBeenCalledExactlyOnceWith(userId, {
+      kind: 'read',
+      type: 'workspace_invitation',
+      notificationId,
       invitationId,
     });
   });

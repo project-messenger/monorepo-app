@@ -270,10 +270,11 @@ describe('InvitationsService', () => {
 
   describe('accept', () => {
     // takeInvitation(): the invitation's workspace, the locked workspace row,
-    // the deleted invitation.
+    // its notification, the deleted invitation.
     const taken = (email: string, lockedWorkspace = [workspace]) => [
       [{ workspaceId: workspace.id }],
       lockedWorkspace,
+      [],
       [{ email, role: 'admin' }],
     ];
 
@@ -331,6 +332,7 @@ describe('InvitationsService', () => {
     const taken = [
       [{ workspaceId: workspace.id }],
       [workspace],
+      [],
       [{ email: invitation.email, role: 'member' }],
     ];
 

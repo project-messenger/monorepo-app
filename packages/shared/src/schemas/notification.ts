@@ -1,7 +1,28 @@
-import { z } from 'zod';
+import { z } from "zod";
+import { MessageIdSchema } from "./message.ts";
 
-export const NotificationChangedSchema = z.object({
-  kind: z.enum(['created', 'read', 'removed']),
-  invitationId: z.uuid(),
-});
+const NotificationChangeKindSchema = z.enum(["created", "read", "removed"]);
+
+/**
+ * A notification of the recipient was created, marked read or removed. The
+ * event goes to all the recipient's connections after the change commits;
+ * clients refresh the notifications list over HTTP. `type` matches the
+ * notification's `type`: an invitation notification carries `invitationId`, a
+ * mention notification carries the conversation and message to navigate to.
+ */
+export const NotificationChangedSchema = z.discriminatedUnion("type", [
+  z.object({
+    kind: NotificationChangeKindSchema,
+    type: z.literal("workspace_invitation"),
+    notificationId: z.uuid(),
+    invitationId: z.uuid(),
+  }),
+  z.object({
+    kind: NotificationChangeKindSchema,
+    type: z.literal("mention"),
+    notificationId: z.uuid(),
+    conversationId: z.uuid(),
+    messageId: MessageIdSchema,
+  }),
+]);
 export type NotificationChanged = z.infer<typeof NotificationChangedSchema>;

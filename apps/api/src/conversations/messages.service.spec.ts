@@ -56,6 +56,7 @@ describe('MessagesService', () => {
       lastReplyAt?: string | null;
       replyParticipantIds?: string[];
     } = {},
+    mentions: { userId: string; name: string }[] = [],
   ) => ({
     id: r.id,
     conversationId: r.conversationId,
@@ -65,6 +66,7 @@ describe('MessagesService', () => {
     kind: r.kind,
     userId: r.userId,
     text: r.text,
+    mentions: r.kind === 'user' && r.deletedAt === null ? mentions : [],
     savedFrom:
       r.savedFromConversationId !== null && r.savedFromMessageId !== null
         ? {
@@ -81,12 +83,16 @@ describe('MessagesService', () => {
     createdAt: r.createdAt.toISOString(),
   });
 
-  const rooms = { emitUpdatedMessage: vi.fn() };
+  const rooms = {
+    emitUpdatedMessage: vi.fn(),
+    emitNotificationChanged: vi.fn(),
+  };
   let queries: FakeQuery[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
     rooms.emitUpdatedMessage.mockClear();
+    rooms.emitNotificationChanged.mockClear();
     return new MessagesService(fake.db, rooms as never);
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
@@ -1243,6 +1249,399 @@ describe('MessagesService', () => {
         hasMore: true,
         lastChangeSeq: '3',
       });
+    });
+  });
+
+  describe('mentions (KAN-154)', () => {
+    const sender = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const mentioned = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const another = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const outsider = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const groupConversation = {
+      id: conversationId,
+      workspaceId: 'ws-1',
+      kind: 'group',
+      dmUserA: null,
+      dmUserB: null,
+      lastSeq: '3',
+    };
+    const token = (id: string) => `<@${id}>`;
+    const authored = (seq: string, overrides: object = {}) =>
+      row(seq, { userId: sender, ...overrides });
+    const editedAt = new Date('2026-12-01T12:30:00Z');
+    const deletedAt = new Date('2026-12-01T12:40:00Z');
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('stores mentions, returns names and notifies other mentioned users after commit', async () => {
+      const text = `Hi ${token(mentioned)} and ${token(sender)} and ${token(mentioned)}`;
+      const saved = authored('4', { clientId, text });
+      const messages = service([
+        [groupConversation],
+        [],
+        [
+          { id: sender, name: 'Me' },
+          { id: mentioned, name: 'Bob' },
+        ],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+      ]);
+
+      expect(await messages.send(sender, { ...payload, text })).toEqual({
+        ok: true,
+        message: asMessage(saved, {}, [
+          { userId: mentioned, name: 'Bob' },
+          { userId: sender, name: 'Me' },
+        ]),
+      });
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: saved.id, conversationId, userId: mentioned },
+        { messageId: saved.id, conversationId, userId: sender },
+      ]);
+      expect(writes()[3].args.values).toEqual([
+        {
+          recipientId: mentioned,
+          type: 'mention',
+          conversationId,
+          messageId: saved.id,
+          actorId: sender,
+        },
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'created',
+          type: 'mention',
+          notificationId: 'notification-1',
+          conversationId,
+          messageId: saved.id,
+        },
+      );
+    });
+
+    it('stores a self mention without notification or event', async () => {
+      const text = `Hi ${token(sender)}`;
+      const saved = authored('4', { clientId, text });
+      const messages = service([
+        [groupConversation],
+        [],
+        [{ id: sender, name: 'Me' }],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+        [],
+      ]);
+
+      expect(await messages.send(sender, { ...payload, text })).toEqual({
+        ok: true,
+        message: asMessage(saved, {}, [{ userId: sender, name: 'Me' }]),
+      });
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an unknown id', `Hi ${token(outsider)}`, []],
+      [
+        'one inaccessible participant among accessible ones',
+        `Hi ${token(mentioned)} and ${token(outsider)}`,
+        [{ id: mentioned, name: 'Bob' }],
+      ],
+    ])(
+      'answers invalid_payload for %s without writing',
+      async (_, text, found) => {
+        const messages = service([[groupConversation], [], found]);
+
+        expect(await messages.send(sender, { ...payload, text })).toEqual({
+          ok: false,
+          error: 'invalid_payload',
+        });
+        expect(writes()).toEqual([]);
+        expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+      },
+    );
+
+    it('keeps mentions of a saved copy without re-checking access or notifying', async () => {
+      const sourceText = `Original ${token(mentioned)} ${token(outsider)}`;
+      const saved = authored('4', {
+        clientId,
+        text: sourceText,
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([
+        [selfConversation],
+        [{ id: '7', text: sourceText }],
+        [selfConversation],
+        [],
+        [{ id: mentioned, name: 'Bob' }],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+        [],
+      ]);
+
+      expect(
+        await messages.send(sender, {
+          ...payload,
+          text: 'ignored',
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({
+        ok: true,
+        message: asMessage(saved, {}, [{ userId: mentioned, name: 'Bob' }]),
+      });
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: saved.id, conversationId, userId: mentioned },
+      ]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('adds a new mention, creates its notification and emits created on edit', async () => {
+      const current = authored('2', { parentId: 'm-1', text: 'Hi' });
+      const text = `Hi ${token(mentioned)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text,
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ id: mentioned, name: 'Bob' }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+      ]);
+
+      const message = await messages.edit(
+        sender,
+        conversationId,
+        current.id,
+        text,
+      );
+
+      expect(message).toEqual(
+        asMessage(edited, {}, [{ userId: mentioned, name: 'Bob' }]),
+      );
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: current.id, conversationId, userId: mentioned },
+      ]);
+      expect(writes()[3].args.values).toEqual([
+        {
+          recipientId: mentioned,
+          type: 'mention',
+          conversationId,
+          messageId: current.id,
+          actorId: sender,
+        },
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'created',
+          type: 'mention',
+          notificationId: 'notification-1',
+          conversationId,
+          messageId: current.id,
+        },
+      );
+    });
+
+    it('removes a gone mention, deletes its notification and emits removed on edit', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(mentioned)}`,
+      });
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: 'Edited',
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+      ]);
+
+      const message = await messages.edit(
+        sender,
+        conversationId,
+        current.id,
+        'Edited',
+      );
+
+      expect(message).toEqual(asMessage(edited));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'delete',
+        'delete',
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'removed',
+          type: 'mention',
+          notificationId: 'notification-1',
+          conversationId,
+          messageId: current.id,
+        },
+      );
+    });
+
+    it('keeps an unchanged mention without extra writes or notifications on edit', async () => {
+      const text = `Hi ${token(mentioned)}`;
+      const current = authored('2', { parentId: 'm-1', text });
+      const newText = `Hello ${token(mentioned)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ id: mentioned, name: 'Bob' }],
+        [{ lastSeq: '4' }],
+        [edited],
+      ]);
+
+      const message = await messages.edit(
+        sender,
+        conversationId,
+        current.id,
+        newText,
+      );
+
+      expect(message).toEqual(
+        asMessage(edited, {}, [{ userId: mentioned, name: 'Bob' }]),
+      );
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 validation_failed when an edit mentions an inaccessible user', async () => {
+      const current = authored('2', { parentId: 'm-1', text: 'Hi' });
+      const messages = service([[groupConversation], [current], []]);
+
+      const error = await errorOf(
+        messages.edit(
+          sender,
+          conversationId,
+          current.id,
+          `Hi ${token(outsider)}`,
+        ),
+      );
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(400);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'text' }],
+      });
+      expect(writes()).toEqual([]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('clears mentions and their notifications on soft delete and emits removed', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(mentioned)}`,
+      });
+      const tombstone = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: '',
+        deletedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [tombstone],
+        [],
+        [],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+      ]);
+
+      const message = await messages.remove(sender, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(tombstone));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'update',
+        'update',
+        'delete',
+        'delete',
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'removed',
+          type: 'mention',
+          notificationId: 'notification-1',
+          conversationId,
+          messageId: current.id,
+        },
+      );
+    });
+
+    it('loads current mention names in text order for history pages', async () => {
+      const root = authored('2', {
+        text: `Hi ${token(another)} ${token(mentioned)} ${token(another)}`,
+      });
+      const messages = service([
+        [groupConversation],
+        [root],
+        [
+          { messageId: root.id, userId: mentioned, name: 'Bob' },
+          { messageId: root.id, userId: another, name: 'Ann' },
+        ],
+        [],
+        [],
+      ]);
+
+      const page = await messages.findPage(sender, conversationId, {
+        limit: 50,
+      });
+
+      expect(page.messages).toEqual([
+        asMessage(root, {}, [
+          { userId: another, name: 'Ann' },
+          { userId: mentioned, name: 'Bob' },
+        ]),
+      ]);
     });
   });
 });

@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { extractMentionUserIds, mentionToken } from "../src/schemas/message.ts";
+
+const ann = "11111111-1111-4111-8111-111111111111";
+const bob = "22222222-2222-4222-8222-222222222222";
+
+test("formats a mention token with a lower-case uuid", () => {
+  assert.equal(
+    mentionToken("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
+    "<@aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa>",
+  );
+});
+
+test("extracts unique mentions in order of first appearance", () => {
+  const text = `Hi <@${bob}> and <@${ann.toUpperCase()}> and <@${bob}>`;
+  assert.deepEqual(extractMentionUserIds(text), [bob, ann]);
+});
+
+test("ignores tokens inside inline code and fenced code blocks", () => {
+  const text = [
+    `<@${ann}>`,
+    `inline \`<@${bob}> code\` and <@${bob}>`,
+    "```ts",
+    `const x = "<@${ann}>";`,
+    "```",
+    `after <@${ann}>`,
+  ].join("\n");
+  assert.deepEqual(extractMentionUserIds(text), [ann, bob]);
+});
+
+test("supports multiple backtick runs and unclosed code spans", () => {
+  assert.deepEqual(extractMentionUserIds(`\`\`<@${ann}>\`\` <@${bob}>`), [bob]);
+  assert.deepEqual(extractMentionUserIds(`\` <@${ann}>`), [ann]);
+  assert.deepEqual(
+    extractMentionUserIds(`<@${ann}>\n\`\`\`\n<@${bob}>\n<@${ann}>`),
+    [ann],
+  );
+});
+
+test("treats malformed tokens, HTML and UUID-looking text as ordinary text", () => {
+  assert.deepEqual(
+    extractMentionUserIds(
+      `<@not-a-uuid> <@${ann.slice(0, -1)}> <script>alert(1)</script> @${bob}`,
+    ),
+    [],
+  );
+});
