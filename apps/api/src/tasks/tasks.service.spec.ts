@@ -248,6 +248,7 @@ describe('TasksService', () => {
         ...locked,
         [status1],
         [{ id: other, name: 'Denis Dev' }],
+        [{ id: conversationId }],
         [{ id: '9001' }],
         [{ next: 6 }],
         [{ max: '2048' }],

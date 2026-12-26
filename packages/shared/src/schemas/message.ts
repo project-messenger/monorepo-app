@@ -33,8 +33,11 @@ export type Seq = z.infer<typeof SeqSchema>;
 export const MESSAGE_TEXT_MAX_LENGTH = 4000;
 
 /**
- * Plain text, 1–4000 characters after `trim()`. U+0000 is refused: PostgreSQL
- * can't store it.
+ * User message text: the raw Markdown subset documented in
+ * `docs/message-formatting.md` (bold, italic, inline/code block, links,
+ * simple lists and `<@userId>` mentions). The server stores it as-is and
+ * does not render HTML. 1–4000 characters after `trim()`, including markup
+ * and mention tokens. U+0000 is refused: PostgreSQL can't store it.
  */
 export const MessageTextSchema = z
   .string()
@@ -108,9 +111,22 @@ export const MessageSchema = z
     kind: MessageKindSchema,
     /** The author. `null` for a `system` or `integration` message. */
     userId: z.uuid().nullable(),
+    /**
+     * Raw user text: the Markdown subset with `<@userId>` mentions described
+     * in `docs/message-formatting.md`, or `""` for a tombstone. The server
+     * never renders HTML.
+     */
     text: z.string(),
     /** The source of a saved copy; `null` for an ordinary message. */
     savedFrom: SavedFromSchema.nullable(),
+    /** When the message was last edited; `null` if it was never edited. */
+    editedAt: z.iso.datetime().nullable(),
+    /**
+     * When the message was soft-deleted; `null` for a live message. A deleted
+     * message keeps its row with empty `text`, the same `seq` and a new
+     * `changeSeq`; it is never restored (KAN-153, ADR-0011).
+     */
+    deletedAt: z.iso.datetime().nullable(),
     /** `id` of the root message this replies to; `null` for a root message. */
     parentId: MessageIdSchema.nullable(),
     /** Number of replies in the thread; `0` for a reply. */
@@ -136,9 +152,9 @@ export type Message = z.infer<typeof MessageSchema>;
  * - `invalid_payload`: the payload failed its schema, the `clientId` was
  *   already used for a message in another conversation, `savedFrom` was sent
  *   to a conversation other than the user's own self chat, or `parentId` is
- *   not a root user message of the same conversation (a reply to a reply, a
- *   system message or a message of another conversation). A bug in the
- *   client; don't retry.
+ *   not a root user or integration message of the same conversation (a reply
+ *   to a reply, a system or deleted message, or a message of another
+ *   conversation). A bug in the client; don't retry.
  * - `not_found`: no such conversation, or the user is not in it or no longer
  *   in its workspace; or `savedFrom` points to a source conversation or
  *   message the user cannot read. One answer for all.
@@ -159,7 +175,8 @@ export type MessageError = z.infer<typeof MessageErrorSchema>;
  * `message:send`: the client makes `clientId` with `crypto.randomUUID()`.
  * `savedFrom` is allowed only in the user's own self chat ("Избранное").
  * `parentId` makes the message a reply in the thread of that root user or
- * integration message; without it the message is a root.
+ * integration message; without it the message is a root. `text` is the raw
+ * Markdown subset from `docs/message-formatting.md`.
  */
 export const SendMessagePayloadSchema = z.object({
   conversationId: IdSchema,

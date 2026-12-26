@@ -6,6 +6,7 @@ import {
 } from '@app/shared';
 import {
   CreateGroupRequestSchema,
+  EditMessageRequestSchema,
   MessageHistoryQuerySchema,
   UpdateGroupRequestSchema,
 } from './conversations.schema.js';
@@ -14,6 +15,11 @@ import {
 // test runner: they are checked here, where the gateway uses them.
 const conversationId = '2B0C9F3E-6A52-4A8E-9A43-2C1B0F8F7D11';
 const clientId = '8c7e5a1d-3f2b-4c6d-9e8f-1a2b3c4d5e6f';
+// Markdown markup and a mention count toward the 4000-character limit
+// (docs/message-formatting.md).
+const mention = '<@00000000-0000-4000-8000-000000000001>';
+const markup = `**жирный** *курсив* \`код\` [ссылка](https://example.test) ${mention} `;
+const textAtLimit = `${markup}${'a'.repeat(4000 - markup.length)}`;
 
 describe('SeqSchema', () => {
   it.each(['0', '1', '9223372036854775807'])('takes %s', (value) => {
@@ -67,6 +73,34 @@ describe('SendMessagePayloadSchema', () => {
         text: 'a'.repeat(4000),
       }).success,
     ).toBe(true);
+  });
+
+  it('counts Markdown markup and mention tokens toward the 4000-character limit', () => {
+    expect(textAtLimit).toHaveLength(4000);
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId,
+        text: textAtLimit,
+      }).success,
+    ).toBe(true);
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId,
+        text: `${textAtLimit}a`,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('keeps Markdown markup after trimming outer spaces', () => {
+    expect(
+      SendMessagePayloadSchema.parse({
+        conversationId,
+        clientId,
+        text: `  **жирный** ${mention}  `,
+      }).text,
+    ).toBe(`**жирный** ${mention}`);
   });
 
   it('refuses a clientId that is not a UUID', () => {
@@ -145,6 +179,26 @@ describe('SendMessagePayloadSchema', () => {
   });
 });
 
+describe('EditMessageRequestSchema', () => {
+  it('trims markup and accepts exactly 4000 characters including markup and a mention', () => {
+    expect(
+      EditMessageRequestSchema.parse({ text: `  **жирный** ${mention}  ` }),
+    ).toEqual({ text: `**жирный** ${mention}` });
+    expect(
+      EditMessageRequestSchema.safeParse({ text: textAtLimit }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['spaces only', '   '],
+    ['more than 4000 characters with markup', `${textAtLimit}a`],
+    ['a NUL character', '**a**\u0000b'],
+  ])('refuses %s', (_, text) => {
+    expect(EditMessageRequestSchema.safeParse({ text }).success).toBe(false);
+  });
+});
+
 describe('MessageSchema', () => {
   const message = {
     id: '1',
@@ -156,6 +210,8 @@ describe('MessageSchema', () => {
     userId: conversationId.toLowerCase(),
     text: 'Hi',
     savedFrom: null,
+    editedAt: null,
+    deletedAt: null,
     parentId: null,
     replyCount: 0,
     lastReplyAt: null,
@@ -163,9 +219,11 @@ describe('MessageSchema', () => {
     createdAt: '2026-12-01T12:00:00.000Z',
   };
 
-  it('requires the thread fields', () => {
+  it('requires the edit, delete and thread fields', () => {
     expect(MessageSchema.safeParse(message).success).toBe(true);
     for (const field of [
+      'editedAt',
+      'deletedAt',
       'parentId',
       'replyCount',
       'lastReplyAt',
@@ -175,6 +233,22 @@ describe('MessageSchema', () => {
       delete copy[field];
       expect(MessageSchema.safeParse(copy).success, field).toBe(false);
     }
+  });
+
+  it('accepts an edited and a deleted tombstone message', () => {
+    expect(
+      MessageSchema.safeParse({
+        ...message,
+        editedAt: '2026-12-01T12:05:00.000Z',
+      }).success,
+    ).toBe(true);
+    expect(
+      MessageSchema.safeParse({
+        ...message,
+        text: '',
+        deletedAt: '2026-12-01T12:10:00.000Z',
+      }).success,
+    ).toBe(true);
   });
 
   it('refuses a negative or fractional replyCount and non-UUID participants', () => {

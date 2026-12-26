@@ -235,7 +235,7 @@ function setupRealtimeConnection(
     }
   }
 
-  function handleNewMessage(message: Message) {
+  function applyMessage(message: Message, preserveLastMessageAt: boolean) {
     if (isRecovering || !isCurrentSession()) {
       return;
     }
@@ -253,7 +253,17 @@ function setupRealtimeConnection(
       connection.isCurrent,
     );
 
-    updateDirectMessagesCache(queryClient, message, connection.isCurrent);
+    updateDirectMessagesCache(queryClient, message, connection.isCurrent, {
+      preserveLastMessageAt,
+    });
+  }
+
+  function handleNewMessage(message: Message) {
+    applyMessage(message, false);
+  }
+
+  function handleUpdatedMessage(message: Message) {
+    applyMessage(message, true);
   }
 
   socket.on("connect", handleConnect);
@@ -261,6 +271,7 @@ function setupRealtimeConnection(
   socket.on("connect_error", handleConnectError);
   socket.on("exception", handleException);
   socket.on("message:new", handleNewMessage);
+  socket.on("message:updated", handleUpdatedMessage);
 
   setStatus("connecting");
   socket.connect();
@@ -278,6 +289,7 @@ function setupRealtimeConnection(
     socket.off("connect_error", handleConnectError);
     socket.off("exception", handleException);
     socket.off("message:new", handleNewMessage);
+    socket.off("message:updated", handleUpdatedMessage);
 
     disposeSocket();
     setStatus("offline");

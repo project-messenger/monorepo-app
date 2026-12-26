@@ -89,6 +89,13 @@ export interface ServerToClientEvents {
    * `message:sync`. An older or repeated number is not a gap.
    */
   'message:new': (message: Message) => void;
+  /**
+   * A message changed: edited or soft-deleted (KAN-148, KAN-153). The full
+   * current state is sent, with `editedAt` or `deletedAt` set and empty
+   * `text` for a deleted message. Sent after the HTTP mutation commits to the
+   * conversation room, including the author's other tabs.
+   */
+  'message:updated': (message: Message) => void;
   /** A user started or stopped typing in a conversation (KAN-142). */
   'typing:changed': (payload: TypingChangedPayload) => void;
   'notification:changed': (change: NotificationChanged) => void;
