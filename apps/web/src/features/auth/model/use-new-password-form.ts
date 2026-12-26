@@ -5,12 +5,17 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 
-import { sessionQueryKey, useAuthControllerResetPassword } from "@/shared/api";
+import {
+  sessionQueryKey,
+  useAuthControllerResetPassword,
+  type User,
+} from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
 import { AUTH_TOAST_OPTIONS } from "../config/auth";
 import { passwordResetCopy } from "../config/password-reset";
 import { clearSession } from "./handle-expired-session";
+import { storeSessionUser } from "./store-session-user";
 import { newPasswordResolver } from "./schemas";
 import type { NewPasswordData, NewPasswordFormValues } from "./schemas";
 import {
@@ -75,6 +80,10 @@ export function useNewPasswordForm(token: string) {
         });
         if (requestId !== requestGeneration.current) return;
 
+        const previousSessionUser = queryClient.getQueryData<User | null>(
+          sessionQueryKey,
+        );
+
         // The token may belong to another account than the one signed in in
         // this browser. Recheck /me before deciding whether to clear the local
         // session and send the user to login.
@@ -85,12 +94,22 @@ export function useNewPasswordForm(token: string) {
         if (requestId !== requestGeneration.current) return;
 
         const sessionState = queryClient.getQueryState(sessionQueryKey);
-        const sessionUser = queryClient.getQueryData(sessionQueryKey);
+        const sessionUser = queryClient.getQueryData<User | null>(
+          sessionQueryKey,
+        );
         if (sessionState?.error != null || sessionUser === undefined) {
+          // После reset нельзя оставлять приватный кэш доступным, если
+          // текущую сессию не удалось подтвердить через /me.
+          await clearSession(queryClient);
+          if (requestId !== requestGeneration.current) return;
           setCompletionState("session-check-failed");
           return;
         }
         if (sessionUser !== null) {
+          if (previousSessionUser?.id !== sessionUser.id) {
+            await storeSessionUser(queryClient, sessionUser);
+            if (requestId !== requestGeneration.current) return;
+          }
           setCompletionState("active-session");
           return;
         }
