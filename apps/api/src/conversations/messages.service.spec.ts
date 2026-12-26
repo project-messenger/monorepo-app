@@ -1776,27 +1776,34 @@ describe('MessagesService', () => {
       expect(writes()).toEqual([]);
     });
 
-    it('does not preserve a legacy saved-copy token that has no stored mention row', async () => {
+    it('keeps a legacy saved-copy token as literal text on edit without creating a mention', async () => {
       const current = authored('2', {
         parentId: 'm-1',
         text: `Hi ${token(outsider)}`,
         savedFromConversationId: sourceConversationId,
         savedFromMessageId: '7',
       });
-      const messages = service([[selfConversation], [current], [], []]);
+      const newText = `Hello ${token(outsider)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [selfConversation],
+        [current],
+        [],
+        [],
+        [{ lastSeq: '4' }],
+        [edited],
+      ]);
 
-      const error = await errorOf(
-        messages.edit(
-          sender,
-          conversationId,
-          current.id,
-          `Hello ${token(outsider)}`,
-        ),
-      );
-
-      expect(error).toBeInstanceOf(HttpException);
-      expect((error as HttpException).getStatus()).toBe(400);
-      expect(writes()).toEqual([]);
+      expect(
+        await messages.edit(sender, conversationId, current.id, newText),
+      ).toEqual(asMessage(edited));
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
     });
 
     it('does not emit removed to a mention recipient who lost access on edit', async () => {

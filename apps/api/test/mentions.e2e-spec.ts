@@ -640,19 +640,40 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
       ).toEqual([]);
       expect((await notifications(ann).expect(200)).body).toEqual([]);
 
-      // The legacy token is not a stored mention of the copy either: an edit
-      // cannot turn it into a mention or reveal a user name from another chat.
-      const rejected = await edit(
+      // The legacy token is not a stored mention of the copy: an edit keeps it
+      // as literal text without turning it into a mention or revealing a name.
+      const updated = await edit(
         owner,
         selfId,
         ack.message.id,
         `Hello ${mention(ann.id)}`,
+      ).expect(200);
+      expect(updated.body).toMatchObject({
+        text: `Hello ${mention(ann.id)}`,
+        mentions: [],
+      });
+      expect(
+        await db
+          .select({ userId: messageMentions.userId })
+          .from(messageMentions)
+          .where(eq(messageMentions.messageId, ack.message.id)),
+      ).toEqual([]);
+      expect((await notifications(ann).expect(200)).body).toEqual([]);
+      const rejected = await edit(
+        owner,
+        selfId,
+        ack.message.id,
+        `Hello ${mention(bob.id)}`,
       ).expect(400);
       expect(rejected.body).toMatchObject({ errorCode: 'validation_failed' });
       const list = await history(owner, selfId).expect(200);
       expect(
         (list.body as { messages: MessageBody[] }).messages[0],
-      ).toMatchObject({ id: ack.message.id, mentions: [] });
+      ).toMatchObject({
+        id: ack.message.id,
+        text: `Hello ${mention(ann.id)}`,
+        mentions: [],
+      });
     });
 
     it('keeps copied mentions on a saved-copy edit after the source message is deleted', async () => {

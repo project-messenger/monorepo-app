@@ -310,11 +310,24 @@ export class MessagesService {
           conversation.kind === 'self' && storedMentionIds.length > 0
             ? storedMentionSet
             : undefined;
+        // Tokens already in a self-chat message without stored rows (legacy
+        // messages or copies of legacy messages) may stay as literal text on
+        // edit. They never become mentions, gain names or create
+        // notifications; newly added tokens are still validated as usual.
+        const literalMentionIds =
+          conversation.kind === 'self'
+            ? new Set(
+                extractMentionUserIds(current.text).filter(
+                  (id) => !storedMentionSet.has(id),
+                ),
+              )
+            : undefined;
         const resolvedMentions = await this.resolveMentions(
           tx,
           conversationId,
           text,
           preservedMentionIds,
+          literalMentionIds,
         );
         if (resolvedMentions === null) throw invalidMentionsError();
         const newMentionSet = new Set(resolvedMentions.map(({ id }) => id));
@@ -1154,14 +1167,17 @@ export class MessagesService {
    * Every mentioned user must exist and be able to read the conversation now
    * (the same rule as conversation-access.ts), except ids in `preservedIds`:
    * stored mentions of a saved copy in a self chat stay without re-checking
-   * conversation access (only existing users are kept). `null` means at least
-   * one token names an unknown or inaccessible user.
+   * conversation access (only existing users are kept). Ids in `literalIds`
+   * that are not accessible are left as literal text without becoming
+   * mentions. `null` means at least one token names an unknown or inaccessible
+   * user and is not an allowed literal token.
    */
   private async resolveMentions(
     db: Database | Transaction,
     conversationId: string,
     text: string,
     preservedIds?: ReadonlySet<string>,
+    literalIds?: ReadonlySet<string>,
   ): Promise<ResolvedMention[] | null> {
     const ids = extractMentionUserIds(text);
     if (ids.length === 0) return [];
@@ -1181,8 +1197,8 @@ export class MessagesService {
     for (const id of ids) {
       const user = byId.get(id);
       if (!user) {
-        if (!preservedIds?.has(id)) return null;
-        continue;
+        if (preservedIds?.has(id) || literalIds?.has(id)) continue;
+        return null;
       }
       resolved.push(user);
     }
