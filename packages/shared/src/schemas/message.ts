@@ -182,7 +182,8 @@ function findClosingFence(text: string, from: number, run: number): number {
 /**
  * The index of the closing backtick run after `from`, or `-1`. An inline code
  * span closes with a run of exactly the same length and cannot cross a
- * paragraph break (a blank line) or the start of a fenced code block.
+ * paragraph break (a blank line), the start of a fenced code block or a new
+ * list item.
  */
 function findClosingInlineBackticks(
   text: string,
@@ -195,7 +196,8 @@ function findClosingInlineBackticks(
       const nextLine = index + 1;
       if (
         isBlankLineAt(text, nextLine) ||
-        isFenceOpeningAtLine(text, nextLine)
+        isFenceOpeningAtLine(text, nextLine) ||
+        isListItemStartAtLine(text, nextLine)
       ) {
         return -1;
       }
@@ -234,6 +236,32 @@ function isFenceOpeningAtLine(text: string, lineStart: number): boolean {
   let run = 1;
   while (text[index + run] === "`") run += 1;
   return isFenceOpening(text, index, run);
+}
+
+/**
+ * Whether the line at `lineStart` starts a Markdown list item: up to three
+ * spaces, a bullet (`-`, `+`, `*`) or an ordered marker (`1.`, `1)`), and a
+ * space or tab after it.
+ */
+function isListItemStartAtLine(text: string, lineStart: number): boolean {
+  let index = lineStart;
+  while (index - lineStart < 3 && text[index] === " ") index += 1;
+  const marker = text[index];
+  if (marker === "-" || marker === "+" || marker === "*") {
+    index += 1;
+  } else if (marker !== undefined && /[0-9]/.test(marker)) {
+    let digits = 0;
+    while (digits < 9 && /[0-9]/.test(text[index + digits] ?? "")) {
+      digits += 1;
+    }
+    if (digits === 0) return false;
+    const delimiter = text[index + digits];
+    if (delimiter !== "." && delimiter !== ")") return false;
+    index += digits + 1;
+  } else {
+    return false;
+  }
+  return text[index] === " " || text[index] === "\t";
 }
 
 /**

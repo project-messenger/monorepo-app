@@ -60,6 +60,36 @@ test("stops an inline backtick before a fenced code block", () => {
   assert.deepEqual(extractMentionUserIds(text), [ann]);
 });
 
+test("finds mentions in every item of bullet and ordered lists", () => {
+  assert.deepEqual(
+    extractMentionUserIds(`- first <@${ann}>\n- second <@${bob}>`),
+    [ann, bob],
+  );
+  assert.deepEqual(
+    extractMentionUserIds(`1. first <@${ann}>\n2. second <@${bob}>`),
+    [ann, bob],
+  );
+});
+
+test("stops an inline code span at a new list item", () => {
+  const bullet = `- Здесь случайно осталась \`\n- Привет, <@${ann}>, смотри \`пример\``;
+  assert.deepEqual(extractMentionUserIds(bullet), [ann]);
+  const numbered = `1. Здесь случайно осталась \`\n2. Привет, <@${ann}>, смотри \`пример\``;
+  assert.deepEqual(extractMentionUserIds(numbered), [ann]);
+});
+
+test("stops an inline code span at CommonMark list markers", () => {
+  for (const marker of ["-", "+", "*", "1.", "1)"]) {
+    const text = `${marker} stray \`\n${marker} <@${ann}> \`code\``;
+    assert.deepEqual(extractMentionUserIds(text), [ann]);
+  }
+});
+
+test("keeps an inline code span within one list item across a continuation line", () => {
+  const text = `- \`multi\n  line <@${bob}>\` <@${ann}>\n- <@${bob}>`;
+  assert.deepEqual(extractMentionUserIds(text), [ann, bob]);
+});
+
 test("consumes a closing fence run longer than the opening run", () => {
   const text = [
     "```text",
