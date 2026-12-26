@@ -65,15 +65,17 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
         <Logo />
       </NextLink>
 
-      <NavigationItem
-        render={<NextLink href={ROUTES.HOME} />}
-        variant={isSamePath(pathname, ROUTES.HOME) ? "selected" : "default"}
-        className="shrink-0 pl-2"
-        onClick={onNavigate}
-      >
-        <HouseIcon aria-hidden />
-        Главная
-      </NavigationItem>
+      <nav aria-label="Общая навигация" className="shrink-0">
+        <NavigationItem
+          render={<NextLink href={ROUTES.HOME} />}
+          variant={isSamePath(pathname, ROUTES.HOME) ? "selected" : "default"}
+          className="shrink-0 pl-2"
+          onClick={onNavigate}
+        >
+          <HouseIcon aria-hidden />
+          Главная
+        </NavigationItem>
+      </nav>
 
       <WorkspaceSwitcherMenu
         workspaces={workspaces}

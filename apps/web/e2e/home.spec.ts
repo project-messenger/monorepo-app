@@ -75,6 +75,7 @@ for (const [name, viewport] of Object.entries(AUTH_VIEWPORTS)) {
 }
 
 test("home remains available after selecting a workspace", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-24T12:00:00"));
   await page.setViewportSize(AUTH_VIEWPORTS.mobile);
   await page.route("**/api/auth/me", (route) => route.fulfill({ json: user }));
   await page.route("**/api/workspaces", (route) =>

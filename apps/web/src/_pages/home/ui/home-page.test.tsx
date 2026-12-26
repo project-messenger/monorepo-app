@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "@/features/auth";
 import { sessionQueryKey } from "@/shared/api";
@@ -21,9 +21,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("HomePage", () => {
+  afterEach(() => vi.useRealTimers());
   it.each([[], [{ id: "studio", name: "Studio", role: "member" }]])(
     "shows cached session and static metrics independently of workspaces (%j)",
     async (...workspaces) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 26, 12));
       let sessionRequests = 0;
       server.use(
         http.get(`${API_URL}/api/auth/me`, () => {

@@ -15,16 +15,9 @@ import {
 import { metrics } from "../config/metrics";
 import { useCurrentDate } from "../model/use-current-date";
 
-const dateFormatter = new Intl.DateTimeFormat("ru-RU", {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-});
-
 function HomeContent() {
   const session = useAuth();
-  const date = dateFormatter.format(useCurrentDate());
-  const formattedDate = date.charAt(0).toUpperCase() + date.slice(1);
+  const { date, greeting } = useCurrentDate();
 
   return (
     <div className="flex min-h-svh min-w-0 flex-col bg-background text-foreground lg:flex-row">
@@ -38,10 +31,10 @@ function HomeContent() {
               variant="heading-page"
               className="wrap-anywhere"
             >
-              Добрый день, {session.data?.name}
+              {greeting}, {session.data?.name}
             </Typography>
             <Typography className="mt-2 text-muted-foreground">
-              {formattedDate} · Все ваши проекты в одном месте
+              {date} · Все ваши проекты в одном месте
             </Typography>
           </header>
           <div className="mt-8 grid gap-[1.375rem] xl:grid-cols-3">

@@ -178,7 +178,12 @@ describe("WorkspaceSidebar", () => {
     mockApi();
     pathname = path;
     renderSidebar(true);
-    const home = await screen.findByRole("link", { name: "Главная" });
+    const navigation = screen.getByRole("navigation", {
+      name: "Общая навигация",
+    });
+    const home = await within(navigation).findByRole("link", {
+      name: "Главная",
+    });
     expect(home).toHaveAttribute("aria-current", "page");
     expect(home).toHaveAttribute("data-variant", "selected");
   });
