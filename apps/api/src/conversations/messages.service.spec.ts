@@ -1375,6 +1375,19 @@ describe('MessagesService', () => {
       },
     );
 
+    it('answers read_only before validating mentions in a read-only DM', async () => {
+      const messages = service([[conversation], [], []]);
+
+      expect(
+        await messages.send(sender, {
+          ...payload,
+          text: `Hi ${token(mentioned)}`,
+        }),
+      ).toEqual({ ok: false, error: 'read_only' });
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(3);
+    });
+
     it('copies stored mentions of a saved source without re-checking access or notifying', async () => {
       const sourceText = `Original ${token(mentioned)} ${token(outsider)}`;
       const saved = authored('4', {

@@ -364,7 +364,7 @@ export type Message = z.infer<typeof MessageSchema>;
  *   in its workspace; or `savedFrom` points to a source conversation or
  *   message the user cannot read. One answer for all.
  * - `read_only`: the other person has left the workspace; the conversation
- *   can be read, not written to.
+ *   can be read, not written to. Checked before mention validation.
  * - `unavailable`: the server failed (the database is down). Retry with the
  *   same `clientId`: it never makes a duplicate.
  */

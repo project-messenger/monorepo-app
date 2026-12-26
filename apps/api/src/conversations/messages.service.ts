@@ -912,6 +912,13 @@ export class MessagesService {
       if (!parent) return { ok: false, error: 'invalid_payload' };
     }
 
+    // A direct conversation is read-only once the other person has left the
+    // workspace (ADR-0019). Checked before mentions: a mention of the removed
+    // participant must still answer read_only, not invalid_payload.
+    if (!(await this.canWriteConversation(tx, conversation, userId))) {
+      return { ok: false, error: 'read_only' };
+    }
+
     // Mentions (KAN-154): only participants with access to this conversation
     // may be mentioned. A saved copy takes the source message's stored mention
     // rows, not tokens re-parsed from its text (legacy messages without rows
@@ -923,12 +930,6 @@ export class MessagesService {
       (await this.resolveMentions(tx, conversationId, messageText));
     if (resolvedMentions === null) {
       return { ok: false, error: 'invalid_payload' };
-    }
-
-    // A direct conversation is read-only once the other person has left the
-    // workspace (ADR-0019).
-    if (!(await this.canWriteConversation(tx, conversation, userId))) {
-      return { ok: false, error: 'read_only' };
     }
 
     // `clock_timestamp()`, not `now()`: `now()` is when the transaction

@@ -82,6 +82,13 @@ test("closes a fenced block only with a closing fence line", () => {
   assert.deepEqual(extractMentionUserIds(text), [ann]);
 });
 
+test("closes a fenced block with trailing tabs or CRLF line endings", () => {
+  const tab = ["```text", `x <@${ann}>`, "```\t", `<@${bob}>`].join("\n");
+  assert.deepEqual(extractMentionUserIds(tab), [bob]);
+  const crlf = ["```text", `x <@${ann}>`, "```", `<@${bob}>`].join("\r\n");
+  assert.deepEqual(extractMentionUserIds(crlf), [bob]);
+});
+
 test("respects CommonMark backslash escapes before backticks", () => {
   // One backslash escapes the backtick, so the mention is outside code.
   assert.deepEqual(

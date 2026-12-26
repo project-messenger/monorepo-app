@@ -270,6 +270,57 @@ describe('InvitationsService', () => {
     ).toMatchObject({ status: 404 });
   });
 
+  it('cancel emits removed with the notification id when there was a row', async () => {
+    const invitations = service([
+      ...signedInAs('owner'),
+      [{ id: 'notification-1', recipientId: 'user-bob' }],
+      [{ email: invitation.email }],
+    ]);
+    const emit = vi.spyOn(realtime, 'emitNotificationChanged');
+
+    await invitations.cancel(inviter.id, workspace.id, invitation.id);
+
+    expect(emit).toHaveBeenCalledExactlyOnceWith('user-bob', {
+      kind: 'removed',
+      type: 'workspace_invitation',
+      notificationId: 'notification-1',
+      invitationId: invitation.id,
+    });
+  });
+
+  it('cancel emits removed with a null notification id to a verified recipient without a row', async () => {
+    const invitations = service([
+      ...signedInAs('owner'),
+      [],
+      [{ email: invitation.email }],
+      [{ id: 'user-bob' }],
+    ]);
+    const emit = vi.spyOn(realtime, 'emitNotificationChanged');
+
+    await invitations.cancel(inviter.id, workspace.id, invitation.id);
+
+    expect(emit).toHaveBeenCalledExactlyOnceWith('user-bob', {
+      kind: 'removed',
+      type: 'workspace_invitation',
+      notificationId: null,
+      invitationId: invitation.id,
+    });
+  });
+
+  it('cancel does not emit when there is no notification row and no verified account', async () => {
+    const invitations = service([
+      ...signedInAs('owner'),
+      [],
+      [{ email: invitation.email }],
+      [],
+    ]);
+    const emit = vi.spyOn(realtime, 'emitNotificationChanged');
+
+    await invitations.cancel(inviter.id, workspace.id, invitation.id);
+
+    expect(emit).not.toHaveBeenCalled();
+  });
+
   describe('accept', () => {
     // takeInvitation(): the invitation's workspace, the locked workspace row,
     // its notification, the deleted invitation.

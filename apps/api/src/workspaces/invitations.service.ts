@@ -273,7 +273,7 @@ export class InvitationsService {
     workspaceId: string,
     invitationId: string,
   ): Promise<void> {
-    const notification = await this.db.transaction(async (tx) => {
+    const recipient = await this.db.transaction(async (tx) => {
       const { role } = await lockMembership(tx, userId, workspaceId);
       if (!canManageInvitations(role)) throw memberForbidden();
       const [notification] = await tx
@@ -286,15 +286,31 @@ export class InvitationsService {
       const [deleted] = await tx
         .delete(invitations)
         .where(inWorkspace(workspaceId, invitationId))
-        .returning({ id: invitations.id });
+        .returning({ email: invitations.email });
       if (!deleted) throw invitationNotFound();
-      return notification;
+      if (notification) {
+        return {
+          recipientId: notification.recipientId,
+          notificationId: notification.id,
+        };
+      }
+      // No notification row: the invitation was created before the email was
+      // verified. Find the now verified account to refresh its open tabs too.
+      const [verified] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(
+          and(eq(users.email, deleted.email), isNotNull(users.emailVerifiedAt)),
+        );
+      return verified
+        ? { recipientId: verified.id, notificationId: null }
+        : undefined;
     });
-    if (notification) {
-      this.realtime.emitNotificationChanged(notification.recipientId, {
+    if (recipient) {
+      this.realtime.emitNotificationChanged(recipient.recipientId, {
         kind: 'removed',
         type: 'workspace_invitation',
-        notificationId: notification.id,
+        notificationId: recipient.notificationId,
         invitationId,
       });
     }

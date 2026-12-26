@@ -414,6 +414,24 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
       expect(valid.mentions).toEqual([{ userId: ann.id, name: 'Ann Member' }]);
       expect(await annTab.waitFor('message:new')).toEqual(valid);
     });
+
+    it('answers read_only before mention validation in a read-only DM', async () => {
+      const dmId = await openDm(ann);
+      const ownerTab = await socketOf(owner);
+      await http(owner)
+        .delete(`/api/workspaces/${workspaceId}/members/${ann.id}`)
+        .expect(204);
+
+      expect(await send(ownerTab, dmId, `Hi ${mention(ann.id)}`)).toEqual({
+        ok: false,
+        error: 'read_only',
+      });
+      expect((await history(owner, dmId).expect(200)).body).toMatchObject({
+        messages: [],
+        lastChangeSeq: '0',
+      });
+      await notifications(ann).expect(200, []);
+    });
   });
 
   describe('editing, deleting and idempotency', () => {

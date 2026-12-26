@@ -276,7 +276,8 @@ with the user's current display name, ordered by tokens in the text; it is loade
 On `message:send` and `edit`, mentioned users are validated inside the message transaction by
 `findAccessibleUsers()` (`conversation-access.ts`), which applies the same `accessibilityFilter` as reading the
 conversation to all mentioned ids in one query. An unknown id or a user without current access rejects the send with
-`invalid_payload` and an edit with `400 validation_failed` (path `text`). Duplicate tokens of one user collapse into
+`invalid_payload` and an edit with `400 validation_failed` (path `text`); in a read-only DM send checks `read_only`
+before mention validation. Duplicate tokens of one user collapse into
 one mention; self-mention is stored but creates no notification. A saved copy in a self chat uses its copied source
 text instead of the client text and copies the source message's stored `message_mentions` rows, not tokens re-parsed
 from its text: a legacy source without rows yields a copy with `mentions: []`. Mention names are read from `users`
@@ -309,8 +310,9 @@ conversation (losing access to a closed channel or workspace hides it; the notif
 `PATCH /api/notifications/:id/read` checks ownership, returns the first read time and emits the type-specific `read`
 event only on the first read (a repeated PATCH returns the original `readAt` without another event); invitation
 create/cancel/decline/accept/revoke events also carry `type: workspace_invitation` and the notification id. Accept and
-decline always emit `removed` for the user's other tabs; `notificationId` is `null` when the invitation had no
-notification row (it was created before the recipient verified their email).
+decline always emit `removed` for the user's other tabs; cancel emits it to the verified account with the invitation's
+email, including when the invitation was created before verification and has no notification row. `notificationId` is
+`null` when the invitation had no notification row.
 
 ## Rate limiting
 
