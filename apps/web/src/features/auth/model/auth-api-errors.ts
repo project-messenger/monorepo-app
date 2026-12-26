@@ -2,10 +2,9 @@ import { ApiError } from "@/shared/api";
 
 import { authErrorMessage } from "./error-messages";
 
-// Тексты ошибок ответа бэкенда для форм входа и регистрации: статусные сообщения
-// под кнопкой отправки и ошибки отдельных полей из 400 validation_failed.
-// `error.body.message` сюда никогда не попадает — это английский текст
-// для разработчиков, пользователю показываем только свои строки.
+// Общие помощники для ошибок auth API: читают только errorCode и ошибки полей.
+// `error.body.message` сюда никогда не попадает — это технический текст сервера,
+// пользователю показываем только свои строки.
 
 type ErrorBody = {
   message?: string;
@@ -21,7 +20,7 @@ function errorCodeOf(error: unknown): string | undefined {
 
 type ValidationIssue = Parameters<typeof authErrorMessage>[0];
 
-// Поля формы регистрации, для которых бэкенд присылает ошибки в теле 400.
+// Поля auth-форм, для которых бэкенд присылает ошибки в теле 400.
 const authFields = ["name", "email", "password"] as const;
 
 type AuthField = (typeof authFields)[number];

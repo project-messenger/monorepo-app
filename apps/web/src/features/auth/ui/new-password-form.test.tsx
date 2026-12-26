@@ -1,0 +1,594 @@
+import { Activity } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { AuthProvider, rateLimitedErrorMessage } from "@/features/auth";
+import { sessionQueryKey } from "@/shared/api";
+import { server } from "@/shared/api/mocks/node";
+import { API_URL } from "@/shared/config";
+
+import { NewPasswordForm } from "./new-password-form";
+
+const { routerReplace, toastError, toastSuccess } = vi.hoisted(() => ({
+  routerReplace: vi.fn(),
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: routerReplace }),
+  usePathname: () => "/reset-password",
+}));
+
+vi.mock("sonner", () => ({
+  toast: { error: toastError, success: toastSuccess },
+}));
+
+const resetPasswordUrl = `${API_URL}/api/auth/reset-password`;
+const meUrl = `${API_URL}/api/auth/me`;
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+function renderForm(
+  token = "test-token",
+  queryClient = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  }),
+  sessionHandler = http.get(meUrl, () =>
+    HttpResponse.json(
+      { statusCode: 401, message: "Unauthorized" },
+      { status: 401 },
+    ),
+  ),
+) {
+  server.use(sessionHandler);
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <NewPasswordForm token={token} />
+        </AuthProvider>
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+describe("NewPasswordForm", () => {
+  it("shows a required-field error", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(await screen.findByText("Введите пароль")).toBeInTheDocument();
+    expect(screen.getByLabelText("Новый пароль")).toHaveAccessibleDescription(
+      "Введите пароль",
+    );
+  });
+
+  it("applies the registration minimum length to a new password", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByLabelText("Новый пароль"), "short");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(
+      await screen.findByText("Пароль: минимум 8 симв."),
+    ).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText("Новый пароль"));
+    await user.type(screen.getByLabelText("Новый пароль"), "password1");
+    expect(
+      screen.queryByText("Пароль: минимум 8 симв."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("submits the token from the URL together with the password", async () => {
+    const user = userEvent.setup();
+    const requestBody = vi.fn();
+    server.use(
+      http.post(resetPasswordUrl, async ({ request }) => {
+        requestBody(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    });
+    queryClient.setQueryData(["private-projects"], ["private-project"]);
+    renderForm("token-from-email-link", queryClient);
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() =>
+      expect(requestBody).toHaveBeenCalledWith({
+        token: "token-from-email-link",
+        password: "newpassword1",
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Пароль изменён. Войдите с новым паролем.",
+      { duration: 5000, closeButton: true },
+    );
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+    expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+  });
+
+  it("keeps another active account session and offers to return to the app", async () => {
+    const user = userEvent.setup();
+    const activeSessionUser = {
+      id: "user-2",
+      email: "another@example.com",
+      name: "Another User",
+    };
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, activeSessionUser);
+    queryClient.setQueryData(["private-projects"], ["private-project"]);
+    renderForm(
+      "account-a-reset-token",
+      queryClient,
+      http.get(meUrl, () => HttpResponse.json(activeSessionUser)),
+    );
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Пароль для аккаунта из письма изменён. Текущая сессия осталась активной.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Вернуться в приложение" }),
+    ).toHaveAttribute("href", "/overview");
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(
+      activeSessionUser,
+    );
+    expect(queryClient.getQueryData(["private-projects"])).toEqual([
+      "private-project",
+    ]);
+  });
+
+  it("offers an explicit login action when the session check fails", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    renderForm(
+      "account-reset-token",
+      queryClient,
+      http.get(meUrl, () =>
+        HttpResponse.json({ message: "Internal error" }, { status: 500 }),
+      ),
+    );
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Пароль изменён. Продолжите в приложение или войдите снова.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Вернуться в приложение" }),
+    ).toHaveAttribute("href", "/overview");
+    expect(
+      screen.getByRole("link", { name: "Вернуться ко входу" }),
+    ).toHaveAttribute("href", "/login");
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+
+  it("disables the password field and submit button while the request is pending", async () => {
+    const user = userEvent.setup();
+    let releaseRequest: () => void = () => {};
+    const requestGate = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    server.use(
+      http.post(resetPasswordUrl, async () => {
+        await requestGate;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderForm();
+
+    const passwordInput = screen.getByLabelText("Новый пароль");
+    await user.type(passwordInput, "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    const pendingButton = await screen.findByRole("button", {
+      name: "Сохраняем…",
+    });
+    expect(passwordInput).toBeDisabled();
+    expect(pendingButton).toBeDisabled();
+
+    releaseRequest();
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+  });
+
+  it("keeps the form disabled while the session is rechecked", async () => {
+    const user = userEvent.setup();
+    let releaseSessionCheck: () => void = () => {};
+    const sessionCheckGate = new Promise<void>((resolve) => {
+      releaseSessionCheck = resolve;
+    });
+    const sessionCheckStarted = vi.fn();
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData(sessionQueryKey, {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    });
+    renderForm(
+      "test-token",
+      queryClient,
+      http.get(meUrl, async () => {
+        sessionCheckStarted();
+        await sessionCheckGate;
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+
+    const passwordInput = screen.getByLabelText("Новый пароль");
+    await user.type(passwordInput, "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() => expect(sessionCheckStarted).toHaveBeenCalledOnce());
+    expect(passwordInput).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Сохраняем…" })).toBeDisabled();
+
+    releaseSessionCheck();
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+  });
+
+  it("cancels the pre-reset session request before checking the new session", async () => {
+    const user = userEvent.setup();
+    let releaseOldSessionRequest: () => void = () => {};
+    let markOldResponseReturned: () => void = () => {};
+    const oldSessionGate = new Promise<void>((resolve) => {
+      releaseOldSessionRequest = resolve;
+    });
+    const oldResponseReturned = new Promise<void>((resolve) => {
+      markOldResponseReturned = resolve;
+    });
+    let sessionRequestCount = 0;
+    const oldSessionUser = {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    };
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    renderForm(
+      "test-token",
+      queryClient,
+      http.get(meUrl, async () => {
+        sessionRequestCount += 1;
+        if (sessionRequestCount === 1) {
+          await oldSessionGate;
+          markOldResponseReturned();
+          return HttpResponse.json(oldSessionUser);
+        }
+        return HttpResponse.json(
+          { statusCode: 401, message: "Unauthorized" },
+          { status: 401 },
+        );
+      }),
+    );
+
+    await vi.waitFor(() => expect(sessionRequestCount).toBe(1));
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() => expect(sessionRequestCount).toBe(2));
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+
+    releaseOldSessionRequest();
+    await oldResponseReturned;
+    expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+  });
+
+  it.each(["success", "invalid reset token"] as const)(
+    "ignores a late %s response after the page is left",
+    async (responseType) => {
+      const user = userEvent.setup();
+      let releaseRequest: () => void = () => {};
+      let markResponseSent: () => void = () => {};
+      const requestGate = new Promise<void>((resolve) => {
+        releaseRequest = resolve;
+      });
+      const responseSent = new Promise<void>((resolve) => {
+        markResponseSent = resolve;
+      });
+      const requestStarted = vi.fn();
+      let sessionRequestCount = 0;
+      const previousSession = {
+        id: "user-before-reset",
+        email: "before@example.com",
+        name: "Before Reset",
+      };
+      const newSession = {
+        id: "user-after-login",
+        email: "after@example.com",
+        name: "After Login",
+      };
+      server.use(
+        http.post(resetPasswordUrl, async () => {
+          requestStarted();
+          await requestGate;
+          markResponseSent();
+          return responseType === "success"
+            ? new HttpResponse(null, { status: 204 })
+            : HttpResponse.json(
+                {
+                  statusCode: 400,
+                  errorCode: "invalid_reset_token",
+                  message: "Internal reset token details",
+                },
+                { status: 400 },
+              );
+        }),
+        http.get(meUrl, () => {
+          sessionRequestCount += 1;
+          if (sessionRequestCount === 1) {
+            return HttpResponse.json(previousSession);
+          }
+          return HttpResponse.json(
+            { statusCode: 401, message: "Unauthorized" },
+            { status: 401 },
+          );
+        }),
+      );
+
+      const queryClient = new QueryClient({
+        defaultOptions: { mutations: { retry: false } },
+      });
+      queryClient.setQueryData(["private-projects"], ["private-project"]);
+      const tree = (mode: "visible" | "hidden") => (
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <Activity mode={mode}>
+              <NewPasswordForm token="test-token" />
+            </Activity>
+          </AuthProvider>
+        </QueryClientProvider>
+      );
+
+      const { rerender } = render(tree("visible"));
+      await vi.waitFor(() =>
+        expect(queryClient.getQueryData(sessionQueryKey)).toEqual(
+          previousSession,
+        ),
+      );
+      expect(sessionRequestCount).toBe(1);
+      await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+      await user.click(
+        screen.getByRole("button", { name: "Сохранить пароль" }),
+      );
+      await vi.waitFor(() => expect(requestStarted).toHaveBeenCalledOnce());
+
+      rerender(tree("hidden"));
+      // Simulate signing in as another user while the old reset request is
+      // still pending. If its late success is handled, session invalidation
+      // will call /me again and the configured 401 will clear this session.
+      queryClient.setQueryData(sessionQueryKey, newSession);
+      releaseRequest();
+      await responseSent;
+      await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      rerender(tree("visible"));
+      await vi.waitFor(() =>
+        expect(screen.getByLabelText("Новый пароль")).toHaveValue(""),
+      );
+
+      expect(routerReplace).not.toHaveBeenCalled();
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(toastError).not.toHaveBeenCalled();
+      expect(sessionRequestCount).toBe(1);
+      expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSession);
+      expect(queryClient.getQueryData(["private-projects"])).toEqual([
+        "private-project",
+      ]);
+    },
+  );
+
+  it("clears the new password when restored from a hidden Activity", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const tree = (mode: "visible" | "hidden") => (
+      <QueryClientProvider client={queryClient}>
+        <Activity mode={mode}>
+          <NewPasswordForm token="test-token" />
+        </Activity>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(tree("visible"));
+    const passwordInput = screen.getByLabelText("Новый пароль");
+    await user.type(passwordInput, "private-password123");
+    expect(passwordInput).toHaveValue("private-password123");
+
+    rerender(tree("hidden"));
+    rerender(tree("visible"));
+
+    await vi.waitFor(() => expect(passwordInput).toHaveValue(""));
+  });
+
+  it("replaces an invalid reset link without showing a generic error toast", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(resetPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            errorCode: "invalid_reset_token",
+            message: "Internal reset token details",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderForm("expired-token");
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/reset-password"),
+    );
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("shows a specific message when the server rate limit is reached", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(resetPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 429,
+            errorCode: "rate_limited",
+            message: "Internal rate limit details",
+          },
+          { status: 429 },
+        ),
+      ),
+    );
+    renderForm();
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(rateLimitedErrorMessage, {
+        duration: 5000,
+        closeButton: true,
+      }),
+    );
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalledWith(
+      "Не удалось изменить пароль. Попробуйте ещё раз",
+      { duration: 5000, closeButton: true },
+    );
+  });
+
+  it("shows server password validation errors next to the field", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(resetPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 400,
+            errorCode: "validation_failed",
+            message: "Internal password validation details",
+            errors: [{ path: "password", code: "too_small", minimum: 8 }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderForm();
+
+    const passwordInput = screen.getByLabelText("Новый пароль");
+    await user.type(passwordInput, "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(
+      await screen.findByText("Пароль: минимум 8 симв."),
+    ).toBeInTheDocument();
+    expect(passwordInput).toHaveValue("newpassword1");
+    expect(toastError).not.toHaveBeenCalled();
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+
+  it("uses a generic toast for forbidden-origin and network failures", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(resetPasswordUrl, () =>
+        HttpResponse.json(
+          {
+            statusCode: 403,
+            errorCode: "origin_refused",
+            message: "Trusted origin configuration details",
+          },
+          { status: 403 },
+        ),
+      ),
+    );
+    renderForm();
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Не удалось изменить пароль. Попробуйте ещё раз",
+        { duration: 5000, closeButton: true },
+      ),
+    );
+    expect(routerReplace).not.toHaveBeenCalled();
+
+    server.use(http.post(resetPasswordUrl, () => HttpResponse.error()));
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
+  });
+});

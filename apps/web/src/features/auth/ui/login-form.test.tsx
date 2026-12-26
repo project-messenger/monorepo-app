@@ -58,6 +58,16 @@ describe("LoginForm", () => {
     ).toHaveAttribute("type", "email");
   });
 
+  it("ссылка восстановления ведёт на экран запроса письма", () => {
+    setup(<LoginForm onAuthenticated={vi.fn()} onEmailNotVerified={vi.fn()} />);
+
+    expect(
+      screen.getByRole("link", {
+        name: /Отправить ссылку для сброса пароля/,
+      }),
+    ).toHaveAttribute("href", "/forgot-password");
+  });
+
   it("при успешном входе зовёт onAuthenticated с пользователем", async () => {
     const user = userEvent.setup();
     server.use(

@@ -7,16 +7,18 @@ function AuthHeader({
   description,
 }: {
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-4 not-last:mb-10">
       <Typography as="h1" variant="heading-auth">
         {title}
       </Typography>
-      <Typography variant="body-landing" className="text-muted-foreground">
-        {description}
-      </Typography>
+      {description && (
+        <Typography variant="body-landing" className="text-muted-foreground">
+          {description}
+        </Typography>
+      )}
     </div>
   );
 }

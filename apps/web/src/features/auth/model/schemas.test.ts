@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  forgotPasswordRequestEmailMax,
   loginRequestEmailMax,
   loginRequestPasswordMax,
   registerRequestNameMax,
@@ -8,7 +9,13 @@ import {
   registerRequestPasswordMax,
   registerRequestPasswordMin,
 } from "@/shared/api/generated/model";
-import { loginSchema, registerSchema, verifyEmailCodeSchema } from "./schemas";
+import {
+  forgotPasswordSchema,
+  loginSchema,
+  newPasswordSchema,
+  registerSchema,
+  verifyEmailCodeSchema,
+} from "./schemas";
 
 type Issue = {
   code: string;
@@ -101,6 +108,81 @@ describe("loginSchema", () => {
     expect(issue).toMatchObject({
       code: "too_big",
       maximum: loginRequestPasswordMax,
+    });
+  });
+});
+
+describe("forgotPasswordSchema", () => {
+  it("requires email and trims surrounding whitespace", () => {
+    expect(
+      fieldErrors(forgotPasswordSchema.safeParse({ email: "  " })),
+    ).toEqual({ email: "Введите email" });
+
+    expect(forgotPasswordSchema.parse({ email: "  you@company.ru " })).toEqual({
+      email: "you@company.ru",
+    });
+  });
+
+  it("uses the generated API email format and length constraints", () => {
+    expect(
+      issuesOf(forgotPasswordSchema.safeParse({ email: "you@" })).email.code,
+    ).toBe("invalid_format");
+
+    const issue = issuesOf(
+      forgotPasswordSchema.safeParse({
+        email: `${"a".repeat(forgotPasswordRequestEmailMax)}@company.ru`,
+      }),
+    ).email;
+    expect(issue).toMatchObject({
+      code: "too_big",
+      maximum: forgotPasswordRequestEmailMax,
+    });
+  });
+
+  it("returns only the API request field", () => {
+    expect(forgotPasswordSchema.parse({ email: "you@company.ru" })).toEqual({
+      email: "you@company.ru",
+    });
+  });
+});
+
+describe("newPasswordSchema", () => {
+  it("requires a password", () => {
+    expect(fieldErrors(newPasswordSchema.safeParse({ password: "" }))).toEqual({
+      password: "Введите пароль",
+    });
+  });
+
+  it("uses the registration password policy for reset passwords", () => {
+    const shortPassword = "a".repeat(registerRequestPasswordMin - 1);
+    const shortIssue = issuesOf(
+      newPasswordSchema.safeParse({ password: shortPassword }),
+    ).password;
+    expect(shortIssue).toMatchObject({
+      code: "too_small",
+      minimum: registerRequestPasswordMin,
+    });
+
+    expect(
+      newPasswordSchema.safeParse({
+        password: "a".repeat(registerRequestPasswordMin),
+      }).success,
+    ).toBe(true);
+
+    const longIssue = issuesOf(
+      newPasswordSchema.safeParse({
+        password: "a".repeat(registerRequestPasswordMax + 1),
+      }),
+    ).password;
+    expect(longIssue).toMatchObject({
+      code: "too_big",
+      maximum: registerRequestPasswordMax,
+    });
+  });
+
+  it("returns only the new password, without requiring the reset token in the UI schema", () => {
+    expect(newPasswordSchema.parse({ password: "password123" })).toEqual({
+      password: "password123",
     });
   });
 });

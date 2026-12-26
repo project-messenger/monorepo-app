@@ -25,6 +25,8 @@ export { PermissionGuard } from "./ui/permission-guard";
 export type { PermissionGuardProps } from "./ui/permission-guard";
 export { AuthProvider, useAuth } from "./ui/auth-provider";
 export { EmailVerification } from "./ui/email-verification";
+export { ForgotPasswordScreen } from "./ui/forgot-password-screen";
 export { LoginForm } from "./ui/login-form";
+export { PasswordResetScreen } from "./ui/password-reset-screen";
 export { OAuthButtons } from "./ui/oauth-buttons";
 export { RegisterForm } from "./ui/register-form";

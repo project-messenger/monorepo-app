@@ -2,8 +2,10 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { RegisterRequest } from "@/shared/api";
 import {
+  ForgotPasswordRequest as ForgotPasswordRequestSchema,
   LoginRequest as LoginRequestSchema,
   RegisterRequest as RegisterRequestSchema,
+  ResetPasswordRequest as ResetPasswordRequestSchema,
   VerifyEmailRequest as VerifyEmailRequestSchema,
 } from "@/shared/api/generated/model";
 import { authErrorMessage } from "./error-messages";
@@ -23,6 +25,11 @@ const requiredText = (message: string) =>
 const requiredPassword = (message: string) =>
   z.string().min(1, { error: message });
 
+// Поле пароля регистрации использует сгенерированный API-контракт регистрации.
+const registerPasswordField = requiredPassword("Введите пароль").pipe(
+  RegisterRequestSchema.shape.password,
+);
+
 export const loginSchema = LoginRequestSchema.extend({
   email: requiredText("Введите email").pipe(LoginRequestSchema.shape.email),
   password: requiredPassword("Введите пароль").pipe(
@@ -39,12 +46,38 @@ export const loginResolver = zodResolver(loginSchema, {
   error: authErrorMessage,
 });
 
+export const forgotPasswordSchema = ForgotPasswordRequestSchema.extend({
+  email: requiredText("Введите email").pipe(
+    ForgotPasswordRequestSchema.shape.email,
+  ),
+});
+
+export type ForgotPasswordFormValues = z.input<typeof forgotPasswordSchema>;
+export type ForgotPasswordData = z.output<typeof forgotPasswordSchema>;
+
+export const forgotPasswordResolver = zodResolver(forgotPasswordSchema, {
+  error: authErrorMessage,
+});
+
+export const newPasswordSchema = ResetPasswordRequestSchema.pick({
+  password: true,
+}).extend({
+  password: requiredPassword("Введите пароль").pipe(
+    ResetPasswordRequestSchema.shape.password,
+  ),
+});
+
+export type NewPasswordFormValues = z.input<typeof newPasswordSchema>;
+export type NewPasswordData = z.output<typeof newPasswordSchema>;
+
+export const newPasswordResolver = zodResolver(newPasswordSchema, {
+  error: authErrorMessage,
+});
+
 const registerFields = RegisterRequestSchema.extend({
   name: requiredText("Введите имя").pipe(RegisterRequestSchema.shape.name),
   email: requiredText("Введите email").pipe(RegisterRequestSchema.shape.email),
-  password: requiredPassword("Введите пароль").pipe(
-    RegisterRequestSchema.shape.password,
-  ),
+  password: registerPasswordField,
   confirm: z.string().min(1, { error: "Повторите пароль" }),
 });
 

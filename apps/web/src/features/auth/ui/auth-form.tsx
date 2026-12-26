@@ -5,6 +5,7 @@ import { ArrowRight } from "lucide-react";
 import type { UseFormRegisterReturn } from "react-hook-form";
 
 import { registerRequestPasswordMin } from "@/shared/api/generated/model";
+import { ROUTES } from "@/shared/config";
 import { Button } from "@/shared/ui/button";
 import { Field, FieldGroup } from "@/shared/ui/field";
 import { Link } from "@/shared/ui/link";
@@ -101,7 +102,7 @@ function AuthForm(props: AuthFormComponentProps) {
           labelAction={
             !isRegister && (
               <Link
-                href="#"
+                href={ROUTES.FORGOT_PASSWORD}
                 className="text-primary underline-offset-4 hover:text-primary hover:underline"
               >
                 <Typography as="span" variant="body-small">

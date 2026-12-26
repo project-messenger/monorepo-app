@@ -16,12 +16,18 @@ type AuthGuardProps = {
   children: ReactNode;
   mode: AuthGuardMode;
   fullHeight?: boolean;
+  allowAuthenticatedOnPaths?: readonly string[];
 };
 
 function AuthGuardContent(props: AuthGuardProps) {
-  const { children, mode, fullHeight = false } = props;
+  const {
+    children,
+    mode,
+    fullHeight = false,
+    allowAuthenticatedOnPaths,
+  } = props;
   const session = useAuth();
-  const state = useAuthGuard(mode, session);
+  const state = useAuthGuard(mode, session, { allowAuthenticatedOnPaths });
 
   // В auth/create-слотах высоту и центровку уже даёт слот лейаута,
   // min-h-svh там переполняет вьюпорт.

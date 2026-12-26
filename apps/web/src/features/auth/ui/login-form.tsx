@@ -1,6 +1,7 @@
 "use client";
 
 import { type User } from "@/shared/api";
+import { ROUTES } from "@/shared/config";
 import { FieldGroup, FieldSeparator } from "@/shared/ui/field";
 
 import type { AuthFormInitialValues } from "../model/types";
@@ -70,7 +71,7 @@ export function LoginForm({
 
           <Typography variant="body-small">
             <Link
-              href="#"
+              href={ROUTES.FORGOT_PASSWORD}
               className="text-primary hover:text-primary hover:underline"
             >
               Отправить ссылку для сброса пароля

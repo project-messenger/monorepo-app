@@ -39,14 +39,24 @@ export type AuthGuardState =
 export function useAuthGuard(
   mode: AuthGuardMode,
   session: ReturnType<typeof useSession>,
+  options: { allowAuthenticatedOnPaths?: readonly string[] } = {},
 ): AuthGuardState {
   const router = useRouter();
   const queryClient = useQueryClient();
   const redirectedRef = useRef(false);
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const normalizedPathname =
+    pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const isAuthenticatedRouteAllowed =
+    mode === "guest" &&
+    options.allowAuthenticatedOnPaths?.includes(normalizedPathname) === true;
 
   useEffect(() => {
+    if (isAuthenticatedRouteAllowed) {
+      redirectedRef.current = false;
+      return;
+    }
     if (session.isPending || (session.error && session.data == null)) return;
     if (mode === "protected") {
       // После восстановления сессии разрешаем переход при следующем выходе.
@@ -114,8 +124,10 @@ export function useAuthGuard(
     searchParams,
     router,
     queryClient,
+    isAuthenticatedRouteAllowed,
   ]);
 
+  if (isAuthenticatedRouteAllowed) return { kind: "allowed" };
   if (session.isPending) return { kind: "pending" };
   if (session.error && session.data == null) {
     return { kind: "error", retry: () => void session.refetch() };
