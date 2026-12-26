@@ -122,6 +122,16 @@ export const ErrorCodeSchema = z
     // 409 on manually linking a PR: it is already linked to this task
     // (ADR-0027).
     'github_pull_request_already_linked',
+    // 403 on editing or soft-deleting a message: only its author may do it
+    // (KAN-148, KAN-153).
+    'message_not_author',
+    // 409 on editing a message: it is deleted, system or integration; only a
+    // live user message can be edited (KAN-148).
+    'message_not_editable',
+    // 409 on soft-deleting a message: system and integration messages cannot
+    // be deleted through the API (KAN-153). Deleting an already deleted
+    // message by its author is an idempotent success.
+    'message_not_deletable',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

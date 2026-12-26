@@ -52,6 +52,8 @@ const message: Message = {
   userId: first.otherUser.id,
   text: "Новое сообщение",
   savedFrom: null,
+  editedAt: null,
+  deletedAt: null,
   parentId: null,
   replyCount: 0,
   lastReplyAt: null,
@@ -140,6 +142,90 @@ describe("Обновление списка личных переписок", ()
     );
 
     expect(getList()).toBe(list);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("сохраняет lastMessageAt при правке или удалении сообщения", () => {
+    observeList();
+
+    updateDirectMessagesCache(
+      queryClient,
+      {
+        ...message,
+        text: "",
+        deletedAt: "2026-12-20T10:00:00.000Z",
+      },
+      () => true,
+      { preserveLastMessageAt: true },
+    );
+
+    expect(getList()).toEqual([
+      second,
+      {
+        ...first,
+        lastChangeSeq: message.changeSeq,
+      },
+    ]);
+  });
+
+  it("перечитывает список при пропуске номера в правке или удалении", async () => {
+    const serverList = [
+      {
+        ...first,
+        lastChangeSeq: "9007199254740994",
+        lastMessageAt: "2026-12-20T10:00:00.000Z",
+      },
+      second,
+    ];
+
+    const request = vi
+      .fn<() => Promise<DirectMessage[]>>()
+      .mockResolvedValue(serverList);
+
+    observeList(request);
+
+    updateDirectMessagesCache(
+      queryClient,
+      {
+        ...message,
+        changeSeq: "9007199254740994",
+        text: "",
+        deletedAt: "2026-12-20T11:00:00.000Z",
+      },
+      () => true,
+      { preserveLastMessageAt: true },
+    );
+
+    expect(getList()).toEqual(initialList);
+
+    await waitFor(() => {
+      expect(getList()).toEqual(serverList);
+    });
+
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("не перезаписывает lastMessageAt повтором старого отредактированного сообщения", () => {
+    const { request } = observeList();
+
+    updateDirectMessagesCache(
+      queryClient,
+      {
+        ...message,
+        seq: "10",
+        createdAt: "2026-12-20T07:00:00.000Z",
+        editedAt: "2026-12-20T09:30:00.000Z",
+      },
+      () => true,
+    );
+
+    expect(getList()).toEqual([
+      second,
+      {
+        ...first,
+        lastChangeSeq: message.changeSeq,
+      },
+    ]);
     expect(request).not.toHaveBeenCalled();
   });
 

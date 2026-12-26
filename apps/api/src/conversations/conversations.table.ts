@@ -241,6 +241,12 @@ export const messages = pgTable(
     // until the message changes: editing or clearing a saved-from link.
     changeSeq: bigint('change_seq', { mode: 'string' }).notNull(),
     text: text('text').notNull(),
+    // When the author last edited the text (KAN-148). Null if never edited.
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    // Soft deletion (KAN-153, ADR-0011): the row stays with empty text so
+    // `message:sync` can deliver the tombstone; `seq` stays, `changeSeq` and
+    // the conversation counter move. Never cleared: there is no restore.
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     // The original message of a saved copy (KAN-108, "Избранное"). Both set
     // together or both null. Deleting the source keeps the copy and clears
     // the reference; it never deletes the saved text. The trigger
@@ -248,10 +254,11 @@ export const messages = pgTable(
     // conversation a new last_seq, so message:sync delivers the cleared link.
     savedFromConversationId: uuid('saved_from_conversation_id'),
     savedFromMessageId: bigint('saved_from_message_id', { mode: 'string' }),
-    // The root user message this replies to (KAN-123): one-level threads.
-    // Null for a root message; a composite FK keeps the parent in the same
-    // conversation. Deleting messages is outside the current scope, so no
-    // ON DELETE action is set and a root with replies cannot be deleted.
+    // The root user or integration message this replies to (KAN-123):
+    // one-level threads. Null for a root message; a composite FK keeps the
+    // parent in the same conversation. Messages are soft-deleted (KAN-153),
+    // so the root row stays and existing replies keep their parent; new
+    // replies to a deleted root are refused by the service.
     parentId: bigint('parent_id', { mode: 'string' }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
@@ -282,8 +289,8 @@ export const messages = pgTable(
     }).onDelete('set null'),
     // A reply's parent is a message of the same conversation (KAN-123). The
     // existing unique `(conversation_id, id)` serves as the target; NULL
-    // `parent_id` skips the check. No ON DELETE action: deleting messages is
-    // not implemented, and RESTRICT keeps replies from losing their root.
+    // `parent_id` skips the check. No ON DELETE action: soft delete keeps the
+    // root row, and a physical cascade removes a whole conversation anyway.
     foreignKey({
       name: 'messages_parent_id_fk',
       columns: [t.conversationId, t.parentId],
@@ -320,10 +327,11 @@ export const messages = pgTable(
     uniqueIndex('messages_conversation_seq_unique').on(t.conversationId, t.seq),
     // The same limit as the event schema in @app/shared, in case another
     // writer appears. `char_length` counts code points, never more than the
-    // UTF-16 units the schema counts.
+    // UTF-16 units the schema counts. A soft-deleted tombstone has empty text.
     check(
       'messages_text_length',
-      sql`char_length(${t.text}) BETWEEN 1 AND 4000`,
+      sql`(${t.deletedAt} IS NOT NULL AND ${t.text} = '')
+        OR (${t.deletedAt} IS NULL AND char_length(${t.text}) BETWEEN 1 AND 4000)`,
     ),
     // `message:sync` by `change_seq`.
     index('messages_conversation_change_seq_idx').on(
