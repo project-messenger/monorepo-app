@@ -3,6 +3,7 @@
 export const ROUTES = {
   LANDING: "/",
   OVERVIEW: "/overview",
+  HOME: "/home",
   LOGIN: "/login",
   REGISTER: "/register",
   /** Экран создания пространства (KAN-61): `/create-workspace`. */

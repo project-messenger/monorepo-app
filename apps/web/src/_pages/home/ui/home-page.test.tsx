@@ -1,0 +1,75 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it, vi } from "vitest";
+
+import { AuthProvider } from "@/features/auth";
+import { sessionQueryKey } from "@/shared/api";
+import { server } from "@/shared/api/mocks/node";
+import { API_URL } from "@/shared/config";
+
+import { HomePage } from "./home-page";
+
+const { router } = vi.hoisted(() => ({
+  router: { push: vi.fn(), replace: vi.fn() },
+}));
+const searchParams = new URLSearchParams();
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/home",
+  useSearchParams: () => searchParams,
+}));
+
+describe("HomePage", () => {
+  it.each([[], [{ id: "studio", name: "Studio", role: "member" }]])(
+    "shows cached session and static metrics independently of workspaces (%j)",
+    async (...workspaces) => {
+      let sessionRequests = 0;
+      server.use(
+        http.get(`${API_URL}/api/auth/me`, () => {
+          sessionRequests++;
+          return new HttpResponse(null, { status: 500 });
+        }),
+        http.get(`${API_URL}/api/workspaces`, () =>
+          HttpResponse.json(workspaces),
+        ),
+      );
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      client.setQueryData(sessionQueryKey, {
+        id: "user",
+        name: "Анна",
+        email: "anna@example.com",
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <AuthProvider>
+            <HomePage />
+          </AuthProvider>
+        </QueryClientProvider>,
+      );
+
+      const main = within(screen.getByRole("main"));
+      expect(main.getByRole("heading", { level: 1 })).toHaveTextContent(
+        "Добрый день, Анна",
+      );
+      for (const label of [
+        "Мои задачи",
+        "Запроса на проверку",
+        "Новых упоминания",
+      ]) {
+        expect(main.getByText(label)).toBeVisible();
+      }
+      expect(main.getAllByText("0", { exact: true })).toHaveLength(3);
+      expect(
+        main.getByText("Остальные виджеты в процессе разработки"),
+      ).toBeVisible();
+      expect(screen.getByRole("link", { name: "Главная" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(sessionRequests).toBe(0);
+    },
+  );
+});

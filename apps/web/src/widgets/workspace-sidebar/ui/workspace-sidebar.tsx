@@ -5,6 +5,9 @@ import { cn } from "@/shared/lib/utils";
 import { Logo } from "@/shared/ui/logo";
 import NextLink from "next/link";
 import { ROUTES } from "@/shared/config";
+import { usePathname } from "next/navigation";
+import { NavigationItem } from "@/shared/ui/navigation-item";
+import { HouseIcon } from "lucide-react";
 
 import { canCreateProject } from "../model/sidebar-access";
 import { useWorkspaceSidebarData } from "../model/use-workspace-sidebar-data";
@@ -35,6 +38,7 @@ const sidebarVariants = cva("sticky top-0 hidden h-svh shrink-0 lg:block", {
 function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
   const { workspaceId, mode = "workspace", onNavigate } = props;
   const overview = mode === "overview";
+  const pathname = usePathname();
 
   const {
     hasSession,
@@ -59,6 +63,16 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
       <NextLink href={ROUTES.LANDING} className={logoLinkClassName}>
         <Logo />
       </NextLink>
+
+      <NavigationItem
+        render={<NextLink href={ROUTES.HOME} />}
+        variant={pathname === ROUTES.HOME ? "selected" : "default"}
+        className="shrink-0 pl-2"
+        onClick={onNavigate}
+      >
+        <HouseIcon aria-hidden />
+        Главная
+      </NavigationItem>
 
       <WorkspaceSwitcherMenu
         workspaces={workspaces}
