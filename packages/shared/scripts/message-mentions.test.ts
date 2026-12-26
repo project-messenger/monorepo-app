@@ -85,6 +85,32 @@ test("stops an inline code span at CommonMark list markers", () => {
   }
 });
 
+test("keeps an inline code span across an ordered marker that cannot start a list", () => {
+  assert.deepEqual(extractMentionUserIds(`\`multi\n2. <@${ann}>\``), []);
+  assert.deepEqual(
+    extractMentionUserIds(`text \`multi\n2. <@${ann}>\``),
+    [],
+  );
+});
+
+test("stops an inline code span at the next item of an open ordered list", () => {
+  const fromOne = `1. stray \`\n2. <@${ann}> \`code\``;
+  assert.deepEqual(extractMentionUserIds(fromOne), [ann]);
+  const fromTwo = `2. stray \`\n3. <@${ann}> \`code\``;
+  assert.deepEqual(extractMentionUserIds(fromTwo), [ann]);
+});
+
+test("does not treat a different ordered delimiter as a list continuation", () => {
+  assert.deepEqual(extractMentionUserIds(`1. stray \`\n2) <@${ann}>\``), []);
+});
+
+test("stops an inline code span at an ordered item that interrupts a paragraph", () => {
+  assert.deepEqual(
+    extractMentionUserIds(`text \`multi\n1. <@${ann}> \`code\``),
+    [ann],
+  );
+});
+
 test("keeps an inline code span within one list item across a continuation line", () => {
   const text = `- \`multi\n  line <@${bob}>\` <@${ann}>\n- <@${bob}>`;
   assert.deepEqual(extractMentionUserIds(text), [ann, bob]);

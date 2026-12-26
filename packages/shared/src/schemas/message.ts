@@ -182,14 +182,15 @@ function findClosingFence(text: string, from: number, run: number): number {
 /**
  * The index of the closing backtick run after `from`, or `-1`. An inline code
  * span closes with a run of exactly the same length and cannot cross a
- * paragraph break (a blank line), the start of a fenced code block or a new
- * list item.
+ * paragraph break (a blank line), the start of a fenced code block or a list
+ * item that can interrupt/continue the current list (CommonMark).
  */
 function findClosingInlineBackticks(
   text: string,
   from: number,
   run: number,
 ): number {
+  const listContext = listContextAt(text, from);
   let index = from;
   while (index < text.length) {
     if (text[index] === "\n") {
@@ -197,7 +198,7 @@ function findClosingInlineBackticks(
       if (
         isBlankLineAt(text, nextLine) ||
         isFenceOpeningAtLine(text, nextLine) ||
-        isListItemStartAtLine(text, nextLine)
+        isListItemBoundaryAtLine(text, nextLine, listContext)
       ) {
         return -1;
       }
@@ -238,15 +239,31 @@ function isFenceOpeningAtLine(text: string, lineStart: number): boolean {
   return isFenceOpening(text, index, run);
 }
 
+type ListContext =
+  | { kind: "bullet" }
+  | { kind: "ordered"; delimiter: "." | ")" };
+
+type ListItemMarker =
+  | { kind: "bullet"; hasContent: boolean }
+  | {
+      kind: "ordered";
+      delimiter: "." | ")";
+      start: number;
+      hasContent: boolean;
+    };
+
 /**
- * Whether the line at `lineStart` starts a Markdown list item: up to three
- * spaces, a bullet (`-`, `+`, `*`) or an ordered marker (`1.`, `1)`), and a
- * space or tab after it.
+ * The Markdown list marker at the line: up to three spaces, a bullet (`-`,
+ * `+`, `*`) or an ordered marker (`1.`, `1)`), a space or tab, and content.
  */
-function isListItemStartAtLine(text: string, lineStart: number): boolean {
+function listItemMarkerAtLine(
+  text: string,
+  lineStart: number,
+): ListItemMarker | null {
   let index = lineStart;
   while (index - lineStart < 3 && text[index] === " ") index += 1;
   const marker = text[index];
+  let ordered: { delimiter: "." | ")"; start: number } | null = null;
   if (marker === "-" || marker === "+" || marker === "*") {
     index += 1;
   } else if (marker !== undefined && /[0-9]/.test(marker)) {
@@ -254,14 +271,75 @@ function isListItemStartAtLine(text: string, lineStart: number): boolean {
     while (digits < 9 && /[0-9]/.test(text[index + digits] ?? "")) {
       digits += 1;
     }
-    if (digits === 0) return false;
     const delimiter = text[index + digits];
-    if (delimiter !== "." && delimiter !== ")") return false;
+    if (delimiter !== "." && delimiter !== ")") return null;
+    ordered = {
+      delimiter,
+      start: Number(text.slice(index, index + digits)),
+    };
     index += digits + 1;
   } else {
-    return false;
+    return null;
   }
-  return text[index] === " " || text[index] === "\t";
+  if (text[index] !== " " && text[index] !== "\t") return null;
+  const lineEnd = text.indexOf("\n", index + 1);
+  const rest = text.slice(index + 1, lineEnd === -1 ? text.length : lineEnd);
+  const hasContent = /[^ \t\r]/.test(rest);
+  return ordered
+    ? { kind: "ordered", ...ordered, hasContent }
+    : { kind: "bullet", hasContent };
+}
+
+/**
+ * The list context of the block containing `index`: bullets always interrupt a
+ * paragraph, `1.`/`1)` starts a new ordered list, and `2.`/`2)` etc. only
+ * continues an already open ordered list with the same delimiter.
+ */
+function listContextAt(text: string, index: number): ListContext | null {
+  const targetLineStart = text.lastIndexOf("\n", index - 1) + 1;
+  let blockStart = targetLineStart;
+  while (blockStart > 0) {
+    const previousEnd = blockStart - 1;
+    const previousStart = text.lastIndexOf("\n", previousEnd - 1) + 1;
+    if (isBlankLineAt(text, previousStart)) break;
+    blockStart = previousStart;
+  }
+  let context: ListContext | null = null;
+  let lineStart = blockStart;
+  while (lineStart <= targetLineStart) {
+    const marker = listItemMarkerAtLine(text, lineStart);
+    if (marker?.hasContent) {
+      if (marker.kind === "bullet") {
+        context = { kind: "bullet" };
+      } else if (
+        marker.start === 1 ||
+        lineStart === blockStart ||
+        (context?.kind === "ordered" &&
+          context.delimiter === marker.delimiter)
+      ) {
+        context = { kind: "ordered", delimiter: marker.delimiter };
+      }
+    }
+    if (lineStart === targetLineStart) break;
+    const lineEnd = text.indexOf("\n", lineStart);
+    if (lineEnd === -1) break;
+    lineStart = lineEnd + 1;
+  }
+  return context;
+}
+
+/** Whether the line at `lineStart` starts a list item inside the current code paragraph. */
+function isListItemBoundaryAtLine(
+  text: string,
+  lineStart: number,
+  context: ListContext | null,
+): boolean {
+  const marker = listItemMarkerAtLine(text, lineStart);
+  if (!marker || !marker.hasContent) return false;
+  if (marker.kind === "bullet" || marker.start === 1) return true;
+  return (
+    context?.kind === "ordered" && context.delimiter === marker.delimiter
+  );
 }
 
 /**
