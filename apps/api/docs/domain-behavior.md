@@ -287,9 +287,9 @@ when the stored rows remain) without re-checking access, but new tokens must pas
 already present in the edited message without a stored row is resolved normally: if its user is accessible (including
 the owner in a self chat), edit creates a `message_mentions` row (self-mention creates no notification); if the user is
 unknown or inaccessible, the token stays literal text without a row, name or notification; another occurrence of the
-same UUID is allowed and stays literal text too. A newly added inaccessible token — a UUID absent from the previous
-text — still rejects the edit. Legacy messages with tokens but no stored rows get rows created on edit when the user is
-accessible, by diffing against `message_mentions` rather than the old text.
+same UUID is allowed and stays literal text too. A newly added inaccessible token — a UUID absent from the recognized
+mentions of the previous text — still rejects the edit. Legacy messages with tokens but no stored rows get rows created
+on edit when the user is accessible, by diffing against `message_mentions` rather than the old text.
 
 `notifications` (KAN-79, KAN-154) now has enum `notification_type` values `workspace_invitation` and `mention` (the
 migration rebuilds the enum because Drizzle applies all migrations in one transaction); `invitation_id` is nullable
