@@ -51,6 +51,7 @@ const message: Message = {
   kind: "user",
   userId: first.otherUser.id,
   text: "Новое сообщение",
+  mentions: [],
   savedFrom: null,
   editedAt: null,
   deletedAt: null,

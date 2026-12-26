@@ -28,6 +28,7 @@ function createMessage(seq: string, userId: string | null): Message {
     kind: userId === null ? "system" : "user",
     userId,
     text: `Сообщение ${seq}`,
+    mentions: [],
     savedFrom: null,
     editedAt: null,
     deletedAt: null,

@@ -51,6 +51,7 @@ const notificationId = "notification";
 const readAt = "2026-12-21T18:00:00Z";
 const notification = {
   id: notificationId,
+  type: "workspace_invitation",
   readAt: null,
   data: { invitationId, workspace: { name: "Команда" } },
 };
@@ -142,7 +143,12 @@ describe("InviteNotificationListener", () => {
   it("refreshes the lists without showing a toast in a background tab", async () => {
     vi.mocked(document.hasFocus).mockReturnValue(false);
     const { onChange, invalidate } = renderListener();
-    onChange({ kind: "created", invitationId });
+    onChange({
+      kind: "created",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
 
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(2));
     expect(mocks.list).not.toHaveBeenCalled();
@@ -154,7 +160,12 @@ describe("InviteNotificationListener", () => {
     async (pathname) => {
       mocks.usePathname.mockReturnValue(pathname);
       const { onChange, invalidate } = renderListener();
-      onChange({ kind: "created", invitationId });
+      onChange({
+        kind: "created",
+        type: "workspace_invitation",
+        notificationId,
+        invitationId,
+      });
 
       await waitFor(() =>
         expect(invalidate).toHaveBeenCalledWith({
@@ -168,7 +179,12 @@ describe("InviteNotificationListener", () => {
 
   it("dismisses an existing toast on entering the overview without reconnecting", async () => {
     const { onChange, rerender } = renderListener();
-    onChange({ kind: "created", invitationId });
+    onChange({
+      kind: "created",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
     await waitFor(() => expect(mocks.showToast).toHaveBeenCalledOnce());
 
     mocks.usePathname.mockReturnValue("/overview");
@@ -181,7 +197,12 @@ describe("InviteNotificationListener", () => {
 
   it("opens /overview and marks the notification read through the toast action", async () => {
     const { client, onChange, invalidate } = renderListener();
-    onChange({ kind: "created", invitationId });
+    onChange({
+      kind: "created",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
 
     await waitFor(() => expect(mocks.showToast).toHaveBeenCalledOnce());
     const [[message]] = mocks.showToast.mock.calls;
@@ -198,14 +219,24 @@ describe("InviteNotificationListener", () => {
     );
     expect(invalidate).toHaveBeenCalledTimes(2);
 
-    onChange({ kind: "read", invitationId });
+    onChange({
+      kind: "read",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
     expect(invalidate).toHaveBeenLastCalledWith({ queryKey: notificationsKey });
   });
 
   it("keeps the confirmed read time when an earlier GET completes after the PATCH", async () => {
     const { client, onChange } = renderListener();
-    onChange({ kind: "created", invitationId });
+    onChange({
+      kind: "created",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
     await waitFor(() => expect(mocks.showToast).toHaveBeenCalledOnce());
 
     const response = Promise.withResolvers<(typeof notification)[]>();
@@ -229,10 +260,38 @@ describe("InviteNotificationListener", () => {
     expect(mocks.list).toHaveBeenCalledOnce();
   });
 
+  it("refreshes only notifications and shows no invitation toast on mention changes", async () => {
+    const { onChange, invalidate } = renderListener();
+    const mention = {
+      kind: "created" as const,
+      type: "mention" as const,
+      notificationId: "mention-notification",
+      conversationId: "conversation",
+      messageId: "42",
+    };
+    onChange(mention);
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKey });
+    expect(invalidate).not.toHaveBeenCalledWith({
+      queryKey: ["/api/invitations"],
+    });
+    expect(mocks.list).not.toHaveBeenCalled();
+    expect(mocks.showToast).not.toHaveBeenCalled();
+
+    onChange({ ...mention, kind: "removed" });
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(2));
+    expect(mocks.dismiss).not.toHaveBeenCalled();
+  });
+
   it("reports a failed attempt to mark the notification as read", async () => {
     mocks.markRead.mockRejectedValueOnce(new Error("Offline"));
     const { onChange } = renderListener();
-    onChange({ kind: "created", invitationId });
+    onChange({
+      kind: "created",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
 
     await waitFor(() => expect(mocks.showToast).toHaveBeenCalledOnce());
     clickView();
@@ -242,10 +301,20 @@ describe("InviteNotificationListener", () => {
 
   it("dismisses the toast and refreshes the lists when the invitation is removed", async () => {
     const { onChange, invalidate } = renderListener();
-    onChange({ kind: "created", invitationId });
+    onChange({
+      kind: "created",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
     await waitFor(() => expect(mocks.showToast).toHaveBeenCalledOnce());
 
-    onChange({ kind: "removed", invitationId });
+    onChange({
+      kind: "removed",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
 
     expect(mocks.dismiss).toHaveBeenCalledWith(invitationId);
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(4));
@@ -253,7 +322,12 @@ describe("InviteNotificationListener", () => {
 
   it("dismisses on Later and refreshes the list on changes from other tabs", async () => {
     const { onChange, invalidate } = renderListener();
-    onChange({ kind: "created", invitationId });
+    onChange({
+      kind: "created",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
 
     await waitFor(() => expect(mocks.showToast).toHaveBeenCalledOnce());
     const cancel = mocks.showToast.mock.calls[0][1].cancel;
@@ -266,7 +340,12 @@ describe("InviteNotificationListener", () => {
     expect(mocks.dismiss).toHaveBeenCalledWith(invitationId);
     expect(mocks.markRead).not.toHaveBeenCalled();
 
-    onChange({ kind: "read", invitationId });
+    onChange({
+      kind: "read",
+      type: "workspace_invitation",
+      notificationId,
+      invitationId,
+    });
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
     expect(mocks.showToast).toHaveBeenCalledOnce();
   });

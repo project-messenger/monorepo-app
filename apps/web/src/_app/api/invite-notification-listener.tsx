@@ -118,10 +118,14 @@ export function InviteNotificationListener() {
           signal: request.signal,
         });
         const notification = notifications.find(
-          (item) => item.data.invitationId === invitationId && !item.readAt,
+          (item) =>
+            item.type === "workspace_invitation" &&
+            item.data.invitationId === invitationId &&
+            !item.readAt,
         );
         if (
           !notification ||
+          notification.type !== "workspace_invitation" ||
           request.signal.aborted ||
           !connection.isCurrent() ||
           !canShowToast()
@@ -159,18 +163,22 @@ export function InviteNotificationListener() {
       }
     }
 
-    function onChange({ kind, invitationId }: NotificationChanged) {
+    function onChange(change: NotificationChanged) {
       const connection = getActiveConnection();
       if (connection?.socket !== socket) return;
 
+      // Invitation toasts only react to invitation notifications; a mention
+      // notification refreshes the notifications list (no mention UI yet).
+      const invitation = change.type === "workspace_invitation";
       void refreshLists(
         connection,
-        kind === "read" ? [notificationList] : undefined,
+        invitation && change.kind !== "read" ? undefined : [notificationList],
       );
-      if (kind === "created") {
-        void showInvitation(connection, invitationId);
+      if (!invitation) return;
+      if (change.kind === "created") {
+        void showInvitation(connection, change.invitationId);
       } else {
-        dismiss(invitationId);
+        dismiss(change.invitationId);
       }
     }
 

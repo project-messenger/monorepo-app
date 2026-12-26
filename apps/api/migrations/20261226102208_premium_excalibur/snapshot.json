@@ -1,0 +1,679 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "d90f45d6-0237-4c44-9e40-49eaca4efcc8",
+  "prevIds": [
+    "a980f0e8-e95b-4307-990b-6211da97b735"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "notification_type"
+      ],
+      "writes": [
+        "s|enum|public.notification_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_mentions"
+      ],
+      "writes": [
+        "s|tbl|public.message_mentions",
+        "n|tbl|public.message_mentions",
+        "e|tbl|public.message_mentions",
+        "n|rel|public.message_mentions",
+        "n|type|public.message_mentions",
+        "n|rel|public.message_mentions_pk"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "notifications",
+        "conversation_id"
+      ],
+      "writes": [
+        "s|col|public.notifications.conversation_id",
+        "n|col|public.notifications.conversation_id",
+        "e|col|public.notifications.conversation_id"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "notifications",
+        "message_id"
+      ],
+      "writes": [
+        "s|col|public.notifications.message_id",
+        "n|col|public.notifications.message_id",
+        "e|col|public.notifications.message_id"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "notifications",
+        "actor_id"
+      ],
+      "writes": [
+        "s|col|public.notifications.actor_id",
+        "n|col|public.notifications.actor_id",
+        "e|col|public.notifications.actor_id"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "notifications",
+        "invitation_id"
+      ],
+      "writes": [
+        "s|colprop|public.notifications.invitation_id.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.invitation_id"
+      ],
+      "sqlHash": "74af03318cdf9f58"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "message_mentions",
+        "message_mentions_user_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.message_mentions_user_id_idx",
+        "n|idx|public.message_mentions_user_id_idx",
+        "e|idx|public.message_mentions_user_id_idx",
+        "n|rel|public.message_mentions_user_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.message_mentions",
+        "n|sch|public",
+        "n|col|public.message_mentions.user_id",
+        "n|col|public.message_mentions.conversation_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "message_mentions",
+        "message_mentions_conversation_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.message_mentions_conversation_id_idx",
+        "n|idx|public.message_mentions_conversation_id_idx",
+        "e|idx|public.message_mentions_conversation_id_idx",
+        "n|rel|public.message_mentions_conversation_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.message_mentions",
+        "n|sch|public",
+        "n|col|public.message_mentions.conversation_id",
+        "n|col|public.message_mentions.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "notifications",
+        "notifications_mention_unique"
+      ],
+      "writes": [
+        "s|idx|public.notifications_mention_unique",
+        "n|idx|public.notifications_mention_unique",
+        "e|idx|public.notifications_mention_unique",
+        "n|rel|public.notifications_mention_unique"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.recipient_id",
+        "n|col|public.notifications.message_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "notifications",
+        "notifications_message_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.notifications_message_id_idx",
+        "n|idx|public.notifications_message_id_idx",
+        "e|idx|public.notifications_message_id_idx",
+        "n|rel|public.notifications_message_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.message_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_mentions"
+      ],
+      "writes": [
+        "s|fk|public.message_mentions.message_mentions_message_fk",
+        "n|fk|public.message_mentions.message_mentions_message_fk",
+        "e|fk|public.message_mentions.message_mentions_message_fk",
+        "n|con|public.message_mentions.message_mentions_message_fk"
+      ],
+      "reads": [
+        "n|tbl|public.message_mentions",
+        "n|sch|public",
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.message_mentions.conversation_id",
+        "n|col|public.message_mentions.message_id",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id",
+        "e|uniqueness|public.messages.conversation_id.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_mentions"
+      ],
+      "writes": [
+        "s|fk|public.message_mentions.message_mentions_user_id_fk",
+        "n|fk|public.message_mentions.message_mentions_user_id_fk",
+        "e|fk|public.message_mentions.message_mentions_user_id_fk",
+        "n|con|public.message_mentions.message_mentions_user_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.message_mentions",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.message_mentions.user_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "notifications"
+      ],
+      "writes": [
+        "s|fk|public.notifications.notifications_actor_id_users_id_fkey",
+        "n|fk|public.notifications.notifications_actor_id_users_id_fkey",
+        "e|fk|public.notifications.notifications_actor_id_users_id_fkey",
+        "n|con|public.notifications.notifications_actor_id_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.notifications.actor_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "notifications"
+      ],
+      "writes": [
+        "s|fk|public.notifications.notifications_conversation_message_fk",
+        "n|fk|public.notifications.notifications_conversation_message_fk",
+        "e|fk|public.notifications.notifications_conversation_message_fk",
+        "n|con|public.notifications.notifications_conversation_message_fk"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.notifications.conversation_id",
+        "n|col|public.notifications.message_id",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id",
+        "e|uniqueness|public.messages.conversation_id.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notifications"
+      ],
+      "writes": [
+        "s|ck|public.notifications.notifications_type_fields",
+        "n|ck|public.notifications.notifications_type_fields",
+        "e|ck|public.notifications.notifications_type_fields",
+        "n|con|public.notifications.notifications_type_fields"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.type",
+        "n|col|public.notifications.invitation_id",
+        "n|col|public.notifications.conversation_id",
+        "n|col|public.notifications.message_id",
+        "n|col|public.notifications.actor_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "message_mentions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "message_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "conversation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "user_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "conversation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "message_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "actor_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "message_mentions_user_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "conversation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "message_mentions_conversation_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "conversation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "notifications_mention_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "recipient_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "message_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"type\" = 'mention'",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "notifications_message_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "message_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "message_mentions_message_fk",
+        "nameExplicit": true,
+        "columns": [
+          "conversation_id",
+          "message_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "messages",
+        "columnsTo": [
+          "conversation_id",
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "message_mentions_user_id_fk",
+        "nameExplicit": true,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "notifications_actor_id_users_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "actor_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "notifications_conversation_message_fk",
+        "nameExplicit": true,
+        "columns": [
+          "conversation_id",
+          "message_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "messages",
+        "columnsTo": [
+          "conversation_id",
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_mentions",
+        "name": "message_mentions_pk",
+        "columns": [
+          "message_id",
+          "user_id"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "notifications_type_fields",
+        "value": "(\"type\" = 'workspace_invitation'\n          AND \"invitation_id\" IS NOT NULL\n          AND \"conversation_id\" IS NULL\n          AND \"message_id\" IS NULL\n          AND \"actor_id\" IS NULL)\n        OR (\"type\" = 'mention'\n          AND \"invitation_id\" IS NULL\n          AND \"conversation_id\" IS NOT NULL\n          AND \"message_id\" IS NOT NULL\n          AND \"actor_id\" IS NOT NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"notification_type\"]",
+      "set": {
+        "values": [
+          "workspace_invitation",
+          "mention"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"notifications\",\"invitation_id\"]",
+      "set": {
+        "notNull": false
+      }
+    }
+  ]
+}
