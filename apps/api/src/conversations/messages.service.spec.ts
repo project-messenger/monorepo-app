@@ -1806,6 +1806,70 @@ describe('MessagesService', () => {
       expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
     });
 
+    it('keeps an existing inaccessible legacy token as literal text outside self chat', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(outsider)}`,
+      });
+      const newText = `Hello ${token(outsider)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [],
+        [],
+        [{ lastSeq: '4' }],
+        [edited],
+      ]);
+
+      expect(
+        await messages.edit(sender, conversationId, current.id, newText),
+      ).toEqual(asMessage(edited));
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('resolves an existing accessible legacy token on edit in a self chat', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(sender)}`,
+      });
+      const newText = `Hello ${token(sender)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [selfConversation],
+        [current],
+        [],
+        [{ id: sender, name: 'Me' }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+      ]);
+
+      expect(
+        await messages.edit(sender, conversationId, current.id, newText),
+      ).toEqual(asMessage(edited, {}, [{ userId: sender, name: 'Me' }]));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: current.id, conversationId, userId: sender },
+      ]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
     it('does not emit removed to a mention recipient who lost access on edit', async () => {
       const current = authored('2', {
         parentId: 'm-1',

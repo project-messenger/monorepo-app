@@ -310,18 +310,16 @@ export class MessagesService {
           conversation.kind === 'self' && storedMentionIds.length > 0
             ? storedMentionSet
             : undefined;
-        // Tokens already in a self-chat message without stored rows (legacy
-        // messages or copies of legacy messages) may stay as literal text on
-        // edit. They never become mentions, gain names or create
-        // notifications; newly added tokens are still validated as usual.
-        const literalMentionIds =
-          conversation.kind === 'self'
-            ? new Set(
-                extractMentionUserIds(current.text).filter(
-                  (id) => !storedMentionSet.has(id),
-                ),
-              )
-            : undefined;
+        // Tokens already in the edited message without stored rows (legacy
+        // messages or copies of legacy messages) must not block editing when
+        // their user is unknown or inaccessible: they stay literal text
+        // without mention rows, names or notifications. Accessible ones are
+        // resolved as usual, and newly added tokens are always validated.
+        const literalMentionIds = new Set(
+          extractMentionUserIds(current.text).filter(
+            (id) => !storedMentionSet.has(id),
+          ),
+        );
         const resolvedMentions = await this.resolveMentions(
           tx,
           conversationId,

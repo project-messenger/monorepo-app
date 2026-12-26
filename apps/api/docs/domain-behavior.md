@@ -283,9 +283,12 @@ text instead of the client text and copies the source message's stored `message_
 from its text: a legacy source without rows yields a copy with `mentions: []`. Mention names are read from `users`
 without re-checking access to the self chat; neither saving nor editing a saved copy creates mention notifications.
 Editing a saved copy keeps its stored mentions (including after the source is deleted and `savedFrom` is cleared,
-when the stored rows remain) without re-checking access, but new tokens must pass the normal access check; in a self
-chat that only allows the owner, and a token without a stored row is not preserved. Legacy messages with tokens but
-no stored rows get rows created on edit by diffing against `message_mentions` rather than the old text.
+when the stored rows remain) without re-checking access, but new tokens must pass the normal access check. A token
+already present in the edited message without a stored row is resolved normally: if its user is accessible (including
+the owner in a self chat), edit creates a `message_mentions` row (self-mention creates no notification); if the user is
+unknown or inaccessible, the token stays literal text without a row, name or notification. A newly added inaccessible
+token still rejects the edit. Legacy messages with tokens but no stored rows get rows created on edit when the user is
+accessible, by diffing against `message_mentions` rather than the old text.
 
 `notifications` (KAN-79, KAN-154) now has enum `notification_type` values `workspace_invitation` and `mention` (the
 migration rebuilds the enum because Drizzle applies all migrations in one transaction); `invitation_id` is nullable
