@@ -101,7 +101,9 @@ test("stops an inline code span at the next item of an open ordered list", () =>
 });
 
 test("does not treat a different ordered delimiter as a list continuation", () => {
-  assert.deepEqual(extractMentionUserIds(`1. stray \`\n2) <@${ann}>\``), []);
+  // `2)` does not continue the `1.` list: CommonMark starts a new list, so the
+  // backtick from the first item cannot hide the mention in the second one.
+  assert.deepEqual(extractMentionUserIds(`1. stray \`\n2) <@${ann}>\``), [ann]);
 });
 
 test("stops an inline code span at an ordered item that interrupts a paragraph", () => {
@@ -109,6 +111,27 @@ test("stops an inline code span at an ordered item that interrupts a paragraph",
     extractMentionUserIds(`text \`multi\n1. <@${ann}> \`code\``),
     [ann],
   );
+});
+
+test("ignores list markers inside fenced code blocks when determining list context", () => {
+  const inCode = [
+    "```",
+    "1. Первый",
+    "```",
+    `Пример \`первый шаг`,
+    `2. <@${ann}>\``,
+  ].join("\n");
+  assert.deepEqual(extractMentionUserIds(inCode), []);
+
+  const beforeCode = [
+    "1. Первый",
+    "```",
+    "code",
+    "```",
+    `Пример \`первый шаг`,
+    `2. <@${ann}>\``,
+  ].join("\n");
+  assert.deepEqual(extractMentionUserIds(beforeCode), []);
 });
 
 test("keeps an inline code span within one list item across a continuation line", () => {
@@ -171,5 +194,26 @@ test("treats malformed tokens, HTML and UUID-looking text as ordinary text", () 
       `<@not-a-uuid> <@${ann.slice(0, -1)}> <script>alert(1)</script> @${bob}`,
     ),
     [],
+  );
+});
+
+test("finds mentions in formatted text and link labels, but not link URLs or image alt text", () => {
+  assert.deepEqual(
+    extractMentionUserIds(
+      `**<@${ann}>** [<@${bob}>](https://example.test/<@${ann}>)\n\n> <@${ann}>\n\n![<@${ann}>](https://example.test/image.png)`,
+    ),
+    [ann, bob],
+  );
+});
+
+test("does not combine a mention token split across Markdown nodes", () => {
+  const split = `<@**${ann.slice(0, 8)}**${ann.slice(8)}>`;
+  assert.deepEqual(extractMentionUserIds(split), []);
+});
+
+test("reads mentions from decoded CommonMark text nodes", () => {
+  assert.deepEqual(
+    extractMentionUserIds(`&#x3C;@${ann}> and \\<@${bob}>`),
+    [ann, bob],
   );
 });
