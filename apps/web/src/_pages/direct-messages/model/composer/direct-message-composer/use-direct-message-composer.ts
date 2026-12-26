@@ -13,7 +13,7 @@ import {
 import { sessionQueryKey, type MessagePage, type User } from "@/shared/api";
 import { useConnectionStore } from "@/shared/realtime";
 
-import { getMessageTextValidationError } from "../errors/error-messages";
+import { useMessageDraft } from "../use-message-draft";
 
 /** Управляет полем ввода и отправкой сообщения в личной переписке. */
 function useDirectMessageComposer(
@@ -26,42 +26,26 @@ function useDirectMessageComposer(
 
   const connectionStatus = useConnectionStore((state) => state.status);
 
-  const isReady = useDirectMessageDraftStore(
-    (state) => state.isInitialized && state.userId === userId,
-  );
-
-  const draft = useDirectMessageDraftStore((state) =>
-    state.isInitialized && state.userId === userId
-      ? (state.drafts[conversationId] ?? "")
-      : "",
-  );
-
-  const pendingMessage = useDirectMessageDraftStore((state) =>
-    state.isInitialized && state.userId === userId
-      ? state.pendingMessages[conversationId]
-      : undefined,
-  );
-
-  const sendState = useDirectMessageDraftStore((state) =>
-    state.isInitialized && state.userId === userId
-      ? state.sendStates[conversationId]
-      : undefined,
-  );
-
-  const isSending = sendState?.status === "sending";
-
-  const setDraft = useDirectMessageDraftStore((state) => state.setDraft);
-
-  const validation = MessageTextSchema.safeParse(draft);
-
-  const validationError = validation.success
-    ? undefined
-    : getMessageTextValidationError(validation.error);
+  const {
+    scopeKey,
+    draft,
+    isReady,
+    isSending,
+    isValid,
+    pendingMessage,
+    sendState,
+    validationError,
+    handleDraftChange,
+  } = useMessageDraft({
+    userId,
+    conversationId,
+    canWrite,
+  });
 
   const canTransmit =
     isReady && canWrite && connectionStatus === "connected" && !isSending;
 
-  const canSend = canTransmit && validation.success && !pendingMessage;
+  const canSend = canTransmit && isValid && !pendingMessage;
 
   const canRetry = canTransmit && !!pendingMessage;
   const canDiscard = isReady && !!pendingMessage && !isSending;
@@ -92,12 +76,6 @@ function useDirectMessageComposer(
         .finishSend(userId, payload, { status: "sent" });
     }
   }, [historyPages, pendingMessage, queryClient, userId]);
-
-  function handleDraftChange(text: string) {
-    if (userId && isReady && canWrite) {
-      setDraft(userId, conversationId, text);
-    }
-  }
 
   function isConnectionAvailable(ownerId: string) {
     return (
@@ -151,7 +129,7 @@ function useDirectMessageComposer(
     }
 
     const validation = MessageTextSchema.safeParse(
-      state.drafts[conversationId] ?? "",
+      state.drafts[scopeKey] ?? "",
     );
 
     if (!validation.success) {

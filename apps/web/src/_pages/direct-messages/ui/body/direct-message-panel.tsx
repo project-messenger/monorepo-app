@@ -9,7 +9,7 @@ import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
 import type { useMessageHistory } from "../../model/queries/use-message-history";
 import { DirectMessageConnectionStatus } from "./connection-status";
-import { useDirectMessageComposer } from "../../model/composer/use-direct-message-composer";
+import { useDirectMessageComposer } from "../../model/composer/direct-message-composer/use-direct-message-composer";
 import { DirectMessageSendError } from "../errors/direct-message-send-error";
 import {
   getMessageSendError,

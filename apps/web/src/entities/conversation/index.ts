@@ -11,4 +11,5 @@ export {
   updateDirectMessagesCache,
   refreshDirectMessagesLists,
 } from "./api/direct-messages/direct-messages-cache";
-export { useDirectMessageDraftStore } from "./model/direct-message-draft-store";
+export { useDirectMessageDraftStore } from "./model/draft-store/direct-message-draft-store";
+export { getMessageScopeKey } from "./model/message-scope-key";

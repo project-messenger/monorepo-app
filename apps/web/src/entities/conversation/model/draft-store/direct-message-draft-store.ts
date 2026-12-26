@@ -4,7 +4,8 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { SendMessagePayload } from "@app/shared";
 
-import type { SendMessageResult } from "../api/send/send-message";
+import type { SendMessageResult } from "../../api/send/send-message";
+import { getMessageScopeKey } from "../message-scope-key";
 
 type PendingDirectMessage = {
   payload: SendMessagePayload;
@@ -21,7 +22,12 @@ type DirectMessageDraftStore = {
   sendStates: Record<string, SendState>;
   isInitialized: boolean;
   setUser: (userId: string | null) => void;
-  setDraft: (userId: string, conversationId: string, text: string) => void;
+  setDraft: (
+    userId: string,
+    conversationId: string,
+    text: string,
+    parentId?: string | null,
+  ) => void;
   startSend: (userId: string, payload: SendMessagePayload) => boolean;
   startRetry: (
     userId: string,
@@ -60,39 +66,47 @@ const useDirectMessageDraftStore = create<DirectMessageDraftStore>()(
         });
       },
 
-      setDraft: (userId, conversationId, text) => {
+      setDraft: (userId, conversationId, text, parentId) => {
         const state = get();
+        const scopeKey = getMessageScopeKey(conversationId, parentId);
 
         if (
           !state.isInitialized ||
           state.userId !== userId ||
-          state.sendStates[conversationId]?.status === "sending"
+          state.sendStates[scopeKey]?.status === "sending"
         ) {
           return;
         }
 
-        if ((state.drafts[conversationId] ?? "") === text) {
+        if ((state.drafts[scopeKey] ?? "") === text) {
           return;
         }
 
         const drafts = { ...state.drafts };
-        const pendingMessages = { ...state.pendingMessages };
-        const pendingMessage = pendingMessages[conversationId];
+        const pendingMessage = state.pendingMessages[scopeKey];
 
         if (text === "") {
-          delete drafts[conversationId];
+          delete drafts[scopeKey];
         } else {
-          drafts[conversationId] = text;
+          drafts[scopeKey] = text;
         }
 
-        if (pendingMessage) {
-          pendingMessages[conversationId] = {
-            ...pendingMessage,
-            clearDraftOnSuccess: false,
-          };
+        if (pendingMessage?.clearDraftOnSuccess) {
+          set({
+            drafts,
+            pendingMessages: {
+              ...state.pendingMessages,
+              [scopeKey]: {
+                ...pendingMessage,
+                clearDraftOnSuccess: false,
+              },
+            },
+          });
+
+          return;
         }
 
-        set({ drafts, pendingMessages });
+        set({ drafts });
       },
 
       startSend: (userId, payload) => {

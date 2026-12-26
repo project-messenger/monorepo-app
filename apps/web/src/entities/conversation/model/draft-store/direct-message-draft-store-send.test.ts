@@ -1,7 +1,7 @@
 import type { SendMessagePayload } from "@app/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { SendMessageResult } from "../api/send/send-message";
+import type { SendMessageResult } from "../../api/send/send-message";
 import { useDirectMessageDraftStore } from "./direct-message-draft-store";
 
 const USER_ID = "6f1c1c3e-0000-4000-8000-000000000001";

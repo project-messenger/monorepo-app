@@ -99,16 +99,25 @@ describe("DirectMessageDraftStore", () => {
     const { setUser, setDraft } = useDirectMessageDraftStore.getState();
 
     setUser(USER_ID);
-    setDraft(USER_ID, FIRST_CONVERSATION_ID, "Черновик");
+
+    setDraft(USER_ID, FIRST_CONVERSATION_ID, "Основной черновик");
+
+    setDraft(USER_ID, FIRST_CONVERSATION_ID, "Черновик первой ветки", "101");
+
+    setDraft(USER_ID, FIRST_CONVERSATION_ID, "Черновик второй ветки", "102");
+
+    const expectedDrafts = {
+      [FIRST_CONVERSATION_ID]: "Основной черновик",
+      [`${FIRST_CONVERSATION_ID}:101`]: "Черновик первой ветки",
+      [`${FIRST_CONVERSATION_ID}:102`]: "Черновик второй ветки",
+    };
 
     const savedState = sessionStorage.getItem(STORAGE_KEY);
 
     expect(JSON.parse(savedState ?? "null")).toEqual({
       state: {
         userId: USER_ID,
-        drafts: {
-          [FIRST_CONVERSATION_ID]: "Черновик",
-        },
+        drafts: expectedDrafts,
         pendingMessages: {},
       },
       version: 0,
@@ -126,9 +135,7 @@ describe("DirectMessageDraftStore", () => {
 
     expect(useDirectMessageDraftStore.getState()).toMatchObject({
       userId: USER_ID,
-      drafts: {
-        [FIRST_CONVERSATION_ID]: "Черновик",
-      },
+      drafts: expectedDrafts,
       isInitialized: false,
     });
 

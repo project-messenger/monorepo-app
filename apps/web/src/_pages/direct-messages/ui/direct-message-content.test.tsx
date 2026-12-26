@@ -3,8 +3,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { VirtuosoMockContext } from "react-virtuoso";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { useDirectMessageDraftStore } from "@/entities/conversation";
 import type { DirectMessage, MessagePage } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
@@ -118,6 +119,17 @@ function renderContent(id = conversationId) {
 }
 
 describe("DirectMessageContent", () => {
+  afterEach(() => {
+    useDirectMessageDraftStore.setState({
+      userId: null,
+      drafts: {},
+      pendingMessages: {},
+      sendStates: {},
+      isInitialized: false,
+    });
+
+    useDirectMessageDraftStore.persist.clearStorage();
+  });
   it("отображает загрузку, а затем пустую переписку", async () => {
     mockApi();
 
@@ -397,5 +409,102 @@ describe("DirectMessageContent", () => {
     ).not.toBeInTheDocument();
 
     expect(screen.getByText("Первое исходное сообщение")).toBeVisible();
+  });
+
+  it("сохраняет независимые черновики при переключении веток", async () => {
+    mockApi();
+
+    useDirectMessageDraftStore.getState().setUser(currentUser.id);
+
+    const firstRoot = {
+      ...createPage(conversationId, "Первое исходное сообщение").messages[0],
+      id: "101",
+    };
+
+    const secondRoot = {
+      ...createPage(conversationId, "Второе исходное сообщение").messages[0],
+      id: "102",
+      seq: "2",
+      changeSeq: "2",
+    };
+
+    server.use(
+      http.get(`${API_URL}/api/conversations/${conversationId}/messages`, () =>
+        HttpResponse.json({
+          messages: [firstRoot, secondRoot],
+          hasMore: false,
+          lastChangeSeq: "2",
+        }),
+      ),
+
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/:parentId/replies`,
+        () =>
+          HttpResponse.json({
+            ...emptyPage,
+            lastChangeSeq: "2",
+          }),
+      ),
+    );
+
+    const user = userEvent.setup();
+
+    renderContent();
+
+    await waitFor(() => {
+      expect(screen.getByText("Первое исходное сообщение")).toBeVisible();
+    });
+
+    const mainInput = screen.getByRole("textbox", {
+      name: "Сообщение…",
+    });
+
+    await user.type(mainInput, "Основной черновик");
+
+    async function openThread(index: number) {
+      await user.click(
+        screen.getAllByRole("button", { name: "Действия" })[index],
+      );
+
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: "Открыть ветку",
+        }),
+      );
+    }
+
+    function getThreadInput() {
+      return screen.getByRole("textbox", {
+        name: "Ответить в ветке…",
+      });
+    }
+
+    await openThread(0);
+
+    await user.type(getThreadInput(), "Первая ветка");
+
+    expect(getThreadInput()).toHaveValue("Первая ветка");
+
+    await openThread(1);
+
+    expect(getThreadInput()).toHaveValue("");
+
+    await user.type(getThreadInput(), "Вторая ветка");
+
+    await openThread(0);
+
+    expect(getThreadInput()).toHaveValue("Первая ветка");
+
+    await openThread(1);
+
+    expect(getThreadInput()).toHaveValue("Вторая ветка");
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Закрыть ветку обсуждения",
+      }),
+    );
+
+    expect(mainInput).toHaveValue("Основной черновик");
   });
 });
