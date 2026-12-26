@@ -61,6 +61,10 @@ for (const name of ["desktop", "mobile", "narrowMobile"] as const) {
         await expect(logo).toBeFocused();
         await page.keyboard.press("Tab");
         await expect(
+          navigation.getByRole("link", { name: "Главная" }),
+        ).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(
           navigation.getByRole("button", { name: "Пространства" }),
         ).toBeFocused();
         if (mobile) {

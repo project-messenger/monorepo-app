@@ -3,6 +3,7 @@
 export const ROUTES = {
   LANDING: "/",
   OVERVIEW: "/overview",
+  HOME: "/home",
   LOGIN: "/login",
   REGISTER: "/register",
   /** Отдельная страница 403 без привязки к пространству: `/403`. */

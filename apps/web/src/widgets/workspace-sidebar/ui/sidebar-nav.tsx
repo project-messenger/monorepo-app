@@ -20,6 +20,7 @@ import {
   type SidebarNavSectionData,
 } from "../model/use-sidebar-nav-data";
 import { SidebarDirectMessages } from "./sidebar-direct-messages";
+import { isSamePath } from "../lib/is-same-path";
 
 const ERROR_TEXT = "Не удалось загрузить";
 const STATUS_ROW_CLASSNAME = "px-2 py-1.5";
@@ -44,13 +45,6 @@ function NavLink(props: NavLinkProps) {
       {children}
     </NavigationItem>
   );
-}
-
-function isSamePath(pathname: string | null, href: string): boolean {
-  if (pathname === null) return false;
-  const normalize = (value: string) =>
-    value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
-  return normalize(pathname) === normalize(href);
 }
 
 type NavSectionLabelProps = {
