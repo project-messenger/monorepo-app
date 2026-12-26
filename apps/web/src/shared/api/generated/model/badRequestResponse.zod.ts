@@ -64,6 +64,9 @@ export const BadRequestResponse = zod.union([
         "github_pull_request_not_found",
         "github_pull_request_url_invalid",
         "github_pull_request_already_linked",
+        "message_not_author",
+        "message_not_editable",
+        "message_not_deletable",
       ])
       .optional(),
   }),

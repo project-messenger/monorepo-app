@@ -23,6 +23,12 @@ export const messageSavedFromOneConversationIdRegExp = new RegExp(
 export const messageSavedFromOneMessageIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
+export const messageEditedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const messageDeletedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
 export const messageParentIdRegExp = new RegExp("^[1-9][0-9]{0,18}$");
 export const messageReplyCountMin = 0;
 export const messageReplyCountMax = 9007199254740991;
@@ -53,6 +59,14 @@ export const Message = zod.object({
     }),
     zod.literal(null),
   ]),
+  editedAt: zod.iso
+    .datetime({ offset: true })
+    .regex(messageEditedAtRegExp)
+    .nullable(),
+  deletedAt: zod.iso
+    .datetime({ offset: true })
+    .regex(messageDeletedAtRegExp)
+    .nullable(),
   parentId: zod.string().regex(messageParentIdRegExp).nullable(),
   replyCount: zod.int().min(messageReplyCountMin).max(messageReplyCountMax),
   lastReplyAt: zod.iso

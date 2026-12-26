@@ -1,4 +1,8 @@
-import { MessageSchema as SocketMessageSchema, SeqSchema } from '@app/shared';
+import {
+  MessageSchema as SocketMessageSchema,
+  MessageTextSchema,
+  SeqSchema,
+} from '@app/shared';
 import { z } from 'zod';
 import { idSchema } from '../common/id.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
@@ -206,6 +210,17 @@ export const SelfChatSchema = z
   })
   .meta({ id: 'SelfChat' });
 export type SelfChat = z.infer<typeof SelfChatSchema>;
+
+/**
+ * Editing a user message (KAN-148). The same text rules as `message:send`:
+ * 1–4000 characters after trim, including markup, no U+0000.
+ */
+export const EditMessageRequestSchema = z
+  .object({
+    text: MessageTextSchema,
+  })
+  .meta({ id: 'EditMessageRequest' });
+export type EditMessageRequest = z.infer<typeof EditMessageRequestSchema>;
 
 /** The largest page of history. */
 export const MESSAGE_PAGE_MAX = 100;

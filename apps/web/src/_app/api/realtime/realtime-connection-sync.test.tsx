@@ -65,6 +65,8 @@ function createMessage(seq: string): Message {
     userId: "6f1c1c3e-0000-4000-8000-000000000003",
     text: `Сообщение ${seq}`,
     savedFrom: null,
+    editedAt: null,
+    deletedAt: null,
     parentId: null,
     replyCount: 0,
     lastReplyAt: null,
