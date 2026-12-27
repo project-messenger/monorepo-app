@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { getHomeTime } from "../lib/get-home-time";
 
 const MAX_CLOCK_CHECK_DELAY = 60_000;
-const CHANGE_HOURS = [6, 11, 19, 23, 24];
 
-/** Сверяет местное время раз в минуту и точно на границах даты и приветствия. */
+function formatCurrentDate() {
+  // Новый formatter учитывает текущий часовой пояс браузера при смене настроек.
+  const date = new Intl.DateTimeFormat("ru-RU", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }).format(new Date());
+  return date.charAt(0).toUpperCase() + date.slice(1);
+}
+
+/** Сверяет местную дату раз в минуту и точно в следующую полночь. */
 function useCurrentDate() {
-  const [time, setTime] = useState(() => getHomeTime(new Date()));
-  const displayedTime = useRef(time);
+  const [date, setDate] = useState(formatCurrentDate);
+  const displayedDate = useRef(date);
 
   useEffect(() => {
     let timeout: ReturnType<typeof setTimeout>;
@@ -15,17 +23,13 @@ function useCurrentDate() {
     function scheduleCheck() {
       const now = new Date();
       const nextChange = new Date(now);
-      const nextHour = CHANGE_HOURS.find((hour) => hour > now.getHours()) ?? 24;
-      nextChange.setHours(nextHour, 0, 0, 0);
+      nextChange.setHours(24, 0, 0, 0);
       timeout = setTimeout(
         () => {
-          const current = getHomeTime(new Date());
-          if (
-            displayedTime.current.date !== current.date ||
-            displayedTime.current.greeting !== current.greeting
-          ) {
-            displayedTime.current = current;
-            setTime(current);
+          const current = formatCurrentDate();
+          if (displayedDate.current !== current) {
+            displayedDate.current = current;
+            setDate(current);
           }
           scheduleCheck();
         },
@@ -37,7 +41,7 @@ function useCurrentDate() {
     return () => clearTimeout(timeout);
   }, []);
 
-  return time;
+  return date;
 }
 
 export { useCurrentDate };

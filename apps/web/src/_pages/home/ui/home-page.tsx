@@ -17,7 +17,7 @@ import { useCurrentDate } from "../model/use-current-date";
 
 function HomeContent() {
   const session = useAuth();
-  const { date, greeting } = useCurrentDate();
+  const date = useCurrentDate();
 
   return (
     <div className="flex min-h-svh min-w-0 flex-col bg-background text-foreground lg:flex-row">
@@ -31,7 +31,7 @@ function HomeContent() {
               variant="heading-page"
               className="wrap-anywhere"
             >
-              {greeting}, {session.data?.name}
+              Добрый день, {session.data?.name}
             </Typography>
             <Typography className="mt-2 text-muted-foreground">
               {date} · Все ваши проекты в одном месте

@@ -27,7 +27,7 @@ describe("HomePage", () => {
     "shows cached session and static metrics independently of workspaces (%j)",
     async (...workspaces) => {
       vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(new Date(2026, 11, 26, 12));
+      vi.setSystemTime(new Date(2026, 11, 26, workspaces.length ? 20 : 2));
       let sessionRequests = 0;
       server.use(
         http.get(`${API_URL}/api/auth/me`, () => {
