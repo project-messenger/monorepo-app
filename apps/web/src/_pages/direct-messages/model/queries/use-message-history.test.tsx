@@ -3,12 +3,18 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
-import type { Message, MessagePage } from "@/shared/api";
+import {
+  sessionQueryKey,
+  type Message,
+  type MessagePage,
+  type User,
+} from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 import {
   getMessageHistoryQueryKey,
   getThreadHistoryQueryKey,
+  useDirectMessageDraftStore,
 } from "@/entities/conversation";
 
 import { useMessageHistory } from "./use-message-history";
@@ -183,73 +189,190 @@ describe("useMessageHistory", () => {
 
     expect(query?.isActive()).toBe(false);
   });
+});
+describe("useThreadHistory", () => {
+  it("независимо загружает историю веток и не изменяет кэш основной переписки", async () => {
+    const firstParentId = "101";
+    const secondParentId = "102";
 
-  describe("useThreadHistory", () => {
-    it("независимо загружает историю веток и не изменяет кэш основной переписки", async () => {
-      const firstParentId = "101";
-      const secondParentId = "102";
+    const firstReplyPage: MessagePage = {
+      ...latestPage,
+      messages: [
+        {
+          ...createMessage("9007199254740993"),
+          parentId: firstParentId,
+        },
+      ],
+    };
 
-      const firstReplyPage: MessagePage = {
-        ...latestPage,
-        messages: [
-          {
-            ...createMessage("9007199254740993"),
-            parentId: firstParentId,
-          },
-        ],
-      };
+    const olderReplyPage: MessagePage = {
+      ...olderPage,
+      messages: [
+        {
+          ...createMessage("9007199254740992"),
+          parentId: firstParentId,
+        },
+      ],
+    };
 
-      const olderReplyPage: MessagePage = {
-        ...olderPage,
-        messages: [
-          {
-            ...createMessage("9007199254740992"),
-            parentId: firstParentId,
-          },
-        ],
-      };
+    const secondReplyPage: MessagePage = {
+      ...olderPage,
+      messages: [
+        {
+          ...createMessage("9007199254740991"),
+          parentId: secondParentId,
+        },
+      ],
+    };
 
-      const secondReplyPage: MessagePage = {
-        ...olderPage,
-        messages: [
-          {
-            ...createMessage("9007199254740991"),
-            parentId: secondParentId,
-          },
-        ],
-      };
+    const cursors: (string | null)[] = [];
 
-      const cursors: (string | null)[] = [];
+    server.use(
+      http.get(messagesUrl, () => HttpResponse.json(latestPage)),
 
-      server.use(
-        http.get(messagesUrl, () => HttpResponse.json(latestPage)),
+      http.get(`${messagesUrl}/${firstParentId}/replies`, ({ request }) => {
+        const beforeSeq = new URL(request.url).searchParams.get("beforeSeq");
 
-        http.get(`${messagesUrl}/${firstParentId}/replies`, ({ request }) => {
-          const beforeSeq = new URL(request.url).searchParams.get("beforeSeq");
+        cursors.push(beforeSeq);
 
-          cursors.push(beforeSeq);
+        return HttpResponse.json(
+          beforeSeq === null ? firstReplyPage : olderReplyPage,
+        );
+      }),
 
-          return HttpResponse.json(
-            beforeSeq === null ? firstReplyPage : olderReplyPage,
-          );
-        }),
+      http.get(`${messagesUrl}/${secondParentId}/replies`, () =>
+        HttpResponse.json(secondReplyPage),
+      ),
+    );
 
-        http.get(`${messagesUrl}/${secondParentId}/replies`, () =>
-          HttpResponse.json(secondReplyPage),
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { result, rerender } = renderHook(
+      ({ parentId }) => ({
+        main: useMessageHistory(conversationId),
+        thread: useThreadHistory(conversationId, parentId),
+      }),
+      {
+        initialProps: { parentId: firstParentId },
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
         ),
-      );
+      },
+    );
 
-      const queryClient = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
+    await waitFor(() => {
+      expect(result.current.main.isSuccess).toBe(true);
+      expect(result.current.thread.isSuccess).toBe(true);
+    });
+
+    expect(result.current.thread.data?.pages).toEqual([firstReplyPage]);
+
+    await act(async () => {
+      await result.current.thread.fetchNextPage();
+    });
+
+    await waitFor(() => {
+      expect(result.current.thread.hasNextPage).toBe(false);
+
+      expect(result.current.thread.data?.pages).toEqual([
+        firstReplyPage,
+        olderReplyPage,
+      ]);
+    });
+
+    expect(cursors).toEqual([null, "9007199254740993"]);
+
+    const firstThreadHistory = result.current.thread.data;
+
+    rerender({ parentId: secondParentId });
+
+    await waitFor(() => {
+      expect(result.current.thread.data?.pages).toEqual([secondReplyPage]);
+    });
+
+    expect(result.current.main.data?.pages).toEqual([latestPage]);
+
+    expect(
+      queryClient.getQueryData(
+        getThreadHistoryQueryKey(conversationId, firstParentId),
+      ),
+    ).toEqual(firstThreadHistory);
+
+    const threadQuery = queryClient.getQueryCache().find({
+      queryKey: getThreadHistoryQueryKey(conversationId, secondParentId),
+      exact: true,
+    });
+
+    expect(threadQuery?.meta?.messageHistoryConversationId).toBeUndefined();
+
+    expect(threadQuery?.meta?.threadHistoryConversationId).toBe(conversationId);
+
+    expect(threadQuery?.meta?.threadHistoryParentId).toBe(secondParentId);
+  });
+  it("подтверждает незавершённую отправку при обновлении закрытой ветки", async () => {
+    const parentId = "101";
+    const userId = "6f1c1c3e-0000-4000-8000-000000000002";
+
+    const reply: Message = {
+      ...createMessage("6"),
+      userId,
+      parentId,
+    };
+
+    let replyPage: MessagePage = {
+      messages: [],
+      hasMore: false,
+      lastChangeSeq: "5",
+    };
+
+    server.use(
+      http.get(`${messagesUrl}/${parentId}/replies`, () =>
+        HttpResponse.json(replyPage),
+      ),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+      },
+    });
+
+    queryClient.setQueryData<User>(sessionQueryKey, {
+      id: userId,
+      name: "Анна",
+      email: "anna@example.com",
+    });
+
+    const store = useDirectMessageDraftStore;
+
+    const payload = {
+      conversationId,
+      parentId,
+      clientId: reply.clientId,
+      text: reply.text,
+    };
+
+    try {
+      store.getState().setUser(userId);
+
+      store.getState().setDraft(userId, conversationId, "Основной черновик");
+
+      store.getState().setDraft(userId, conversationId, reply.text, parentId);
+
+      store.getState().startSend(userId, payload);
+
+      store.getState().finishSend(userId, payload, {
+        status: "retry",
+        reason: "ack_failed",
       });
 
-      const { result, rerender } = renderHook(
-        ({ parentId }) => ({
-          main: useMessageHistory(conversationId),
-          thread: useThreadHistory(conversationId, parentId),
-        }),
+      const { result, unmount } = renderHook(
+        () => useThreadHistory(conversationId, parentId),
         {
-          initialProps: { parentId: firstParentId },
           wrapper: ({ children }) => (
             <QueryClientProvider client={queryClient}>
               {children}
@@ -259,49 +382,42 @@ describe("useMessageHistory", () => {
       );
 
       await waitFor(() => {
-        expect(result.current.main.isSuccess).toBe(true);
-        expect(result.current.thread.isSuccess).toBe(true);
+        expect(result.current.isSuccess).toBe(true);
       });
 
-      expect(result.current.thread.data?.pages).toEqual([firstReplyPage]);
+      unmount();
 
-      await act(async () => {
-        await result.current.thread.fetchNextPage();
-      });
+      replyPage = {
+        messages: [reply],
+        hasMore: false,
+        lastChangeSeq: "6",
+      };
 
-      await waitFor(() => {
-        expect(result.current.thread.hasNextPage).toBe(false);
-
-        expect(result.current.thread.data?.pages).toEqual([
-          firstReplyPage,
-          olderReplyPage,
-        ]);
-      });
-
-      expect(cursors).toEqual([null, "9007199254740993"]);
-
-      const firstThreadHistory = result.current.thread.data;
-
-      rerender({ parentId: secondParentId });
-
-      await waitFor(() => {
-        expect(result.current.thread.data?.pages).toEqual([secondReplyPage]);
-      });
-
-      expect(result.current.main.data?.pages).toEqual([latestPage]);
-
-      expect(
-        queryClient.getQueryData(
-          getThreadHistoryQueryKey(conversationId, firstParentId),
-        ),
-      ).toEqual(firstThreadHistory);
-
-      const threadQuery = queryClient.getQueryCache().find({
-        queryKey: getThreadHistoryQueryKey(conversationId, secondParentId),
+      await queryClient.refetchQueries({
+        queryKey: getThreadHistoryQueryKey(conversationId, parentId),
         exact: true,
+        type: "inactive",
       });
 
-      expect(threadQuery?.meta?.messageHistoryConversationId).toBeUndefined();
-    });
+      expect(store.getState().pendingMessages).toEqual({});
+
+      expect(store.getState().sendStates).toEqual({});
+
+      expect(store.getState().drafts).toEqual({
+        [conversationId]: "Основной черновик",
+      });
+    } finally {
+      queryClient.clear();
+
+      store.setState({
+        userId: null,
+        drafts: {},
+        pendingMessages: {},
+        sendStates: {},
+        isInitialized: false,
+      });
+
+      store.persist.clearStorage();
+    }
   });
 });

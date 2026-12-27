@@ -715,4 +715,109 @@ describe("updateMessageHistory", () => {
       unsubscribe();
     }
   });
+
+  it("запрашивает уточнение сводки, если ответ пришёл раньше корня", async () => {
+    queryClient.setQueryData<MessageHistoryData>(queryKey, createHistory());
+
+    const root = createMessage("11");
+
+    const reply: Message = {
+      ...createMessage("12"),
+      parentId: root.id,
+    };
+
+    await updateMessageHistory(queryClient, conversationId, [reply]);
+
+    // Не перечитываем историю только из-за отсутствующего корня.
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
+
+    await updateMessageHistory(queryClient, conversationId, [root]);
+
+    // Корень появился, его сводку необходимо уточнить.
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+
+    expect(
+      queryClient.getQueryState(
+        getThreadHistoryQueryKey(conversationId, root.id),
+      ),
+    ).toBeUndefined();
+  });
+
+  it.each([true, false])(
+    "согласует сводку с HTTP-снимком (ответ уже включён: %s)",
+    async (snapshotIncludesReply) => {
+      const root = createMessage("5");
+
+      const reply: Message = {
+        ...createMessage("6"),
+        parentId: root.id,
+      };
+
+      const initialPage: MessagePage = {
+        messages: [root],
+        hasMore: false,
+        lastChangeSeq: "5",
+      };
+
+      queryClient.setQueryData<MessageHistoryData>(queryKey, {
+        pages: [initialPage],
+        pageParams: [null],
+      });
+
+      const response = Promise.withResolvers<MessagePage>();
+
+      const observer = new InfiniteQueryObserver(queryClient, {
+        queryKey,
+        queryFn: () => response.promise,
+        initialPageParam: null as string | null,
+        getNextPageParam: () => undefined,
+        staleTime: Infinity,
+      });
+
+      const unsubscribe = observer.subscribe(() => {});
+
+      try {
+        const loading = observer.refetch();
+
+        expect(queryClient.getQueryState(queryKey)?.fetchStatus).toBe(
+          "fetching",
+        );
+
+        const applying = updateMessageHistory(queryClient, conversationId, [
+          reply,
+        ]);
+
+        response.resolve({
+          ...initialPage,
+          lastChangeSeq: snapshotIncludesReply ? "6" : "5",
+          messages: [
+            snapshotIncludesReply
+              ? {
+                  ...root,
+                  replyCount: 1,
+                  lastReplyAt: reply.createdAt,
+                  replyParticipantIds: [userId],
+                }
+              : root,
+          ],
+        });
+
+        await loading;
+
+        expect(await applying).toBe(true);
+
+        const history = queryClient.getQueryData<MessageHistoryData>(queryKey);
+
+        const updatedRoot = history?.pages[0].messages[0];
+
+        expect(updatedRoot?.replyCount).toBe(1);
+
+        expect(updatedRoot?.lastReplyAt).toBe(reply.createdAt);
+
+        expect(updatedRoot?.replyParticipantIds).toEqual([userId]);
+      } finally {
+        unsubscribe();
+      }
+    },
+  );
 });

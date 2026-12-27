@@ -1,11 +1,14 @@
-import type { Message } from "@app/shared";
+import type { Message, Seq } from "@app/shared";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { sessionQueryKey, type User } from "@/shared/api";
 
 import { useDirectMessageDraftStore } from "../../model/draft-store/direct-message-draft-store";
 import { updateDirectMessagesCache } from "../direct-messages/direct-messages-cache";
-import { updateMessageHistoryScope } from "./message-history-cache";
+import {
+  updateMessageHistoryScope,
+  type MessageHistoryData,
+} from "./message-history-cache";
 import { notifyMessageChanges } from "./message-change-events";
 
 type MessageHistoryUpdates = {
@@ -142,4 +145,66 @@ async function updateMessageHistory(
   return completion;
 }
 
-export { applyMessageChanges, updateMessageHistory };
+/** Согласует кэшированные истории с сервером после синхронизации. */
+async function refreshConversationHistories(
+  queryClient: QueryClient,
+  conversationId: string,
+  lastChangeSeq: Seq,
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (!isCurrent()) {
+    return;
+  }
+
+  await queryClient.invalidateQueries(
+    {
+      predicate: (query) => {
+        const isRootHistory =
+          query.meta?.messageHistoryConversationId === conversationId;
+
+        const isThreadHistory =
+          query.meta?.threadHistoryConversationId === conversationId;
+
+        if (!isRootHistory && !isThreadHistory) {
+          return false;
+        }
+
+        const history = queryClient.getQueryData<MessageHistoryData>(
+          query.queryKey,
+        );
+
+        if (!history?.pages.length) {
+          return false;
+        }
+
+        if (isRootHistory) {
+          return (
+            query.isActive() &&
+            history.pages.some(
+              (page) =>
+                page.threadSummaryNeedsRefresh === true ||
+                Object.values(page.threadSummaryStates ?? {}).some(
+                  (state) => state !== null && state.replies.length > 0,
+                ),
+            )
+          );
+        }
+
+        return history.pages.some(
+          (page) => BigInt(page.lastChangeSeq) < BigInt(lastChangeSeq),
+        );
+      },
+
+      refetchType: "all",
+    },
+    {
+      cancelRefetch: true,
+    },
+  );
+}
+
+export {
+  applyMessageChanges,
+  updateMessageHistory,
+  refreshConversationHistories,
+};

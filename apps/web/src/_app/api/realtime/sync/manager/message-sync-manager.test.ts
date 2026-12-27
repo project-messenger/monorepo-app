@@ -610,4 +610,93 @@ describe("createMessageSyncManager", () => {
       afterChangeSeq: "5",
     });
   });
+  it.each([true, false])(
+    "восстанавливает устаревшую историю ветки (ветка открыта: %s)",
+    async (isOpen) => {
+      const history = createHistory();
+
+      const root = history.pages[0].messages[0];
+
+      const reply: Message = {
+        ...createMessage("6"),
+        parentId: root.id,
+      };
+
+      history.pages[0] = {
+        messages: [
+          {
+            ...root,
+            replyCount: 1,
+            lastReplyAt: reply.createdAt,
+            replyParticipantIds: [userId],
+          },
+        ],
+        hasMore: false,
+        lastChangeSeq: "6",
+      };
+
+      openHistory(conversationId, history);
+
+      const threadKey = getThreadHistoryQueryKey(conversationId, root.id);
+
+      queryClient.setQueryData<MessageHistoryData>(threadKey, {
+        pages: [
+          {
+            messages: [],
+            hasMore: false,
+            lastChangeSeq: "5",
+          },
+        ],
+        pageParams: [null],
+      });
+
+      const queryFn = vi.fn(async (): Promise<MessagePage> => ({
+        messages: [reply],
+        hasMore: false,
+        lastChangeSeq: "6",
+      }));
+
+      const observer = new InfiniteQueryObserver(queryClient, {
+        queryKey: threadKey,
+        queryFn,
+        meta: {
+          threadHistoryConversationId: conversationId,
+          threadHistoryParentId: root.id,
+        },
+        initialPageParam: null as string | null,
+        getNextPageParam: () => undefined,
+        staleTime: Infinity,
+      });
+
+      const unsubscribe = observer.subscribe(() => {});
+
+      if (!isOpen) {
+        unsubscribe();
+      }
+
+      try {
+        connect();
+
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(socketMock.emitWithAck).toHaveBeenCalledOnce();
+
+        expect(socketMock.emitWithAck).toHaveBeenCalledWith("message:sync", {
+          conversationId,
+          afterChangeSeq: "6",
+        });
+
+        expect(queryFn).toHaveBeenCalledOnce();
+
+        const updatedHistory =
+          queryClient.getQueryData<MessageHistoryData>(threadKey);
+
+        expect(updatedHistory?.pages[0].messages).toEqual([reply]);
+      } finally {
+        if (isOpen) {
+          unsubscribe();
+        }
+      }
+    },
+  );
 });

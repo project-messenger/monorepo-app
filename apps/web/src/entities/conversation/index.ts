@@ -2,7 +2,10 @@ export {
   getMessageHistoryQueryKey,
   getThreadHistoryQueryKey,
 } from "./api/history/message-history-query-key";
-export { updateMessageHistory } from "./api/history/message-history-router";
+export {
+  updateMessageHistory,
+  refreshConversationHistories,
+} from "./api/history/message-history-router";
 export { subscribeMessageChanges } from "./api/history/message-change-events";
 export type { MessageHistoryData } from "./api/history/message-history-cache";
 export { sendMessage, type SendMessageResult } from "./api/send/send-message";

@@ -1,4 +1,4 @@
-import type { Message } from "@app/shared";
+import type { Message, Seq } from "@app/shared";
 import type { InfiniteData, Query, QueryClient } from "@tanstack/react-query";
 
 import { ApiError, type MessagePage } from "@/shared/api";
@@ -13,6 +13,7 @@ import { updateThreadSummaries } from "./thread-summary/thread-summary-history";
 type MessageHistoryPage = MessagePage & {
   threadSummaryStates?: Record<string, ThreadSummaryState | null>;
   threadSummaryNeedsRefresh?: boolean;
+  pendingThreadSummaryParents?: Record<string, Seq>;
 };
 
 type MessageHistoryData = InfiniteData<MessageHistoryPage, string | null>;

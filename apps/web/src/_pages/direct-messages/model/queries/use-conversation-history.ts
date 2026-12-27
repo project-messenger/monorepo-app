@@ -1,14 +1,17 @@
 "use client";
 
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   getMessageHistoryQueryKey,
   getThreadHistoryQueryKey,
+  useDirectMessageDraftStore,
 } from "@/entities/conversation";
 import {
   conversationsControllerFindMessages,
   conversationsControllerFindReplies,
+  sessionQueryKey,
+  type User,
 } from "@/shared/api";
 
 type ConversationHistoryOptions = {
@@ -21,6 +24,8 @@ type ConversationHistoryOptions = {
 function useConversationHistory(options: ConversationHistoryOptions) {
   const { conversationId, parentId, enabled } = options;
 
+  const queryClient = useQueryClient();
+
   return useInfiniteQuery({
     queryKey:
       parentId === null
@@ -30,22 +35,43 @@ function useConversationHistory(options: ConversationHistoryOptions) {
     meta:
       parentId === null
         ? { messageHistoryConversationId: conversationId }
-        : undefined,
+        : {
+            threadHistoryConversationId: conversationId,
+            threadHistoryParentId: parentId,
+          },
 
     enabled,
 
     initialPageParam: null as string | null,
 
-    queryFn: ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const params = pageParam === null ? undefined : { beforeSeq: pageParam };
 
-      return parentId === null
-        ? conversationsControllerFindMessages(conversationId, params, {
-            signal,
-          })
-        : conversationsControllerFindReplies(conversationId, parentId, params, {
-            signal,
-          });
+      const userId = queryClient.getQueryData<User | null>(sessionQueryKey)?.id;
+
+      const page =
+        parentId === null
+          ? await conversationsControllerFindMessages(conversationId, params, {
+              signal,
+            })
+          : await conversationsControllerFindReplies(
+              conversationId,
+              parentId,
+              params,
+              { signal },
+            );
+
+      if (
+        !signal.aborted &&
+        userId &&
+        queryClient.getQueryData<User | null>(sessionQueryKey)?.id === userId
+      ) {
+        useDirectMessageDraftStore
+          .getState()
+          .confirmPendingMessages(userId, page.messages);
+      }
+
+      return page;
     },
 
     getNextPageParam: (lastPage) =>

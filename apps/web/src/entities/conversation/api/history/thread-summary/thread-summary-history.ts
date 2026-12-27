@@ -14,6 +14,18 @@ function updateThreadSummaries(
   mergedHistory: MessageHistoryData,
   incomingMessages: readonly Message[],
 ): MessageHistoryData {
+  const latestPage = mergedHistory.pages[0];
+
+  if (!latestPage) {
+    return mergedHistory;
+  }
+
+  const pendingParents = new Map(
+    Object.entries(latestPage.pendingThreadSummaryParents ?? {}),
+  );
+
+  let pendingParentsChanged = false;
+
   const repliesByParent = new Map<string, Message[]>();
 
   for (const message of incomingMessages) {
@@ -32,7 +44,11 @@ function updateThreadSummaries(
   const pages = mergedHistory.pages.map((page, index) => {
     const previousPage = previousHistory.pages[index];
 
-    if (page === previousPage && repliesByParent.size === 0) {
+    if (
+      page === previousPage &&
+      repliesByParent.size === 0 &&
+      pendingParents.size === 0
+    ) {
       return page;
     }
 
@@ -75,12 +91,32 @@ function updateThreadSummaries(
 
       const replies = repliesByParent.get(root.id) ?? [];
 
+      repliesByParent.delete(root.id);
+
       let state = summaryStates?.[root.id];
+
+      const pendingSeq = pendingParents.get(root.id);
+
+      if (pendingSeq !== undefined) {
+        pendingParents.delete(root.id);
+        pendingParentsChanged = true;
+
+        const snapshotChangeSeq =
+          state?.snapshotChangeSeq ??
+          (previousRoot ? previousPage.lastChangeSeq : root.seq);
+
+        if (BigInt(pendingSeq) > BigInt(snapshotChangeSeq)) {
+          state = null;
+
+          setSummaryState(root.id, state);
+        }
+      }
 
       if (state === undefined) {
         if (!previousRoot) {
           state =
-            root.replyCount === 0
+            root.replyCount === 0 &&
+            BigInt(root.seq) > BigInt(previousPage.lastChangeSeq)
               ? createThreadSummaryState(root, root.seq)
               : null;
 
@@ -139,6 +175,33 @@ function updateThreadSummaries(
       threadSummaryNeedsRefresh: needsRefresh,
     };
   });
+
+  for (const [parentId, replies] of repliesByParent) {
+    for (const reply of replies) {
+      if (BigInt(reply.seq) <= BigInt(latestPage.lastChangeSeq)) {
+        continue;
+      }
+
+      const previousSeq = pendingParents.get(parentId);
+
+      if (
+        previousSeq === undefined ||
+        BigInt(reply.seq) > BigInt(previousSeq)
+      ) {
+        pendingParents.set(parentId, reply.seq);
+        pendingParentsChanged = true;
+      }
+    }
+  }
+
+  if (pendingParentsChanged) {
+    pages[0] = {
+      ...pages[0],
+      pendingThreadSummaryParents: Object.fromEntries(pendingParents),
+    };
+
+    hasChanges = true;
+  }
 
   return hasChanges ? { ...mergedHistory, pages } : mergedHistory;
 }

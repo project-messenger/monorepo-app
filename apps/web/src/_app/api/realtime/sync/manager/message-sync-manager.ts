@@ -3,6 +3,7 @@ import type { Query, QueryClient } from "@tanstack/react-query";
 import {
   subscribeMessageChanges,
   updateMessageHistory,
+  refreshConversationHistories,
   type MessageHistoryData,
 } from "@/entities/conversation";
 import { ApiError } from "@/shared/api";
@@ -120,23 +121,36 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
         return;
       }
 
-      state.operation = undefined;
-
       switch (result.status) {
         case "synced":
           confirmMessageChanges(state.cursor, result.lastChangeSeq);
+
+          await refreshConversationHistories(
+            queryClient,
+            state.conversationId,
+            result.lastChangeSeq,
+            isCurrent,
+          );
+
+          if (!isCurrent()) {
+            return;
+          }
+
+          state.operation = undefined;
 
           reconcile(state);
           break;
 
         case "retry":
         case "cancelled":
+          state.operation = undefined;
           state.needsSync = true;
 
           scheduleSync(state, SYNC_RETRY_DELAY_MS, synchronize);
           break;
 
         case "failed":
+          state.operation = undefined;
           state.blocked = true;
 
           if (result.reason === "not_found") {
