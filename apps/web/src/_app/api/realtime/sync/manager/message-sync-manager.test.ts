@@ -12,7 +12,7 @@ import {
   updateMessageHistory,
   type MessageHistoryData,
 } from "@/entities/conversation";
-import type { MessagePage } from "@/shared/api";
+import { ApiError, type MessagePage } from "@/shared/api";
 import { disposeSocket, getSocket } from "@/shared/realtime";
 
 import { createMessageSyncManager } from "./message-sync-manager";
@@ -696,6 +696,105 @@ describe("createMessageSyncManager", () => {
         if (isOpen) {
           unsubscribe();
         }
+      }
+    },
+  );
+  it.each([401, 403, 404])(
+    "не возобновляет синхронизацию после ошибки доступа HTTP %i",
+    async (status) => {
+      const request = vi
+        .fn<() => Promise<MessagePage>>()
+        .mockResolvedValue(createHistory().pages[0]);
+
+      queryClient.setQueryData(historyQueryKey, createHistory());
+
+      observeHistory(conversationId, request);
+
+      connect();
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(socketMock.emitWithAck).toHaveBeenCalledOnce();
+
+      request.mockRejectedValue(new ApiError(status, undefined));
+
+      await queryClient.refetchQueries({
+        queryKey: historyQueryKey,
+        exact: true,
+      });
+
+      expect(queryClient.getQueryState(historyQueryKey)?.error).toMatchObject({
+        status,
+      });
+
+      disconnect();
+      connect();
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(socketMock.emitWithAck).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([true, false])(
+    "перепроверяет основную историю после 404 ветки (доступ: %s)",
+    async (canReadRoot) => {
+      const history = createHistory();
+      const root = history.pages[0].messages[0];
+
+      const request = vi
+        .fn<() => Promise<MessagePage>>()
+        .mockResolvedValueOnce(history.pages[0]);
+
+      if (canReadRoot) {
+        request.mockResolvedValue(history.pages[0]);
+      } else {
+        request.mockRejectedValue(new ApiError(404, undefined));
+      }
+
+      await queryClient.fetchInfiniteQuery({
+        queryKey: historyQueryKey,
+        queryFn: request,
+        meta: {
+          messageHistoryConversationId: conversationId,
+        },
+        initialPageParam: null,
+        getNextPageParam: () => undefined,
+      });
+
+      const threadKey = getThreadHistoryQueryKey(conversationId, root.id);
+
+      await expect(
+        queryClient.fetchInfiniteQuery({
+          queryKey: threadKey,
+          queryFn: () => Promise.reject(new ApiError(404, undefined)),
+          meta: {
+            threadHistoryConversationId: conversationId,
+            threadHistoryParentId: root.id,
+          },
+          initialPageParam: null,
+          getNextPageParam: () => undefined,
+        }),
+      ).rejects.toMatchObject({ status: 404 });
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(request).toHaveBeenCalledTimes(2);
+
+      if (canReadRoot) {
+        expect(queryClient.getQueryState(historyQueryKey)?.status).toBe(
+          "success",
+        );
+
+        expect(queryClient.getQueryState(threadKey)?.error).toMatchObject({
+          status: 404,
+        });
+      } else {
+        expect(queryClient.getQueryState(historyQueryKey)?.error).toMatchObject(
+          { status: 404 },
+        );
+
+        expect(queryClient.getQueryState(threadKey)).toBeUndefined();
       }
     },
   );

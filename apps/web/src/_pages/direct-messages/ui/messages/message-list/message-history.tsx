@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Button } from "@/shared/ui/button";
 import { Typography } from "@/shared/ui/typography";
 
-import { isMessageHistoryAccessError } from "../../../model/errors/error-messages";
+import { isConversationAccessError } from "@/entities/conversation";
 import type { useConversationHistory } from "../../../model/queries/use-conversation-history";
 import { DirectMessageQueryError } from "../../errors/direct-message-query-error";
 import { MessageList, type MessageListEntry } from "./message-list";
@@ -22,7 +22,7 @@ function MessageHistory(props: MessageHistoryProps) {
   const isThread = variant === "thread";
   const messageLabel = isThread ? "ответы" : "сообщения";
 
-  const hasAccessError = isMessageHistoryAccessError(historyQuery.error);
+  const hasAccessError = isConversationAccessError(historyQuery.error);
 
   let historyStatus: ReactNode = null;
 
@@ -39,6 +39,7 @@ function MessageHistory(props: MessageHistoryProps) {
         error={historyQuery.error}
         onRetry={() => void historyQuery.refetch()}
         isRetrying={historyQuery.isFetching}
+        scope={variant}
       />
     );
   } else if (!isThread && entries.length === 0) {
@@ -80,6 +81,7 @@ function MessageHistory(props: MessageHistoryProps) {
         error={historyQuery.error}
         onRetry={handleLoadOlderMessages}
         isRetrying={historyQuery.isFetching}
+        scope={variant}
       />
     );
   } else if (historyQuery.hasNextPage) {
@@ -134,6 +136,7 @@ function MessageHistory(props: MessageHistoryProps) {
             error={historyQuery.error}
             onRetry={() => void historyQuery.refetch()}
             isRetrying={historyQuery.isFetching}
+            scope={variant}
           />
         )}
     </>

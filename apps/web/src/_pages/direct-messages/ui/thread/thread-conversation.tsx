@@ -3,7 +3,7 @@ import type { DirectMessageUser, Message, User } from "@/shared/api";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
 import { getMessageAuthorName } from "../../lib/get-message-author-name";
 import { useDirectMessageComposer } from "../../model/composer/direct-message-composer/use-direct-message-composer";
-import { isMessageHistoryAccessError } from "../../model/errors/error-messages";
+import { isConversationAccessError } from "@/entities/conversation";
 import { useThreadHistory } from "../../model/queries/use-thread-history";
 import { MessageComposerSection } from "../message-composer/message-composer-section";
 import { MessageItem } from "../messages/message-item/message-item";
@@ -12,6 +12,7 @@ import { ThreadPanel } from "./thread-panel";
 import { ThreadRepliesSeparator } from "./thread-replies-separator";
 
 type ThreadConversationProps = {
+  workspaceId: string;
   conversationId: string;
   threadRoot: Message;
   currentUser: User;
@@ -21,9 +22,20 @@ type ThreadConversationProps = {
 
 /** Управляет историей и отправкой ответов открытой ветки. */
 function ThreadConversation(props: ThreadConversationProps) {
-  const { conversationId, threadRoot, currentUser, otherUser, onClose } = props;
+  const {
+    workspaceId,
+    conversationId,
+    threadRoot,
+    currentUser,
+    otherUser,
+    onClose,
+  } = props;
 
-  const historyQuery = useThreadHistory(conversationId, threadRoot.id);
+  const historyQuery = useThreadHistory(
+    workspaceId,
+    conversationId,
+    threadRoot.id,
+  );
 
   const entries = buildMessageListEntries(
     historyQuery.data?.pages ?? [],
@@ -35,7 +47,7 @@ function ThreadConversation(props: ThreadConversationProps) {
     },
   );
 
-  const hasAccessError = isMessageHistoryAccessError(historyQuery.error);
+  const hasAccessError = isConversationAccessError(historyQuery.error);
 
   const canWrite = otherUser.isMember && !hasAccessError;
 

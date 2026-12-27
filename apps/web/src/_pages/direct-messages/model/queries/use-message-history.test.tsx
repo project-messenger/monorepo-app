@@ -20,6 +20,7 @@ import {
 import { useMessageHistory } from "./use-message-history";
 import { useThreadHistory } from "./use-thread-history";
 
+const workspaceId = "6f1c1c3e-0000-4000-8000-000000000003";
 const conversationId = "6f1c1c3e-0000-4000-8000-000000000001";
 const messagesUrl = `${API_URL}/api/conversations/${conversationId}/messages`;
 
@@ -61,13 +62,16 @@ function renderHistory(enabled = true) {
 
   return {
     queryClient,
-    ...renderHook(() => useMessageHistory(conversationId, enabled), {
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={queryClient}>
-          {children}
-        </QueryClientProvider>
-      ),
-    }),
+    ...renderHook(
+      () => useMessageHistory(workspaceId, conversationId, enabled),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      },
+    ),
   };
 }
 
@@ -251,8 +255,8 @@ describe("useThreadHistory", () => {
 
     const { result, rerender } = renderHook(
       ({ parentId }) => ({
-        main: useMessageHistory(conversationId),
-        thread: useThreadHistory(conversationId, parentId),
+        main: useMessageHistory(workspaceId, conversationId),
+        thread: useThreadHistory(workspaceId, conversationId, parentId),
       }),
       {
         initialProps: { parentId: firstParentId },
@@ -371,7 +375,7 @@ describe("useThreadHistory", () => {
       });
 
       const { result, unmount } = renderHook(
-        () => useThreadHistory(conversationId, parentId),
+        () => useThreadHistory(workspaceId, conversationId, parentId),
         {
           wrapper: ({ children }) => (
             <QueryClientProvider client={queryClient}>

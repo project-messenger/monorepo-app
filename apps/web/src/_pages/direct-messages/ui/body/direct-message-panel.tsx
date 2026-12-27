@@ -5,7 +5,7 @@ import { Typography } from "@/shared/ui/typography";
 
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
 import { useDirectMessageComposer } from "../../model/composer/direct-message-composer/use-direct-message-composer";
-import { isMessageHistoryAccessError } from "../../model/errors/error-messages";
+import { isConversationAccessError } from "@/entities/conversation";
 import type { useMessageHistory } from "../../model/queries/use-message-history";
 import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { MessageComposerSection } from "../message-composer/message-composer-section";
@@ -54,7 +54,7 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
         )
       : [];
 
-  const hasAccessError = isMessageHistoryAccessError(historyQuery.error);
+  const hasAccessError = isConversationAccessError(historyQuery.error);
 
   let sessionStatus: ReactNode = null;
 

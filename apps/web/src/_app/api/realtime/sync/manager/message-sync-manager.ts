@@ -4,9 +4,12 @@ import {
   subscribeMessageChanges,
   updateMessageHistory,
   refreshConversationHistories,
+  removeThreadHistories,
   type MessageHistoryData,
+  isConversationAccessError,
+  reconcileDirectMessagesAccess,
+  recheckConversationAccess,
 } from "@/entities/conversation";
-import { ApiError } from "@/shared/api";
 import type { RealtimeSocket } from "@/shared/realtime";
 
 import { syncConversationMessages } from "../transport/message-sync";
@@ -178,12 +181,16 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
     const conversationId = query.meta?.messageHistoryConversationId;
     const error = query.state.error;
 
-    const hasAccessError =
-      error instanceof ApiError &&
-      (error.status === 401 || error.status === 404);
+    const hasAccessError = isConversationAccessError(error);
 
-    if (typeof conversationId !== "string" || hasAccessError) {
+    if (typeof conversationId !== "string") {
       removeState(query);
+      return;
+    }
+
+    if (hasAccessError) {
+      removeState(query);
+      removeThreadHistories(queryClient, conversationId);
       return;
     }
 
@@ -254,6 +261,14 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
         break;
 
       case "updated":
+        reconcileDirectMessagesAccess(queryClient, event.query);
+        reconcileQuery(event.query);
+
+        if (event.action.type === "error" && isCurrentSession()) {
+          recheckConversationAccess(queryClient, event.query);
+        }
+
+        break;
       case "observerAdded":
       case "observerRemoved":
       case "observerOptionsUpdated":

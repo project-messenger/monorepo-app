@@ -11,13 +11,11 @@ type DirectMessageQueryError = {
   canRetry: boolean;
 };
 
-/** Проверяет, недоступна ли история сообщений пользователю. */
-function isMessageHistoryAccessError(error: unknown): boolean {
-  return error instanceof ApiError && [401, 403, 404].includes(error.status);
-}
-
 /** Определяет текст ошибки загрузки переписки и возможность повторного запроса. */
-function getDirectMessageQueryError(error: unknown): DirectMessageQueryError {
+function getDirectMessageQueryError(
+  error: unknown,
+  scope: "conversation" | "thread" = "conversation",
+): DirectMessageQueryError {
   if (!(error instanceof ApiError)) {
     return {
       message: "Нет сети, попробуйте позже",
@@ -38,9 +36,13 @@ function getDirectMessageQueryError(error: unknown): DirectMessageQueryError {
         canRetry: false,
       };
 
+    case 403:
     case 404:
       return {
-        message: DIRECT_MESSAGE_UNAVAILABLE_MESSAGE,
+        message:
+          scope === "thread"
+            ? "Ветка не найдена или недоступна"
+            : DIRECT_MESSAGE_UNAVAILABLE_MESSAGE,
         canRetry: false,
       };
 
@@ -113,5 +115,4 @@ export {
   getDirectMessageQueryError,
   getMessageTextValidationError,
   getMessageSendError,
-  isMessageHistoryAccessError,
 };

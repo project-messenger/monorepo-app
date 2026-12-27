@@ -1,7 +1,8 @@
 import type { Message } from "@app/shared";
 import type { Query, QueryClient } from "@tanstack/react-query";
 
-import { ApiError, type DirectMessage } from "@/shared/api";
+import { type DirectMessage } from "@/shared/api";
+import { isConversationAccessError } from "../errors/conversation-access-error";
 
 const pendingRefreshes = new WeakMap<Query, () => boolean>();
 
@@ -15,11 +16,7 @@ function getDirectMessagesQueries(queryClient: QueryClient) {
 
 /** Проверяет наличие ошибки доступа к списку. */
 function hasAccessError(query: Query): boolean {
-  const error = query.state.error;
-
-  return (
-    error instanceof ApiError && (error.status === 401 || error.status === 404)
-  );
+  return isConversationAccessError(query.state.error);
 }
 
 /** Сортирует переписки согласно порядку бэкенда. */
@@ -177,4 +174,50 @@ function updateDirectMessagesCache(
   }
 }
 
-export { updateDirectMessagesCache, refreshDirectMessagesLists };
+/** Удаляет истории переписок, к которым больше нет доступа. */
+function reconcileDirectMessagesAccess(
+  queryClient: QueryClient,
+  query: Query,
+): void {
+  const workspaceId = query.meta?.directMessagesWorkspaceId;
+
+  if (typeof workspaceId !== "string") {
+    return;
+  }
+
+  const accessDenied = isConversationAccessError(query.state.error);
+
+  const conversations = queryClient.getQueryData<DirectMessage[]>(
+    query.queryKey,
+  );
+
+  if (!accessDenied && (query.state.status !== "success" || !conversations)) {
+    return;
+  }
+
+  const accessibleIds = new Set(
+    accessDenied ? [] : (conversations ?? []).map((item) => item.id),
+  );
+
+  queryClient.removeQueries({
+    predicate: (historyQuery) => {
+      if (historyQuery.meta?.historyWorkspaceId !== workspaceId) {
+        return false;
+      }
+
+      const conversationId =
+        historyQuery.meta?.messageHistoryConversationId ??
+        historyQuery.meta?.threadHistoryConversationId;
+
+      return (
+        typeof conversationId === "string" && !accessibleIds.has(conversationId)
+      );
+    },
+  });
+}
+
+export {
+  updateDirectMessagesCache,
+  refreshDirectMessagesLists,
+  reconcileDirectMessagesAccess,
+};

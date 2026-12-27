@@ -18,11 +18,12 @@ type ConversationHistoryOptions = {
   conversationId: string;
   parentId: string | null;
   enabled: boolean;
+  workspaceId: string;
 };
 
 /** Общий механизм постраничной загрузки истории переписки или ветки. */
 function useConversationHistory(options: ConversationHistoryOptions) {
-  const { conversationId, parentId, enabled } = options;
+  const { conversationId, parentId, enabled, workspaceId } = options;
 
   const queryClient = useQueryClient();
 
@@ -32,13 +33,15 @@ function useConversationHistory(options: ConversationHistoryOptions) {
         ? getMessageHistoryQueryKey(conversationId)
         : getThreadHistoryQueryKey(conversationId, parentId),
 
-    meta:
-      parentId === null
+    meta: {
+      historyWorkspaceId: workspaceId,
+      ...(parentId === null
         ? { messageHistoryConversationId: conversationId }
         : {
             threadHistoryConversationId: conversationId,
             threadHistoryParentId: parentId,
-          },
+          }),
+    },
 
     enabled,
 

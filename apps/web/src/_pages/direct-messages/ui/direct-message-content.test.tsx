@@ -507,4 +507,50 @@ describe("DirectMessageContent", () => {
 
     expect(mainInput).toHaveValue("Основной черновик");
   });
+
+  it("сохраняет основную переписку при недоступности ветки", async () => {
+    mockApi();
+
+    const root = {
+      ...createPage(conversationId, "Исходное сообщение").messages[0],
+      id: "101",
+      replyCount: 1,
+    };
+
+    server.use(
+      http.get(`${API_URL}/api/conversations/${conversationId}/messages`, () =>
+        HttpResponse.json({
+          messages: [root],
+          hasMore: false,
+          lastChangeSeq: "1",
+        }),
+      ),
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/101/replies`,
+        () => new HttpResponse(null, { status: 404 }),
+      ),
+    );
+
+    const user = userEvent.setup();
+
+    renderContent();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Открыть ветку" }),
+    );
+
+    const thread = screen.getByRole("region", {
+      name: "Ветка обсуждения",
+    });
+
+    expect(
+      await within(thread).findByText("Ветка не найдена или недоступна"),
+    ).toBeVisible();
+
+    expect(screen.getByText("Исходное сообщение")).toBeVisible();
+
+    expect(screen.getByRole("textbox", { name: "Сообщение…" })).toBeVisible();
+
+    expect(within(thread).queryByRole("textbox")).not.toBeInTheDocument();
+  });
 });

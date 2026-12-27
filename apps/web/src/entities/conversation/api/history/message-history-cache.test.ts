@@ -349,7 +349,7 @@ describe("updateMessageHistory", () => {
     expect(queryClient.getQueryData(queryKey)).toEqual(newHistory);
   });
 
-  it.each([401, 404])(
+  it.each([401, 403, 404])(
     "не обновляет историю после ошибки HTTP %i",
     async (status) => {
       const history = createHistory();

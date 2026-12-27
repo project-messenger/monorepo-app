@@ -28,23 +28,26 @@ describe("DirectMessageQueryError", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("не предлагает повторный запрос при отсутствии доступа", () => {
-    render(
-      <DirectMessageQueryError
-        title="Не удалось загрузить сообщения"
-        error={new ApiError(404, undefined)}
-        onRetry={vi.fn()}
-      />,
-    );
+  it.each([403, 404])(
+    "не предлагает повторный запрос при HTTP %i",
+    (status) => {
+      render(
+        <DirectMessageQueryError
+          title="Не удалось загрузить сообщения"
+          error={new ApiError(status, undefined)}
+          onRetry={vi.fn()}
+        />,
+      );
 
-    expect(
-      screen.getByText("Переписка не найдена или недоступна"),
-    ).toBeVisible();
+      expect(
+        screen.getByText("Переписка не найдена или недоступна"),
+      ).toBeVisible();
 
-    expect(
-      screen.queryByRole("button", { name: "Повторить" }),
-    ).not.toBeInTheDocument();
-  });
+      expect(
+        screen.queryByRole("button", { name: "Повторить" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("блокирует кнопку во время повторной загрузки", () => {
     render(

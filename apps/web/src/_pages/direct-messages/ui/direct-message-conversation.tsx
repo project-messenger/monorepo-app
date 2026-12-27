@@ -2,29 +2,34 @@ import { useState } from "react";
 
 import { useSession, type DirectMessageUser } from "@/shared/api";
 
-import { isMessageHistoryAccessError } from "../model/errors/error-messages";
+import { isConversationAccessError } from "@/entities/conversation";
 import { useMessageHistory } from "../model/queries/use-message-history";
 import { DirectMessageBody } from "./body/direct-message-body";
 import { DirectMessagePanel } from "./body/direct-message-panel";
 import { ThreadConversation } from "./thread/thread-conversation";
 
 type DirectMessageConversationProps = {
+  workspaceId: string;
   conversationId: string;
   otherUser: DirectMessageUser;
 };
 
 /** Общая область основной переписки и ветки обсуждения. */
 function DirectMessageConversation(props: DirectMessageConversationProps) {
-  const { conversationId, otherUser } = props;
+  const { workspaceId, conversationId, otherUser } = props;
 
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
 
   const sessionQuery = useSession();
   const currentUser = sessionQuery.data;
 
-  const historyQuery = useMessageHistory(conversationId, !!currentUser);
+  const historyQuery = useMessageHistory(
+    workspaceId,
+    conversationId,
+    !!currentUser,
+  );
 
-  const hasAccessError = isMessageHistoryAccessError(historyQuery.error);
+  const hasAccessError = isConversationAccessError(historyQuery.error);
 
   const threadRoot =
     openThreadId !== null && currentUser && !hasAccessError
@@ -44,6 +49,7 @@ function DirectMessageConversation(props: DirectMessageConversationProps) {
         threadRoot && currentUser ? (
           <ThreadConversation
             key={threadRoot.id}
+            workspaceId={workspaceId}
             conversationId={conversationId}
             threadRoot={threadRoot}
             currentUser={currentUser}

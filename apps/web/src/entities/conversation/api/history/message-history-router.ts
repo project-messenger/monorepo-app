@@ -203,8 +203,20 @@ async function refreshConversationHistories(
   );
 }
 
+/** Удаляет кэш всех веток указанной переписки. */
+function removeThreadHistories(
+  queryClient: QueryClient,
+  conversationId: string,
+): void {
+  queryClient.removeQueries({
+    predicate: (query) =>
+      query.meta?.threadHistoryConversationId === conversationId,
+  });
+}
+
 export {
   applyMessageChanges,
   updateMessageHistory,
   refreshConversationHistories,
+  removeThreadHistories,
 };

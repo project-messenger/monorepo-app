@@ -1,7 +1,7 @@
 import type { Message, Seq } from "@app/shared";
 import type { InfiniteData, Query, QueryClient } from "@tanstack/react-query";
 
-import { ApiError, type MessagePage } from "@/shared/api";
+import { type MessagePage } from "@/shared/api";
 
 import {
   getMessageHistoryQueryKey,
@@ -9,6 +9,7 @@ import {
 } from "./message-history-query-key";
 import type { ThreadSummaryState } from "./thread-summary/thread-summary";
 import { updateThreadSummaries } from "./thread-summary/thread-summary-history";
+import { isConversationAccessError } from "../errors/conversation-access-error";
 
 type MessageHistoryPage = MessagePage & {
   threadSummaryStates?: Record<string, ThreadSummaryState | null>;
@@ -157,9 +158,13 @@ function updateMessageHistoryScope(
 
     const error = query?.state.error;
 
+    const rootHistoryError = queryClient.getQueryState(
+      getMessageHistoryQueryKey(conversationId),
+    )?.error;
+
     if (
-      error instanceof ApiError &&
-      (error.status === 401 || error.status === 404)
+      isConversationAccessError(error) ||
+      isConversationAccessError(rootHistoryError)
     ) {
       return false;
     }
