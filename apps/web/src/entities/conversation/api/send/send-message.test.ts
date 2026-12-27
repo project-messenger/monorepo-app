@@ -9,8 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   getConversationsControllerFindDirectMessagesQueryKey,
+  sessionQueryKey,
   type DirectMessage,
   type MessagePage,
+  type User,
 } from "@/shared/api";
 import {
   disposeSocket,
@@ -19,7 +21,10 @@ import {
 } from "@/shared/realtime";
 
 import type { MessageHistoryData } from "../history/message-history-cache";
-import { getMessageHistoryQueryKey } from "../history/message-history-query-key";
+import {
+  getMessageHistoryQueryKey,
+  getThreadHistoryQueryKey,
+} from "../history/message-history-query-key";
 import { sendMessage, type SendMessageResult } from "./send-message";
 
 const socketMock = vi.hoisted(() => ({
@@ -96,6 +101,12 @@ describe("sendMessage", () => {
       defaultOptions: {
         queries: { retry: false },
       },
+    });
+
+    queryClient.setQueryData<User>(sessionQueryKey, {
+      id: "6f1c1c3e-0000-4000-8000-000000000003",
+      name: "Максим Волков",
+      email: "max@example.com",
     });
 
     socketMock.connected = true;
@@ -317,5 +328,98 @@ describe("sendMessage", () => {
     expect(await second.historyUpdate).toBe(true);
 
     expect(getMessages()).toEqual([nextMessage]);
+  });
+
+  it.each([true, false])(
+    "обрабатывает повторный ack ответа при наличии кэша ветки: %s",
+    async (hasThreadHistory) => {
+      setEmptyHistory();
+
+      const parentId = "101";
+
+      const threadKey = getThreadHistoryQueryKey(
+        payload.conversationId,
+        parentId,
+      );
+
+      if (hasThreadHistory) {
+        queryClient.setQueryData<MessageHistoryData>(threadKey, {
+          pages: [emptyPage],
+          pageParams: [null],
+        });
+      }
+
+      const threadPayload: SendMessagePayload = {
+        ...payload,
+        parentId,
+      };
+
+      const reply: Message = {
+        ...message,
+        parentId,
+      };
+
+      socketMock.emitWithAck.mockResolvedValue({
+        ok: true,
+        message: reply,
+      });
+
+      const first = getSentResult(
+        await sendMessage(queryClient, threadPayload),
+      );
+
+      const second = getSentResult(
+        await sendMessage(queryClient, threadPayload),
+      );
+
+      expect(await first.historyUpdate).toBe(hasThreadHistory);
+      expect(await second.historyUpdate).toBe(hasThreadHistory);
+
+      expect(getMessages()).toEqual([]);
+
+      const threadHistory =
+        queryClient.getQueryData<MessageHistoryData>(threadKey);
+
+      expect(threadHistory?.pages[0].messages).toEqual(
+        hasThreadHistory ? [reply] : undefined,
+      );
+
+      if (!hasThreadHistory) {
+        expect(queryClient.getQueryState(threadKey)).toBeUndefined();
+      }
+    },
+  );
+
+  it.each([
+    { name: "parentId", changes: { parentId: "102" } },
+    { name: "clientId", changes: { clientId: crypto.randomUUID() } },
+    {
+      name: "conversationId",
+      changes: { conversationId: crypto.randomUUID() },
+    },
+    { name: "userId", changes: { userId: crypto.randomUUID() } },
+  ])("не принимает ack при несовпадении $name", async ({ changes }) => {
+    setEmptyHistory();
+
+    const threadPayload: SendMessagePayload = {
+      ...payload,
+      parentId: "101",
+    };
+
+    socketMock.emitWithAck.mockResolvedValueOnce({
+      ok: true,
+      message: {
+        ...message,
+        parentId: "101",
+        ...changes,
+      },
+    });
+
+    expect(await sendMessage(queryClient, threadPayload)).toEqual({
+      status: "retry",
+      reason: "ack_failed",
+    });
+
+    expect(getMessages()).toEqual([]);
   });
 });

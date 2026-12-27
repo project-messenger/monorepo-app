@@ -3,7 +3,10 @@ import type { InfiniteData, Query, QueryClient } from "@tanstack/react-query";
 
 import { ApiError, type MessagePage } from "@/shared/api";
 
-import { getMessageHistoryQueryKey } from "./message-history-query-key";
+import {
+  getMessageHistoryQueryKey,
+  getThreadHistoryQueryKey,
+} from "./message-history-query-key";
 
 type MessageHistoryData = InfiniteData<MessagePage, string | null>;
 
@@ -104,26 +107,35 @@ function mergeHistoryMessages(
   return hasChanges ? { ...history, pages } : history;
 }
 
-/** Обновляет кэш истории переписки с учётом выполняющихся HTTP-запросов. */
-function updateMessageHistory(
+/** Обновляет кэш выбранной истории с учётом выполняющихся HTTP-запросов. */
+function updateMessageHistoryScope(
   queryClient: QueryClient,
   conversationId: string,
+  parentId: string | null,
   incomingMessages: readonly Message[],
   isCurrent: () => boolean = () => true,
 ): Promise<boolean> {
   if (!isCurrent()) {
     return Promise.resolve(false);
   }
+
   const messages = incomingMessages.filter(
-    (message) => message.conversationId === conversationId,
+    (message) =>
+      message.conversationId === conversationId &&
+      message.parentId === parentId,
   );
 
   if (incomingMessages.length > 0 && messages.length === 0) {
     return Promise.resolve(false);
   }
 
-  const queryKey = getMessageHistoryQueryKey(conversationId);
+  const queryKey =
+    parentId === null
+      ? getMessageHistoryQueryKey(conversationId)
+      : getThreadHistoryQueryKey(conversationId, parentId);
+
   const queryCache = queryClient.getQueryCache();
+
   const query = queryCache.find({ queryKey, exact: true });
 
   if (!query) {
@@ -222,5 +234,5 @@ function updateMessageHistory(
   return promise;
 }
 
-export { mergeHistoryMessages, updateMessageHistory };
+export { mergeHistoryMessages, updateMessageHistoryScope };
 export type { MessageHistoryData };

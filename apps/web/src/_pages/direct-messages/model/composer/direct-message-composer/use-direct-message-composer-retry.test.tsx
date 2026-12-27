@@ -77,10 +77,10 @@ function resetStore() {
   store.persist.clearStorage();
 }
 
-function preparePendingMessage() {
-  store.getState().startSend(USER_ID, payload);
+function preparePendingMessage(messagePayload: SendMessagePayload = payload) {
+  store.getState().startSend(USER_ID, messagePayload);
 
-  store.getState().finishSend(USER_ID, payload, {
+  store.getState().finishSend(USER_ID, messagePayload, {
     status: "retry",
     reason: "ack_failed",
   });
@@ -89,9 +89,16 @@ function preparePendingMessage() {
 describe("useDirectMessageComposer — повторная отправка", () => {
   let queryClient: QueryClient;
 
-  function renderComposer(canWrite = true) {
+  function renderComposer(canWrite = true, parentId?: string) {
     return renderHook(
-      () => useDirectMessageComposer(USER_ID, CONVERSATION_ID, canWrite),
+      () =>
+        useDirectMessageComposer(
+          USER_ID,
+          CONVERSATION_ID,
+          canWrite,
+          undefined,
+          parentId,
+        ),
       {
         wrapper: ({ children }) => (
           <QueryClientProvider client={queryClient}>
@@ -129,80 +136,136 @@ describe("useDirectMessageComposer — повторная отправка", () 
     vi.restoreAllMocks();
   });
 
-  it("повторяет исходный payload и сохраняет изменённый черновик", async () => {
-    sendMessageMock
-      .mockResolvedValueOnce({
-        status: "retry",
-        reason: "ack_failed",
-      })
-      .mockResolvedValueOnce(sentResult);
+  it.each([
+    { name: "основной переписки", parentId: undefined },
+    { name: "ветки", parentId: "101" },
+  ])(
+    "повторяет исходный payload $name и сохраняет изменённый черновик",
+    async ({ parentId }) => {
+      const scopedPayload: SendMessagePayload = {
+        ...payload,
+        ...(parentId !== undefined ? { parentId } : {}),
+      };
 
-    const { result } = renderComposer();
+      if (parentId !== undefined) {
+        store
+          .getState()
+          .setDraft(USER_ID, CONVERSATION_ID, payload.text, parentId);
+      }
 
-    await act(async () => {
-      await result.current.handleSend();
-    });
+      sendMessageMock
+        .mockResolvedValueOnce({
+          status: "retry",
+          reason: "ack_failed",
+        })
+        .mockResolvedValueOnce({
+          ...sentResult,
+          message: {
+            ...sentResult.message,
+            parentId: parentId ?? null,
+          },
+        });
 
-    expect(result.current.canRetry).toBe(true);
-    expect(result.current.canSend).toBe(false);
+      const { result } = renderComposer(true, parentId);
 
-    act(() => {
-      result.current.handleDraftChange("Новый черновик");
-    });
+      await act(async () => {
+        await result.current.handleSend();
+      });
 
-    await act(async () => {
-      await result.current.handleRetry();
-    });
+      expect(result.current.canRetry).toBe(true);
+      expect(result.current.canSend).toBe(false);
 
-    expect(sendMessageMock).toHaveBeenCalledTimes(2);
+      act(() => {
+        result.current.handleDraftChange("Новый черновик");
+      });
 
-    expect(sendMessageMock).toHaveBeenNthCalledWith(1, queryClient, payload);
+      await act(async () => {
+        await result.current.handleRetry();
+      });
 
-    expect(sendMessageMock).toHaveBeenNthCalledWith(2, queryClient, payload);
+      expect(sendMessageMock).toHaveBeenCalledTimes(2);
 
-    expect(crypto.randomUUID).toHaveBeenCalledTimes(1);
+      expect(sendMessageMock).toHaveBeenNthCalledWith(
+        1,
+        queryClient,
+        scopedPayload,
+      );
 
-    expect(result.current.draft).toBe("Новый черновик");
-    expect(result.current.canSend).toBe(true);
-    expect(result.current.canRetry).toBe(false);
+      expect(sendMessageMock).toHaveBeenNthCalledWith(
+        2,
+        queryClient,
+        scopedPayload,
+      );
 
-    expect(store.getState().pendingMessages).toEqual({});
-  });
+      expect(crypto.randomUUID).toHaveBeenCalledTimes(1);
 
-  it("отказывается от повтора без соединения и сохраняет новый черновик", () => {
-    preparePendingMessage();
+      expect(result.current.draft).toBe("Новый черновик");
+      expect(result.current.canSend).toBe(true);
+      expect(result.current.canRetry).toBe(false);
 
-    const { result } = renderComposer();
+      expect(store.getState().pendingMessages).toEqual({});
 
-    act(() => {
-      result.current.handleDraftChange("Новый черновик");
-    });
+      if (parentId !== undefined) {
+        expect(store.getState().drafts[CONVERSATION_ID]).toBe(payload.text);
+      }
+    },
+  );
 
-    expect(result.current.canSend).toBe(false);
-    expect(result.current.canDiscard).toBe(true);
+  it.each([
+    { name: "основной переписки", parentId: undefined },
+    { name: "ветки", parentId: "101" },
+  ])(
+    "отказывается от повтора $name без соединения и сохраняет черновик",
+    ({ parentId }) => {
+      const scopedPayload: SendMessagePayload = {
+        ...payload,
+        ...(parentId !== undefined ? { parentId } : {}),
+      };
 
-    act(() => {
-      useConnectionStore.getState().setStatus("offline");
-    });
+      if (parentId !== undefined) {
+        store
+          .getState()
+          .setDraft(USER_ID, CONVERSATION_ID, payload.text, parentId);
+      }
 
-    expect(result.current.canDiscard).toBe(true);
+      preparePendingMessage(scopedPayload);
 
-    act(() => {
-      result.current.handleDiscard();
-    });
+      const { result } = renderComposer(true, parentId);
 
-    expect(result.current.pendingMessage).toBeUndefined();
-    expect(result.current.canDiscard).toBe(false);
-    expect(result.current.canRetry).toBe(false);
-    expect(result.current.draft).toBe("Новый черновик");
-    expect(sendMessageMock).not.toHaveBeenCalled();
+      act(() => {
+        result.current.handleDraftChange("Новый черновик");
+      });
 
-    act(() => {
-      useConnectionStore.getState().setStatus("connected");
-    });
+      expect(result.current.canSend).toBe(false);
+      expect(result.current.canDiscard).toBe(true);
 
-    expect(result.current.canSend).toBe(true);
-  });
+      act(() => {
+        useConnectionStore.getState().setStatus("offline");
+      });
+
+      expect(result.current.canDiscard).toBe(true);
+
+      act(() => {
+        result.current.handleDiscard();
+      });
+
+      expect(result.current.pendingMessage).toBeUndefined();
+      expect(result.current.canDiscard).toBe(false);
+      expect(result.current.canRetry).toBe(false);
+      expect(result.current.draft).toBe("Новый черновик");
+      expect(sendMessageMock).not.toHaveBeenCalled();
+
+      act(() => {
+        useConnectionStore.getState().setStatus("connected");
+      });
+
+      expect(result.current.canSend).toBe(true);
+
+      if (parentId !== undefined) {
+        expect(store.getState().drafts[CONVERSATION_ID]).toBe(payload.text);
+      }
+    },
+  );
 
   it("защищает от двойной повторной отправки", async () => {
     preparePendingMessage();

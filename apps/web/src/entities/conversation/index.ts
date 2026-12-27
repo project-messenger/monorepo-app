@@ -2,10 +2,8 @@ export {
   getMessageHistoryQueryKey,
   getThreadHistoryQueryKey,
 } from "./api/history/message-history-query-key";
-export {
-  updateMessageHistory,
-  type MessageHistoryData,
-} from "./api/history/message-history-cache";
+export { updateMessageHistory } from "./api/history/message-history-router";
+export type { MessageHistoryData } from "./api/history/message-history-cache";
 export { sendMessage, type SendMessageResult } from "./api/send/send-message";
 export {
   updateDirectMessagesCache,

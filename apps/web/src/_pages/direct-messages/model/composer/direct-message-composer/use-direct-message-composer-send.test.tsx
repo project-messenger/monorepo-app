@@ -76,9 +76,16 @@ describe("useDirectMessageComposer — отправка сообщений", () 
     useDirectMessageDraftStore.persist.clearStorage();
   }
 
-  function renderComposer(canWrite = true) {
+  function renderComposer(canWrite = true, parentId?: string) {
     return renderHook(
-      () => useDirectMessageComposer(USER_ID, CONVERSATION_ID, canWrite),
+      () =>
+        useDirectMessageComposer(
+          USER_ID,
+          CONVERSATION_ID,
+          canWrite,
+          undefined,
+          parentId,
+        ),
       {
         wrapper: ({ children }) => (
           <QueryClientProvider client={queryClient}>
@@ -239,5 +246,116 @@ describe("useDirectMessageComposer — отправка сообщений", () 
     });
 
     expect(sendMessageMock).not.toHaveBeenCalled();
+  });
+
+  it("отправляет ответ с parentId и сохраняет черновик основной переписки", async () => {
+    const parentId = "101";
+
+    const threadPayload = {
+      ...payload,
+      parentId,
+      text: "Ответ в ветке",
+    };
+
+    useDirectMessageDraftStore
+      .getState()
+      .setDraft(USER_ID, CONVERSATION_ID, "  Ответ в ветке  ", parentId);
+
+    sendMessageMock.mockResolvedValueOnce({
+      ...sentResult,
+      message: {
+        ...sentResult.message,
+        ...threadPayload,
+        id: "102",
+        seq: "102",
+        changeSeq: "102",
+      },
+    });
+
+    const { result } = renderComposer(true, parentId);
+
+    expect(result.current.canSend).toBe(true);
+
+    await act(async () => {
+      await result.current.handleSend();
+    });
+
+    expect(sendMessageMock).toHaveBeenCalledExactlyOnceWith(
+      queryClient,
+      threadPayload,
+    );
+
+    expect(result.current.draft).toBe("");
+    expect(result.current.isSending).toBe(false);
+
+    expect(useDirectMessageDraftStore.getState().drafts).toEqual({
+      [CONVERSATION_ID]: draft,
+    });
+
+    expect(useDirectMessageDraftStore.getState().pendingMessages).toEqual({});
+  });
+  it("подтверждает отправку ответа после закрытия ветки", async () => {
+    const parentId = "101";
+    const threadKey = `${CONVERSATION_ID}:${parentId}`;
+    const replyText = "Ответ в ветке";
+
+    const store = useDirectMessageDraftStore;
+
+    store.getState().setDraft(USER_ID, CONVERSATION_ID, replyText, parentId);
+
+    store.getState().setDraft(USER_ID, CONVERSATION_ID, "Другая ветка", "103");
+
+    const response = Promise.withResolvers<SendMessageResult>();
+
+    sendMessageMock.mockReturnValueOnce(response.promise);
+
+    const { result, unmount } = renderComposer(true, parentId);
+
+    let sending = Promise.resolve();
+
+    act(() => {
+      sending = result.current.handleSend();
+    });
+
+    expect(result.current.isSending).toBe(true);
+
+    expect(store.getState().pendingMessages[threadKey]?.payload).toEqual({
+      conversationId: CONVERSATION_ID,
+      clientId: CLIENT_ID,
+      parentId,
+      text: replyText,
+    });
+
+    unmount();
+
+    await act(async () => {
+      response.resolve({
+        ...sentResult,
+        message: {
+          ...sentResult.message,
+          id: "102",
+          seq: "102",
+          changeSeq: "102",
+          parentId,
+          text: replyText,
+        },
+      });
+
+      await sending;
+    });
+
+    expect(store.getState().pendingMessages).toEqual({});
+    expect(store.getState().sendStates).toEqual({});
+
+    expect(store.getState().drafts).toEqual({
+      [CONVERSATION_ID]: draft,
+      [`${CONVERSATION_ID}:103`]: "Другая ветка",
+    });
+
+    const reopened = renderComposer(true, parentId);
+
+    expect(reopened.result.current.draft).toBe("");
+    expect(reopened.result.current.pendingMessage).toBeUndefined();
+    expect(reopened.result.current.isSending).toBe(false);
   });
 });

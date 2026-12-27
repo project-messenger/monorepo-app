@@ -171,6 +171,10 @@ describe("useDirectMessageComposer — подтверждение через и�
       name: "conversationId",
       item: { ...message, conversationId: OTHER_ID },
     },
+    {
+      name: "parentId",
+      item: { ...message, parentId: "101" },
+    },
   ])("не подтверждает отправку при несовпадении $name", ({ item }) => {
     const { result } = renderComposer(createHistory(item));
 

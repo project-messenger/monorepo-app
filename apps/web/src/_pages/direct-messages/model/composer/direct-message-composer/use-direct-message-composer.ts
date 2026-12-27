@@ -15,12 +15,13 @@ import { useConnectionStore } from "@/shared/realtime";
 
 import { useMessageDraft } from "../use-message-draft";
 
-/** Управляет полем ввода и отправкой сообщения в личной переписке. */
+/** Управляет полем ввода и отправкой сообщения в переписке или ветке. */
 function useDirectMessageComposer(
   userId: string | undefined,
   conversationId: string,
   canWrite: boolean,
   historyPages?: readonly MessagePage[],
+  parentId?: string,
 ) {
   const queryClient = useQueryClient();
 
@@ -40,6 +41,7 @@ function useDirectMessageComposer(
     userId,
     conversationId,
     canWrite,
+    parentId,
   });
 
   const canTransmit =
@@ -66,7 +68,8 @@ function useDirectMessageComposer(
         (message) =>
           message.clientId === payload.clientId &&
           message.userId === userId &&
-          message.conversationId === payload.conversationId,
+          message.conversationId === payload.conversationId &&
+          message.parentId === (payload.parentId ?? null),
       ),
     );
 
@@ -140,6 +143,7 @@ function useDirectMessageComposer(
       conversationId,
       clientId: crypto.randomUUID(),
       text: validation.data,
+      ...(parentId !== undefined ? { parentId } : {}),
     };
 
     if (!state.startSend(userId, payload)) {
@@ -155,7 +159,7 @@ function useDirectMessageComposer(
 
     const payload = useDirectMessageDraftStore
       .getState()
-      .startRetry(userId, conversationId);
+      .startRetry(userId, conversationId, parentId);
 
     if (!payload) {
       return;
@@ -175,7 +179,7 @@ function useDirectMessageComposer(
 
     useDirectMessageDraftStore
       .getState()
-      .discardPendingSend(userId, conversationId);
+      .discardPendingSend(userId, conversationId, parentId);
   }
 
   return {

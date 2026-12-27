@@ -187,4 +187,54 @@ describe("DirectMessageDraftStore — отправка сообщений", () =
       status: "sending",
     });
   });
+
+  it("независимо управляет отправкой основной переписки и ветки", () => {
+    const threadPayload: SendMessagePayload = {
+      ...payload,
+      clientId: OTHER_CLIENT_ID,
+      parentId: "101",
+      text: "Ответ в ветке",
+    };
+
+    const threadKey = `${CONVERSATION_ID}:101`;
+
+    const { setDraft, startSend, startRetry, finishSend } = store.getState();
+
+    setDraft(USER_ID, CONVERSATION_ID, threadPayload.text, "101");
+
+    expect(startSend(USER_ID, payload)).toBe(true);
+    expect(startSend(USER_ID, threadPayload)).toBe(true);
+
+    expect(store.getState().sendStates).toEqual({
+      [CONVERSATION_ID]: { status: "sending" },
+      [threadKey]: { status: "sending" },
+    });
+
+    setDraft(USER_ID, CONVERSATION_ID, "Черновик другой ветки", "102");
+
+    finishSend(USER_ID, threadPayload, {
+      status: "retry",
+      reason: "ack_failed",
+    });
+
+    expect(startRetry(USER_ID, CONVERSATION_ID, "101")).toEqual(threadPayload);
+
+    finishSend(USER_ID, threadPayload, { status: "sent" });
+
+    expect(store.getState().drafts).toEqual({
+      [CONVERSATION_ID]: payload.text,
+      [`${CONVERSATION_ID}:102`]: "Черновик другой ветки",
+    });
+
+    expect(store.getState().pendingMessages).toEqual({
+      [CONVERSATION_ID]: {
+        payload,
+        clearDraftOnSuccess: true,
+      },
+    });
+
+    expect(store.getState().sendStates).toEqual({
+      [CONVERSATION_ID]: { status: "sending" },
+    });
+  });
 });

@@ -6,10 +6,13 @@ import { ApiError, type MessagePage } from "@/shared/api";
 
 import {
   mergeHistoryMessages,
-  updateMessageHistory,
   type MessageHistoryData,
 } from "./message-history-cache";
-import { getMessageHistoryQueryKey } from "./message-history-query-key";
+import {
+  getMessageHistoryQueryKey,
+  getThreadHistoryQueryKey,
+} from "./message-history-query-key";
+import { updateMessageHistory } from "./message-history-router";
 
 const conversationId = "6f1c1c3e-0000-4000-8000-000000000001";
 const userId = "6f1c1c3e-0000-4000-8000-000000000002";
@@ -415,5 +418,56 @@ describe("updateMessageHistory", () => {
 
     expect(await applying).toBe(false);
     expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+  });
+
+  it("разделяет корневые сообщения и ответы по кэшам историй", async () => {
+    const threadKey = getThreadHistoryQueryKey(conversationId, "101");
+    const unloadedThreadKey = getThreadHistoryQueryKey(conversationId, "102");
+
+    queryClient.setQueryData<MessageHistoryData>(queryKey, createHistory());
+
+    queryClient.setQueryData<MessageHistoryData>(threadKey, {
+      pages: [
+        {
+          messages: [],
+          hasMore: false,
+          lastChangeSeq: "10",
+        },
+      ],
+      pageParams: [null],
+    });
+
+    const rootMessage = createMessage("11");
+
+    const reply: Message = {
+      ...createMessage("12"),
+      parentId: "101",
+    };
+
+    const unloadedReply: Message = {
+      ...createMessage("13"),
+      parentId: "102",
+    };
+
+    expect(
+      await updateMessageHistory(queryClient, conversationId, [
+        rootMessage,
+        reply,
+        unloadedReply,
+      ]),
+    ).toBe(true);
+
+    const rootHistory = queryClient.getQueryData<MessageHistoryData>(queryKey);
+
+    const threadHistory =
+      queryClient.getQueryData<MessageHistoryData>(threadKey);
+
+    expect(
+      rootHistory?.pages[0].messages.map((message) => message.seq),
+    ).toEqual(["9", "10", "11"]);
+
+    expect(threadHistory?.pages[0].messages).toEqual([reply]);
+
+    expect(queryClient.getQueryState(unloadedThreadKey)).toBeUndefined();
   });
 });

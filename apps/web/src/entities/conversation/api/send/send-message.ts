@@ -4,10 +4,11 @@ import type {
   SendMessageAck,
   SendMessagePayload,
 } from "@app/shared";
+import { sessionQueryKey, type User } from "@/shared/api";
 
 import { getActiveConnection } from "@/shared/realtime";
 import type { QueryClient } from "@tanstack/react-query";
-import { updateMessageHistory } from "../history/message-history-cache";
+import { updateMessageHistoryScope } from "../history/message-history-cache";
 import { updateDirectMessagesCache } from "../direct-messages/direct-messages-cache";
 
 const SEND_ACK_TIMEOUT_MS = 10_000;
@@ -73,6 +74,25 @@ async function sendMessage(
   }
 
   const { message } = ack;
+
+  const currentUser = queryClient.getQueryData<User | null>(sessionQueryKey);
+
+  if (!currentUser) {
+    return { status: "cancelled" };
+  }
+
+  if (
+    message.clientId !== payload.clientId ||
+    message.conversationId !== payload.conversationId ||
+    message.parentId !== (payload.parentId ?? null) ||
+    message.userId !== currentUser.id
+  ) {
+    return {
+      status: "retry",
+      reason: "ack_failed",
+    };
+  }
+
   try {
     updateDirectMessagesCache(queryClient, message, connection.isCurrent);
   } catch (error) {
@@ -81,9 +101,10 @@ async function sendMessage(
 
   const historyUpdate = Promise.resolve()
     .then(() =>
-      updateMessageHistory(
+      updateMessageHistoryScope(
         queryClient,
         payload.conversationId,
+        message.parentId,
         [message],
         connection.isCurrent,
       ),

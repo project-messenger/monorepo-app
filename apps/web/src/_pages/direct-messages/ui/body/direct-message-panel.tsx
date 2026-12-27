@@ -3,18 +3,13 @@ import type { ReactNode } from "react";
 import type { DirectMessageUser, useSession } from "@/shared/api";
 import { Typography } from "@/shared/ui/typography";
 
-import { MessageHistory } from "../messages/message-list/message-history";
-import { MessageComposer } from "../message-composer/message-composer";
-import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
-import type { useMessageHistory } from "../../model/queries/use-message-history";
-import { DirectMessageConnectionStatus } from "./connection-status";
 import { useDirectMessageComposer } from "../../model/composer/direct-message-composer/use-direct-message-composer";
-import { DirectMessageSendError } from "../errors/direct-message-send-error";
-import {
-  getMessageSendError,
-  isMessageHistoryAccessError,
-} from "../../model/errors/error-messages";
+import { isMessageHistoryAccessError } from "../../model/errors/error-messages";
+import type { useMessageHistory } from "../../model/queries/use-message-history";
+import { DirectMessageQueryError } from "../errors/direct-message-query-error";
+import { MessageComposerSection } from "../message-composer/message-composer-section";
+import { MessageHistory } from "../messages/message-list/message-history";
 
 type DirectMessagePanelProps = {
   conversationId: string;
@@ -44,11 +39,6 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
     otherUser.isMember,
     historyQuery.data?.pages,
   );
-
-  const sendError =
-    composer.sendState?.status === "sending"
-      ? undefined
-      : getMessageSendError(composer.sendState, !!composer.pendingMessage);
 
   const entries =
     currentUser && historyQuery.data
@@ -102,39 +92,10 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
       )}
 
       {currentUser && !hasAccessError && (
-        <div className="flex flex-col gap-2">
-          <DirectMessageConnectionStatus />
-
-          {!otherUser.isMember && (
-            <Typography variant="body-small" className="text-muted-foreground">
-              Переписка доступна только для чтения.
-            </Typography>
-          )}
-
-          {sendError && (
-            <DirectMessageSendError
-              message={sendError}
-              pendingText={composer.pendingMessage?.payload.text}
-              canRetry={composer.canRetry}
-              onRetry={() => void composer.handleRetry()}
-              canDiscard={composer.canDiscard}
-              onDiscard={composer.handleDiscard}
-            />
-          )}
-
-          <MessageComposer
-            placeholder="Сообщение…"
-            value={composer.draft}
-            onValueChange={composer.handleDraftChange}
-            onSend={() => void composer.handleSend()}
-            canSend={composer.canSend}
-            disabled={
-              !composer.isReady || composer.isSending || !otherUser.isMember
-            }
-            isSending={composer.isSending}
-            validationError={composer.validationError}
-          />
-        </div>
+        <MessageComposerSection
+          composer={composer}
+          canWrite={otherUser.isMember}
+        />
       )}
     </div>
   );
