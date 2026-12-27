@@ -42,7 +42,6 @@ function createMessageSendActions(
 
       return true;
     },
-
     startRetry: (userId, conversationId, parentId) => {
       const state = get();
       const scopeKey = getMessageScopeKey(conversationId, parentId);
@@ -66,7 +65,6 @@ function createMessageSendActions(
 
       return pendingMessage.payload;
     },
-
     discardPendingSend: (userId, conversationId, parentId) => {
       const state = get();
       const scopeKey = getMessageScopeKey(conversationId, parentId);
@@ -88,7 +86,6 @@ function createMessageSendActions(
 
       set({ pendingMessages, sendStates });
     },
-
     finishSend: (userId, payload, result) => {
       const state = get();
       const { conversationId, parentId, clientId } = payload;
@@ -123,6 +120,37 @@ function createMessageSendActions(
       }
 
       set({ drafts, pendingMessages, sendStates });
+    },
+    confirmPendingMessages: (userId, messages) => {
+      const state = get();
+
+      if (!state.isInitialized || state.userId !== userId) {
+        return;
+      }
+
+      for (const message of messages) {
+        if (message.userId !== userId) {
+          continue;
+        }
+
+        const scopeKey = getMessageScopeKey(
+          message.conversationId,
+          message.parentId,
+        );
+
+        const payload = get().pendingMessages[scopeKey]?.payload;
+
+        if (
+          !payload ||
+          payload.clientId !== message.clientId ||
+          payload.conversationId !== message.conversationId ||
+          (payload.parentId ?? null) !== message.parentId
+        ) {
+          continue;
+        }
+
+        get().finishSend(userId, payload, { status: "sent" });
+      }
     },
   };
 }

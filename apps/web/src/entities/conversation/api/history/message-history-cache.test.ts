@@ -1,8 +1,15 @@
 import type { Message } from "@app/shared";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, type MessagePage } from "@/shared/api";
+import {
+  ApiError,
+  getConversationsControllerFindDirectMessagesQueryKey,
+  sessionQueryKey,
+  type DirectMessage,
+  type MessagePage,
+  type User,
+} from "@/shared/api";
 
 import {
   mergeHistoryMessages,
@@ -13,6 +20,7 @@ import {
   getThreadHistoryQueryKey,
 } from "./message-history-query-key";
 import { updateMessageHistory } from "./message-history-router";
+import { useDirectMessageDraftStore } from "../../model/draft-store/direct-message-draft-store";
 
 const conversationId = "6f1c1c3e-0000-4000-8000-000000000001";
 const userId = "6f1c1c3e-0000-4000-8000-000000000002";
@@ -469,5 +477,242 @@ describe("updateMessageHistory", () => {
     expect(threadHistory?.pages[0].messages).toEqual([reply]);
 
     expect(queryClient.getQueryState(unloadedThreadKey)).toBeUndefined();
+  });
+
+  it("подтверждает ответ и обновляет список без загруженных историй", async () => {
+    const store = useDirectMessageDraftStore;
+
+    const workspaceId = "6f1c1c3e-0000-4000-8000-000000000003";
+    const parentId = "101";
+
+    const threadKey = getThreadHistoryQueryKey(conversationId, parentId);
+
+    const listKey =
+      getConversationsControllerFindDirectMessagesQueryKey(workspaceId);
+
+    const conversation: DirectMessage = {
+      id: conversationId,
+      workspaceId,
+      otherUser: {
+        id: "6f1c1c3e-0000-4000-8000-000000000004",
+        name: "Максим",
+        isMember: true,
+      },
+      lastChangeSeq: "10",
+      lastMessageAt: null,
+      createdAt: "2026-12-19T09:00:00.000Z",
+    };
+
+    await queryClient.query({
+      queryKey: listKey,
+      queryFn: () => Promise.resolve([conversation]),
+      meta: {
+        directMessagesWorkspaceId: workspaceId,
+      },
+    });
+
+    queryClient.setQueryData<User>(sessionQueryKey, {
+      id: userId,
+      name: "Анна",
+      email: "anna@example.com",
+    });
+
+    const rootMessage = createMessage("11");
+
+    const reply: Message = {
+      ...createMessage("12"),
+      parentId,
+      createdAt: "2026-12-19T10:01:00.000Z",
+    };
+
+    const payload = {
+      conversationId,
+      clientId: reply.clientId,
+      parentId,
+      text: reply.text,
+    };
+
+    try {
+      store.getState().setUser(userId);
+
+      store.getState().setDraft(userId, conversationId, "Основной черновик");
+
+      store.getState().setDraft(userId, conversationId, reply.text, parentId);
+
+      store.getState().startSend(userId, payload);
+
+      store.getState().finishSend(userId, payload, {
+        status: "retry",
+        reason: "ack_failed",
+      });
+
+      expect(
+        await updateMessageHistory(queryClient, conversationId, [
+          reply,
+          rootMessage,
+          reply,
+        ]),
+      ).toBe(false);
+
+      expect(store.getState().pendingMessages).toEqual({});
+      expect(store.getState().sendStates).toEqual({});
+
+      expect(store.getState().drafts).toEqual({
+        [conversationId]: "Основной черновик",
+      });
+
+      expect(queryClient.getQueryState(queryKey)).toBeUndefined();
+      expect(queryClient.getQueryState(threadKey)).toBeUndefined();
+
+      expect(queryClient.getQueryData(listKey)).toEqual([
+        {
+          ...conversation,
+          lastChangeSeq: reply.changeSeq,
+          lastMessageAt: reply.createdAt,
+        },
+      ]);
+    } finally {
+      store.setState({
+        userId: null,
+        drafts: {},
+        pendingMessages: {},
+        sendStates: {},
+        isInitialized: false,
+      });
+
+      store.persist.clearStorage();
+    }
+  });
+
+  it.each([true, false])(
+    "обновляет сводку без дублей (история ветки загружена: %s)",
+    async (hasThreadHistory) => {
+      const history = createHistory();
+      const root = history.pages[0].messages[0];
+
+      const threadKey = getThreadHistoryQueryKey(conversationId, root.id);
+
+      queryClient.setQueryData(queryKey, history);
+
+      if (hasThreadHistory) {
+        queryClient.setQueryData<MessageHistoryData>(threadKey, {
+          pages: [
+            {
+              messages: [],
+              hasMore: false,
+              lastChangeSeq: "10",
+            },
+          ],
+          pageParams: [null],
+        });
+      }
+
+      const reply: Message = {
+        ...createMessage("11"),
+        parentId: root.id,
+      };
+
+      await updateMessageHistory(queryClient, conversationId, [reply]);
+
+      await updateMessageHistory(queryClient, conversationId, [reply]);
+
+      const updatedHistory =
+        queryClient.getQueryData<MessageHistoryData>(queryKey);
+
+      const updatedRoot = updatedHistory?.pages[0].messages.find(
+        (message) => message.id === root.id,
+      );
+
+      expect(updatedRoot?.replyCount).toBe(1);
+
+      expect(updatedRoot?.lastReplyAt).toBe(reply.createdAt);
+
+      expect(updatedRoot?.replyParticipantIds).toEqual([userId]);
+
+      expect(updatedHistory?.pages[0].lastChangeSeq).toBe("10");
+
+      expect(updatedHistory?.pages[0].messages).toHaveLength(2);
+
+      const threadHistory =
+        queryClient.getQueryData<MessageHistoryData>(threadKey);
+
+      if (hasThreadHistory) {
+        expect(threadHistory?.pages[0].messages).toEqual([reply]);
+      } else {
+        expect(threadHistory).toBeUndefined();
+      }
+    },
+  );
+
+  it("перечитывает неоднозначную сводку и не запускает повторный запрос для дубля", async () => {
+    const root: Message = {
+      ...createMessage("5"),
+      replyCount: 1,
+      lastReplyAt: "2026-12-19T12:00:00.000Z",
+      replyParticipantIds: [userId],
+    };
+
+    const reply: Message = {
+      ...createMessage("11"),
+      parentId: root.id,
+      createdAt: "2026-12-19T11:00:00.000Z",
+    };
+
+    const page: MessagePage = {
+      messages: [root],
+      hasMore: false,
+      lastChangeSeq: "10",
+    };
+
+    queryClient.setQueryData<MessageHistoryData>(queryKey, {
+      pages: [page],
+      pageParams: [null],
+    });
+
+    const response = Promise.withResolvers<MessagePage>();
+    const queryFn = vi.fn(() => response.promise);
+
+    const observer = new InfiniteQueryObserver(queryClient, {
+      queryKey,
+      queryFn,
+      initialPageParam: null as string | null,
+      getNextPageParam: () => undefined,
+      staleTime: Infinity,
+    });
+
+    const unsubscribe = observer.subscribe(() => {});
+
+    try {
+      await updateMessageHistory(queryClient, conversationId, [reply]);
+
+      expect(queryFn).toHaveBeenCalledOnce();
+
+      const repeatedUpdate = updateMessageHistory(queryClient, conversationId, [
+        reply,
+      ]);
+
+      response.resolve({
+        ...page,
+        lastChangeSeq: "11",
+        messages: [
+          {
+            ...root,
+            replyCount: 2,
+          },
+        ],
+      });
+
+      expect(await repeatedUpdate).toBe(true);
+
+      const history = queryClient.getQueryData<MessageHistoryData>(queryKey);
+
+      expect(history?.pages[0].messages[0].replyCount).toBe(2);
+
+      expect(history?.pages[0].threadSummaryNeedsRefresh).toBeUndefined();
+
+      expect(queryFn).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
   });
 });

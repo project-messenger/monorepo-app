@@ -7,8 +7,15 @@ import {
   getMessageHistoryQueryKey,
   getThreadHistoryQueryKey,
 } from "./message-history-query-key";
+import type { ThreadSummaryState } from "./thread-summary/thread-summary";
+import { updateThreadSummaries } from "./thread-summary/thread-summary-history";
 
-type MessageHistoryData = InfiniteData<MessagePage, string | null>;
+type MessageHistoryPage = MessagePage & {
+  threadSummaryStates?: Record<string, ThreadSummaryState | null>;
+  threadSummaryNeedsRefresh?: boolean;
+};
+
+type MessageHistoryData = InfiniteData<MessageHistoryPage, string | null>;
 
 type PendingHistoryBatch = {
   messages: Message[];
@@ -122,7 +129,7 @@ function updateMessageHistoryScope(
   const messages = incomingMessages.filter(
     (message) =>
       message.conversationId === conversationId &&
-      message.parentId === parentId,
+      (parentId === null || message.parentId === parentId),
   );
 
   if (incomingMessages.length > 0 && messages.length === 0) {
@@ -157,18 +164,53 @@ function updateMessageHistoryScope(
     }
 
     let applied = false;
+    let needsSummaryRefresh = false;
 
     queryClient.setQueryData<MessageHistoryData>(queryKey, (history) => {
       if (!history || history.pages.length === 0) {
         return undefined;
       }
 
-      const updatedHistory = mergeHistoryMessages(history, messagesToApply);
+      const historyMessages =
+        parentId === null
+          ? messagesToApply.filter((message) => message.parentId === null)
+          : messagesToApply;
+
+      const mergedHistory = mergeHistoryMessages(history, historyMessages);
+
+      const updatedHistory =
+        parentId === null
+          ? updateThreadSummaries(history, mergedHistory, messagesToApply)
+          : mergedHistory;
+
+      needsSummaryRefresh =
+        parentId === null &&
+        updatedHistory.pages.some(
+          (page) => page.threadSummaryNeedsRefresh === true,
+        );
 
       applied = true;
 
       return updatedHistory === history ? undefined : updatedHistory;
     });
+
+    if (
+      needsSummaryRefresh &&
+      query !== undefined &&
+      !query.state.isInvalidated &&
+      queryCache.find({ queryKey, exact: true }) === query
+    ) {
+      void queryClient.invalidateQueries(
+        {
+          queryKey,
+          exact: true,
+          refetchType: "active",
+        },
+        {
+          cancelRefetch: false,
+        },
+      );
+    }
 
     return applied;
   }

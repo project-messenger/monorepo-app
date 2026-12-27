@@ -1,4 +1,4 @@
-import type { SendMessagePayload } from "@app/shared";
+import type { Message, SendMessagePayload } from "@app/shared";
 
 import type { SendMessageResult } from "../../api/send/send-message";
 
@@ -26,6 +26,10 @@ type MessageSendActions = {
     userId: string,
     payload: SendMessagePayload,
     result: { status: "sent" } | Exclude<SendState, { status: "sending" }>,
+  ) => void;
+  confirmPendingMessages: (
+    userId: string,
+    messages: readonly Message[],
   ) => void;
 };
 

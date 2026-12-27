@@ -237,4 +237,69 @@ describe("DirectMessageDraftStore — отправка сообщений", () =
       [CONVERSATION_ID]: { status: "sending" },
     });
   });
+
+  it("подтверждает ответ независимо от открытой панели и сохраняет новый черновик", () => {
+    const threadPayload: SendMessagePayload = {
+      ...payload,
+      clientId: OTHER_CLIENT_ID,
+      parentId: "101",
+      text: "Ответ в ветке",
+    };
+
+    const threadKey = `${CONVERSATION_ID}:101`;
+
+    const reply = {
+      ...sentResult.message,
+      clientId: threadPayload.clientId,
+      parentId: "101",
+      text: threadPayload.text,
+      id: "102",
+      seq: "102",
+      changeSeq: "102",
+    };
+
+    const { setDraft, startSend, finishSend, confirmPendingMessages } =
+      store.getState();
+
+    setDraft(USER_ID, CONVERSATION_ID, threadPayload.text, "101");
+
+    startSend(USER_ID, payload);
+    startSend(USER_ID, threadPayload);
+
+    finishSend(USER_ID, threadPayload, {
+      status: "retry",
+      reason: "ack_failed",
+    });
+
+    setDraft(USER_ID, CONVERSATION_ID, "Новый черновик", "101");
+
+    confirmPendingMessages(USER_ID, [
+      { ...reply, userId: OTHER_USER_ID },
+      { ...reply, clientId: CLIENT_ID },
+      { ...reply, parentId: "103" },
+      { ...reply, conversationId: OTHER_CONVERSATION_ID },
+    ]);
+
+    expect(store.getState().pendingMessages[threadKey]?.payload).toEqual(
+      threadPayload,
+    );
+
+    confirmPendingMessages(USER_ID, [reply, reply]);
+
+    expect(store.getState().pendingMessages[threadKey]).toBeUndefined();
+    expect(store.getState().sendStates[threadKey]).toBeUndefined();
+
+    expect(store.getState().drafts).toEqual({
+      [CONVERSATION_ID]: payload.text,
+      [threadKey]: "Новый черновик",
+    });
+
+    expect(store.getState().pendingMessages[CONVERSATION_ID]?.payload).toEqual(
+      payload,
+    );
+
+    expect(store.getState().sendStates[CONVERSATION_ID]).toEqual({
+      status: "sending",
+    });
+  });
 });

@@ -73,7 +73,7 @@ function createMessage(seq: string): Message {
   };
 }
 
-function emitSocketEvent(
+async function emitSocketEvent(
   event: "connect" | "disconnect" | "message:new",
   ...args: unknown[]
 ) {
@@ -83,7 +83,7 @@ function emitSocketEvent(
 
   expect(handler).toBeDefined();
 
-  act(() => {
+  await act(async () => {
     if (event === "connect") {
       socketMock.connected = true;
       socketMock.active = true;
@@ -177,7 +177,7 @@ describe("RealtimeConnection: синхронизация сообщений", ()
 
       expect(socketMock.connect).toHaveBeenCalledOnce();
 
-      emitSocketEvent("connect");
+      await emitSocketEvent("connect");
 
       await waitFor(() => {
         expect(getSequences()).toEqual(["5", "6"]);
@@ -192,15 +192,15 @@ describe("RealtimeConnection: синхронизация сообщений", ()
         },
       );
 
-      emitSocketEvent("message:new", createMessage("7"));
+      await emitSocketEvent("message:new", createMessage("7"));
 
       expect(getSequences()).toEqual(["5", "6", "7"]);
 
-      emitSocketEvent("disconnect", "transport close");
+      await emitSocketEvent("disconnect", "transport close");
 
       expect(useConnectionStore.getState().status).toBe("reconnecting");
 
-      emitSocketEvent("connect");
+      await emitSocketEvent("connect");
 
       await waitFor(() => {
         expect(getSequences()).toEqual(["5", "6", "7", "8"]);

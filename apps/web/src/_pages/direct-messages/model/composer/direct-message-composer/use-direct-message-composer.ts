@@ -61,23 +61,10 @@ function useDirectMessageComposer(
       return;
     }
 
-    const { payload } = pendingMessage;
-
-    const isConfirmed = historyPages.some((page) =>
-      page.messages.some(
-        (message) =>
-          message.clientId === payload.clientId &&
-          message.userId === userId &&
-          message.conversationId === payload.conversationId &&
-          message.parentId === (payload.parentId ?? null),
-      ),
+    useDirectMessageDraftStore.getState().confirmPendingMessages(
+      userId,
+      historyPages.flatMap((page) => page.messages),
     );
-
-    if (isConfirmed) {
-      useDirectMessageDraftStore
-        .getState()
-        .finishSend(userId, payload, { status: "sent" });
-    }
   }, [historyPages, pendingMessage, queryClient, userId]);
 
   function isConnectionAvailable(ownerId: string) {

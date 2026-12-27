@@ -8,8 +8,7 @@ import { sessionQueryKey, type User } from "@/shared/api";
 
 import { getActiveConnection } from "@/shared/realtime";
 import type { QueryClient } from "@tanstack/react-query";
-import { updateMessageHistoryScope } from "../history/message-history-cache";
-import { updateDirectMessagesCache } from "../direct-messages/direct-messages-cache";
+import { applyMessageChanges } from "../history/message-history-router";
 
 const SEND_ACK_TIMEOUT_MS = 10_000;
 
@@ -93,22 +92,19 @@ async function sendMessage(
     };
   }
 
-  try {
-    updateDirectMessagesCache(queryClient, message, connection.isCurrent);
-  } catch (error) {
-    console.error("Не удалось обновить список личных переписок", error);
-  }
-
   const historyUpdate = Promise.resolve()
-    .then(() =>
-      updateMessageHistoryScope(
+    .then(() => {
+      const { rootUpdate, threadUpdates } = applyMessageChanges(
         queryClient,
         payload.conversationId,
-        message.parentId,
         [message],
         connection.isCurrent,
-      ),
-    )
+      );
+
+      return message.parentId === null
+        ? rootUpdate
+        : (threadUpdates.get(message.parentId) ?? false);
+    })
     .catch((error: unknown) => {
       console.error(
         "Не удалось обновить историю после отправки сообщения",

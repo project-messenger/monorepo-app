@@ -2,7 +2,6 @@ import type { Message, SocketException } from "@app/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   updateMessageHistory,
-  updateDirectMessagesCache,
   refreshDirectMessagesLists,
 } from "@/entities/conversation";
 
@@ -16,7 +15,7 @@ import {
 } from "@/shared/realtime";
 
 import { recoverSession } from "./session-recovery";
-import { createMessageSyncManager } from "../sync/message-sync-manager";
+import { createMessageSyncManager } from "../sync/manager/message-sync-manager";
 
 const RETRY_DELAY_MS = 3_000;
 const DISCONNECT_TIMEOUT_MS = 3_000;
@@ -251,9 +250,9 @@ function setupRealtimeConnection(
       message.conversationId,
       [message],
       connection.isCurrent,
-    );
-
-    updateDirectMessagesCache(queryClient, message, connection.isCurrent);
+    ).catch((error: unknown) => {
+      console.error("Не удалось обработать входящее сообщение", error);
+    });
   }
 
   socket.on("connect", handleConnect);

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   getMessageHistoryQueryKey,
+  getThreadHistoryQueryKey,
   updateMessageHistory,
   type MessageHistoryData,
 } from "@/entities/conversation";
@@ -379,43 +380,123 @@ describe("createMessageSyncManager", () => {
     ]);
   });
 
-  it("не применяет устаревший ack к заново открытой переписке", async () => {
-    const response = Promise.withResolvers<SyncMessagesAck>();
+  it.each([true, false])(
+    "не применяет устаревший ack к заново открытой переписке (удаление кэша: %s)",
+    async (removeCache) => {
+      const response = Promise.withResolvers<SyncMessagesAck>();
 
-    socketMock.emitWithAck.mockReturnValueOnce(response.promise);
+      socketMock.emitWithAck.mockReturnValueOnce(response.promise);
 
+      const closeHistory = openHistory();
+
+      connect();
+
+      closeHistory();
+
+      if (removeCache) {
+        queryClient.removeQueries({
+          queryKey: historyQueryKey,
+          exact: true,
+        });
+
+        openHistory();
+      } else {
+        observeHistory(conversationId);
+      }
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      response.resolve({
+        ok: true,
+        messages: [createMessage("6")],
+        hasMore: false,
+        lastChangeSeq: "6",
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      const history =
+        queryClient.getQueryData<MessageHistoryData>(historyQueryKey);
+
+      expect(history?.pages[0].messages.map((message) => message.seq)).toEqual([
+        "5",
+      ]);
+
+      expect(socketMock.emitWithAck).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("сохраняет курсор при переключении переписок и учитывает ответы закрытой ветки", async () => {
     const closeHistory = openHistory();
 
     connect();
 
+    await vi.advanceTimersByTimeAsync(0);
+
+    const rootMessage = createMessage("5");
+
+    const reply6: Message = {
+      ...createMessage("6"),
+      parentId: rootMessage.id,
+    };
+
+    const reply8: Message = {
+      ...createMessage("8"),
+      parentId: rootMessage.id,
+    };
+
+    // Получили изменение 8, но ещё не получили 6 и 7.
+    await updateMessageHistory(queryClient, conversationId, [reply8]);
+
     closeHistory();
 
-    queryClient.removeQueries({
-      queryKey: historyQueryKey,
-      exact: true,
-    });
+    const closeOtherHistory = openHistory(otherConversationId);
 
-    openHistory();
+    // Ответ приходит, пока первая переписка закрыта.
+    await updateMessageHistory(queryClient, conversationId, [reply6]);
 
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1_500);
 
-    response.resolve({
-      ok: true,
-      messages: [createMessage("6")],
-      hasMore: false,
-      lastChangeSeq: "6",
-    });
-
-    await vi.advanceTimersByTimeAsync(0);
-
-    const history =
-      queryClient.getQueryData<MessageHistoryData>(historyQueryKey);
-
-    expect(history?.pages[0].messages.map((message) => message.seq)).toEqual([
-      "5",
-    ]);
-
+    // Для закрытой переписки дополнительный sync не выполняется.
     expect(socketMock.emitWithAck).toHaveBeenCalledTimes(2);
+
+    closeOtherHistory();
+
+    const reply7: Message = {
+      ...createMessage("7"),
+      parentId: rootMessage.id,
+    };
+
+    const message9 = createMessage("9");
+
+    queryClient.setQueryData<MessageHistoryData>(historyQueryKey, {
+      pages: [
+        {
+          messages: [rootMessage, message9],
+          hasMore: false,
+          lastChangeSeq: "9",
+        },
+      ],
+      pageParams: [null],
+    });
+
+    socketMock.emitWithAck.mockResolvedValueOnce({
+      ok: true,
+      messages: [reply7, reply8, message9],
+      hasMore: false,
+      lastChangeSeq: "9",
+    });
+
+    observeHistory(conversationId);
+
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(socketMock.emitWithAck).toHaveBeenCalledTimes(3);
+
+    expect(socketMock.emitWithAck).toHaveBeenLastCalledWith("message:sync", {
+      conversationId,
+      afterChangeSeq: "6",
+    });
   });
 
   it("отменяет таймеры и подписку при уничтожении менеджера", async () => {
@@ -437,5 +518,96 @@ describe("createMessageSyncManager", () => {
     await vi.advanceTimersByTimeAsync(3_000);
 
     expect(socketMock.emitWithAck).toHaveBeenCalledOnce();
+  });
+
+  it("учитывает ответ незагруженной ветки в едином курсоре переписки", async () => {
+    const history = createHistory();
+    const parentId = history.pages[0].messages[0].id;
+
+    openHistory(conversationId, history);
+    connect();
+
+    await vi.advanceTimersByTimeAsync(0);
+
+    const reply: Message = {
+      ...createMessage("6"),
+      parentId,
+    };
+
+    await updateMessageHistory(queryClient, conversationId, [reply]);
+
+    await updateMessageHistory(queryClient, conversationId, [
+      createMessage("7"),
+    ]);
+
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    expect(socketMock.emitWithAck).toHaveBeenCalledOnce();
+
+    expect(
+      queryClient.getQueryState(
+        getThreadHistoryQueryKey(conversationId, parentId),
+      ),
+    ).toBeUndefined();
+
+    disconnect();
+    connect();
+
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(socketMock.emitWithAck).toHaveBeenCalledTimes(2);
+
+    expect(socketMock.emitWithAck).toHaveBeenLastCalledWith("message:sync", {
+      conversationId,
+      afterChangeSeq: "7",
+    });
+  });
+  it("не продвигает курсор по новому HTTP-снимку без синхронизации", async () => {
+    const history = createHistory();
+    const parentId = history.pages[0].messages[0].id;
+
+    openHistory(conversationId, history);
+    connect();
+
+    await vi.advanceTimersByTimeAsync(0);
+
+    const reply6: Message = {
+      ...createMessage("6"),
+      parentId,
+    };
+
+    const reply7: Message = {
+      ...createMessage("7"),
+      parentId,
+    };
+
+    const rootMessage8 = createMessage("8");
+
+    socketMock.emitWithAck.mockResolvedValueOnce({
+      ok: true,
+      messages: [reply6, reply7, rootMessage8],
+      hasMore: false,
+      lastChangeSeq: "8",
+    });
+
+    queryClient.setQueryData<MessageHistoryData>(historyQueryKey, {
+      pages: [
+        {
+          messages: [...history.pages[0].messages, rootMessage8],
+          hasMore: false,
+          lastChangeSeq: "8",
+        },
+      ],
+      pageParams: [null],
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(socketMock.emitWithAck).toHaveBeenCalledTimes(2);
+
+    expect(socketMock.emitWithAck).toHaveBeenLastCalledWith("message:sync", {
+      conversationId,
+      afterChangeSeq: "5",
+    });
   });
 });

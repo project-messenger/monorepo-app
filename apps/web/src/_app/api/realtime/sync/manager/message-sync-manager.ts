@@ -1,19 +1,27 @@
 import type { Query, QueryClient } from "@tanstack/react-query";
 
 import {
+  subscribeMessageChanges,
   updateMessageHistory,
   type MessageHistoryData,
 } from "@/entities/conversation";
 import { ApiError } from "@/shared/api";
 import type { RealtimeSocket } from "@/shared/realtime";
 
-import { syncConversationMessages } from "./message-sync";
+import { syncConversationMessages } from "../transport/message-sync";
 import {
   confirmMessageChanges,
-  createMessageSyncCursor,
   registerMessageChange,
-  type MessageSyncCursor,
-} from "./message-sync-cursor";
+} from "../cursor/message-sync-cursor";
+
+import {
+  createConversationSyncState,
+  updateSyncSnapshot,
+  clearTimer,
+  scheduleSync,
+  pauseSync,
+  type ConversationSyncState,
+} from "./message-sync-state";
 
 const GAP_TIMEOUT_MS = 1_500;
 const SYNC_RETRY_DELAY_MS = 3_000;
@@ -22,17 +30,6 @@ type MessageSyncManagerOptions = {
   socket: RealtimeSocket;
   queryClient: QueryClient;
   isCurrentSession: () => boolean;
-};
-
-type ConversationSyncState = {
-  query: Query;
-  conversationId: string;
-  cursor: MessageSyncCursor;
-  lastHistory?: MessageHistoryData;
-  timer?: ReturnType<typeof setTimeout>;
-  operation?: symbol;
-  needsSync: boolean;
-  blocked: boolean;
 };
 
 /** Управляет синхронизацией открытых переписок. */
@@ -45,21 +42,15 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
   let connected = false;
   let disposed = false;
 
-  function clearTimer(state: ConversationSyncState) {
-    clearTimeout(state.timer);
-    state.timer = undefined;
-  }
-
   function removeState(query: Query) {
     const state = states.get(query);
 
     if (state) {
-      clearTimer(state);
-      state.operation = undefined;
+      pauseSync(state);
+
       states.delete(query);
     }
   }
-
   function canSync(state: ConversationSyncState) {
     return (
       !disposed &&
@@ -71,24 +62,15 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
     );
   }
 
-  function scheduleSync(state: ConversationSyncState, delay: number) {
-    if (state.timer !== undefined) {
-      return;
-    }
-
-    state.timer = setTimeout(() => {
-      state.timer = undefined;
-
-      void synchronize(state);
-    }, delay);
-  }
-
   function reconcile(state: ConversationSyncState) {
     if (!canSync(state) || state.operation !== undefined || state.blocked) {
       return;
     }
 
-    if (state.needsSync) {
+    if (
+      state.needsSync ||
+      state.cursor.lastChangeSeq < state.snapshotChangeSeq
+    ) {
       if (state.timer === undefined) {
         void synchronize(state);
       }
@@ -97,7 +79,7 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
     }
 
     if (state.cursor.pendingChangeSeqs.size > 0) {
-      scheduleSync(state, GAP_TIMEOUT_MS);
+      scheduleSync(state, GAP_TIMEOUT_MS, synchronize);
     } else {
       clearTimer(state);
     }
@@ -151,7 +133,7 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
         case "cancelled":
           state.needsSync = true;
 
-          scheduleSync(state, SYNC_RETRY_DELAY_MS);
+          scheduleSync(state, SYNC_RETRY_DELAY_MS, synchronize);
           break;
 
         case "failed":
@@ -186,11 +168,7 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
       error instanceof ApiError &&
       (error.status === 401 || error.status === 404);
 
-    if (
-      typeof conversationId !== "string" ||
-      !query.isActive() ||
-      hasAccessError
-    ) {
+    if (typeof conversationId !== "string" || hasAccessError) {
       removeState(query);
       return;
     }
@@ -208,32 +186,52 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
 
     let state = states.get(query);
 
-    if (!state) {
-      state = {
-        query,
-        conversationId,
-        cursor: createMessageSyncCursor(latestPage.lastChangeSeq),
-        needsSync: true,
-        blocked: false,
-      };
+    // Сохраняем курсор закрытой переписки, пока существует её кэш.
+    if (!query.isActive()) {
+      if (state) {
+        pauseSync(state);
+        state.blocked = false;
+      }
 
-      states.set(query, state);
+      return;
     }
 
-    if (state.lastHistory !== history) {
-      state.lastHistory = history;
+    if (!state) {
+      state = createConversationSyncState(
+        query,
+        conversationId,
+        history,
+        latestPage.lastChangeSeq,
+      );
 
-      confirmMessageChanges(state.cursor, latestPage.lastChangeSeq);
-
-      for (const page of history.pages) {
-        for (const message of page.messages) {
-          registerMessageChange(state.cursor, message.changeSeq);
-        }
-      }
+      states.set(query, state);
+    } else {
+      updateSyncSnapshot(state, latestPage.lastChangeSeq);
     }
 
     reconcile(state);
   }
+
+  const unsubscribeMessageChanges = subscribeMessageChanges(
+    queryClient,
+    (conversationId, changeSeqs) => {
+      if (disposed || !isCurrentSession()) {
+        return;
+      }
+
+      for (const state of states.values()) {
+        if (state.conversationId !== conversationId) {
+          continue;
+        }
+
+        for (const changeSeq of changeSeqs) {
+          registerMessageChange(state.cursor, changeSeq);
+        }
+
+        reconcile(state);
+      }
+    },
+  );
 
   const unsubscribe = queryCache.subscribe((event) => {
     switch (event.type) {
@@ -271,10 +269,7 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
     connected = false;
 
     for (const state of states.values()) {
-      clearTimer(state);
-
-      state.operation = undefined;
-      state.needsSync = true;
+      pauseSync(state);
     }
   }
 
@@ -283,6 +278,7 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
 
     onDisconnect();
     unsubscribe();
+    unsubscribeMessageChanges();
     states.clear();
   }
 
@@ -290,6 +286,7 @@ function createMessageSyncManager(options: MessageSyncManagerOptions) {
     onConnect,
     onDisconnect,
     dispose,
+    removeState,
   };
 }
 
