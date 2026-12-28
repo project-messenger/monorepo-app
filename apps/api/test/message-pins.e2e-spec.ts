@@ -4,7 +4,7 @@ import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import request from 'supertest';
 import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
@@ -168,8 +168,14 @@ describe('Pinned messages (e2e, PostgreSQL, Redis)', () => {
     };
   }
 
+  function httpOn(instance: Instance, user: TestUser) {
+    return request
+      .agent(instance.app.getHttpServer())
+      .set('Cookie', user.cookie);
+  }
+
   function http(user: TestUser) {
-    return request.agent(first.app.getHttpServer()).set('Cookie', user.cookie);
+    return httpOn(first, user);
   }
 
   async function socketOf(
@@ -274,10 +280,19 @@ describe('Pinned messages (e2e, PostgreSQL, Redis)', () => {
     return http(user).get(`/api/conversations/${conversationId}/pins`);
   }
 
-  function pin(user: TestUser, conversationId: string, messageId: string) {
-    return http(user).put(
+  function pinOn(
+    instance: Instance,
+    user: TestUser,
+    conversationId: string,
+    messageId: string,
+  ) {
+    return httpOn(instance, user).put(
       `/api/conversations/${conversationId}/messages/${messageId}/pin`,
     );
+  }
+
+  function pin(user: TestUser, conversationId: string, messageId: string) {
+    return pinOn(first, user, conversationId, messageId);
   }
 
   function unpin(user: TestUser, conversationId: string, messageId: string) {
@@ -294,6 +309,84 @@ describe('Pinned messages (e2e, PostgreSQL, Redis)', () => {
 
   function settle(ms = 200) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Waits until `count` backends are blocked (directly or through other
+   * waiting backends) by the transaction of `pid`.
+   */
+  async function waitForBlockedBy(pid: number, count = 1): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const rows = (await db.execute(
+        sql`
+          select pid, pg_blocking_pids(pid) as blockers
+          from pg_stat_activity
+          where datname = current_database()
+            and pid <> pg_backend_pid()
+            and cardinality(pg_blocking_pids(pid)) > 0
+        `,
+        'objects',
+      )) as { pid: number; blockers: number[] }[];
+      const blocked = new Set<number>([pid]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const row of rows) {
+          if (
+            !blocked.has(row.pid) &&
+            row.blockers.some((blocker) => blocked.has(blocker))
+          ) {
+            blocked.add(row.pid);
+            grew = true;
+          }
+        }
+      }
+      if (blocked.size - 1 >= count) return;
+      await settle(20);
+    }
+    throw new Error(
+      `Fewer than ${count} backends wait for the transaction ${pid}`,
+    );
+  }
+
+  /**
+   * Holds the conversation row lock (`FOR UPDATE`) until `release()`, so pin
+   * and unpin requests wait on it like they wait for another mutation of the
+   * same conversation.
+   */
+  async function holdConversation(conversationId: string) {
+    let locked!: (pid: number) => void;
+    let allowCommit!: () => void;
+    const ready = new Promise<number>((resolve) => {
+      locked = resolve;
+    });
+    const mayCommit = new Promise<void>((resolve) => {
+      allowCommit = resolve;
+    });
+    const transaction = db.transaction(async (tx) => {
+      const rows = (await tx.execute(
+        sql`select pg_backend_pid() as pid`,
+        'objects',
+      )) as { pid: number }[];
+      await tx
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(eq(conversations.id, conversationId))
+        .for('update');
+      locked(rows[0].pid);
+      await mayCommit;
+    });
+    const pid = await ready;
+    let released = false;
+    return {
+      pid,
+      async release() {
+        if (released) return;
+        released = true;
+        allowCommit();
+        await transaction;
+      },
+    };
   }
 
   describe('conversation kinds, permissions and list order', () => {
@@ -489,6 +582,42 @@ describe('Pinned messages (e2e, PostgreSQL, Redis)', () => {
       const foreignDm = await openDm(ann, owner);
       await pin(ann, foreignDm, message.id).expect(404);
       await unpin(ann, foreignDm, message.id).expect(404);
+    });
+
+    it('answers 404 and keeps the pin when access is revoked while unpin waits for the conversation lock', async () => {
+      const dmId = await openDm(ann, bob);
+      const bobTab = await socketOf(bob);
+      const message = await sent(bobTab, dmId, 'Keep pinned');
+      await pin(bob, dmId, message.id).expect(200);
+
+      const holder = await holdConversation(dmId);
+      let pending: Promise<number> | undefined;
+      try {
+        pending = unpin(ann, dmId, message.id).then(
+          (response) => response.status,
+        );
+        // The request started while Ann was still a member and now waits for
+        // the conversation lock. The removal commits before the lock is
+        // released, so the fresh access check must see it.
+        await waitForBlockedBy(holder.pid);
+        await http(owner)
+          .delete(`/api/workspaces/${workspaceId}/members/${ann.id}`)
+          .expect(204);
+        await holder.release();
+        expect(await pending).toBe(404);
+      } finally {
+        await holder.release();
+        await pending?.catch(() => undefined);
+      }
+
+      const list = (await pins(bob, dmId).expect(200))
+        .body as PinnedMessageBody[];
+      expect(list).toMatchObject([
+        {
+          message: { id: message.id, text: 'Keep pinned' },
+          pinnedBy: bob.id,
+        },
+      ]);
     });
   });
 
@@ -750,7 +879,7 @@ describe('Pinned messages (e2e, PostgreSQL, Redis)', () => {
       });
     });
 
-    it('refuses the 101st pin with 409 message_pin_limit, but repeating an existing pin still succeeds', async () => {
+    it('serializes two pin requests for the last free slot: one 200, one 409 message_pin_limit', async () => {
       const dmId = await openDm(ann, bob);
       const created = await db
         .insert(messages)
@@ -769,8 +898,8 @@ describe('Pinned messages (e2e, PostgreSQL, Redis)', () => {
         .update(conversations)
         .set({ lastSeq: '101' })
         .where(eq(conversations.id, dmId));
-      const pinned = created.slice(0, 100);
-      const overflow = created[100];
+      const pinned = created.slice(0, 99);
+      const candidates = created.slice(99, 101);
       await db.insert(messagePins).values(
         pinned.map((message, index) => ({
           conversationId: dmId,
@@ -780,25 +909,58 @@ describe('Pinned messages (e2e, PostgreSQL, Redis)', () => {
         })),
       );
 
-      expect(
-        (await pin(ann, dmId, overflow.id).expect(409)).body,
-      ).toMatchObject({ errorCode: 'message_pin_limit' });
-      expect(
-        await db
-          .select()
-          .from(messagePins)
-          .where(eq(messagePins.conversationId, dmId)),
-      ).toHaveLength(100);
-      expect((await pins(ann, dmId).expect(200)).body).toHaveLength(100);
+      // Hold the conversation row so both requests queue on its lock before
+      // either counts the pins. Releasing it lets exactly one create the
+      // 100th pin through the API; the other must see the full limit.
+      const holder = await holdConversation(dmId);
+      let firstResponse: Promise<{ status: number; body: unknown }> | undefined;
+      let secondResponse:
+        Promise<{ status: number; body: unknown }> | undefined;
+      try {
+        firstResponse = pinOn(first, ann, dmId, candidates[0].id).then(
+          (response) => ({ status: response.status, body: response.body }),
+        );
+        secondResponse = pinOn(second, bob, dmId, candidates[1].id).then(
+          (response) => ({ status: response.status, body: response.body }),
+        );
+        await waitForBlockedBy(holder.pid, 2);
+        await holder.release();
+        const responses = await Promise.all([firstResponse, secondResponse]);
+        expect(
+          responses.map((response) => response.status).sort((a, b) => a - b),
+        ).toEqual([200, 409]);
+        const winnerIndex = responses.findIndex(
+          (response) => response.status === 200,
+        );
+        const failed = responses[1 - winnerIndex];
+        expect(failed.body).toMatchObject({ errorCode: 'message_pin_limit' });
+        const winnerId = candidates[winnerIndex].id;
+        const loserId = candidates[1 - winnerIndex].id;
 
-      // Repeating an existing pin is idempotent even at the limit.
-      const repeated = (await pin(bob, dmId, pinned[0].id).expect(200))
-        .body as MessageBody;
-      expect(repeated.changeSeq).toBe(pinned[0].seq);
-      const list = (await pins(ann, dmId).expect(200))
-        .body as PinnedMessageBody[];
-      expect(list).toHaveLength(100);
-      expect(list.some((item) => item.message.id === overflow.id)).toBe(false);
+        expect(
+          await db
+            .select()
+            .from(messagePins)
+            .where(eq(messagePins.conversationId, dmId)),
+        ).toHaveLength(100);
+        const list = (await pins(ann, dmId).expect(200))
+          .body as PinnedMessageBody[];
+        expect(list).toHaveLength(100);
+        expect(list.some((item) => item.message.id === winnerId)).toBe(true);
+        expect(list.some((item) => item.message.id === loserId)).toBe(false);
+
+        // Repeating an existing pin is idempotent even at the limit.
+        const repeated = (await pin(bob, dmId, pinned[0].id).expect(200))
+          .body as MessageBody;
+        expect(repeated.changeSeq).toBe(pinned[0].seq);
+        expect((await pin(ann, dmId, loserId).expect(409)).body).toMatchObject({
+          errorCode: 'message_pin_limit',
+        });
+      } finally {
+        await holder.release();
+        await firstResponse?.catch(() => undefined);
+        await secondResponse?.catch(() => undefined);
+      }
     });
   });
 

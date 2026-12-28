@@ -753,13 +753,11 @@ export class MessagesService {
   ): Promise<Message> {
     const result = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
-        const conversation = await findAccessibleConversation(
+        const conversation = await lockedConversationForPin(
           tx,
           userId,
           conversationId,
-          { lock: true },
         );
-        if (!conversation) throw conversationNotFound();
         if (conversation.kind === 'self') throw pinsNotSupported();
         const current = await this.findMessageInConversation(
           tx,
@@ -875,13 +873,11 @@ export class MessagesService {
   ): Promise<Message> {
     const result = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
-        const conversation = await findAccessibleConversation(
+        const conversation = await lockedConversationForPin(
           tx,
           userId,
           conversationId,
-          { lock: true },
         );
-        if (!conversation) throw conversationNotFound();
         if (conversation.kind === 'self') throw pinsNotSupported();
         const current = await this.findMessageInConversation(
           tx,
@@ -2065,6 +2061,28 @@ function messageNotReactable() {
   return new ConflictException('Message cannot have reactions', {
     errorCode: 'message_not_reactable',
   });
+}
+
+/**
+ * Locks the conversation row for a pin or unpin and checks access again
+ * after the lock is held (KAN-152, ADR-0020). The locking statement keeps its
+ * READ COMMITTED snapshot while it waits: membership can be revoked and
+ * another participant can pin a message in the meantime, and the waiting
+ * request must neither mutate a pin created after it was checked nor act on
+ * stale access. A fresh statement after the lock sees the committed changes.
+ */
+async function lockedConversationForPin(
+  tx: Transaction,
+  userId: string,
+  conversationId: string,
+) {
+  const locked = await findAccessibleConversation(tx, userId, conversationId, {
+    lock: true,
+  });
+  if (!locked) throw conversationNotFound();
+  const current = await findAccessibleConversation(tx, userId, conversationId);
+  if (!current) throw conversationNotFound();
+  return current;
 }
 
 function pinsNotSupported() {

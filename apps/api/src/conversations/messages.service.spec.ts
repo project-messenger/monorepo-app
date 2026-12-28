@@ -2278,6 +2278,7 @@ describe('MessagesService', () => {
       const updated = row('2', { changeSeq: '4' });
       const messages = service([
         [conversation],
+        [conversation],
         [current],
         [],
         [{ count: 0 }],
@@ -2323,6 +2324,7 @@ describe('MessagesService', () => {
       });
       const messages = service([
         [conversation],
+        [conversation],
         [current],
         [],
         [{ count: 0 }],
@@ -2348,6 +2350,7 @@ describe('MessagesService', () => {
       const current = row('2', { changeSeq: '4' });
       const messages = service([
         [conversation],
+        [conversation],
         [current],
         [{ pinnedBy: other, pinnedAt }],
         [],
@@ -2370,6 +2373,7 @@ describe('MessagesService', () => {
       const current = row('2');
       const messages = service([
         [conversation],
+        [conversation],
         [current],
         [],
         [{ count: 100 }],
@@ -2387,7 +2391,11 @@ describe('MessagesService', () => {
 
     it('rejects pins in a self chat with 409 pins_not_supported', async () => {
       for (const call of ['findPinned', 'pin', 'unpin'] as const) {
-        const messages = service([[selfConversation]]);
+        const messages = service(
+          call === 'findPinned'
+            ? [[selfConversation]]
+            : [[selfConversation], [selfConversation]],
+        );
         const error = await errorOf(
           call === 'findPinned'
             ? messages.findPinned(me, conversationId)
@@ -2410,12 +2418,29 @@ describe('MessagesService', () => {
         await errorOf(noAccess.pin(me, conversationId, 'm-2')),
       ).toMatchObject({ status: 404 });
 
-      const missing = service([[conversation], []]);
+      const missing = service([[conversation], [conversation], []]);
       expect(
         await errorOf(missing.unpin(me, conversationId, 'm-2')),
       ).toMatchObject({ status: 404 });
       expect(writes()).toEqual([]);
     });
+
+    it.each(['pin', 'unpin'] as const)(
+      'answers 404 for %s when access is lost while waiting for the lock',
+      async (call) => {
+        const current = row('2');
+        const messages = service([[conversation], []]);
+
+        const error = await errorOf(
+          messages[call](me, conversationId, current.id),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(404);
+        expect(writes()).toEqual([]);
+        expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+        expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+      },
+    );
 
     it.each(['system', 'integration'] as const)(
       'refuses unpinning a %s message only when it is not pinnable',
@@ -2425,6 +2450,7 @@ describe('MessagesService', () => {
           // Integration messages are pinnable; unpinning works normally.
           const updated = row('2', { kind, userId: null, changeSeq: '4' });
           const messages = service([
+            [conversation],
             [conversation],
             [current],
             [{ messageId: current.id }],
@@ -2442,7 +2468,7 @@ describe('MessagesService', () => {
           });
           return;
         }
-        const messages = service([[conversation], [current]]);
+        const messages = service([[conversation], [conversation], [current]]);
         const error = await errorOf(
           messages.unpin(me, conversationId, current.id),
         );
@@ -2457,7 +2483,7 @@ describe('MessagesService', () => {
     it('refuses pinning and unpinning a deleted message', async () => {
       const deleted = row('2', { deletedAt: new Date(), text: '' });
       for (const call of ['pin', 'unpin'] as const) {
-        const messages = service([[conversation], [deleted]]);
+        const messages = service([[conversation], [conversation], [deleted]]);
         const error = await errorOf(
           messages[call](me, conversationId, deleted.id),
         );
@@ -2476,6 +2502,7 @@ describe('MessagesService', () => {
       const current = row('2');
       const updated = row('2', { changeSeq: '4' });
       const messages = service([
+        [conversation],
         [conversation],
         [current],
         [{ messageId: current.id }],
@@ -2502,7 +2529,14 @@ describe('MessagesService', () => {
 
     it('repeats an absent unpin idempotently without a new changeSeq', async () => {
       const current = row('2', { changeSeq: '4' });
-      const messages = service([[conversation], [current], [], [], []]);
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [],
+        [],
+      ]);
 
       const message = await messages.unpin(me, conversationId, current.id);
 

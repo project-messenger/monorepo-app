@@ -312,7 +312,9 @@ for all three endpoints. Any participant with current access may pin or unpin, n
 read-only DM. Access is checked under the conversation row lock (`FOR UPDATE`, `withDeadlockRetry()`) like reactions:
 a missing conversation, an outsider, a non-member of a closed channel or a foreign conversation gets 404; a missing
 message in the conversation also 404; only a live `user` or `integration` message can be pinned or unpinned, otherwise
-409 `message_not_pinnable` (system and deleted messages are refused).
+409 `message_not_pinnable` (system and deleted messages are refused). After the conversation lock is acquired access
+is checked again in a fresh statement: while the locking query waited, membership could be revoked and another
+participant could pin a message, and the waiting request must not act on the stale check or unpin a new pin (ADR-0020).
 
 `GET /api/conversations/:id/pins` returns `PinnedMessage[]` (`{ message, pinnedBy, pinnedAt }`), newest pin first
 (`pinned_at DESC, message_id DESC`), joining the current `messages` rows and filtering `deleted_at IS NULL` and
