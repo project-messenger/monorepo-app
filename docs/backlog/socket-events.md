@@ -21,7 +21,7 @@ Realtime в ТЗ — socket.io. Swagger описывает только HTTP, п
 выход из комнат после исключения, `clientId` против дублей. Осталось — в задачах своих функций:
 
 - [x] `message:updated` и поля `editedAt`, `deletedAt` — правка и мягкое удаление сообщений (KAN-148, KAN-153).
-- [ ] `reactions` — задача реакций.
+- [x] `reactions` — реакции на сообщения, поле `reactions: MessageReaction[]` (KAN-151, ADR-0028).
 - [x] Ответы в ветках: `parentId`, `replyCount`, `lastReplyAt` и `replyParticipantIds` у `Message` (KAN-123).
 - [ ] `ai:stream` — задача ИИ-ассистента.
 - [x] Каналы и групповые переписки: те же события, свой `kind` в таблице `conversations` (ADR-0019; KAN-106,
@@ -48,7 +48,7 @@ type Message = {
   createdAt: string // ISO
   editedAt: string | null
   deletedAt: string | null // удаление мягкое: строка остаётся, чтобы догрузка могла сообщить об удалении
-  reactions: { emoji: string; userIds: string[] }[] // текущее состояние; форма — в задаче реакций
+  reactions: { emoji: string; count: number; reactedByMe: boolean }[] // сделано в KAN-151: фиксированная палитра, reactedByMe для получателя
 }
 
 type Ack<T> = (response: ({ ok: true } & T) | { ok: false; error: string }) => void

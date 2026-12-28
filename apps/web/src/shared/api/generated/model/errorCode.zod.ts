@@ -48,6 +48,7 @@ export const ErrorCode = zod.enum([
   "message_not_author",
   "message_not_editable",
   "message_not_deletable",
+  "message_not_reactable",
 ]);
 
 export type ErrorCode = zod.input<typeof ErrorCode>;

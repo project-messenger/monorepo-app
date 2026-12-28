@@ -58,6 +58,7 @@ const incomingMessage: Message = {
   userId: "6f1c1c3e-0000-4000-8000-000000000002",
   text: "Новое сообщение",
   mentions: [],
+  reactions: [],
   savedFrom: null,
   editedAt: null,
   deletedAt: null,

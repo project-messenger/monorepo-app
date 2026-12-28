@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
   extractMentionUserIds,
+  MESSAGE_REACTION_EMOJIS,
   type Message,
   type MessageError,
   type MessageKind,
   type MessageMention,
+  type MessageReaction,
+  type MessageReactionEmoji,
   type NotificationChanged,
   type SendMessageAck,
   type SendMessagePayload,
@@ -46,6 +49,7 @@ import type {
 import {
   conversations,
   messageMentions,
+  messageReactions,
   messages,
 } from './conversations.table.js';
 
@@ -56,12 +60,18 @@ export const SYNC_PAGE_SIZE = 100;
  * The result of saving a message for the gateway: the usual ack plus the kind
  * of the target conversation read while saving. The gateway uses the kind to
  * choose delivery rooms without another read after the commit (KAN-108).
+ * A retry of a message that already has reactions also carries the reactor
+ * ids per emoji, so `message:new` can be personalized per socket (KAN-151).
  */
 export type SendMessageResult =
   | {
       ok: true;
       message: Message;
       conversationKind: ConversationKind | null;
+      reactionUsersByEmoji?: ReadonlyMap<
+        MessageReactionEmoji,
+        ReadonlySet<string>
+      >;
     }
   | { ok: false; error: MessageError };
 
@@ -116,6 +126,13 @@ interface MentionNotificationChange {
 interface ResolvedMention {
   id: string;
   name: string;
+}
+
+/** One stored reaction row, before grouping by emoji for a viewer. */
+interface ReactionRow {
+  messageId: string;
+  userId: string;
+  emoji: MessageReactionEmoji;
 }
 
 const EMPTY_THREAD_SUMMARY: ThreadSummary = {
@@ -203,9 +220,16 @@ export class MessagesService {
       if (!existing || existing.conversationId !== payload.conversationId) {
         return { ok: false, error: 'invalid_payload' };
       }
+      const result = await this.retryAnswer(
+        this.db,
+        existing,
+        userId,
+        payload.conversationId,
+        null,
+      );
+      if (!result.ok) return result;
       return {
-        ok: true,
-        message: await this.withThreadSummary(this.db, existing),
+        ...result,
         conversationKind: await this.conversationKindOf(
           this.db,
           existing.conversationId,
@@ -245,7 +269,12 @@ export class MessagesService {
       const page = rows.slice(0, SYNC_PAGE_SIZE);
       return {
         ok: true,
-        messages: await this.withThreadSummaries(tx, conversationId, page),
+        messages: await this.withThreadSummaries(
+          tx,
+          conversationId,
+          page,
+          userId,
+        ),
         hasMore: rows.length > SYNC_PAGE_SIZE,
         lastChangeSeq: conversation.lastSeq,
       };
@@ -460,15 +489,27 @@ export class MessagesService {
         }
 
         const mentionList = toMentionList(resolvedMentions);
+        const details = await this.withMessageDetails(
+          tx,
+          conversationId,
+          [row],
+          userId,
+          new Map([[row.id, mentionList]]),
+        );
         return {
-          message: await this.withThreadSummary(tx, row, mentionList),
+          message:
+            details.messages[0] ??
+            toMessage(row, EMPTY_THREAD_SUMMARY, mentionList),
+          reactionRows: details.reactionRowsByMessage.get(row.id) ?? [],
           conversationKind: conversation.kind,
         };
       }),
     );
-    this.rooms.emitUpdatedMessage(
+    this.emitUpdatedMessage(
+      userId,
+      result.conversationKind,
       result.message,
-      result.conversationKind === 'self' ? userId : undefined,
+      result.reactionRows,
     );
     this.emitNotificationChanges(notificationChanges);
     return result.message;
@@ -484,10 +525,10 @@ export class MessagesService {
    * delete does not fire physical-delete actions, so it clears saved copies'
    * `savedFrom` links (the existing trigger gives each copy a new `changeSeq`
    * and its conversation a new counter number) and task sources in the same
-   * transaction. Mentions and their notification rows are cleared here too
-   * (KAN-154), emitting `notification:changed` with `removed` after commit;
-   * reactions, pins, unread counters and other message-linked data added
-   * later must be cleared here too.
+   * transaction, as are reactions (KAN-151), mentions and their notification
+   * rows (KAN-154), emitting `notification:changed` with `removed` after
+   * commit; pins, unread counters and other message-linked data added later
+   * must be cleared here too.
    */
   async remove(
     userId: string,
@@ -515,7 +556,8 @@ export class MessagesService {
         if (current.userId !== userId) throw messageNotAuthor();
         if (current.deletedAt !== null) {
           return {
-            message: await this.withThreadSummary(tx, current, []),
+            message: await this.withThreadSummary(tx, current, userId, []),
+            reactionRows: [] as ReactionRow[],
             conversationKind: conversation.kind,
           };
         }
@@ -560,6 +602,9 @@ export class MessagesService {
               eq(tasks.sourceMessageId, messageId),
             ),
           );
+        await tx
+          .delete(messageReactions)
+          .where(eq(messageReactions.messageId, messageId));
         if (hadMentions) {
           await tx
             .delete(messageMentions)
@@ -603,16 +648,150 @@ export class MessagesService {
         }
 
         return {
-          message: await this.withThreadSummary(tx, row, []),
+          message: await this.withThreadSummary(tx, row, userId, []),
+          reactionRows: [] as ReactionRow[],
           conversationKind: conversation.kind,
         };
       }),
     );
-    this.rooms.emitUpdatedMessage(
+    this.emitUpdatedMessage(
+      userId,
+      result.conversationKind,
       result.message,
-      result.conversationKind === 'self' ? userId : undefined,
+      result.reactionRows,
     );
     this.emitNotificationChanges(notificationChanges);
+    return result.message;
+  }
+
+  /**
+   * Adds the current user's reaction to a live user message (KAN-151,
+   * ADR-0028). Idempotent: repeating an existing reaction changes nothing,
+   * keeps `changeSeq` and re-emits the current message. Access, message kind
+   * and deletion state are checked under the conversation row lock so that
+   * a concurrent edit, delete or reaction gets consecutive `changeSeq`
+   * numbers. `seq`, `text` and `editedAt` stay; only `reactions` and
+   * `changeSeq` move.
+   */
+  async addReaction(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    emoji: MessageReactionEmoji,
+  ): Promise<Message> {
+    return this.mutateReaction(userId, conversationId, messageId, emoji, 'add');
+  }
+
+  /**
+   * Removes the current user's own reaction from a live user message
+   * (KAN-151, ADR-0028). Idempotent: if the user has no such reaction (even
+   * when other users have the same emoji), nothing changes, `changeSeq`
+   * stays and the current message is re-emitted. Another user's reaction can
+   * never be deleted because the row is matched by `userId`.
+   */
+  async removeReaction(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    emoji: MessageReactionEmoji,
+  ): Promise<Message> {
+    return this.mutateReaction(
+      userId,
+      conversationId,
+      messageId,
+      emoji,
+      'remove',
+    );
+  }
+
+  private async mutateReaction(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    emoji: MessageReactionEmoji,
+    mode: 'add' | 'remove',
+  ): Promise<Message> {
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+          { lock: true },
+        );
+        if (!conversation) throw conversationNotFound();
+        const current = await this.findMessageInConversation(
+          tx,
+          conversationId,
+          messageId,
+        );
+        if (!current) throw messageNotFound();
+        if (current.kind !== 'user' || current.deletedAt !== null) {
+          throw messageNotReactable();
+        }
+
+        let changed: boolean;
+        if (mode === 'add') {
+          const inserted = await tx
+            .insert(messageReactions)
+            .values({ messageId, conversationId, userId, emoji })
+            .onConflictDoNothing()
+            .returning({ messageId: messageReactions.messageId });
+          changed = inserted.length > 0;
+        } else {
+          const deleted = await tx
+            .delete(messageReactions)
+            .where(
+              and(
+                eq(messageReactions.messageId, messageId),
+                eq(messageReactions.userId, userId),
+                eq(messageReactions.emoji, emoji),
+              ),
+            )
+            .returning({ messageId: messageReactions.messageId });
+          changed = deleted.length > 0;
+        }
+
+        let row = current;
+        if (changed) {
+          const [{ lastSeq }] = await tx
+            .update(conversations)
+            .set({ lastSeq: sql`${conversations.lastSeq} + 1` })
+            .where(eq(conversations.id, conversationId))
+            .returning({ lastSeq: conversations.lastSeq });
+          const [updatedRow] = await tx
+            .update(messages)
+            .set({ changeSeq: lastSeq })
+            .where(
+              and(
+                eq(messages.id, messageId),
+                eq(messages.conversationId, conversationId),
+              ),
+            )
+            .returning(messageColumns);
+          if (!updatedRow) throw messageNotFound();
+          row = updatedRow;
+        }
+
+        const details = await this.withMessageDetails(
+          tx,
+          conversationId,
+          [row],
+          userId,
+        );
+        return {
+          message: details.messages[0] ?? toMessage(row),
+          reactionRows: details.reactionRowsByMessage.get(messageId) ?? [],
+          conversationKind: conversation.kind,
+        };
+      }),
+    );
+    this.emitUpdatedMessage(
+      userId,
+      result.conversationKind,
+      result.message,
+      result.reactionRows,
+    );
     return result.message;
   }
 
@@ -764,7 +943,12 @@ export class MessagesService {
         .limit(limit + 1);
       const page = rows.slice(0, limit).reverse();
       return {
-        messages: await this.withThreadSummaries(tx, conversationId, page),
+        messages: await this.withThreadSummaries(
+          tx,
+          conversationId,
+          page,
+          userId,
+        ),
         hasMore: rows.length > limit,
         lastChangeSeq: conversation.lastSeq,
       };
@@ -821,6 +1005,7 @@ export class MessagesService {
           tx,
           conversationId,
           rows.slice(0, limit).reverse(),
+          userId,
         ),
         hasMore: rows.length > limit,
         lastChangeSeq: conversation.lastSeq,
@@ -901,7 +1086,13 @@ export class MessagesService {
     // passes another parentId.
     const existing = await this.findByClientId(tx, userId, clientId);
     if (existing) {
-      return this.retryAnswer(tx, existing, conversationId, conversation.kind);
+      return this.retryAnswer(
+        tx,
+        existing,
+        userId,
+        conversationId,
+        conversation.kind,
+      );
     }
 
     // One-level threads (KAN-123, KAN-140): the parent is a root user or
@@ -1055,7 +1246,7 @@ export class MessagesService {
     if (!target) return { ok: false, error: 'not_found' };
     const existing = await this.findByClientId(tx, userId, clientId);
     return existing
-      ? this.retryAnswer(tx, existing, conversationId, target.kind)
+      ? this.retryAnswer(tx, existing, userId, conversationId, target.kind)
       : { ok: false, error: 'not_found' };
   }
 
@@ -1139,17 +1330,53 @@ export class MessagesService {
   private async retryAnswer(
     db: Database | Transaction,
     existing: MessageRow,
+    userId: string,
     conversationId: string,
-    conversationKind: ConversationKind,
+    conversationKind: ConversationKind | null,
   ): Promise<SendMessageResult> {
     if (existing.conversationId !== conversationId) {
       return { ok: false, error: 'invalid_payload' };
     }
+    const details = await this.withMessageDetails(
+      db,
+      existing.conversationId,
+      [existing],
+      userId,
+    );
+    const message = details.messages[0] ?? toMessage(existing);
+    const reactionRows = details.reactionRowsByMessage.get(existing.id) ?? [];
     return {
       ok: true,
-      message: await this.withThreadSummary(db, existing),
+      message,
       conversationKind,
+      ...(message.reactions.length > 0 && reactionRows.length > 0
+        ? { reactionUsersByEmoji: reactionUsersByEmoji(reactionRows) }
+        : {}),
     };
+  }
+
+  /**
+   * Sends `message:updated` after an edit, delete or reaction change. When
+   * the message has reactions, their `reactedByMe` differs per recipient, so
+   * RealtimeRooms gets the reactor ids per emoji and personalizes every
+   * socket in the room; otherwise the plain broadcast is enough.
+   */
+  private emitUpdatedMessage(
+    userId: string,
+    conversationKind: ConversationKind,
+    message: Message,
+    reactionRows: readonly ReactionRow[],
+  ): void {
+    const selfUserId = conversationKind === 'self' ? userId : undefined;
+    if (message.reactions.length > 0 && reactionRows.length > 0) {
+      this.rooms.emitUpdatedMessage(
+        message,
+        selfUserId,
+        reactionUsersByEmoji(reactionRows),
+      );
+      return;
+    }
+    this.rooms.emitUpdatedMessage(message, selfUserId);
   }
 
   private emitNotificationChanges(
@@ -1303,36 +1530,103 @@ export class MessagesService {
     return result;
   }
 
+  /**
+   * Current reactions of a page of live user messages, keyed by message id:
+   * one batched query to `message_reactions` in the caller's snapshot.
+   * System, integration and deleted messages are skipped: they never have
+   * reactions in the contract.
+   */
+  private async loadReactionRows(
+    db: Database | Transaction,
+    rows: readonly MessageRow[],
+  ): Promise<Map<string, ReactionRow[]>> {
+    const result = new Map<string, ReactionRow[]>();
+    const candidates = rows.filter(
+      (row) => row.kind === 'user' && row.deletedAt === null,
+    );
+    if (candidates.length === 0) return result;
+    const reactionRows = await db
+      .select({
+        messageId: messageReactions.messageId,
+        userId: messageReactions.userId,
+        emoji: messageReactions.emoji,
+      })
+      .from(messageReactions)
+      .where(
+        inArray(messageReactions.messageId, [
+          ...new Set(candidates.map((row) => row.id)),
+        ]),
+      );
+    for (const row of reactionRows) {
+      const list = result.get(row.messageId) ?? [];
+      list.push(row);
+      result.set(row.messageId, list);
+    }
+    return result;
+  }
+
   private async withThreadSummary(
     db: Database | Transaction,
     row: MessageRow,
+    viewerId: string,
     mentions?: MessageMention[],
   ): Promise<Message> {
     const mentionsByMessage =
       mentions === undefined
         ? undefined
         : new Map<string, MessageMention[]>([[row.id, mentions]]);
-    const [message] = await this.withThreadSummaries(
+    const { messages } = await this.withMessageDetails(
       db,
       row.conversationId,
       [row],
+      viewerId,
       mentionsByMessage,
     );
-    return message ?? toMessage(row, EMPTY_THREAD_SUMMARY, mentions ?? []);
+    return messages[0] ?? toMessage(row, EMPTY_THREAD_SUMMARY, mentions ?? []);
   }
 
   /**
-   * Adds the thread summary (KAN-123, KAN-140) and mentions (KAN-154) to
-   * messages: batched queries for the whole page, in the caller's snapshot. A
-   * reply has the empty summary; a system root cannot have replies.
+   * Adds the thread summary (KAN-123, KAN-140), mentions (KAN-154) and
+   * reactions (KAN-151) to messages: batched queries for the whole page, in
+   * the caller's snapshot. A reply has the empty summary; a system root
+   * cannot have replies.
    */
   private async withThreadSummaries(
     db: Database | Transaction,
     conversationId: string,
     rows: MessageRow[],
+    viewerId: string,
     providedMentions?: Map<string, MessageMention[]>,
   ): Promise<Message[]> {
+    const { messages } = await this.withMessageDetails(
+      db,
+      conversationId,
+      rows,
+      viewerId,
+      providedMentions,
+    );
+    return messages;
+  }
+
+  private async withMessageDetails(
+    db: Database | Transaction,
+    conversationId: string,
+    rows: MessageRow[],
+    viewerId: string,
+    providedMentions?: Map<string, MessageMention[]>,
+  ): Promise<{
+    messages: Message[];
+    reactionRowsByMessage: Map<string, ReactionRow[]>;
+  }> {
     const mentions = providedMentions ?? (await this.loadMentions(db, rows));
+    const reactionRowsByMessage = await this.loadReactionRows(db, rows);
+    const reactionsOf = (row: MessageRow): MessageReaction[] =>
+      row.kind === 'user' && row.deletedAt === null
+        ? toReactionAggregates(
+            reactionRowsByMessage.get(row.id) ?? [],
+            viewerId,
+          )
+        : [];
     const rootIds = [
       ...new Set(
         rows
@@ -1345,9 +1639,17 @@ export class MessagesService {
       ),
     ];
     if (rootIds.length === 0) {
-      return rows.map((row) =>
-        toMessage(row, EMPTY_THREAD_SUMMARY, mentions.get(row.id) ?? []),
-      );
+      return {
+        messages: rows.map((row) =>
+          toMessage(
+            row,
+            EMPTY_THREAD_SUMMARY,
+            mentions.get(row.id) ?? [],
+            reactionsOf(row),
+          ),
+        ),
+        reactionRowsByMessage,
+      };
     }
 
     const counts = await db
@@ -1428,16 +1730,25 @@ export class MessagesService {
       summaries.set(parentId, summary);
     }
 
-    return rows.map((row) =>
-      (row.kind === 'user' || row.kind === 'integration') &&
-      row.parentId === null
-        ? toMessage(
-            row,
-            summaries.get(row.id) ?? EMPTY_THREAD_SUMMARY,
-            mentions.get(row.id) ?? [],
-          )
-        : toMessage(row, EMPTY_THREAD_SUMMARY, mentions.get(row.id) ?? []),
-    );
+    return {
+      messages: rows.map((row) =>
+        (row.kind === 'user' || row.kind === 'integration') &&
+        row.parentId === null
+          ? toMessage(
+              row,
+              summaries.get(row.id) ?? EMPTY_THREAD_SUMMARY,
+              mentions.get(row.id) ?? [],
+              reactionsOf(row),
+            )
+          : toMessage(
+              row,
+              EMPTY_THREAD_SUMMARY,
+              mentions.get(row.id) ?? [],
+              reactionsOf(row),
+            ),
+      ),
+      reactionRowsByMessage,
+    };
   }
 }
 
@@ -1477,6 +1788,51 @@ function messageNotDeletable() {
   return new ConflictException('Message cannot be deleted', {
     errorCode: 'message_not_deletable',
   });
+}
+
+function messageNotReactable() {
+  return new ConflictException('Message cannot have reactions', {
+    errorCode: 'message_not_reactable',
+  });
+}
+
+/** Groups reaction rows by emoji in palette order for one viewer. */
+function toReactionAggregates(
+  rows: readonly ReactionRow[],
+  viewerId: string,
+): MessageReaction[] {
+  const byEmoji = new Map<
+    MessageReactionEmoji,
+    { count: number; reactedByMe: boolean }
+  >();
+  for (const row of rows) {
+    const entry = byEmoji.get(row.emoji) ?? {
+      count: 0,
+      reactedByMe: false,
+    };
+    entry.count += 1;
+    if (row.userId === viewerId) entry.reactedByMe = true;
+    byEmoji.set(row.emoji, entry);
+  }
+  const reactions: MessageReaction[] = [];
+  for (const emoji of MESSAGE_REACTION_EMOJIS) {
+    const entry = byEmoji.get(emoji);
+    if (entry !== undefined) reactions.push({ emoji, ...entry });
+  }
+  return reactions;
+}
+
+/** User ids per emoji, for per-socket `reactedByMe` in `message:updated`. */
+function reactionUsersByEmoji(
+  rows: readonly ReactionRow[],
+): Map<MessageReactionEmoji, Set<string>> {
+  const byEmoji = new Map<MessageReactionEmoji, Set<string>>();
+  for (const row of rows) {
+    const users = byEmoji.get(row.emoji) ?? new Set<string>();
+    users.add(row.userId);
+    byEmoji.set(row.emoji, users);
+  }
+  return byEmoji;
 }
 
 function invalidMentionsError() {
@@ -1530,6 +1886,7 @@ function toMessage(
   row: MessageRow,
   summary: ThreadSummary = EMPTY_THREAD_SUMMARY,
   mentions: MessageMention[] = [],
+  reactions: MessageReaction[] = [],
 ): Message {
   return {
     id: row.id,
@@ -1541,6 +1898,7 @@ function toMessage(
     userId: row.userId,
     text: row.text,
     mentions: row.kind === 'user' && row.deletedAt === null ? mentions : [],
+    reactions: row.kind === 'user' && row.deletedAt === null ? reactions : [],
     savedFrom:
       row.savedFromConversationId && row.savedFromMessageId
         ? {

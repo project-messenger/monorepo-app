@@ -261,6 +261,44 @@ broadcast; clients ignore an equal `changeSeq`). After commit, `RealtimeRooms.em
 `message:updated` with the whole current `Message` to `chat:<conversationId>` (and `user:<ownerId>` for self chats),
 so other instances and the author's other tabs receive it; it is not emitted for a refused mutation.
 
+## Message reactions (KAN-151)
+
+Reactions (`MessagesService.addReaction`/`removeReaction`, [ADR-0028](../../../docs/adr/0028-message-reactions.md)) use
+a fixed palette from `@app/shared`: `MESSAGE_REACTION_EMOJIS` (`👍`, `❤️`, `😂`, `🎉`, `👀`, `✅`), mirrored by the
+PostgreSQL enum `message_reaction_emoji`. `message_reactions` stores one row per `(message_id, user_id, emoji)` as
+its primary key, with `conversation_id` kept equal to the message's conversation by the composite FK
+`(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, `user_id → users(id) ON DELETE
+CASCADE`, index `(user_id, conversation_id)`, and `created_at`. `Message.reactions` is a required array of `{ emoji, count, reactedByMe }` without
+repeated emojis, in palette order and only with `count > 0`; `count` is the number of users, `reactedByMe` says
+whether the viewer has this reaction. It is loaded in one batched query per page (`loadReactionRows()`), together
+with history, replies, `message:sync`, send/retry, edit and reaction responses; it is `[]` for `system`,
+`integration` and deleted messages.
+
+The HTTP API adds and removes a reaction with `PUT /api/conversations/:id/messages/:messageId/reactions` and
+`DELETE /api/conversations/:id/messages/:messageId/reactions`, both taking `{ emoji }` and returning the updated
+`Message` (body instead of an emoji path parameter: the generated Orval client does not encode path parameters).
+Access is checked like reading the conversation under the conversation row lock (`FOR UPDATE`,
+`withDeadlockRetry()`): a missing conversation, an outsider, a non-member of a closed channel or a foreign
+conversation gets 404; a missing message in it also 404; only a live `user` message can have reactions, otherwise 409
+`message_not_reactable`. Reactions are also allowed in a read-only DM (the other person has left the workspace), like
+editing or deleting the author's own messages: the user still reads the conversation and can change only their own
+reactions; sending new messages there is still `read_only`. Insert uses `ON CONFLICT DO NOTHING` on the primary key, delete matches only the caller's
+`(message_id, user_id, emoji)` row, so a user can set each palette emoji once and can remove only their own reaction
+(another user's reaction can never be deleted). An actual change increments `conversations.last_seq` and writes the
+new `changeSeq` to the message in the same transaction; `seq`, `text`, `editedAt` and `createdAt` stay. Repeating an
+existing add or removing an absent reaction is idempotent: no writes, no new `changeSeq`, the current message is
+returned and `message:updated` is emitted again. Editing a message preserves its reactions; soft-deleting clears its
+reaction rows in the delete transaction (the tombstone has `reactions: []`).
+
+After commit, `RealtimeRooms.emitUpdatedMessage()` sends `message:updated` to `chat:<conversationId>` (and
+`user:<ownerId>` for self chats). Because `reactedByMe` differs per recipient, when the message has reactions the
+service passes the reactor ids per emoji to `RealtimeRooms`, which uses `fetchSockets()` through the Redis adapter to
+find sockets of all instances and emits to each socket its own `Message` with `reactedByMe` matching
+`socket.data.userId` (cached per user); without reactions it keeps the plain room broadcast. A repeated `message:send`
+with the same `clientId` returns the saved message through `retryAnswer()`, so its `message:new` on retry is
+personalized the same way when the message already has reactions (the sending socket is excluded and gets only the
+ack). `message:sync` and HTTP responses compute `reactedByMe` for the calling user.
+
 ## Mentions and mention notifications (KAN-154)
 
 Mentions are `<@uuid>` tokens in user message text (`extractMentionUserIds()` in `@app/shared`, see

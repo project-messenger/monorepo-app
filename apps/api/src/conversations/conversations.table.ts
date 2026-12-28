@@ -1,4 +1,4 @@
-import { MessageKindSchema } from '@app/shared';
+import { MessageKindSchema, MessageReactionEmojiSchema } from '@app/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -33,6 +33,12 @@ export const conversationKind = pgEnum(
 
 /** Who wrote a message: a user, or the server (KAN-106). */
 export const messageKind = pgEnum('message_kind', MessageKindSchema.enum);
+
+/** The fixed reaction palette, shared with `@app/shared` (KAN-151). */
+export const messageReactionEmoji = pgEnum(
+  'message_reaction_emoji',
+  MessageReactionEmojiSchema.enum,
+);
 
 /**
  * A conversation of a workspace: a direct message, project channel, group or
@@ -395,5 +401,46 @@ export const messageMentions = pgTable(
       t.conversationId,
       t.userId,
     ),
+  ],
+);
+
+/**
+ * Reactions of users to live user messages (KAN-151, ADR-0028): one row per
+ * message, user and emoji. The primary key keeps a user from reacting twice
+ * and serves "reactions of a message"; the `(user_id, conversation_id)`
+ * index serves user lookups and the user FK cascade. MessagesService adds and
+ * removes rows only for accessible live user messages and clears them on soft
+ * delete; deleting a message, conversation or user cascades.
+ */
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    messageId: bigint('message_id', { mode: 'string' }).notNull(),
+    // Stored for conversation-scoped queries and cleanup; the composite FK
+    // keeps it equal to the message's conversation.
+    conversationId: uuid('conversation_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    emoji: messageReactionEmoji('emoji').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'message_reactions_pk',
+      columns: [t.messageId, t.userId, t.emoji],
+    }),
+    foreignKey({
+      name: 'message_reactions_message_fk',
+      columns: [t.conversationId, t.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'message_reactions_user_id_fk',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // "Reactions of a user" and "reactions of a user in a conversation".
+    index('message_reactions_user_id_idx').on(t.userId, t.conversationId),
   ],
 );

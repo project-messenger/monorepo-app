@@ -3,12 +3,13 @@ import type {
   ConversationReadState,
   GithubPullRequestsUpdatedPayload,
   Message,
+  MessageReactionEmoji,
   NotificationChanged,
   TaskCard,
   TaskDeletedPayload,
   TaskMoveResult,
 } from '@app/shared';
-import { Injectable, Module } from '@nestjs/common';
+import { Injectable, Logger, Module } from '@nestjs/common';
 import { chatRoom, projectRoom, userRoom } from './rooms.js';
 import type { AppServer } from './socket.types.js';
 
@@ -27,6 +28,7 @@ import type { AppServer } from './socket.types.js';
  */
 @Injectable()
 export class RealtimeRooms {
+  private readonly logger = new Logger(RealtimeRooms.name);
   private server?: AppServer;
 
   /** Called by RealtimeGateway in `afterInit`. */
@@ -81,25 +83,133 @@ export class RealtimeRooms {
 
   /**
    * Sends `message:new` to every socket in the conversation's room, here and
-   * on other instances. System messages have no sending socket to exclude, so
-   * services broadcast them with this after the commit (KAN-106).
+   * on other instances. System and integration messages have no sending socket
+   * to exclude, so their services call this with only the id and message
+   * (KAN-106). A user send passes the sending socket id to exclude it (it got
+   * the ack), the owner's id for a self chat, and — when a retry returns a
+   * message that already has reactions — the reactor ids per emoji, so each
+   * recipient gets its own `reactedByMe` (KAN-151).
    */
-  emitNewMessage(conversationId: string, message: Message): void {
+  emitNewMessage(
+    conversationId: string,
+    message: Message,
+    options: {
+      selfUserId?: string;
+      excludeSocketId?: string;
+      reactionUsersByEmoji?: ReadonlyMap<
+        MessageReactionEmoji,
+        ReadonlySet<string>
+      >;
+    } = {},
+  ): void {
     if (!this.server) return;
-    this.server.to(chatRoom(conversationId)).emit('message:new', message);
+    const rooms = [chatRoom(conversationId)];
+    if (options.selfUserId !== undefined)
+      rooms.push(userRoom(options.selfUserId));
+    if (options.reactionUsersByEmoji !== undefined) {
+      void this.emitPersonalizedMessage(
+        this.server,
+        'message:new',
+        rooms,
+        message,
+        options.reactionUsersByEmoji,
+        options.excludeSocketId,
+      );
+      return;
+    }
+    const target = this.server.to(rooms);
+    const delivery =
+      options.excludeSocketId === undefined
+        ? target
+        : target.except(options.excludeSocketId);
+    delivery.emit('message:new', message);
   }
 
   /**
-   * Sends `message:updated` after an HTTP edit or soft delete commits
-   * (KAN-148, KAN-153). Goes to every socket in the conversation room,
-   * including the author's other tabs. A self chat also sends to the owner's
-   * user room, like `message:new`, in case its room subscription was lost.
+   * Sends `message:updated` after an HTTP edit, soft delete or reaction
+   * change commits (KAN-148, KAN-153, KAN-151). Goes to every socket in the
+   * conversation room, including the author's other tabs. A self chat also
+   * sends to the owner's user room, like `message:new`, in case its room
+   * subscription was lost.
+   *
+   * Reactions carry `reactedByMe`, which depends on the recipient, while the
+   * HTTP mutation and the DB hold only one viewer's view. When the message
+   * has reactions, services pass the reactor ids per emoji: every socket in
+   * the rooms gets the same `Message` with its own `reactedByMe` (KAN-151,
+   * ADR-0028). `fetchSockets()` finds sockets on every instance through the
+   * Redis adapter and returns their plain `data.userId`. Without reactions
+   * there is nothing personal, so the plain room broadcast stays.
    */
-  emitUpdatedMessage(message: Message, selfUserId?: string): void {
+  emitUpdatedMessage(
+    message: Message,
+    selfUserId?: string,
+    reactionUsersByEmoji?: ReadonlyMap<
+      MessageReactionEmoji,
+      ReadonlySet<string>
+    >,
+  ): void {
     if (!this.server) return;
     const rooms = [chatRoom(message.conversationId)];
     if (selfUserId !== undefined) rooms.push(userRoom(selfUserId));
-    this.server.to(rooms).emit('message:updated', message);
+    if (reactionUsersByEmoji === undefined) {
+      this.server.to(rooms).emit('message:updated', message);
+      return;
+    }
+    void this.emitPersonalizedMessage(
+      this.server,
+      'message:updated',
+      rooms,
+      message,
+      reactionUsersByEmoji,
+    );
+  }
+
+  private async emitPersonalizedMessage(
+    server: AppServer,
+    event: 'message:new' | 'message:updated',
+    rooms: readonly string[],
+    message: Message,
+    reactionUsersByEmoji: ReadonlyMap<
+      MessageReactionEmoji,
+      ReadonlySet<string>
+    >,
+    excludeSocketId?: string,
+  ): Promise<void> {
+    try {
+      const target = server.in([...rooms]);
+      const sockets = await (
+        excludeSocketId === undefined ? target : target.except(excludeSocketId)
+      ).fetchSockets();
+      const byViewer = new Map<string, Message>();
+      for (const socket of sockets) {
+        const viewerId = socket.data.userId;
+        let personalized = byViewer.get(viewerId);
+        if (personalized === undefined) {
+          personalized = {
+            ...message,
+            reactions: message.reactions.map((reaction) => ({
+              ...reaction,
+              reactedByMe:
+                reactionUsersByEmoji.get(reaction.emoji)?.has(viewerId) ??
+                false,
+            })),
+          };
+          byViewer.set(viewerId, personalized);
+        }
+        if (event === 'message:new') {
+          socket.emit('message:new', personalized);
+        } else {
+          socket.emit('message:updated', personalized);
+        }
+      }
+    } catch (err) {
+      // The mutation is already committed; a failed delivery is recovered by
+      // `message:sync` on reconnect, so never turn it into an unhandled
+      // rejection or fail the HTTP response.
+      this.logger.warn(
+        `${event} delivery failed: ${err instanceof Error ? err.name : 'unknown'}`,
+      );
+    }
   }
 
   /** Board and task events of a project go to `project:<projectId>`. */
