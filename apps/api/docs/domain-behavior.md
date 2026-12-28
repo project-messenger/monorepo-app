@@ -318,6 +318,57 @@ decline always emit `removed` for the user's other tabs; cancel emits it to the 
 email, including when the invitation was created before verification and has no notification row. `notificationId` is
 `null` when the invitation had no notification row.
 
+## Read marks and unread counters (KAN-150)
+
+The read model is one high-water mark per member: `conversation_members.last_read_seq` (bigint, non-negative,
+default 0). There are no per-message read receipts and no delivery/read checkmarks. The migration that adds the
+column backfills every existing member with `conversations.last_seq`, so old history is not unread; a member added
+later (group participant, closed-channel member, new project member in every open channel) is inserted with the
+conversation's current `last_seq` in the same statement. The trigger `conversation_members_set_last_read_seq` also
+fills a new row whose mark is the default 0, so the old API running during a rolling deploy cannot leave a member
+with the whole history unread. A new conversation starts at 0. The counter for a user is
+always computed from the database rows in one batched query per conversation list (no N+1) and returned in
+`DirectMessage`, `SelfChat`, `Channel` and `Group` as `lastReadSeq`, `unreadCount`, `mentionCount` and
+`firstUnreadSeq`.
+
+Unread messages are live root messages (`parent_id IS NULL`, `deleted_at IS NULL`) of kind `user` or `integration`
+with `seq > last_read_seq` that the user did not write (`messages.user_id IS DISTINCT FROM member.user_id`). System
+messages are excluded entirely; integration messages have no author and are counted; own messages, thread replies
+and soft-deleted messages are excluded. Edits keep `seq`, so they do not change the unread set; deleting an unread
+message removes it from the count and advances `firstUnreadSeq` to the next unread root. `mentionCount` counts the
+unread messages that have a `message_mentions` row for the user (self-mentions are on own messages and are therefore
+not unread). `firstUnreadSeq` is the smallest unread `seq` under the same rules, or `null` when `unreadCount` is 0
+(it is also the "has unread" flag). A Project Admin who only sees the card of a closed channel they have not joined
+gets `lastReadSeq: "0"`, zero counters and `firstUnreadSeq: null`.
+
+`PATCH /api/conversations/:id/read` with `{ lastReadSeq }` (a decimal bigint string validated by `SeqSchema`) marks
+the conversation read up to that value and returns `ConversationReadState` (`conversationId`, `lastReadSeq`,
+`unreadCount`, `mentionCount`, `firstUnreadSeq`). Access is checked like reading the conversation: a missing
+conversation, an outsider and a non-member all get 404. The value is clamped to the conversation's current `lastSeq`
+and the update is monotonic (`GREATEST`), so repeating the same or a smaller value is idempotent and returns the
+current state without lowering the mark. Open channels follow project membership; if an open-channel member has no
+`conversation_members` row yet (a member added by the old API after the migration; the startup backfill creates the
+row with `last_seq`), reads treat them as having read everything up to the conversation's current `last_seq`, so old
+history is not unread. `markRead` persists that implicit mark in a new row with the conversation's current `last_seq`
+(not the requested value) and emits no event because the mark did not grow; later marks update the row normally.
+`markRead` locks the member's row (`FOR UPDATE`) so concurrent requests of the same user are serialized and only the
+request that actually moves the mark emits. Creating a missing open-channel row locks the user's workspace and
+project membership rows shared, so a concurrent removal waits for the commit and then deletes the new row (or the
+lock finds no row and the request answers 404). After commit the read state is computed again from the database, so a
+message that arrived meanwhile is reflected; if that fresh read fails, the state read inside the transaction is used
+as a fallback so the event is still sent. The state query itself includes `accessibilityFilter()`, so a user who lost
+access before the fresh read answers 404 and gets no event. Only when the mark actually grew,
+`RealtimeRooms.emitConversationReadUpdated()` sends `conversation:read_updated` with the same
+`ConversationReadState` payload to the user's `user:<userId>` room on every instance, so all their tabs know to
+refresh; other participants receive nothing. A repeated or smaller mark emits no event. The event is a signal to
+refetch the conversation over HTTP, not a sole state replacement: delivery order across instances is not guaranteed,
+and `lastReadSeq` does not distinguish two counter snapshots with the same mark. Direct-message, group and channel
+list, card and open reads run in a read-only `REPEATABLE READ` snapshot, so `lastReadSeq` and the counters match the
+returned `lastChangeSeq`. The contract lives in `@app/shared` (`ConversationReadStateSchema`,
+`ServerToClientEvents['conversation:read_updated']`, regenerated in `docs/websocket.md`). Counters are read-only
+derived data; marking read never changes `conversations.last_seq` or `change_seq`, and edits/deletes of messages
+update the counters on the next read.
+
 ## Rate limiting
 
 Public auth routes are rate-limited (KAN-124) in [`src/rate-limit/`](../src/rate-limit/) on `@nestjs/throttler` with our

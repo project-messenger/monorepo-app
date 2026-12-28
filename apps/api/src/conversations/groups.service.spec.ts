@@ -116,6 +116,15 @@ describe('GroupsService', () => {
           memberRow(other, 'Ann'),
           memberRow(third, 'Bob', 'g-2'),
         ],
+        [
+          {
+            conversationId: groupId,
+            lastReadSeq: '0',
+            unreadCount: 0,
+            mentionCount: 0,
+            firstUnreadSeq: null,
+          },
+        ],
       ]);
 
       const list = await groups.findAll(me, workspaceId);
@@ -152,6 +161,15 @@ describe('GroupsService', () => {
       const groups = service([
         [groupRow()],
         [memberRow(me, 'Me'), memberRow(other, 'Ann')],
+        [
+          {
+            conversationId: groupId,
+            lastReadSeq: '2',
+            unreadCount: 3,
+            mentionCount: 1,
+            firstUnreadSeq: '1',
+          },
+        ],
       ]);
 
       expect(await groups.findOne(me, workspaceId, groupId)).toMatchObject({
@@ -159,6 +177,10 @@ describe('GroupsService', () => {
         ownerId: me,
         name: 'Team',
         lastChangeSeq: '0',
+        lastReadSeq: '2',
+        unreadCount: 3,
+        mentionCount: 1,
+        firstUnreadSeq: '1',
         lastMessageAt: null,
         createdAt: '2026-12-01T10:00:00.000Z',
       });
@@ -296,6 +318,7 @@ describe('GroupsService', () => {
         lockedGroup(),
         [groupRow({ name: null })],
         [memberRow(me, 'Me')],
+        [],
       ]);
 
       const group = await groups.update(me, workspaceId, groupId, {

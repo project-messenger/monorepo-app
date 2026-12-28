@@ -1,0 +1,76 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "aaae2d64-fd40-4ca9-8a37-4fe4a77e41a6",
+  "prevIds": [
+    "d90f45d6-0237-4c44-9e40-49eaca4efcc8"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "conversation_members",
+        "last_read_seq"
+      ],
+      "writes": [
+        "s|col|public.conversation_members.last_read_seq",
+        "n|col|public.conversation_members.last_read_seq",
+        "e|col|public.conversation_members.last_read_seq"
+      ],
+      "reads": [
+        "n|tbl|public.conversation_members",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversation_members"
+      ],
+      "writes": [
+        "s|ck|public.conversation_members.conversation_members_last_read_seq_non_negative",
+        "n|ck|public.conversation_members.conversation_members_last_read_seq_non_negative",
+        "e|ck|public.conversation_members.conversation_members_last_read_seq_non_negative",
+        "n|con|public.conversation_members.conversation_members_last_read_seq_non_negative"
+      ],
+      "reads": [
+        "n|tbl|public.conversation_members",
+        "n|sch|public",
+        "n|col|public.conversation_members.last_read_seq"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversation_members",
+        "name": "last_read_seq",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversation_members",
+        "name": "conversation_members_last_read_seq_non_negative",
+        "value": "\"last_read_seq\" >= 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

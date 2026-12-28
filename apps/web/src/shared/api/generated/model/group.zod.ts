@@ -22,6 +22,14 @@ export const groupMembersItemJoinedAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
 export const groupLastChangeSeqRegExp = new RegExp("^(0|[1-9][0-9]{0,18})$");
+export const groupLastReadSeqRegExp = new RegExp("^(0|[1-9][0-9]{0,18})$");
+export const groupUnreadCountMin = 0;
+export const groupUnreadCountMax = 9007199254740991;
+
+export const groupMentionCountMin = 0;
+export const groupMentionCountMax = 9007199254740991;
+
+export const groupFirstUnreadSeqRegExp = new RegExp("^(0|[1-9][0-9]{0,18})$");
 export const groupLastMessageAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
@@ -44,6 +52,10 @@ export const Group = zod.object({
     }),
   ),
   lastChangeSeq: zod.string().regex(groupLastChangeSeqRegExp),
+  lastReadSeq: zod.string().regex(groupLastReadSeqRegExp),
+  unreadCount: zod.int().min(groupUnreadCountMin).max(groupUnreadCountMax),
+  mentionCount: zod.int().min(groupMentionCountMin).max(groupMentionCountMax),
+  firstUnreadSeq: zod.string().regex(groupFirstUnreadSeqRegExp).nullable(),
   lastMessageAt: zod.iso
     .datetime({ offset: true })
     .regex(groupLastMessageAtRegExp)

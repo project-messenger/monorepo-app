@@ -18,6 +18,18 @@ export const directMessageOtherUserIdRegExp = new RegExp(
 export const directMessageLastChangeSeqRegExp = new RegExp(
   "^(0|[1-9][0-9]{0,18})$",
 );
+export const directMessageLastReadSeqRegExp = new RegExp(
+  "^(0|[1-9][0-9]{0,18})$",
+);
+export const directMessageUnreadCountMin = 0;
+export const directMessageUnreadCountMax = 9007199254740991;
+
+export const directMessageMentionCountMin = 0;
+export const directMessageMentionCountMax = 9007199254740991;
+
+export const directMessageFirstUnreadSeqRegExp = new RegExp(
+  "^(0|[1-9][0-9]{0,18})$",
+);
 export const directMessageLastMessageAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
@@ -34,6 +46,19 @@ export const DirectMessage = zod.object({
     isMember: zod.boolean(),
   }),
   lastChangeSeq: zod.string().regex(directMessageLastChangeSeqRegExp),
+  lastReadSeq: zod.string().regex(directMessageLastReadSeqRegExp),
+  unreadCount: zod
+    .int()
+    .min(directMessageUnreadCountMin)
+    .max(directMessageUnreadCountMax),
+  mentionCount: zod
+    .int()
+    .min(directMessageMentionCountMin)
+    .max(directMessageMentionCountMax),
+  firstUnreadSeq: zod
+    .string()
+    .regex(directMessageFirstUnreadSeqRegExp)
+    .nullable(),
   lastMessageAt: zod.iso
     .datetime({ offset: true })
     .regex(directMessageLastMessageAtRegExp)

@@ -25,6 +25,10 @@ const first: DirectMessage = {
     isMember: true,
   },
   lastChangeSeq: "9007199254740992",
+  lastReadSeq: "0",
+  unreadCount: 0,
+  mentionCount: 0,
+  firstUnreadSeq: null,
   lastMessageAt: "2026-12-20T08:00:00.000Z",
   createdAt: "2026-12-20T07:00:00.000Z",
 };

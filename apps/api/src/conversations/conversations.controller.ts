@@ -36,15 +36,19 @@ import {
 import { WorkspaceIdSchema } from '../workspaces/workspaces.schema.js';
 import {
   ConversationIdSchema,
+  ConversationReadStateSchema,
   DirectMessageSchema,
   EditMessageRequestSchema,
+  MarkConversationReadRequestSchema,
   MessageHistoryQuerySchema,
   MessagePageSchema,
   MessageSchema,
   OpenDirectMessageRequestSchema,
   SelfChatSchema,
+  type ConversationReadState,
   type DirectMessage,
   type EditMessageRequest,
+  type MarkConversationReadRequest,
   type MessageHistoryQuery,
   type MessagePage,
   type OpenDirectMessageRequest,
@@ -142,6 +146,39 @@ export class ConversationsController {
     @Param('id', { schema: WorkspaceIdSchema }) id: string,
   ): Promise<DirectMessage[]> {
     return this.conversations.findDirectMessages(user.id, id);
+  }
+
+  @Patch('conversations/:id/read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: ConversationReadStateSchema,
+    description:
+      'The conversation is marked read up to `lastReadSeq` (KAN-150). The value is clamped to the conversation’s current `lastSeq` and never decreases the current mark; repeating the same or a smaller value is idempotent and returns the current state. When the mark grows, all the current user’s connections get `conversation:read_updated` in `user:<userId>` after commit; other participants get nothing.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`lastReadSeq\` is not a decimal bigint string.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation, or the current user is not in it or no longer a member of its workspace. One answer for all.',
+  })
+  markRead(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Body({ schema: MarkConversationReadRequestSchema })
+    body: MarkConversationReadRequest,
+  ): Promise<ConversationReadState> {
+    return this.conversations.markRead(user.id, id, body.lastReadSeq);
   }
 
   @Get('conversations/:id/messages')

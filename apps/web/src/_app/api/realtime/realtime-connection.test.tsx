@@ -540,6 +540,10 @@ describe("RealtimeConnection", () => {
         isMember: true,
       },
       lastChangeSeq: "1",
+      lastReadSeq: "0",
+      unreadCount: 0,
+      mentionCount: 0,
+      firstUnreadSeq: null,
       lastMessageAt: "2026-12-19T11:00:00.000Z",
       createdAt: "2026-12-19T09:00:00.000Z",
     };
@@ -583,6 +587,10 @@ describe("RealtimeConnection", () => {
         isMember: true,
       },
       lastChangeSeq: "0",
+      lastReadSeq: "0",
+      unreadCount: 0,
+      mentionCount: 0,
+      firstUnreadSeq: null,
       lastMessageAt: null,
       createdAt: "2026-12-19T09:00:00.000Z",
     };

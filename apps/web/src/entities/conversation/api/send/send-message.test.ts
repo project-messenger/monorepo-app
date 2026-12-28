@@ -237,6 +237,10 @@ describe("sendMessage", () => {
         isMember: true,
       },
       lastChangeSeq: "0",
+      lastReadSeq: "0",
+      unreadCount: 0,
+      mentionCount: 0,
+      firstUnreadSeq: null,
       lastMessageAt: null,
       createdAt: "2026-12-20T09:00:00.000Z",
     };
