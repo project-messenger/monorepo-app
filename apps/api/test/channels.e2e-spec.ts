@@ -516,6 +516,11 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
         },
       ]);
       const general = await defaultChannel(owner);
+      // Give the existing channel a non-zero history, so the backfill check
+      // below cannot pass with the default last_read_seq = 0.
+      const ownerTab = await socketOf(owner);
+      const seeded = await sent(ownerTab, general.id, 'History before join');
+      expect(seeded.seq).not.toBe('0');
       await db
         .delete(conversationMembers)
         .where(
@@ -539,7 +544,6 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
 
       // Tabs are already open on the running instance before the missing
       // channel appears.
-      const ownerTab = await socketOf(owner);
       const devTab = await socketOf(dev);
 
       // Startup backfill (called from main.ts after init and before listening)
@@ -589,9 +593,21 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
           ),
         );
       expect(backfilled).toHaveLength(2);
-      for (const row of backfilled) {
-        expect(row.lastReadSeq).toBe(row.lastSeq);
-      }
+      const byConversation = new Map(
+        backfilled.map((row) => [row.conversationId, row]),
+      );
+      // The restored empty channel keeps zero; the existing channel gets the
+      // message's non-zero seq, not the column default.
+      expect(byConversation.get(channels[0].id)).toEqual({
+        conversationId: channels[0].id,
+        lastReadSeq: '0',
+        lastSeq: '0',
+      });
+      expect(byConversation.get(general.id)).toEqual({
+        conversationId: general.id,
+        lastReadSeq: seeded.seq,
+        lastSeq: seeded.seq,
+      });
       // The restored channel subscribes the already open tabs through Redis.
       await waitForSocketToJoin(first, ownerTab, `chat:${channels[0].id}`);
       await waitForSocketToJoin(first, devTab, `chat:${channels[0].id}`);

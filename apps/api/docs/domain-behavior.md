@@ -324,7 +324,9 @@ The read model is one high-water mark per member: `conversation_members.last_rea
 default 0). There are no per-message read receipts and no delivery/read checkmarks. The migration that adds the
 column backfills every existing member with `conversations.last_seq`, so old history is not unread; a member added
 later (group participant, closed-channel member, new project member in every open channel) is inserted with the
-conversation's current `last_seq` in the same statement. A new conversation starts at 0. The counter for a user is
+conversation's current `last_seq` in the same statement. The trigger `conversation_members_set_last_read_seq` also
+fills a new row whose mark is the default 0, so the old API running during a rolling deploy cannot leave a member
+with the whole history unread. A new conversation starts at 0. The counter for a user is
 always computed from the database rows in one batched query per conversation list (no N+1) and returned in
 `DirectMessage`, `SelfChat`, `Channel` and `Group` as `lastReadSeq`, `unreadCount`, `mentionCount` and
 `firstUnreadSeq`.

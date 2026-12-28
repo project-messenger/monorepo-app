@@ -312,6 +312,49 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
     };
   }
 
+  /**
+   * Holds an uncommitted conversation member row so markRead() blocks on its
+   * insert after locking workspace and project membership FOR SHARE. Releasing
+   * rolls the blocker back, letting markRead() finish its insert.
+   */
+  async function holdMemberInsert(conversationId: string, userId: string) {
+    let locked!: (pid: number) => void;
+    let allowRelease!: () => void;
+    const ready = new Promise<number>((resolve) => {
+      locked = resolve;
+    });
+    const mayRelease = new Promise<void>((resolve) => {
+      allowRelease = resolve;
+    });
+    const transaction = db
+      .transaction(async (tx) => {
+        const rows = (await tx.execute(
+          sql`select pg_backend_pid() as pid`,
+          'objects',
+        )) as { pid: number }[];
+        await tx.insert(conversationMembers).values({
+          conversationId,
+          userId,
+          lastReadSeq: '0',
+        });
+        locked(rows[0].pid);
+        await mayRelease;
+        throw new Error('rollback member insert blocker');
+      })
+      .catch(() => undefined);
+    const pid = await ready;
+    let released = false;
+    return {
+      pid,
+      async release() {
+        if (released) return;
+        released = true;
+        allowRelease();
+        await transaction;
+      },
+    };
+  }
+
   async function channelMemberRows(conversationId: string, userId: string) {
     return db
       .select({ lastReadSeq: conversationMembers.lastReadSeq })
@@ -1191,6 +1234,48 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
       }
     });
 
+    it('makes project removal wait for the legacy mark holding the project membership lock', async () => {
+      const { projectId, defaultChannelId } =
+        await createProjectWithDefaultChannel([
+          { userId: ann.id, role: 'developer' },
+        ]);
+      await db
+        .delete(conversationMembers)
+        .where(
+          and(
+            eq(conversationMembers.conversationId, defaultChannelId),
+            eq(conversationMembers.userId, ann.id),
+          ),
+        );
+      const inserter = await holdMemberInsert(defaultChannelId, ann.id);
+      let mark: Promise<{ status: number }> | undefined;
+      let removal: Promise<{ status: number }> | undefined;
+      try {
+        // markRead() already holds workspace and project membership FOR SHARE
+        // and is blocked on its insert by the uncommitted row.
+        mark = markRead(ann, defaultChannelId, '1').then(
+          (response) => response,
+        );
+        await waitForBlockedBy(inserter.pid);
+        removal = http(owner)
+          .delete(
+            `/api/workspaces/${workspaceId}/projects/${projectId}/members/${ann.id}`,
+          )
+          .then((response) => response);
+        // Removal waits on markRead's project membership lock, not only on a
+        // lock held outside the read mark.
+        await waitForBlockedBy(inserter.pid, 2);
+        await inserter.release();
+        expect((await mark).status).toBe(200);
+        expect((await removal).status).toBe(204);
+        expect(await channelMemberRows(defaultChannelId, ann.id)).toEqual([]);
+      } finally {
+        await inserter.release();
+        await ignoreFailure(mark);
+        await ignoreFailure(removal);
+      }
+    });
+
     it('gives a Project Admin who only sees a closed channel card empty counters', async () => {
       const admin: TestUser = await createUser('Alex Admin');
       await db.insert(workspaceMembers).values({
@@ -1237,6 +1322,7 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
 
       const existingUser = randomUUID();
       const secondUser = randomUUID();
+      const legacyInsertUser = randomUUID();
       const existingWorkspace = randomUUID();
       const existingConversation = randomUUID();
 
@@ -1262,6 +1348,12 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
               id: secondUser,
               email: `legacy-${randomUUID()}@example.test`,
               name: 'Legacy Two',
+              passwordHash: null,
+            },
+            {
+              id: legacyInsertUser,
+              email: `legacy-${randomUUID()}@example.test`,
+              name: 'Legacy Three',
               passwordHash: null,
             },
           ]);
@@ -1291,6 +1383,13 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
           for (const statement of await statements(migration)) {
             await tx.execute(sql.raw(statement));
           }
+          // The old API during a rolling deploy inserts without the new
+          // column: the trigger must start the member at last_seq instead of
+          // the column default 0.
+          await tx.execute(
+            sql`insert into conversation_members (conversation_id, user_id)
+                values (${existingConversation}, ${legacyInsertUser})`,
+          );
           const members = await tx
             .select({
               userId: conversationMembers.userId,
@@ -1302,6 +1401,7 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
             [
               { userId: existingUser, lastReadSeq: '7' },
               { userId: secondUser, lastReadSeq: '7' },
+              { userId: legacyInsertUser, lastReadSeq: '7' },
             ].sort((a, b) => a.userId.localeCompare(b.userId)),
           );
         });

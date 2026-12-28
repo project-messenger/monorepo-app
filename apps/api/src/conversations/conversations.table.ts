@@ -193,7 +193,8 @@ export const conversationMembers = pgTable(
     // The member's high-water mark of read messages (KAN-150): live root
     // messages with `seq` above it count as unread. Only grows; a new member
     // starts at the conversation's current `last_seq`, so old history is not
-    // unread. Stored as bigint decimal string like `seq`.
+    // unread (the migration trigger also fills omitted inserts). Stored as
+    // bigint decimal string like `seq`.
     lastReadSeq: bigint('last_read_seq', { mode: 'string' })
       .notNull()
       .default('0'),
