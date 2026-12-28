@@ -30,6 +30,10 @@ const conversation: DirectMessage = {
     isMember: true,
   },
   lastChangeSeq: "0",
+  lastReadSeq: "0",
+  unreadCount: 0,
+  mentionCount: 0,
+  firstUnreadSeq: null,
   lastMessageAt: null,
   createdAt: "2026-12-18T08:00:00.000Z",
 };

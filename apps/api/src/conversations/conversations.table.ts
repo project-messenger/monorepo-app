@@ -190,6 +190,13 @@ export const conversationMembers = pgTable(
   {
     conversationId: uuid('conversation_id').notNull(),
     userId: uuid('user_id').notNull(),
+    // The member's high-water mark of read messages (KAN-150): live root
+    // messages with `seq` above it count as unread. Only grows; a new member
+    // starts at the conversation's current `last_seq`, so old history is not
+    // unread. Stored as bigint decimal string like `seq`.
+    lastReadSeq: bigint('last_read_seq', { mode: 'string' })
+      .notNull()
+      .default('0'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -215,6 +222,10 @@ export const conversationMembers = pgTable(
     }).onDelete('cascade'),
     // "Conversations of a user": the rooms to join on connection.
     index('conversation_members_user_id_idx').on(t.userId),
+    check(
+      'conversation_members_last_read_seq_non_negative',
+      sql`${t.lastReadSeq} >= 0`,
+    ),
   ],
 );
 

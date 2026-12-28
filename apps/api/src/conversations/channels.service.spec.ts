@@ -68,10 +68,12 @@ describe('ChannelsService', () => {
   };
 
   let queries: FakeQuery[];
+  let transactions: Record<string, string>[];
   let txDb: Database;
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
+    transactions = fake.transactions;
     txDb = fake.db;
     return new ChannelsService(
       fake.db,
@@ -129,6 +131,22 @@ describe('ChannelsService', () => {
             memberUserId: null,
           },
         ],
+        [
+          {
+            conversationId: channelId,
+            lastReadSeq: '4',
+            unreadCount: 2,
+            mentionCount: 1,
+            firstUnreadSeq: '5',
+          },
+          {
+            conversationId: 'ch-3',
+            lastReadSeq: '0',
+            unreadCount: 0,
+            mentionCount: 0,
+            firstUnreadSeq: null,
+          },
+        ],
       ]);
 
       const list = await channels.findAll(me, workspaceId, projectId);
@@ -139,6 +157,22 @@ describe('ChannelsService', () => {
         ['ch-3', true, false],
       ]);
       expect(list[1].lastMessageAt).toBe('2026-12-01T11:00:00.000Z');
+      expect(list[0]).toMatchObject({
+        lastReadSeq: '4',
+        unreadCount: 2,
+        mentionCount: 1,
+        firstUnreadSeq: '5',
+      });
+      // A non-member who only sees the closed channel card gets empty counters.
+      expect(list[1]).toMatchObject({
+        lastReadSeq: '0',
+        unreadCount: 0,
+        mentionCount: 0,
+        firstUnreadSeq: null,
+      });
+      expect(transactions).toEqual([
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ]);
     });
 
     it('shows a Developer open channels and only the closed ones they are in', async () => {
@@ -155,6 +189,7 @@ describe('ChannelsService', () => {
             memberUserId: me,
           },
         ],
+        [],
       ]);
 
       const list = await channels.findAll(me, workspaceId, projectId);
@@ -195,6 +230,7 @@ describe('ChannelsService', () => {
       const channels = service([
         access('member', 'project_admin'),
         [{ ...channelRow(), memberUserId: null }],
+        [],
       ]);
 
       expect(
@@ -208,6 +244,9 @@ describe('ChannelsService', () => {
         lastMessageAt: null,
         createdAt: '2026-12-01T10:00:00.000Z',
       });
+      expect(transactions).toEqual([
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ]);
     });
 
     it('answers 404 to a Developer for a closed channel they are not in', async () => {
@@ -230,6 +269,7 @@ describe('ChannelsService', () => {
             memberUserId: null,
           },
         ],
+        [],
       ]);
 
       expect(
@@ -480,6 +520,15 @@ describe('ChannelsService', () => {
         [],
         [],
         [{ name: 'Olga Owner' }],
+        [
+          {
+            conversationId: channelId,
+            lastReadSeq: '0',
+            unreadCount: 0,
+            mentionCount: 0,
+            firstUnreadSeq: null,
+          },
+        ],
         [{ id: channelId }],
         [{ id: channelId }],
       ]);
@@ -490,6 +539,10 @@ describe('ChannelsService', () => {
         id: channelId,
         isMember: true,
         lastChangeSeq: '1',
+        lastReadSeq: '0',
+        unreadCount: 0,
+        mentionCount: 0,
+        firstUnreadSeq: null,
         lastMessageAt: '2026-12-01T12:00:00.000Z',
       });
       expect(writes().map((query) => query.kind)).toEqual(['insert']);
@@ -1260,10 +1313,26 @@ describe('ChannelsService', () => {
       const ids = await channels.addToPublicChannels(txDb, projectId, other);
 
       expect(ids).toEqual(['ch-1', 'ch-2']);
-      expect(writes()[0].args.values).toEqual([
+      const values = writes()[0].args.values as Array<{
+        conversationId: string;
+        userId: string;
+        lastReadSeq: SQL;
+      }>;
+      expect(
+        values.map(({ conversationId, userId }) => ({
+          conversationId,
+          userId,
+        })),
+      ).toEqual([
         { conversationId: 'ch-1', userId: other },
         { conversationId: 'ch-2', userId: other },
       ]);
+      for (const value of values) {
+        const { sql: text, params } = dialect.sqlToQuery(value.lastReadSeq);
+        expect(text).toContain('select');
+        expect(text).toContain('last_seq');
+        expect(params).toContain(value.conversationId);
+      }
     });
 
     it('writes nothing when the project has no open channels', async () => {

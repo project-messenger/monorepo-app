@@ -33,11 +33,17 @@ describe('ConversationsService', () => {
     createdAt,
   };
 
-  const rooms = { join: vi.fn(), leave: vi.fn() };
+  const rooms = {
+    join: vi.fn(),
+    leave: vi.fn(),
+    emitConversationReadUpdated: vi.fn(),
+  };
   let queries: FakeQuery[];
+  let transactions: Record<string, string>[];
   function service(answers: unknown[][]) {
     const fake = fakeDatabase(answers);
     queries = fake.queries;
+    transactions = fake.transactions;
     return new ConversationsService(fake.db, rooms as unknown as RealtimeRooms);
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
@@ -104,6 +110,15 @@ describe('ConversationsService', () => {
         [],
         stillIn,
         stillIn,
+        [
+          {
+            conversationId: 'c-1',
+            lastReadSeq: '0',
+            unreadCount: 0,
+            mentionCount: 0,
+            firstUnreadSeq: null,
+          },
+        ],
       ]);
 
       const result = await conversations.openDirectMessage(
@@ -124,6 +139,10 @@ describe('ConversationsService', () => {
         workspaceId,
         otherUser: { id: other, name: 'Ann', isMember: true },
         lastChangeSeq: '0',
+        lastReadSeq: '0',
+        unreadCount: 0,
+        mentionCount: 0,
+        firstUnreadSeq: null,
         lastMessageAt: null,
         createdAt: '2026-12-01T10:00:00.000Z',
       });
@@ -135,7 +154,14 @@ describe('ConversationsService', () => {
         lastSeq: '7',
         lastMessageAt: new Date('2026-12-01T11:00:00Z'),
       };
-      const conversations = service([people, [], [existing], stillIn, stillIn]);
+      const conversations = service([
+        people,
+        [],
+        [existing],
+        stillIn,
+        stillIn,
+        [],
+      ]);
 
       const result = await conversations.openDirectMessage(
         me,
@@ -168,6 +194,7 @@ describe('ConversationsService', () => {
         [conversation],
         stillIn,
         stillIn,
+        [],
       ]);
 
       await conversations.openDirectMessage(me, workspaceId, other);
@@ -184,6 +211,7 @@ describe('ConversationsService', () => {
         stillIn,
         [{ userId: me }],
         [{ userId: me }],
+        [],
       ]);
 
       await conversations.openDirectMessage(me, workspaceId, other);
@@ -202,6 +230,7 @@ describe('ConversationsService', () => {
         [conversation],
         [{ userId: me }],
         [{ userId: me }],
+        [],
       ]);
 
       await conversations.openDirectMessage(me, workspaceId, other);
@@ -241,6 +270,15 @@ describe('ConversationsService', () => {
         [],
         [{ userId: me }],
         [{ userId: me }],
+        [
+          {
+            conversationId: 's-1',
+            lastReadSeq: '0',
+            unreadCount: 0,
+            mentionCount: 0,
+            firstUnreadSeq: null,
+          },
+        ],
       ]);
 
       const result = await conversations.openSelfChat(me, workspaceId);
@@ -253,6 +291,10 @@ describe('ConversationsService', () => {
         id: 's-1',
         workspaceId,
         lastChangeSeq: '0',
+        lastReadSeq: '0',
+        unreadCount: 0,
+        mentionCount: 0,
+        firstUnreadSeq: null,
         lastMessageAt: null,
         createdAt: '2026-12-01T10:00:00.000Z',
       });
@@ -272,6 +314,7 @@ describe('ConversationsService', () => {
         [existing],
         [{ userId: me }],
         [{ userId: me }],
+        [],
       ]);
 
       const result = await conversations.openSelfChat(me, workspaceId);
@@ -319,6 +362,7 @@ describe('ConversationsService', () => {
         [],
         [],
         [],
+        [],
       ]);
 
       await conversations.openSelfChat(me, workspaceId);
@@ -335,6 +379,7 @@ describe('ConversationsService', () => {
         [],
         [{ userId: me }],
         [{ userId: me }],
+        [],
       ]);
 
       await conversations.openSelfChat(me, workspaceId);
@@ -371,6 +416,15 @@ describe('ConversationsService', () => {
           { ...row, otherMembership: other },
           { ...row, id: 'c-2', otherMembership: null, lastMessageAt: null },
         ],
+        [
+          {
+            conversationId: 'c-1',
+            lastReadSeq: '2',
+            unreadCount: 1,
+            mentionCount: 0,
+            firstUnreadSeq: '3',
+          },
+        ],
       ]);
 
       const list = await conversations.findDirectMessages(me, workspaceId);
@@ -384,9 +438,156 @@ describe('ConversationsService', () => {
         workspaceId,
         otherUser: { id: other, name: 'Ann', isMember: true },
         lastChangeSeq: '3',
+        lastReadSeq: '2',
+        unreadCount: 1,
+        mentionCount: 0,
+        firstUnreadSeq: '3',
         lastMessageAt: '2026-12-01T11:00:00.000Z',
         createdAt: '2026-12-01T10:00:00.000Z',
       });
+      expect(transactions).toEqual([
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ]);
+    });
+  });
+
+  describe('markRead', () => {
+    const accessibleDm = {
+      id: 'c-1',
+      workspaceId,
+      kind: 'dm',
+      projectId: null,
+      name: null,
+      isPrivate: null,
+      dmUserA: other,
+      dmUserB: me,
+      lastSeq: '9',
+      memberLastReadSeq: '2',
+    };
+
+    it('returns 404 without access and emits nothing', async () => {
+      const conversations = service([[]]);
+
+      expect(await statusOf(conversations.markRead(me, 'c-1', '5'))).toBe(404);
+      expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
+    });
+
+    it('updates the mark, returns the read state and emits to the user room', async () => {
+      const stateRow = {
+        conversationId: 'c-1',
+        lastReadSeq: '7',
+        unreadCount: 2,
+        mentionCount: 1,
+        firstUnreadSeq: '8',
+      };
+      const conversations = service([
+        [accessibleDm],
+        [{ lastReadSeq: '2' }],
+        [{ lastReadSeq: '7' }],
+        [stateRow],
+      ]);
+
+      const state = await conversations.markRead(me, 'c-1', '99');
+
+      expect(state).toEqual(stateRow);
+      expect(queries[1].args.for).toBe('update');
+      expect(queries[2].args.set).toMatchObject({
+        lastReadSeq: expect.anything(),
+      });
+      expect(rooms.emitConversationReadUpdated).toHaveBeenCalledWith(
+        me,
+        stateRow,
+      );
+    });
+
+    it('does not emit when the mark did not grow', async () => {
+      const stateRow = {
+        conversationId: 'c-1',
+        lastReadSeq: '2',
+        unreadCount: 3,
+        mentionCount: 0,
+        firstUnreadSeq: '3',
+      };
+      const conversations = service([
+        [accessibleDm],
+        [{ lastReadSeq: '2' }],
+        [{ lastReadSeq: '2' }],
+        [stateRow],
+      ]);
+
+      const state = await conversations.markRead(me, 'c-1', '1');
+
+      expect(state).toEqual(stateRow);
+      expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
+    });
+
+    it('persists the implicit current lastSeq for a legacy open-channel member without an event', async () => {
+      const openChannel = {
+        ...accessibleDm,
+        kind: 'channel',
+        projectId: 'pr-1',
+        name: 'General',
+        isPrivate: false,
+        dmUserA: null,
+        dmUserB: null,
+        memberLastReadSeq: null,
+      };
+      const stateRow = {
+        conversationId: 'c-1',
+        lastReadSeq: '9',
+        unreadCount: 0,
+        mentionCount: 0,
+        firstUnreadSeq: null,
+      };
+      const conversations = service([
+        [openChannel],
+        [],
+        [{ lastReadSeq: '9' }],
+        [stateRow],
+      ]);
+
+      const state = await conversations.markRead(me, 'c-1', '3');
+
+      expect(state).toEqual(stateRow);
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
+    });
+
+    it('applies the mark to a membership row inserted concurrently', async () => {
+      const openChannel = {
+        ...accessibleDm,
+        kind: 'channel',
+        projectId: 'pr-1',
+        name: 'General',
+        isPrivate: false,
+        dmUserA: null,
+        dmUserB: null,
+        memberLastReadSeq: null,
+      };
+      const stateRow = {
+        conversationId: 'c-1',
+        lastReadSeq: '7',
+        unreadCount: 2,
+        mentionCount: 1,
+        firstUnreadSeq: '8',
+      };
+      const conversations = service([
+        [openChannel],
+        [],
+        [],
+        [{ lastReadSeq: '2' }],
+        [{ lastReadSeq: '7' }],
+        [stateRow],
+      ]);
+
+      const state = await conversations.markRead(me, 'c-1', '7');
+
+      expect(state).toEqual(stateRow);
+      expect(writes().map((query) => query.kind)).toEqual(['insert', 'update']);
+      expect(rooms.emitConversationReadUpdated).toHaveBeenCalledWith(
+        me,
+        stateRow,
+      );
     });
   });
 

@@ -567,6 +567,31 @@ describe('Project channels (e2e, PostgreSQL, Redis)', () => {
         [owner.id, dev.id].sort(),
       );
       expect(await channelMemberIds(general.id)).toContain(dev.id);
+      // Backfilled members start as having read everything up to last_seq.
+      const backfilled = await db
+        .select({
+          conversationId: conversationMembers.conversationId,
+          lastReadSeq: conversationMembers.lastReadSeq,
+          lastSeq: conversations.lastSeq,
+        })
+        .from(conversationMembers)
+        .innerJoin(
+          conversations,
+          eq(conversations.id, conversationMembers.conversationId),
+        )
+        .where(
+          and(
+            eq(conversationMembers.userId, dev.id),
+            inArray(conversationMembers.conversationId, [
+              general.id,
+              channels[0].id,
+            ]),
+          ),
+        );
+      expect(backfilled).toHaveLength(2);
+      for (const row of backfilled) {
+        expect(row.lastReadSeq).toBe(row.lastSeq);
+      }
       // The restored channel subscribes the already open tabs through Redis.
       await waitForSocketToJoin(first, ownerTab, `chat:${channels[0].id}`);
       await waitForSocketToJoin(first, devTab, `chat:${channels[0].id}`);

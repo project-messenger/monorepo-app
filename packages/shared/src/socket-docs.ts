@@ -1,4 +1,5 @@
 import { z, type ZodType } from "zod";
+import { ConversationReadStateSchema } from "./schemas/conversation.ts";
 import { GithubPullRequestsUpdatedPayloadSchema } from "./schemas/github.ts";
 import {
   MessageSchema,
@@ -291,6 +292,34 @@ export const serverToClientEventDocs = {
         conversationId: "Id переписки.",
         userId: "Id пользователя, который печатает.",
         isTyping: "`true` — печатает, `false` — перестал печатать.",
+      },
+    },
+  },
+  "conversation:read_updated": {
+    summary:
+      "Состояние прочитанного переписки у адресата изменилось (KAN-150). Событие получают все соединения адресата на всех инстансах.",
+    notes: [
+      "Отправляется только в комнату `user:<userId>` после коммита `PATCH /api/conversations/:id/read`, если `lastReadSeq` адресата действительно вырос. Другие участники переписки события не получают.",
+      "Payload — та же форма, что возвращает `PATCH /api/conversations/:id/read` и поля переписки в HTTP-ответах: `lastReadSeq`, `unreadCount`, `mentionCount`, `firstUnreadSeq`.",
+      "Непрочитанные — корневые (`parentId: null`) неудалённые сообщения `kind: user` и `kind: integration` с `seq > lastReadSeq`, кроме собственных сообщений пользователя; системные сообщения и ответы в ветках не учитываются. `mentionCount` считает непрочитанные сообщения, в которых упомянут пользователь; собственные сообщения и упоминания в них не считаются.",
+      "`firstUnreadSeq` — минимальный `seq` среди непрочитанных сообщений по тем же правилам или `null`, если непрочитанных нет (он же признак наличия непрочитанного).",
+      "Событие идемпотентно обновляет счётчики: клиент применяет состояние, если `lastReadSeq` в событии больше или равен локальному (сравнивайте через `BigInt`), и перечитывает список переписок после переподключения на случай пропущенного события.",
+      "Если отметка прочитанного не изменила `lastReadSeq` (повтор того же значения или меньшее значение), событие не отправляется; HTTP-ответ всё равно возвращает актуальное состояние.",
+      "Состояние в payload читается после коммита: сообщение, пришедшее в этот момент, уже может увеличить `unreadCount`, а `lastReadSeq` остаётся значением изменённой отметки.",
+    ],
+    payload: {
+      schema: ConversationReadStateSchema,
+      typeName: "ConversationReadState",
+      fields: {
+        conversationId: "Id переписки.",
+        lastReadSeq:
+          "Новый high-water mark прочитанного у пользователя (десятичная строка bigint).",
+        unreadCount:
+          "Число непрочитанных корневых пользовательских и integration-сообщений (не своих, неудалённых).",
+        mentionCount:
+          "Число непрочитанных сообщений, в которых упомянут текущий пользователь.",
+        firstUnreadSeq:
+          "Минимальный `seq` среди непрочитанных сообщений или `null`, если их нет.",
       },
     },
   },

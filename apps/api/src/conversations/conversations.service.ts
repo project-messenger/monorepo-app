@@ -15,12 +15,33 @@ import { chatRoom } from '../realtime/rooms.js';
 import { users } from '../users/users.table.js';
 import { workspaceNotFound } from '../workspaces/workspace-locks.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
-import { findAccessibleConversationIds } from './conversation-access.js';
-import type { DirectMessage, SelfChat } from './conversations.schema.js';
+import {
+  conversationNotFound,
+  findAccessibleConversation,
+  findAccessibleConversationIds,
+} from './conversation-access.js';
+import {
+  conversationLastReadSeqSubquery,
+  emptyReadState,
+  loadConversationReadStates,
+} from './conversation-read.js';
+import type {
+  ConversationReadState,
+  DirectMessage,
+  SelfChat,
+} from './conversations.schema.js';
 import { conversationMembers, conversations } from './conversations.table.js';
 
 /** Immediate membership re-checks while moving rooms before failing closed. */
 export const ROOM_RECONCILE_ATTEMPTS = 3;
+
+// A read only snapshot: a list's rows (lastChangeSeq, lastMessageAt) and its
+// read states are read as of one moment, so lastReadSeq cannot exceed the
+// returned lastChangeSeq and counters match the rows (KAN-150).
+const SNAPSHOT = {
+  isolationLevel: 'repeatable read',
+  accessMode: 'read only',
+} as const;
 
 const selfChatColumns = {
   id: conversations.id,
@@ -127,11 +148,16 @@ export class ConversationsService {
     await this.reconcileOpenedRoom([userId, otherId], workspaceId, [
       chatRoom(conversation.id),
     ]);
+    const readState =
+      (
+        await loadConversationReadStates(this.db, userId, [conversation.id])
+      ).get(conversation.id) ?? emptyReadState();
     return {
       id: conversation.id,
       workspaceId: conversation.workspaceId,
       otherUser: { id: other.id, name: other.name, isMember: true },
       lastChangeSeq: conversation.lastSeq,
+      ...readState,
       lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
       createdAt: conversation.createdAt.toISOString(),
     };
@@ -206,10 +232,15 @@ export class ConversationsService {
     await this.reconcileOpenedRoom([userId], workspaceId, [
       chatRoom(conversation.id),
     ]);
+    const readState =
+      (
+        await loadConversationReadStates(this.db, userId, [conversation.id])
+      ).get(conversation.id) ?? emptyReadState();
     return {
       id: conversation.id,
       workspaceId: conversation.workspaceId,
       lastChangeSeq: conversation.lastSeq,
+      ...readState,
       lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
       createdAt: conversation.createdAt.toISOString(),
     };
@@ -224,80 +255,194 @@ export class ConversationsService {
     userId: string,
     workspaceId: string,
   ): Promise<DirectMessage[]> {
-    const [membership] = await this.db
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, workspaceId),
-          eq(workspaceMembers.userId, userId),
-        ),
-      );
-    if (!membership) throw workspaceNotFound();
+    return this.db.transaction(async (tx) => {
+      const [membership] = await tx
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId),
+          ),
+        );
+      if (!membership) throw workspaceNotFound();
 
-    const rows = await this.db
-      .select({
-        id: conversations.id,
-        workspaceId: conversations.workspaceId,
-        lastSeq: conversations.lastSeq,
-        lastMessageAt: conversations.lastMessageAt,
-        createdAt: conversations.createdAt,
-        otherId: users.id,
-        otherName: users.name,
-        // Set when the other person is still a member of the workspace.
-        otherMembership: workspaceMembers.userId,
-      })
-      .from(conversationMembers)
-      .innerJoin(
-        conversations,
-        eq(conversations.id, conversationMembers.conversationId),
-      )
-      // The other one of the pair.
-      .innerJoin(
-        users,
-        or(
-          and(
-            eq(conversations.dmUserA, userId),
-            eq(users.id, conversations.dmUserB),
+      const rows = await tx
+        .select({
+          id: conversations.id,
+          workspaceId: conversations.workspaceId,
+          lastSeq: conversations.lastSeq,
+          lastMessageAt: conversations.lastMessageAt,
+          createdAt: conversations.createdAt,
+          otherId: users.id,
+          otherName: users.name,
+          // Set when the other person is still a member of the workspace.
+          otherMembership: workspaceMembers.userId,
+        })
+        .from(conversationMembers)
+        .innerJoin(
+          conversations,
+          eq(conversations.id, conversationMembers.conversationId),
+        )
+        // The other one of the pair.
+        .innerJoin(
+          users,
+          or(
+            and(
+              eq(conversations.dmUserA, userId),
+              eq(users.id, conversations.dmUserB),
+            ),
+            and(
+              eq(conversations.dmUserB, userId),
+              eq(users.id, conversations.dmUserA),
+            ),
           ),
+        )
+        .leftJoin(
+          workspaceMembers,
           and(
-            eq(conversations.dmUserB, userId),
-            eq(users.id, conversations.dmUserA),
+            eq(workspaceMembers.workspaceId, conversations.workspaceId),
+            eq(workspaceMembers.userId, users.id),
           ),
-        ),
-      )
-      .leftJoin(
-        workspaceMembers,
-        and(
-          eq(workspaceMembers.workspaceId, conversations.workspaceId),
-          eq(workspaceMembers.userId, users.id),
-        ),
-      )
-      .where(
-        and(
-          eq(conversationMembers.userId, userId),
-          eq(conversations.workspaceId, workspaceId),
-          eq(conversations.kind, 'dm'),
-        ),
-      )
-      .orderBy(
-        desc(
-          sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`,
-        ),
-        asc(conversations.id),
+        )
+        .where(
+          and(
+            eq(conversationMembers.userId, userId),
+            eq(conversations.workspaceId, workspaceId),
+            eq(conversations.kind, 'dm'),
+          ),
+        )
+        .orderBy(
+          desc(
+            sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`,
+          ),
+          asc(conversations.id),
+        );
+      const readStates = await loadConversationReadStates(
+        tx,
+        userId,
+        rows.map((row) => row.id),
       );
-    return rows.map((row) => ({
-      id: row.id,
-      workspaceId: row.workspaceId,
-      otherUser: {
-        id: row.otherId,
-        name: row.otherName,
-        isMember: row.otherMembership !== null,
-      },
-      lastChangeSeq: row.lastSeq,
-      lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
-      createdAt: row.createdAt.toISOString(),
-    }));
+      return rows.map((row) => ({
+        id: row.id,
+        workspaceId: row.workspaceId,
+        otherUser: {
+          id: row.otherId,
+          name: row.otherName,
+          isMember: row.otherMembership !== null,
+        },
+        lastChangeSeq: row.lastSeq,
+        ...(readStates.get(row.id) ?? emptyReadState()),
+        lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
+        createdAt: row.createdAt.toISOString(),
+      }));
+    }, SNAPSHOT);
+  }
+
+  /**
+   * Marks a conversation read up to `lastReadSeq` (KAN-150). Access is
+   * checked like reading the conversation (404 otherwise); the value is
+   * clamped to the conversation's current `lastSeq` and never decreases the
+   * current mark, so repeating the same or a smaller value is idempotent.
+   * Returns the resulting read state; after commit, when the mark actually
+   * grew, all the user's connections get `conversation:read_updated` in
+   * their `user:<userId>` room.
+   */
+  async markRead(
+    userId: string,
+    conversationId: string,
+    lastReadSeq: string,
+  ): Promise<ConversationReadState> {
+    const { updatedSeq, changed } = await this.db.transaction(async (tx) => {
+      const conversation = await findAccessibleConversation(
+        tx,
+        userId,
+        conversationId,
+      );
+      if (!conversation) throw conversationNotFound();
+      const requested = BigInt(lastReadSeq);
+      const cappedSeq =
+        requested > BigInt(conversation.lastSeq)
+          ? conversation.lastSeq
+          : requested.toString();
+      const membership = and(
+        eq(conversationMembers.conversationId, conversationId),
+        eq(conversationMembers.userId, userId),
+      );
+      // Lock the membership row so concurrent markRead() calls of the same
+      // user are serialized and only the call that really moves the mark
+      // sends conversation:read_updated (KAN-150).
+      const [locked] = await tx
+        .select({ lastReadSeq: conversationMembers.lastReadSeq })
+        .from(conversationMembers)
+        .where(membership)
+        .for('update');
+      let previous: string;
+      if (locked) {
+        previous = locked.lastReadSeq;
+      } else {
+        // Open channels follow project membership, not conversation_members:
+        // a legacy member may not have a row yet (the startup backfill adds
+        // it). Only such a member may get a new row here; for every other
+        // kind the missing row means access was lost. Its implicit read state
+        // is everything up to the current lastSeq, so persisting that mark
+        // does not make old history unread and is not a mark growth.
+        if (
+          conversation.kind !== 'channel' ||
+          conversation.isPrivate !== false
+        ) {
+          throw conversationNotFound();
+        }
+        const [inserted] = await tx
+          .insert(conversationMembers)
+          .values({
+            conversationId,
+            userId,
+            lastReadSeq: conversationLastReadSeqSubquery(conversationId),
+          })
+          .onConflictDoNothing({
+            target: [
+              conversationMembers.conversationId,
+              conversationMembers.userId,
+            ],
+          })
+          .returning({ lastReadSeq: conversationMembers.lastReadSeq });
+        if (inserted)
+          return { updatedSeq: inserted.lastReadSeq, changed: false };
+        // The startup backfill or another markRead() inserted the row between
+        // the lock and the insert: lock that row and apply the mark to it.
+        const [raced] = await tx
+          .select({ lastReadSeq: conversationMembers.lastReadSeq })
+          .from(conversationMembers)
+          .where(membership)
+          .for('update');
+        if (!raced) throw conversationNotFound();
+        previous = raced.lastReadSeq;
+      }
+      const [updated] = await tx
+        .update(conversationMembers)
+        .set({
+          lastReadSeq: sql`GREATEST(${conversationMembers.lastReadSeq}, ${cappedSeq}::bigint)`,
+        })
+        .where(membership)
+        .returning({ lastReadSeq: conversationMembers.lastReadSeq });
+      if (!updated) throw conversationNotFound();
+      return {
+        updatedSeq: updated.lastReadSeq,
+        changed: BigInt(updated.lastReadSeq) > BigInt(previous),
+      };
+    });
+    // Read the state after the commit: a message that arrived while the
+    // mark was being written is reflected in the answer and the event.
+    const readState = (
+      await loadConversationReadStates(this.db, userId, [conversationId])
+    ).get(conversationId) ?? {
+      ...emptyReadState(),
+      lastReadSeq: updatedSeq,
+    };
+    const state: ConversationReadState = { conversationId, ...readState };
+    if (changed) this.rooms.emitConversationReadUpdated(userId, state);
+    return state;
   }
 
   /**

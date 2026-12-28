@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ConversationReadState } from './schemas/conversation.ts';
 import type { GithubPullRequestsUpdatedPayload } from './schemas/github.ts';
 import type {
   Message,
@@ -98,6 +99,13 @@ export interface ServerToClientEvents {
   'message:updated': (message: Message) => void;
   /** A user started or stopped typing in a conversation (KAN-142). */
   'typing:changed': (payload: TypingChangedPayload) => void;
+  /**
+   * The recipient's read state of a conversation changed (KAN-150). Sent
+   * only to the recipient's `user:<userId>` room, so every tab and every
+   * backend instance sees the same counters; it is never sent to the other
+   * participants.
+   */
+  'conversation:read_updated': (state: ConversationReadState) => void;
   'notification:changed': (change: NotificationChanged) => void;
   /** A task was created in the project (KAN-121). */
   'task:created': (task: TaskCard) => void;

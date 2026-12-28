@@ -118,6 +118,9 @@ export async function findAccessibleConversation(
       dmUserA: conversations.dmUserA,
       dmUserB: conversations.dmUserB,
       lastSeq: conversations.lastSeq,
+      // The caller's own read mark; null when they have no membership row
+      // (an open channel member whose row is missing).
+      memberLastReadSeq: conversationMembers.lastReadSeq,
     })
     .from(conversations)
     .innerJoin(

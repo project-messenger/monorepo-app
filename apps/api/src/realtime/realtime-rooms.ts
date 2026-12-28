@@ -1,5 +1,6 @@
 import type {
   BoardColumn,
+  ConversationReadState,
   GithubPullRequestsUpdatedPayload,
   Message,
   NotificationChanged,
@@ -54,6 +55,18 @@ export class RealtimeRooms {
   /** Sends a notification change to all the recipient's connections. */
   emitNotificationChanged(userId: string, change: NotificationChanged): void {
     this.server?.to(userRoom(userId)).emit('notification:changed', change);
+  }
+
+  /**
+   * Sends the user's new read state of a conversation (KAN-150) only to
+   * their `user:<userId>` room: every tab and every instance, never to the
+   * other participants.
+   */
+  emitConversationReadUpdated(
+    userId: string,
+    state: ConversationReadState,
+  ): void {
+    this.server?.to(userRoom(userId)).emit('conversation:read_updated', state);
   }
 
   /**

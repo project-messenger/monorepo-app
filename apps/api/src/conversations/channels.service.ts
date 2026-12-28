@@ -29,6 +29,12 @@ import {
   lockWorkspace,
 } from '../workspaces/workspace-locks.js';
 import { findAccessibleConversationIds } from './conversation-access.js';
+import {
+  conversationLastReadSeqSubquery,
+  emptyReadState,
+  loadConversationReadStates,
+  type ConversationReadStateFields,
+} from './conversation-read.js';
 import type {
   Channel,
   ChannelMember,
@@ -39,6 +45,13 @@ import { MessagesService } from './messages.service.js';
 
 /** The public channel every project starts with (KAN-106). */
 export const DEFAULT_CHANNEL_NAME = 'Обсуждения';
+
+// A read only snapshot: channel rows and their read states are read as of one
+// moment, so lastReadSeq and the counters match lastChangeSeq (KAN-150).
+const SNAPSHOT = {
+  isolationLevel: 'repeatable read',
+  accessMode: 'read only',
+} as const;
 /**
  * How long the startup backfill may wait for workspace locks and queries
  * before the API opens its HTTP port. It stays well inside the Compose
@@ -126,19 +139,35 @@ export class ChannelsService implements OnModuleDestroy {
     workspaceId: string,
     projectId: string,
   ): Promise<Channel[]> {
-    const { projectRole } = await findProjectAccess(
-      this.db,
-      userId,
-      workspaceId,
-      projectId,
-    );
-    if (projectRole === null) {
-      throw new ForbiddenException('Join the project to see its channels');
-    }
-    const rows = await this.selectChannels(userId, projectId, projectRole);
-    return rows.map((row) =>
-      toChannel(row, row.memberUserId !== null || row.isPrivate === false),
-    );
+    return this.db.transaction(async (tx) => {
+      const { projectRole } = await findProjectAccess(
+        tx,
+        userId,
+        workspaceId,
+        projectId,
+      );
+      if (projectRole === null) {
+        throw new ForbiddenException('Join the project to see its channels');
+      }
+      const rows = await this.selectChannels(
+        tx,
+        userId,
+        projectId,
+        projectRole,
+      );
+      const readStates = await loadConversationReadStates(
+        tx,
+        userId,
+        rows.map((row) => row.id),
+      );
+      return rows.map((row) =>
+        toChannel(
+          row,
+          row.memberUserId !== null || row.isPrivate === false,
+          readStates.get(row.id) ?? emptyReadState(),
+        ),
+      );
+    }, SNAPSHOT);
   }
 
   /**
@@ -152,28 +181,34 @@ export class ChannelsService implements OnModuleDestroy {
     projectId: string,
     channelId: string,
   ): Promise<Channel> {
-    const { projectRole } = await findProjectAccess(
-      this.db,
-      userId,
-      workspaceId,
-      projectId,
-    );
-    if (projectRole === null) {
-      throw new ForbiddenException('Join the project to see its channels');
-    }
-    const row = await this.findChannelWithMembership(
-      this.db,
-      userId,
-      workspaceId,
-      projectId,
-      channelId,
-    );
-    if (!row) throw channelNotFound();
-    const isMember = row.memberUserId !== null || row.isPrivate === false;
-    if (projectRole !== 'project_admin' && row.isPrivate && !isMember) {
-      throw channelNotFound();
-    }
-    return toChannel(row, isMember);
+    return this.db.transaction(async (tx) => {
+      const { projectRole } = await findProjectAccess(
+        tx,
+        userId,
+        workspaceId,
+        projectId,
+      );
+      if (projectRole === null) {
+        throw new ForbiddenException('Join the project to see its channels');
+      }
+      const row = await this.findChannelWithMembership(
+        tx,
+        userId,
+        workspaceId,
+        projectId,
+        channelId,
+      );
+      if (!row) throw channelNotFound();
+      const isMember = row.memberUserId !== null || row.isPrivate === false;
+      if (projectRole !== 'project_admin' && row.isPrivate && !isMember) {
+        throw channelNotFound();
+      }
+      const readState =
+        (await loadConversationReadStates(tx, userId, [channelId])).get(
+          channelId,
+        ) ?? emptyReadState();
+      return toChannel(row, isMember, readState);
+    }, SNAPSHOT);
   }
 
   /**
@@ -243,7 +278,7 @@ export class ChannelsService implements OnModuleDestroy {
           );
         }
         channelId = row.id;
-        return toChannel(row, true);
+        return toChannel(row, true, emptyReadState());
       });
     } catch (err) {
       if (isUniqueViolation(err, 'conversations_project_name_unique')) {
@@ -320,9 +355,11 @@ export class ChannelsService implements OnModuleDestroy {
             errorCode: 'already_channel_member',
           });
         }
-        await tx
-          .insert(conversationMembers)
-          .values({ conversationId: channelId, userId });
+        await tx.insert(conversationMembers).values({
+          conversationId: channelId,
+          userId,
+          lastReadSeq: conversationLastReadSeqSubquery(channelId),
+        });
         const [person] = await tx
           .select({ name: users.name })
           .from(users)
@@ -332,15 +369,17 @@ export class ChannelsService implements OnModuleDestroy {
           channelId,
           `${person.name} присоединился`,
         );
+        const updated = {
+          ...row,
+          lastSeq: systemMessage.seq,
+          lastMessageAt: new Date(systemMessage.createdAt),
+        };
+        const readState =
+          (await loadConversationReadStates(tx, userId, [channelId])).get(
+            channelId,
+          ) ?? emptyReadState();
         return {
-          channel: toChannel(
-            {
-              ...row,
-              lastSeq: systemMessage.seq,
-              lastMessageAt: new Date(systemMessage.createdAt),
-            },
-            true,
-          ),
+          channel: toChannel(updated, true, readState),
           message: systemMessage,
         };
       });
@@ -427,7 +466,11 @@ export class ChannelsService implements OnModuleDestroy {
         }
         const [inserted] = await tx
           .insert(conversationMembers)
-          .values({ conversationId: channelId, userId: targetId })
+          .values({
+            conversationId: channelId,
+            userId: targetId,
+            lastReadSeq: conversationLastReadSeqSubquery(channelId),
+          })
           .returning({ createdAt: conversationMembers.createdAt });
         const systemMessage = await this.messages.addSystemMessage(
           tx,
@@ -727,6 +770,7 @@ export class ChannelsService implements OnModuleDestroy {
                     .select({
                       conversationId: conversations.id,
                       userId: projectMembers.userId,
+                      lastReadSeq: conversations.lastSeq,
                     })
                     .from(conversations)
                     .innerJoin(
@@ -853,6 +897,7 @@ export class ChannelsService implements OnModuleDestroy {
         channels.map((channel) => ({
           conversationId: channel.id,
           userId,
+          lastReadSeq: conversationLastReadSeqSubquery(channel.id),
         })),
       )
       .onConflictDoNothing();
@@ -1312,11 +1357,12 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   private async selectChannels(
+    db: Database | Transaction,
     userId: string,
     projectId: string,
     projectRole: 'project_admin' | 'developer',
   ): Promise<ChannelWithMemberRow[]> {
-    return this.db
+    return db
       .select({
         ...channelColumns,
         memberUserId: conversationMembers.userId,
@@ -1394,7 +1440,11 @@ export class ChannelsService implements OnModuleDestroy {
   }
 }
 
-function toChannel(row: ChannelRow, isMember: boolean): Channel {
+function toChannel(
+  row: ChannelRow,
+  isMember: boolean,
+  readState: ConversationReadStateFields,
+): Channel {
   if (row.projectId === null || row.name === null || row.isPrivate === null) {
     throw new Error('Channel row is missing channel fields');
   }
@@ -1406,6 +1456,7 @@ function toChannel(row: ChannelRow, isMember: boolean): Channel {
     isPrivate: row.isPrivate,
     isMember,
     lastChangeSeq: row.lastSeq,
+    ...readState,
     lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };

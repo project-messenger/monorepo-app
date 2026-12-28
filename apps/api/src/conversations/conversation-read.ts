@@ -1,0 +1,140 @@
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import type { Database, Transaction } from '../database/database.js';
+import { projectMembers } from '../projects/projects.table.js';
+import {
+  conversationMembers,
+  conversations,
+  messageMentions,
+  messages,
+} from './conversations.table.js';
+
+/**
+ * The read fields of a conversation for one member (KAN-150). `lastReadSeq`
+ * is the member's high-water mark; unread counts live root user and
+ * integration messages with `seq > lastReadSeq` that the member did not write
+ * (system messages, thread replies, deleted messages and own messages are
+ * excluded); mentions count unread messages that mention the member.
+ */
+export interface ConversationReadStateFields {
+  lastReadSeq: string;
+  unreadCount: number;
+  mentionCount: number;
+  firstUnreadSeq: string | null;
+}
+
+/** The state of a conversation where the user has no membership row. */
+export function emptyReadState(): ConversationReadStateFields {
+  return {
+    lastReadSeq: '0',
+    unreadCount: 0,
+    mentionCount: 0,
+    firstUnreadSeq: null,
+  };
+}
+
+/**
+ * Read states of several conversations for one user in a single query: one
+ * query for the whole list (no N+1). A member of an open channel without a
+ * conversation_members row (the old API added them after the migration; the
+ * startup backfill fills the row in) is treated like a new member: everything
+ * up to the conversation's current last_seq is read, so old history is not
+ * unread and markRead() later persists that mark. Conversations the user has
+ * no membership row for otherwise (a closed channel card seen by its Project
+ * Admin, or anything inaccessible) are absent from the answer (see
+ * emptyReadState()).
+ *
+ * The aggregates count only live root user/integration messages newer than
+ * the member's mark; a mention row joins at most once per message because
+ * `(message_id, user_id)` is its primary key.
+ */
+export async function loadConversationReadStates(
+  db: Database | Transaction,
+  userId: string,
+  conversationIds: readonly string[],
+): Promise<Map<string, ConversationReadStateFields>> {
+  const ids = [...new Set(conversationIds)];
+  const states = new Map<string, ConversationReadStateFields>();
+  if (ids.length === 0) return states;
+
+  const rows = await db
+    .select({
+      conversationId: conversations.id,
+      lastReadSeq: sql<string>`coalesce(${conversationMembers.lastReadSeq}, ${conversations.lastSeq})`,
+      unreadCount: sql<number>`count(${messages.id})::int`,
+      mentionCount: sql<number>`count(${messageMentions.messageId})::int`,
+      firstUnreadSeq: sql<string | null>`min(${messages.seq})`,
+    })
+    .from(conversations)
+    .leftJoin(
+      conversationMembers,
+      and(
+        eq(conversationMembers.conversationId, conversations.id),
+        eq(conversationMembers.userId, userId),
+      ),
+    )
+    .leftJoin(
+      projectMembers,
+      and(
+        eq(projectMembers.projectId, conversations.projectId),
+        eq(projectMembers.userId, userId),
+      ),
+    )
+    .leftJoin(
+      messages,
+      and(
+        isNotNull(conversationMembers.userId),
+        eq(messages.conversationId, conversations.id),
+        isNull(messages.parentId),
+        isNull(messages.deletedAt),
+        inArray(messages.kind, ['user', 'integration']),
+        sql`${messages.seq} > ${conversationMembers.lastReadSeq}`,
+        sql`${messages.userId} is distinct from ${conversationMembers.userId}`,
+      ),
+    )
+    .leftJoin(
+      messageMentions,
+      and(
+        eq(messageMentions.conversationId, messages.conversationId),
+        eq(messageMentions.messageId, messages.id),
+        eq(messageMentions.userId, conversationMembers.userId),
+      ),
+    )
+    .where(
+      and(
+        inArray(conversations.id, ids),
+        or(
+          isNotNull(conversationMembers.userId),
+          and(
+            eq(conversations.kind, 'channel'),
+            eq(conversations.isPrivate, false),
+            isNotNull(projectMembers.userId),
+          ),
+        ),
+      ),
+    )
+    .groupBy(
+      conversations.id,
+      conversationMembers.lastReadSeq,
+      conversations.lastSeq,
+    );
+
+  for (const row of rows) {
+    states.set(row.conversationId, {
+      lastReadSeq: row.lastReadSeq,
+      unreadCount: Number(row.unreadCount),
+      mentionCount: Number(row.mentionCount),
+      firstUnreadSeq:
+        row.firstUnreadSeq === null ? null : String(row.firstUnreadSeq),
+    });
+  }
+  return states;
+}
+
+/**
+ * The conversation's current last_seq as a scalar subquery, for a new member
+ * insert in the same statement: the member starts with the current counter
+ * and does not get the history as unread (KAN-150).
+ */
+export function conversationLastReadSeqSubquery(conversationId: string) {
+  return sql<string>`(select ${conversations.lastSeq} from ${conversations} where ${conversations.id} = ${conversationId})`;
+}
