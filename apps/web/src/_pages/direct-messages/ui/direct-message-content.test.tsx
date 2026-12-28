@@ -62,6 +62,7 @@ function createPage(id: string, text: string): MessagePage {
         kind: "user",
         userId: currentUser.id,
         text,
+        mentions: [],
         savedFrom: null,
         editedAt: null,
         deletedAt: null,

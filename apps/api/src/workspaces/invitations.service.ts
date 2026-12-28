@@ -104,8 +104,8 @@ export class InvitationsService {
     { email, role }: CreateInvitationRequest,
   ): Promise<WorkspaceInvitation> {
     const token = generateInvitationToken();
-    const { invitation, workspaceName, recipient } = await this.db.transaction(
-      async (tx) => {
+    const { invitation, workspaceName, recipient, notificationId } =
+      await this.db.transaction(async (tx) => {
         const { workspace, role: inviterRole } = await lockMembership(
           tx,
           inviter.id,
@@ -159,23 +159,30 @@ export class InvitationsService {
           .select({ id: users.id })
           .from(users)
           .where(and(eq(users.email, email), isNotNull(users.emailVerifiedAt)));
+        let notificationId: string | undefined;
         if (recipient) {
-          await tx.insert(notifications).values({
-            recipientId: recipient.id,
-            type: 'workspace_invitation',
-            invitationId: created.id,
-          });
+          const [notification] = await tx
+            .insert(notifications)
+            .values({
+              recipientId: recipient.id,
+              type: 'workspace_invitation',
+              invitationId: created.id,
+            })
+            .returning({ id: notifications.id });
+          notificationId = notification?.id;
         }
         return {
           invitation: created,
           workspaceName: workspace.name,
           recipient,
+          notificationId,
         };
-      },
-    );
-    if (recipient) {
+      });
+    if (recipient && notificationId) {
       this.realtime.emitNotificationChanged(recipient.id, {
         kind: 'created',
+        type: 'workspace_invitation',
+        notificationId,
         invitationId: invitation.id,
       });
     }
@@ -269,20 +276,41 @@ export class InvitationsService {
     const recipient = await this.db.transaction(async (tx) => {
       const { role } = await lockMembership(tx, userId, workspaceId);
       if (!canManageInvitations(role)) throw memberForbidden();
-      const [recipient] = await tx
-        .select({ id: notifications.recipientId })
+      const [notification] = await tx
+        .select({
+          id: notifications.id,
+          recipientId: notifications.recipientId,
+        })
         .from(notifications)
         .where(eq(notifications.invitationId, invitationId));
       const [deleted] = await tx
         .delete(invitations)
         .where(inWorkspace(workspaceId, invitationId))
-        .returning({ id: invitations.id });
+        .returning({ email: invitations.email });
       if (!deleted) throw invitationNotFound();
-      return recipient;
+      if (notification) {
+        return {
+          recipientId: notification.recipientId,
+          notificationId: notification.id,
+        };
+      }
+      // No notification row: the invitation was created before the email was
+      // verified. Find the now verified account to refresh its open tabs too.
+      const [verified] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(
+          and(eq(users.email, deleted.email), isNotNull(users.emailVerifiedAt)),
+        );
+      return verified
+        ? { recipientId: verified.id, notificationId: null }
+        : undefined;
     });
     if (recipient) {
-      this.realtime.emitNotificationChanged(recipient.id, {
+      this.realtime.emitNotificationChanged(recipient.recipientId, {
         kind: 'removed',
+        type: 'workspace_invitation',
+        notificationId: recipient.notificationId,
         invitationId,
       });
     }
@@ -320,6 +348,16 @@ export class InvitationsService {
   async decline(user: PublicUser, invitationId: string): Promise<void> {
     // One statement that locks one row and nothing else, so no lock order
     // to keep: a running re-send or cancel just makes it wait (or miss).
+    // The notification id is read first: deleting the invitation cascades it.
+    const [notification] = await this.db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(
+        and(
+          eq(notifications.invitationId, invitationId),
+          eq(notifications.recipientId, user.id),
+        ),
+      );
     const [deleted] = await this.db
       .delete(invitations)
       .where(
@@ -330,8 +368,12 @@ export class InvitationsService {
       )
       .returning({ id: invitations.id });
     if (!deleted) throw invitationNotFound();
+    // Always signal the other tabs, even when the invitation was created
+    // before the email was verified and has no notification row.
     this.realtime.emitNotificationChanged(user.id, {
       kind: 'removed',
+      type: 'workspace_invitation',
+      notificationId: notification?.id ?? null,
       invitationId,
     });
   }
@@ -418,8 +460,8 @@ export class InvitationsService {
     user: PublicUser,
     where: SQL | undefined,
   ): Promise<Workspace> {
-    const { workspace, invitationId } = await this.db.transaction(
-      async (tx) => {
+    const { workspace, invitationId, notificationId } =
+      await this.db.transaction(async (tx) => {
         const invitation = await takeInvitation(tx, where);
         // The throw rolls the DELETE back: the invitation stays for its owner.
         if (invitation.email !== user.email) {
@@ -431,14 +473,18 @@ export class InvitationsService {
         return {
           workspace: { ...invitation.workspace, role: invitation.role },
           invitationId: invitation.id,
+          notificationId: invitation.notificationId,
         };
-      },
-    );
+      });
     // After the commit: someone removed before and invited again gets the
     // messages of their old direct conversations on open sockets at once,
     // without reconnecting (ADR-0019).
+    // Always signal the other tabs, even when the invitation was created
+    // before the email was verified and has no notification row.
     this.realtime.emitNotificationChanged(user.id, {
       kind: 'removed',
+      type: 'workspace_invitation',
+      notificationId: notificationId ?? null,
       invitationId,
     });
     await this.conversations.joinWorkspaceRooms(user.id, workspace.id);
@@ -512,11 +558,17 @@ export class InvitationsService {
  */
 async function takeInvitation(tx: Transaction, where: SQL | undefined) {
   const [found] = await tx
-    .select({ workspaceId: invitations.workspaceId })
+    .select({ id: invitations.id, workspaceId: invitations.workspaceId })
     .from(invitations)
     .where(where);
   if (!found) throw invitationNotFound();
   const workspace = await lockWorkspace(tx, found.workspaceId);
+  // Deleting the invitation cascades its notification; remember its id for
+  // the post-commit `notification:changed` event.
+  const [notification] = await tx
+    .select({ id: notifications.id })
+    .from(notifications)
+    .where(eq(notifications.invitationId, found.id));
   const [invitation] = await tx
     .delete(invitations)
     .where(and(where, eq(invitations.workspaceId, found.workspaceId)))
@@ -527,7 +579,11 @@ async function takeInvitation(tx: Transaction, where: SQL | undefined) {
     });
   // No workspace: it was deleted, and its invitations with it.
   if (!workspace || !invitation) throw invitationNotFound();
-  return { workspace, ...invitation };
+  return {
+    workspace,
+    ...invitation,
+    notificationId: notification?.id ?? null,
+  };
 }
 
 async function addMember(

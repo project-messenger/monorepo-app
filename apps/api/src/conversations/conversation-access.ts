@@ -1,7 +1,16 @@
 import { NotFoundException } from '@nestjs/common';
-import { and, eq, isNotNull, isNull, or } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  type AnyColumn,
+} from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
 import { projectMembers } from '../projects/projects.table.js';
+import { users } from '../users/users.table.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import {
   conversationMembers,
@@ -15,24 +24,71 @@ import {
 // roles never give access to somebody else's "Избранное"). A channel needs a
 // project membership and, when it is closed, a channel membership. Every kind
 // also needs a workspace membership: leaving the workspace takes all access.
-function accessibilityFilter(userId: string) {
-  return or(
-    and(eq(conversations.kind, 'dm'), isNotNull(conversationMembers.userId)),
-    and(eq(conversations.kind, 'group'), isNotNull(conversationMembers.userId)),
-    and(
-      eq(conversations.kind, 'self'),
-      eq(conversations.ownerId, userId),
-      isNotNull(conversationMembers.userId),
-    ),
-    and(
-      eq(conversations.kind, 'channel'),
-      isNotNull(projectMembers.userId),
-      or(
-        eq(conversations.isPrivate, false),
+// `userId` may be a column for a set of users (mention validation, KAN-154).
+export function accessibilityFilter(userId: string | AnyColumn) {
+  return and(
+    isNotNull(workspaceMembers.userId),
+    or(
+      and(eq(conversations.kind, 'dm'), isNotNull(conversationMembers.userId)),
+      and(
+        eq(conversations.kind, 'group'),
         isNotNull(conversationMembers.userId),
+      ),
+      and(
+        eq(conversations.kind, 'self'),
+        eq(conversations.ownerId, userId),
+        isNotNull(conversationMembers.userId),
+      ),
+      and(
+        eq(conversations.kind, 'channel'),
+        isNotNull(projectMembers.userId),
+        or(
+          eq(conversations.isPrivate, false),
+          isNotNull(conversationMembers.userId),
+        ),
       ),
     ),
   );
+}
+
+/**
+ * Among `userIds`, the users who may read the conversation now (KAN-154):
+ * the same accessibilityFilter as findAccessibleConversation(), batch-checked
+ * for all mentioned users in one query. Missing and inaccessible users are
+ * simply absent from the answer.
+ */
+export async function findAccessibleUsers(
+  db: Database | Transaction,
+  conversationId: string,
+  userIds: readonly string[],
+): Promise<{ id: string; name: string }[]> {
+  if (userIds.length === 0) return [];
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .innerJoin(conversations, eq(conversations.id, conversationId))
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, conversations.workspaceId),
+        eq(workspaceMembers.userId, users.id),
+      ),
+    )
+    .leftJoin(
+      conversationMembers,
+      and(
+        eq(conversationMembers.conversationId, conversations.id),
+        eq(conversationMembers.userId, users.id),
+      ),
+    )
+    .leftJoin(
+      projectMembers,
+      and(
+        eq(projectMembers.projectId, conversations.projectId),
+        eq(projectMembers.userId, users.id),
+      ),
+    )
+    .where(and(inArray(users.id, userIds), accessibilityFilter(users.id)));
 }
 
 /**

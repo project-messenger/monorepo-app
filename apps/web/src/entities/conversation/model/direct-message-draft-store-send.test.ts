@@ -28,6 +28,7 @@ const sentResult: SendMessageResult = {
     changeSeq: "1",
     kind: "user",
     userId: USER_ID,
+    mentions: [],
     savedFrom: null,
     editedAt: null,
     deletedAt: null,

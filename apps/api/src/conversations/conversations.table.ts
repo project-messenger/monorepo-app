@@ -340,3 +340,48 @@ export const messages = pgTable(
     ),
   ],
 );
+
+/**
+ * The current mentions of a user message (KAN-154): one row per mentioned
+ * participant, unique by message and user. MessagesService recalculates them
+ * from the text on edit and clears them on soft delete. The unique pair
+ * `(message_id, user_id)` is the primary key and serves "mentions of a
+ * message"; the other indexes serve user and conversation lookups. Deleting
+ * the message or its conversation removes the rows.
+ */
+export const messageMentions = pgTable(
+  'message_mentions',
+  {
+    messageId: bigint('message_id', { mode: 'string' }).notNull(),
+    // Stored for conversation-scoped queries; the composite FK keeps it equal
+    // to the message's conversation.
+    conversationId: uuid('conversation_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'message_mentions_pk',
+      columns: [t.messageId, t.userId],
+    }),
+    foreignKey({
+      name: 'message_mentions_message_fk',
+      columns: [t.conversationId, t.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'message_mentions_user_id_fk',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // "Mentions of a user" and "mentions of a user in a conversation".
+    index('message_mentions_user_id_idx').on(t.userId, t.conversationId),
+    // "Mentions in a conversation".
+    index('message_mentions_conversation_id_idx').on(
+      t.conversationId,
+      t.userId,
+    ),
+  ],
+);
