@@ -19,7 +19,10 @@ export interface FakeQuery {
  * tests in test/ check it against real PostgreSQL. A spec checks what the
  * service does with the rows it gets, and what it writes.
  */
-export function fakeDatabase(answers: unknown[][]) {
+export function fakeDatabase(
+  answers: unknown[][],
+  tableAnswers: ReadonlyMap<unknown, unknown[]> = new Map(),
+) {
   const queries: FakeQuery[] = [];
   const transactions: Record<string, string>[] = [];
 
@@ -36,7 +39,7 @@ export function fakeDatabase(answers: unknown[][]) {
         get(_target, method) {
           // `await` reads `then`: that is where the statement "runs".
           if (method === 'then') {
-            answer ??= nextAnswer(kind);
+            answer ??= nextAnswer(kind, query);
             return answer.then.bind(answer);
           }
           return (first: unknown) => {
@@ -49,7 +52,12 @@ export function fakeDatabase(answers: unknown[][]) {
     return chain;
   }
 
-  function nextAnswer(kind: string): Promise<unknown[]> {
+  function nextAnswer(kind: string, query: FakeQuery): Promise<unknown[]> {
+    // A table with a fixed answer (e.g. an aggregate side table in a spec
+    // about another domain) does not consume the shared `answers` queue.
+    if (query.args.from !== undefined && tableAnswers.has(query.args.from)) {
+      return Promise.resolve(tableAnswers.get(query.args.from) ?? []);
+    }
     const next = answers.shift();
     if (!next) {
       return Promise.reject(

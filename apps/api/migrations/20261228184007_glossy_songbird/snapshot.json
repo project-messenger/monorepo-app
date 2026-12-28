@@ -1,0 +1,311 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "618e4680-133e-40d1-b3d6-63331e7d077f",
+  "prevIds": [
+    "aaae2d64-fd40-4ca9-8a37-4fe4a77e41a6"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "message_reaction_emoji"
+      ],
+      "writes": [
+        "s|enum|public.message_reaction_emoji",
+        "n|enum|public.message_reaction_emoji",
+        "e|enum|public.message_reaction_emoji",
+        "n|type|public.message_reaction_emoji"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_reactions"
+      ],
+      "writes": [
+        "s|tbl|public.message_reactions",
+        "n|tbl|public.message_reactions",
+        "e|tbl|public.message_reactions",
+        "n|rel|public.message_reactions",
+        "n|type|public.message_reactions",
+        "n|rel|public.message_reactions_pk"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.message_reaction_emoji"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "message_reactions",
+        "message_reactions_user_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.message_reactions_user_id_idx",
+        "n|idx|public.message_reactions_user_id_idx",
+        "e|idx|public.message_reactions_user_id_idx",
+        "n|rel|public.message_reactions_user_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.message_reactions",
+        "n|sch|public",
+        "n|col|public.message_reactions.user_id",
+        "n|col|public.message_reactions.conversation_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_reactions"
+      ],
+      "writes": [
+        "s|fk|public.message_reactions.message_reactions_message_fk",
+        "n|fk|public.message_reactions.message_reactions_message_fk",
+        "e|fk|public.message_reactions.message_reactions_message_fk",
+        "n|con|public.message_reactions.message_reactions_message_fk"
+      ],
+      "reads": [
+        "n|tbl|public.message_reactions",
+        "n|sch|public",
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.message_reactions.conversation_id",
+        "n|col|public.message_reactions.message_id",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id",
+        "e|uniqueness|public.messages.conversation_id.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_reactions"
+      ],
+      "writes": [
+        "s|fk|public.message_reactions.message_reactions_user_id_fk",
+        "n|fk|public.message_reactions.message_reactions_user_id_fk",
+        "e|fk|public.message_reactions.message_reactions_user_id_fk",
+        "n|con|public.message_reactions.message_reactions_user_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.message_reactions",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.message_reactions.user_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "message_reactions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "message_reaction_emoji",
+        "values": [
+          "👍",
+          "❤️",
+          "😂",
+          "🎉",
+          "👀",
+          "✅"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "message_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "conversation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "user_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "emoji",
+        "type": "message_reaction_emoji",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "message_reactions_user_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "conversation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "message_reactions_message_fk",
+        "nameExplicit": true,
+        "columns": [
+          "conversation_id",
+          "message_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "messages",
+        "columnsTo": [
+          "conversation_id",
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "message_reactions_user_id_fk",
+        "nameExplicit": true,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_reactions",
+        "name": "message_reactions_pk",
+        "columns": [
+          "message_id",
+          "user_id",
+          "emoji"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import { HttpException } from '@nestjs/common';
 import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
-import { conversations } from './conversations.table.js';
+import { conversations, messageReactions } from './conversations.table.js';
 import { MessagesService, SYNC_PAGE_SIZE } from './messages.service.js';
 
 // The database is fake (test/fake-database.ts): the lock, the snapshot and the
@@ -57,6 +57,7 @@ describe('MessagesService', () => {
       replyParticipantIds?: string[];
     } = {},
     mentions: { userId: string; name: string }[] = [],
+    reactions: { emoji: string; count: number; reactedByMe: boolean }[] = [],
   ) => ({
     id: r.id,
     conversationId: r.conversationId,
@@ -67,6 +68,7 @@ describe('MessagesService', () => {
     userId: r.userId,
     text: r.text,
     mentions: r.kind === 'user' && r.deletedAt === null ? mentions : [],
+    reactions: r.kind === 'user' && r.deletedAt === null ? reactions : [],
     savedFrom:
       r.savedFromConversationId !== null && r.savedFromMessageId !== null
         ? {
@@ -88,8 +90,14 @@ describe('MessagesService', () => {
     emitNotificationChanged: vi.fn(),
   };
   let queries: FakeQuery[];
-  function service(answers: unknown[][]) {
-    const fake = fakeDatabase(answers);
+  function service(
+    answers: unknown[][],
+    reactions: { messageId: string; userId: string; emoji: string }[] = [],
+  ) {
+    const fake = fakeDatabase(
+      answers,
+      new Map([[messageReactions, reactions]]),
+    );
     queries = fake.queries;
     rooms.emitUpdatedMessage.mockClear();
     rooms.emitNotificationChanged.mockClear();
@@ -117,6 +125,33 @@ describe('MessagesService', () => {
         ok: true,
         message: asMessage(saved),
       });
+      expect(writes()).toEqual([]);
+    });
+
+    it('carries reactor ids on a retry with reactions for per-recipient message:new', async () => {
+      const saved = row('2', { clientId });
+      const messages = service(
+        [[conversation], [saved], [], []],
+        [
+          { messageId: saved.id, userId: other, emoji: '👍' },
+          { messageId: saved.id, userId: me, emoji: '👍' },
+        ],
+      );
+
+      const result = await messages.sendWithKind(me, payload);
+
+      expect(result).toMatchObject({
+        ok: true,
+        message: asMessage(
+          saved,
+          {},
+          [],
+          [{ emoji: '👍', count: 2, reactedByMe: true }],
+        ),
+      });
+      expect(result.ok && result.reactionUsersByEmoji).toEqual(
+        new Map([['👍', new Set([other, me])]]),
+      );
       expect(writes()).toEqual([]);
     });
 
@@ -261,9 +296,10 @@ describe('MessagesService', () => {
         message: asMessage(saved),
       });
       expect(writes()).toEqual([]);
-      // Only access and the clientId lookup: the parent in the retry was not
-      // checked (and did not need to exist).
-      expect(queries).toHaveLength(2);
+      // Only access, the clientId lookup and the reaction lookup of the
+      // returned message: the parent in the retry was not checked (and did
+      // not need to exist).
+      expect(queries).toHaveLength(3);
     });
 
     it('saves the source and the source text of a copy in the self chat', async () => {
@@ -445,7 +481,7 @@ describe('MessagesService', () => {
       }
 
       function racing(answers: unknown[][], err: Error) {
-        const fake = fakeDatabase(answers);
+        const fake = fakeDatabase(answers, new Map([[messageReactions, []]]));
         Object.assign(fake.db, { transaction: () => Promise.reject(err) });
         return new MessagesService(fake.db, rooms as never);
       }
@@ -774,6 +810,7 @@ describe('MessagesService', () => {
         [],
         [],
         [],
+        [],
       ]);
 
       const message = await messages.remove(me, conversationId, current.id);
@@ -784,6 +821,7 @@ describe('MessagesService', () => {
         'update',
         'update',
         'update',
+        'delete',
       ]);
       expect(writes()[1].args.set).toEqual({
         text: '',
@@ -820,6 +858,7 @@ describe('MessagesService', () => {
         [current],
         [{ lastSeq: '4' }],
         [saved],
+        [],
         [],
         [],
       ]);
@@ -1643,6 +1682,7 @@ describe('MessagesService', () => {
         [],
         [],
         [],
+        [],
         [{ id: 'notification-1', recipientId: mentioned }],
         [{ id: mentioned, name: 'Bob' }],
       ]);
@@ -1655,6 +1695,7 @@ describe('MessagesService', () => {
         'update',
         'update',
         'update',
+        'delete',
         'delete',
         'delete',
       ]);
@@ -1922,6 +1963,299 @@ describe('MessagesService', () => {
           { userId: mentioned, name: 'Bob' },
         ]),
       ]);
+    });
+  });
+
+  describe('reactions (KAN-151)', () => {
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('adds a reaction, bumps changeSeq once and emits with reactor ids', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service(
+        [
+          [conversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+          [],
+          [],
+        ],
+        [{ messageId: current.id, userId: me, emoji: '👍' }],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message).toEqual(
+        asMessage(
+          updated,
+          {},
+          [],
+          [{ emoji: '👍', count: 1, reactedByMe: true }],
+        ),
+      );
+      expect(writes().map((query) => query.kind)).toEqual([
+        'insert',
+        'update',
+        'update',
+      ]);
+      expect(writes()[0].args.values).toEqual({
+        messageId: current.id,
+        conversationId,
+        userId: me,
+        emoji: '👍',
+      });
+      expect(writes()[1].args.set).toEqual({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+      });
+      expect(writes()[2].args.set).toEqual({ changeSeq: '4' });
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        undefined,
+        new Map([['👍', new Set([me])]]),
+      );
+    });
+
+    it('groups reactions in palette order and keeps viewer-specific reactedByMe', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service(
+        [
+          [conversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+          [],
+          [],
+        ],
+        [
+          { messageId: current.id, userId: other, emoji: '❤️' },
+          { messageId: current.id, userId: me, emoji: '👍' },
+          { messageId: current.id, userId: other, emoji: '👍' },
+        ],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message.reactions).toEqual([
+        { emoji: '👍', count: 2, reactedByMe: true },
+        { emoji: '❤️', count: 1, reactedByMe: false },
+      ]);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        undefined,
+        new Map([
+          ['❤️', new Set([other])],
+          ['👍', new Set([other, me])],
+        ]),
+      );
+    });
+
+    it('repeats an add idempotently without a new changeSeq', async () => {
+      const current = row('2', { changeSeq: '4' });
+      const messages = service(
+        [[conversation], [current], [], [], []],
+        [{ messageId: current.id, userId: me, emoji: '👍' }],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message).toEqual(
+        asMessage(
+          current,
+          {},
+          [],
+          [{ emoji: '👍', count: 1, reactedByMe: true }],
+        ),
+      );
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        undefined,
+        new Map([['👍', new Set([me])]]),
+      );
+    });
+
+    it('removes only the caller reaction and emits the updated aggregate', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service(
+        [
+          [conversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+          [],
+          [],
+        ],
+        [{ messageId: current.id, userId: other, emoji: '👍' }],
+      );
+
+      const message = await messages.removeReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message).toEqual(
+        asMessage(
+          updated,
+          {},
+          [],
+          [{ emoji: '👍', count: 1, reactedByMe: false }],
+        ),
+      );
+      expect(writes().map((query) => query.kind)).toEqual([
+        'delete',
+        'update',
+        'update',
+      ]);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        undefined,
+        new Map([['👍', new Set([other])]]),
+      );
+    });
+
+    it('repeats a remove idempotently without a new changeSeq', async () => {
+      const current = row('2', { changeSeq: '4' });
+      const messages = service([[conversation], [current], [], [], []]);
+
+      const message = await messages.removeReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message).toEqual(asMessage(current));
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      // No reactions are left: the plain room broadcast is enough.
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
+    });
+
+    it('removing the last reaction broadcasts without the personalized map', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [current],
+        [{ messageId: current.id }],
+        [{ lastSeq: '4' }],
+        [updated],
+        [],
+        [],
+      ]);
+
+      const message = await messages.removeReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message.reactions).toEqual([]);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
+    });
+
+    it('answers 404 for an inaccessible conversation or a missing message', async () => {
+      const noAccess = service([[]]);
+      expect(
+        await errorOf(noAccess.addReaction(me, conversationId, 'm-2', '👍')),
+      ).toMatchObject({ status: 404 });
+      expect(writes()).toEqual([]);
+
+      const missing = service([[conversation], []]);
+      expect(
+        await errorOf(missing.removeReaction(me, conversationId, 'm-2', '👍')),
+      ).toMatchObject({ status: 404 });
+      expect(writes()).toEqual([]);
+    });
+
+    it.each(['system', 'integration'] as const)(
+      'answers 409 for a live %s message without writing',
+      async (kind) => {
+        const messages = service([
+          [conversation],
+          [row('2', { kind, userId: null })],
+        ]);
+
+        const error = await errorOf(
+          messages.addReaction(me, conversationId, 'm-2', '👍'),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'message_not_reactable',
+        });
+        expect(writes()).toEqual([]);
+        expect(rooms.emitUpdatedMessage).not.toHaveBeenCalled();
+      },
+    );
+
+    it('answers 409 for a deleted message without writing', async () => {
+      const messages = service([
+        [conversation],
+        [row('2', { deletedAt: new Date(), text: '' })],
+      ]);
+
+      const error = await errorOf(
+        messages.removeReaction(me, conversationId, 'm-2', '👍'),
+      );
+
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'message_not_reactable',
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('also sends the event to the owner room in a self chat', async () => {
+      const current = row('2', { parentId: 'm-1' });
+      const updated = row('2', { parentId: 'm-1', changeSeq: '4' });
+      const messages = service(
+        [
+          [selfConversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+        ],
+        [{ messageId: current.id, userId: me, emoji: '✅' }],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '✅',
+      );
+
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        me,
+        new Map([['✅', new Set([me])]]),
+      );
     });
   });
 });

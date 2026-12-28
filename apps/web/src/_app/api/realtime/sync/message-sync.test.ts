@@ -41,6 +41,7 @@ function createMessage(seq: Seq): Message {
     userId,
     text: `Сообщение ${seq}`,
     mentions: [],
+    reactions: [],
     savedFrom: null,
     editedAt: null,
     deletedAt: null,

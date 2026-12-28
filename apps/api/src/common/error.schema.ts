@@ -132,6 +132,9 @@ export const ErrorCodeSchema = z
     // be deleted through the API (KAN-153). Deleting an already deleted
     // message by its author is an idempotent success.
     'message_not_deletable',
+    // 409 on adding or removing a reaction: only a live user message can have
+    // reactions; system, integration and deleted messages cannot (KAN-151).
+    'message_not_reactable',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
