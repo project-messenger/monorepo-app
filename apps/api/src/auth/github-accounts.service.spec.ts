@@ -1,8 +1,5 @@
 import { fakeDatabase } from '../../test/fake-database.js';
-import {
-  GithubAccountLinkError,
-  GithubAccountsService,
-} from './github-accounts.service.js';
+import { GithubAccountsService } from './github-accounts.service.js';
 
 const tokenColumns = {
   accessTokenEncrypted: 'v1.access',
@@ -181,7 +178,10 @@ describe('GithubAccountsService', () => {
 
     await expect(
       service.linkToUser('user-1', identity, tokenColumns),
-    ).rejects.toBeInstanceOf(GithubAccountLinkError);
+    ).rejects.toMatchObject({
+      name: 'GithubAccountLinkError',
+      reason: 'another_account_linked',
+    });
     expect(queries.map((query) => query.kind)).toEqual(['select']);
   });
 
@@ -191,8 +191,20 @@ describe('GithubAccountsService', () => {
 
     await expect(
       service.linkToUser('user-1', identity, tokenColumns),
-    ).rejects.toBeInstanceOf(GithubAccountLinkError);
+    ).rejects.toMatchObject({
+      name: 'GithubAccountLinkError',
+      reason: 'account_linked_elsewhere',
+    });
     expect(queries.map((query) => query.kind)).toEqual(['select', 'select']);
+  });
+
+  it('removes only the current user GitHub link with its tokens', async () => {
+    const { db, queries } = fakeDatabase([[]]);
+    const service = new GithubAccountsService(db);
+
+    await service.unlinkFromUser('user-1');
+
+    expect(queries.map((query) => query.kind)).toEqual(['delete']);
   });
 
   it('inserts a link with encrypted tokens for a user without a GitHub account', async () => {
@@ -218,8 +230,9 @@ describe('GithubAccountsService', () => {
     const { db } = fakeDatabase([[], [{ id: 'user-a' }], [], [], []]);
     const service = new GithubAccountsService(db);
 
-    await expect(service.findOrCreateLinked(identity)).rejects.toBeInstanceOf(
-      GithubAccountLinkError,
-    );
+    await expect(service.findOrCreateLinked(identity)).rejects.toMatchObject({
+      name: 'GithubAccountLinkError',
+      reason: 'another_account_linked',
+    });
   });
 });

@@ -149,17 +149,37 @@ describe("github account link", () => {
 
   it("не подтверждает успех OAuth без текущей привязки аккаунта", () => {
     expect(
-      githubAccountResultForViewer("connected", { githubLogin: null }),
+      githubAccountResultForViewer("connected", {
+        githubLogin: null,
+        hasPassword: true,
+      }),
     ).toBeNull();
     expect(
-      githubAccountResultForViewer("connected", { githubLogin: "octocat" }),
+      githubAccountResultForViewer("connected", {
+        githubLogin: "octocat",
+        hasPassword: true,
+      }),
     ).toEqual({ text: "GitHub-аккаунт подключён.", variant: "success" });
     expect(
-      githubAccountResultForViewer("access_denied", { githubLogin: null }),
+      githubAccountResultForViewer("access_denied", {
+        githubLogin: null,
+        hasPassword: true,
+      }),
     ).toEqual({
       text: "Подключение GitHub отменено: доступ не предоставлен.",
       variant: "destructive",
     });
+  });
+
+  it("показывает понятные ошибки конфликта привязки GitHub", () => {
+    expect(githubAccountResultMessage("account_linked_elsewhere")).toBe(
+      "Этот GitHub-аккаунт уже привязан к другому пользователю. Отвяжите его в том аккаунте или подключите другой GitHub.",
+    );
+    expect(githubAccountResultMessage("another_account_linked")).toBe(
+      "К вашему профилю уже привязан другой GitHub-аккаунт. Сначала отвяжите его, затем подключите новый.",
+    );
+    expect(githubResultVariant("account_linked_elsewhere")).toBe("destructive");
+    expect(githubResultVariant("another_account_linked")).toBe("destructive");
   });
 
   it("сохраняет ID установки в returnTo страницы настроек", () => {

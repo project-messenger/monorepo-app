@@ -17,6 +17,7 @@ import { findProjectMemberAccess } from '../projects/project-access.js';
 import { projects } from '../projects/projects.table.js';
 import { ProjectRoomsService } from '../realtime/project-rooms.js';
 import { tasks, taskStatuses } from '../tasks/tasks.table.js';
+import { users } from '../users/users.table.js';
 import { lockMembership } from '../workspaces/workspace-locks.js';
 import {
   githubAlreadyConnected,
@@ -195,6 +196,11 @@ export class GithubConnectionsService {
     projectId: string,
   ): Promise<GithubSettings> {
     await requireProjectAdmin(this.db, userId, workspaceId, projectId);
+    const [user] = await this.db
+      .select({ passwordHash: users.passwordHash })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
     const [account] = await this.db
       .select({
         login: userGithubAccounts.login,
@@ -221,7 +227,7 @@ export class GithubConnectionsService {
     return {
       configured: this.integration.isConfigured(),
       installUrl: this.integration.installUrl(),
-      viewer: { githubLogin },
+      viewer: { githubLogin, hasPassword: user?.passwordHash != null },
       connection: connection ? toConnection(connection) : null,
     };
   }

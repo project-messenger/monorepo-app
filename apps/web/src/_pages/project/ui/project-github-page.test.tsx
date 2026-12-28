@@ -129,7 +129,7 @@ function settings(overrides: Record<string, unknown> = {}) {
   return {
     configured: true,
     installUrl: "https://github.com/apps/messenger-test/installations/new",
-    viewer: { githubLogin: "octocat" },
+    viewer: { githubLogin: "octocat", hasPassword: true },
     connection: null,
     ...overrides,
   };
@@ -204,7 +204,7 @@ describe("ProjectPage GitHub settings", () => {
             settings({
               configured: false,
               installUrl: null,
-              viewer: { githubLogin: null },
+              viewer: { githubLogin: null, hasPassword: true },
             }),
           ),
       ),
@@ -232,7 +232,10 @@ describe("ProjectPage GitHub settings", () => {
       ),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
-        () => HttpResponse.json(settings({ viewer: { githubLogin: null } })),
+        () =>
+          HttpResponse.json(
+            settings({ viewer: { githubLogin: null, hasPassword: true } }),
+          ),
       ),
       http.get(installationsPath(), () => {
         installationRequests += 1;
@@ -753,7 +756,10 @@ describe("ProjectPage GitHub settings", () => {
       ),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
-        () => HttpResponse.json(settings({ viewer: { githubLogin: null } })),
+        () =>
+          HttpResponse.json(
+            settings({ viewer: { githubLogin: null, hasPassword: true } }),
+          ),
       ),
       http.get(installationsPath(), () => HttpResponse.json(installations)),
     );

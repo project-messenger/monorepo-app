@@ -13,6 +13,11 @@ export const GithubViewer = zod.object({
     .describe(
       "GitHub login linked to the current user, or `null` when none is linked.",
     ),
+  hasPassword: zod
+    .boolean()
+    .describe(
+      "Whether the current user has a password. A GitHub-only account without a password can still unlink GitHub; the UI warns that after signing out the password can be set through email recovery.",
+    ),
 });
 
 export type GithubViewer = zod.input<typeof GithubViewer>;

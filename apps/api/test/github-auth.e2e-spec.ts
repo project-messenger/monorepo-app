@@ -120,6 +120,44 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
   let db: Database;
   const emails: string[] = [];
 
+  async function createSessionUser(prefix: string) {
+    const email = newEmail(prefix);
+    const [user] = await db
+      .insert(users)
+      .values({
+        email,
+        name: `${prefix} user`,
+        passwordHash: `hash-${randomUUID()}`,
+        emailVerifiedAt: new Date(),
+      })
+      .returning({ id: users.id });
+    const issued = await app.get(SessionService).create(user.id);
+    return {
+      id: user.id,
+      email,
+      cookie: issued.cookie.split(';')[0],
+    };
+  }
+
+  async function startLink(sessionCookieHeader: string, returnTo: string) {
+    const started = await http()
+      .get('/api/auth/github/link')
+      .query({ returnTo })
+      .set('Cookie', sessionCookieHeader)
+      .expect(302);
+    const authorize = new URL(started.headers.location);
+    const state = authorize.searchParams.get('state');
+    expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const stateCookie = (started.get('Set-Cookie') ?? []).find((cookie) =>
+      cookie.startsWith(`${GITHUB_LINK_OAUTH_STATE_COOKIE}=`),
+    );
+    if (!stateCookie) throw new Error('The link route set no state cookie');
+    return {
+      state: state as string,
+      stateCookiePair: stateCookie.split(';')[0],
+    };
+  }
+
   async function createApp() {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       // The production cost (logN 17) is ~100 ms per check; tests don't need it.
@@ -446,6 +484,124 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(calls[1].init.headers).toMatchObject({
       Authorization: `Bearer ${ACCESS_TOKEN}`,
     });
+  });
+
+  it('unlinks the current user GitHub account, keeps the session and leaves other users links', async () => {
+    const current = await createSessionUser('unlink-current');
+    const other = await createSessionUser('unlink-other');
+    const githubId = String(uniqueGithubId());
+    const otherGithubId = String(uniqueGithubId());
+    await db.insert(userGithubAccounts).values([
+      { userId: current.id, githubId, login: 'current-github' },
+      { userId: other.id, githubId: otherGithubId, login: 'other-github' },
+    ]);
+
+    const unlinked = await http()
+      .delete('/api/auth/github/link')
+      .set('Cookie', current.cookie)
+      .expect(204);
+    expect(unlinked.text).not.toContain('current-github');
+    expect(unlinked.text).not.toContain(githubId);
+
+    const me = await http()
+      .get('/api/auth/me')
+      .set('Cookie', current.cookie)
+      .expect(200);
+    expect(me.body).toMatchObject({ id: current.id, email: current.email });
+
+    const currentRows = await db
+      .select({ userId: userGithubAccounts.userId })
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, current.id));
+    expect(currentRows).toEqual([]);
+    const otherRows = await db
+      .select({
+        userId: userGithubAccounts.userId,
+        githubId: userGithubAccounts.githubId,
+      })
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, other.id));
+    expect(otherRows).toEqual([{ userId: other.id, githubId: otherGithubId }]);
+
+    // Repeating the request is idempotent.
+    await http()
+      .delete('/api/auth/github/link')
+      .set('Cookie', current.cookie)
+      .expect(204);
+  });
+
+  it('returns account_linked_elsewhere when the GitHub account belongs to another user', async () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const owner = await createSessionUser('link-owner');
+    const current = await createSessionUser('link-current');
+    const linkedGithubId = uniqueGithubId();
+    await db.insert(userGithubAccounts).values({
+      userId: owner.id,
+      githubId: String(linkedGithubId),
+      login: 'owner-github',
+    });
+    mockGithub({
+      profile: {
+        id: linkedGithubId,
+        login: 'owner-github',
+        name: 'Owner',
+      },
+    });
+    const started = await startLink(current.cookie, '/settings/github');
+
+    const response = await http()
+      .get('/api/auth/github/link/callback')
+      .query({ code: CODE, state: started.state })
+      .set('Cookie', `${current.cookie}; ${started.stateCookiePair}`)
+      .expect(302);
+
+    expect(response.headers.location).toBe(
+      `${FRONTEND}/settings/github?github=account_linked_elsewhere`,
+    );
+    const currentRows = await db
+      .select({ userId: userGithubAccounts.userId })
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, current.id));
+    expect(currentRows).toEqual([]);
+  });
+
+  it('returns another_account_linked when the current user already has another GitHub account', async () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const current = await createSessionUser('link-has-other');
+    const existingGithubId = uniqueGithubId();
+    await db.insert(userGithubAccounts).values({
+      userId: current.id,
+      githubId: String(existingGithubId),
+      login: 'old-github',
+    });
+    mockGithub({
+      profile: {
+        id: uniqueGithubId(),
+        login: 'new-github',
+        name: 'New GitHub',
+      },
+    });
+    const started = await startLink(current.cookie, '/settings/github');
+
+    const response = await http()
+      .get('/api/auth/github/link/callback')
+      .query({ code: CODE, state: started.state })
+      .set('Cookie', `${current.cookie}; ${started.stateCookiePair}`)
+      .expect(302);
+
+    expect(response.headers.location).toBe(
+      `${FRONTEND}/settings/github?github=another_account_linked`,
+    );
+    const rows = await db
+      .select({
+        githubId: userGithubAccounts.githubId,
+        login: userGithubAccounts.login,
+      })
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, current.id));
+    expect(rows).toEqual([
+      { githubId: String(existingGithubId), login: 'old-github' },
+    ]);
   });
 
   it('first sign-in creates a verified passwordless user and starts a session', async () => {

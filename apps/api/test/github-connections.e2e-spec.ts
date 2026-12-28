@@ -267,7 +267,7 @@ describe('Project GitHub connection (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(settings.body).toEqual({
       configured: true,
       installUrl: 'https://github.com/apps/messenger-test/installations/new',
-      viewer: { githubLogin: 'octocat' },
+      viewer: { githubLogin: 'octocat', hasPassword: true },
       connection: null,
     });
 

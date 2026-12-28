@@ -12,6 +12,7 @@ import type {
 } from "@/shared/api";
 import {
   getGithubControllerFindSettingsQueryKey,
+  useGithubAuthLinkControllerUnlink,
   useGithubControllerCreateConnection,
   useGithubControllerRemoveConnection,
   useGithubControllerUpdateConnection,
@@ -129,4 +130,47 @@ function useGithubDisconnect(workspaceId: string, projectId: string) {
   return { disconnect, isPending: mutation.isPending };
 }
 
-export { useGithubConnect, useGithubUpdate, useGithubDisconnect };
+function useGithubUnlinkAccount(workspaceId: string, projectId: string) {
+  const queryClient = useQueryClient();
+  const queryKey = getGithubControllerFindSettingsQueryKey(
+    workspaceId,
+    projectId,
+  );
+  const mutation = useGithubAuthLinkControllerUnlink({
+    mutation: {
+      onSuccess: () => {
+        // Сначала фиксируем результат в кэше: даже если последующий GET
+        // настроек упадёт, экран сразу покажет аккаунт отвязанным.
+        queryClient.setQueryData<GithubSettings>(queryKey, (settings) =>
+          settings === undefined
+            ? settings
+            : {
+                ...settings,
+                viewer: { ...settings.viewer, githubLogin: null },
+              },
+        );
+        void queryClient.invalidateQueries({ queryKey });
+      },
+    },
+  });
+
+  const unlink = async () => {
+    try {
+      await mutation.mutateAsync();
+      toast.success("GitHub-аккаунт отключён");
+      return true;
+    } catch (error) {
+      toast.error(githubSettingsErrorMessage(error));
+      return false;
+    }
+  };
+
+  return { unlink, isPending: mutation.isPending };
+}
+
+export {
+  useGithubConnect,
+  useGithubUpdate,
+  useGithubDisconnect,
+  useGithubUnlinkAccount,
+};

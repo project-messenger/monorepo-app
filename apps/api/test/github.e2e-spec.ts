@@ -499,6 +499,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     ['delete', '/api/workspaces/x/projects/x/tasks/x/pull-requests/x'],
     ['get', '/api/auth/github/link'],
     ['get', '/api/auth/github/link/callback'],
+    ['delete', '/api/auth/github/link'],
   ] as const)('%s %s answers 401 without a session', async (method, path) => {
     await request(app.getHttpServer())[method](path).expect(401);
   });
@@ -537,7 +538,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(settings.body).toEqual({
       configured: true,
       installUrl: 'https://github.com/apps/messenger-test/installations/new',
-      viewer: { githubLogin: 'octocat' },
+      viewer: { githubLogin: 'octocat', hasPassword: true },
       connection: null,
     });
     const installations = await signedIn()
@@ -552,6 +553,42 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     ]);
     const me = await signedIn().get('/api/auth/me').expect(200);
     expect(me.body.id).toBe(adminId);
+  });
+
+  it('unlinking a GitHub account keeps the project connection and the session', async () => {
+    const project = await createProject();
+    await linkGithub(adminCookie, defaultHandlerWithRepos());
+    mockGithub(defaultHandlerWithRepos());
+    const created = await signedIn()
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+
+    const unlinked = await signedIn()
+      .delete('/api/auth/github/link')
+      .expect(204);
+    expect(unlinked.text).toBe('');
+    const rows = await db
+      .select({ userId: userGithubAccounts.userId })
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, adminId));
+    expect(rows).toEqual([]);
+
+    const me = await signedIn().get('/api/auth/me').expect(200);
+    expect(me.body.id).toBe(adminId);
+    const settings = await signedIn().get(project.github).expect(200);
+    expect(settings.body).toMatchObject({
+      viewer: { githubLogin: null, hasPassword: true },
+      connection: { id: created.body.id },
+    });
+    const installations = await signedIn()
+      .get(`${project.github}/installations`)
+      .expect(403);
+    expect(installations.body.errorCode).toBe('github_authorization_required');
   });
 
   it('lists installation repositories, connects one, updates and disconnects it', async () => {
@@ -789,7 +826,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       tokenUpdatedAt: null,
     });
     const settings = await signedIn().get(project.github).expect(200);
-    expect(settings.body.viewer).toEqual({ githubLogin: null });
+    expect(settings.body.viewer).toEqual({
+      githubLogin: null,
+      hasPassword: true,
+    });
   });
 
   it('refreshes only once when two requests find the same expired access token', async () => {
@@ -2340,7 +2380,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       const after = await signedIn(revocationUser.cookie)
         .get(project.github)
         .expect(200);
-      expect(after.body.viewer).toEqual({ githubLogin: null });
+      expect(after.body.viewer).toEqual({
+        githubLogin: null,
+        hasPassword: true,
+      });
     });
 
     it('refuses manual linking of an archived task', async () => {

@@ -9,9 +9,15 @@ import type { GithubIdentity } from './github-oauth.js';
 import type { GithubStoredTokenColumns } from './github-token-cipher.js';
 import { userGithubAccounts } from './user-github-accounts.table.js';
 
-/** The GitHub account cannot be attached to this user (another one is linked). */
+export type GithubAccountLinkErrorReason =
+  'account_linked_elsewhere' | 'another_account_linked' | 'link_failed';
+
+/** The GitHub account cannot be attached to this user. */
 export class GithubAccountLinkError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly reason: GithubAccountLinkErrorReason = 'link_failed',
+  ) {
     super(message);
     this.name = 'GithubAccountLinkError';
   }
@@ -104,6 +110,7 @@ export class GithubAccountsService {
         }
         throw new GithubAccountLinkError(
           'This user already has another GitHub account linked',
+          'another_account_linked',
         );
       });
     } catch (error) {
@@ -135,6 +142,7 @@ export class GithubAccountsService {
         if (byUser.githubId !== identity.githubId) {
           throw new GithubAccountLinkError(
             'This user already has another GitHub account linked',
+            'another_account_linked',
           );
         }
         await this.db
@@ -151,6 +159,7 @@ export class GithubAccountsService {
       if (byGithub) {
         throw new GithubAccountLinkError(
           'This GitHub account is already linked to another user',
+          'account_linked_elsewhere',
         );
       }
       await this.db.insert(userGithubAccounts).values({
@@ -161,14 +170,31 @@ export class GithubAccountsService {
       });
     } catch (error) {
       if (error instanceof GithubAccountLinkError) throw error;
-      if (
-        isUniqueViolation(error, 'user_github_accounts_user_id_unique') ||
-        isUniqueViolation(error, 'user_github_accounts_github_id_unique')
-      ) {
-        throw new GithubAccountLinkError('GitHub account could not be linked');
+      if (isUniqueViolation(error, 'user_github_accounts_user_id_unique')) {
+        throw new GithubAccountLinkError(
+          'This user already has another GitHub account linked',
+          'another_account_linked',
+        );
+      }
+      if (isUniqueViolation(error, 'user_github_accounts_github_id_unique')) {
+        throw new GithubAccountLinkError(
+          'This GitHub account is already linked to another user',
+          'account_linked_elsewhere',
+        );
       }
       throw error;
     }
+  }
+
+  /**
+   * Removes the user's GitHub link with its stored tokens (KAN-156). The
+   * GitHub account becomes free to link to another user; repeating the call
+   * when there is no link does nothing.
+   */
+  async unlinkFromUser(userId: string): Promise<void> {
+    await this.db
+      .delete(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, userId));
   }
 
   private async findByGithubId(

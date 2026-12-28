@@ -132,7 +132,7 @@ export const githubStoryConnection: GithubConnection = {
 export const githubStorySettings: GithubSettings = {
   configured: true,
   installUrl: "https://github.com/apps/messenger-test/installations/new",
-  viewer: { githubLogin: "octocat" },
+  viewer: { githubLogin: "octocat", hasPassword: true },
   connection: githubStoryConnection,
 };
 

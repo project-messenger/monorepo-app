@@ -155,6 +155,11 @@ export const GithubViewerSchema = z
       .describe(
         'GitHub login linked to the current user, or `null` when none is linked.',
       ),
+    hasPassword: z
+      .boolean()
+      .describe(
+        'Whether the current user has a password. A GitHub-only account without a password can still unlink GitHub; the UI warns that after signing out the password can be set through email recovery.',
+      ),
   })
   .meta({ id: 'GithubViewer' });
 export type GithubViewer = z.infer<typeof GithubViewerSchema>;

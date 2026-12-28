@@ -27,6 +27,14 @@ export const GITHUB_SETTINGS_TEXTS = {
     "Подключение аккаунта станет доступно после настройки GitHub App на сервере.",
   accountLinkLabel: "Подключить GitHub",
   reconnectAccountLabel: "Подключить GitHub заново",
+  unlinkAccountLabel: "Отключить GitHub-аккаунт",
+  unlinkAccountConfirmTitle: "Отключить GitHub-аккаунт?",
+  unlinkAccountConfirmDescription:
+    "Личный GitHub-аккаунт будет отвязан от вашего профиля, сохранённые токены GitHub удалятся. Подключение репозитория проекта, вебхуки и уведомления продолжат работать.",
+  unlinkAccountPasswordlessWarning:
+    "У вашего аккаунта нет пароля: вы входите только через GitHub. Текущая сессия останется, но после выхода задайте пароль через восстановление по email, чтобы снова войти.",
+  unlinkAccountConfirmLabel: "Отключить",
+  unlinkAccountPendingLabel: "Отключаем…",
   installTitle: "Установите GitHub App",
   installDescription:
     "Установите приложение на нужный аккаунт или организацию, затем вернитесь сюда — установка появится в списке.",
@@ -87,6 +95,10 @@ const GITHUB_RESULT_MESSAGES: Record<string, string> = {
   connected: "GitHub-аккаунт подключён.",
   access_denied: "Подключение GitHub отменено: доступ не предоставлен.",
   oauth_failed: "Не удалось подключить GitHub-аккаунт. Попробуйте ещё раз.",
+  account_linked_elsewhere:
+    "Этот GitHub-аккаунт уже привязан к другому пользователю. Отвяжите его в том аккаунте или подключите другой GitHub.",
+  another_account_linked:
+    "К вашему профилю уже привязан другой GitHub-аккаунт. Сначала отвяжите его, затем подключите новый.",
 };
 
 export function githubAccountResultMessage(

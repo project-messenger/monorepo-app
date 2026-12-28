@@ -196,7 +196,8 @@ flowchart TD
     A["Кнопка «Подключить GitHub» в настройках"] -->|"GET /api/auth/github/link?returnTo=/path"| B["302 на GitHub"]
     B -->|"GET /api/auth/github/link/callback"| C{"Ответ"}
     C -->|"302 {WEB}{returnTo}?github=connected"| OK(["GitHub подключён"])
-    C -->|"302 {WEB}{returnTo}?github=access_denied или oauth_failed"| E["Показать ошибку; сессия прежняя"]
+    C -->|"302 {WEB}{returnTo}?github=access_denied, account_linked_elsewhere, another_account_linked или oauth_failed"| E["Показать ошибку; сессия прежняя"]
+    D["Кнопка «Отключить GitHub-аккаунт» + подтверждение"] -->|"DELETE /api/auth/github/link"| U["204; GitHub-аккаунт и токены удалены, сессия остаётся"]
 ```
 
 - Кнопка — обычная ссылка на `{API}/api/auth/github/link?returnTo=/путь` (нужна активная сессия), а не `fetch`:
@@ -204,9 +205,17 @@ flowchart TD
   заменяет на `/`.
 - Успех: редирект на `{WEB}{returnTo}?github=connected`. К текущему пользователю привязывается GitHub-аккаунт,
   сессия не меняется.
-- Ошибки: `{WEB}{returnTo}?github=...`, где `access_denied` — человек отказался на GitHub, `oauth_failed` — GitHub
-  не настроен или недоступен, не подтверждён `state`, не выданы токены или аккаунт уже привязан иначе. Сессия
-  остаётся прежней.
+- Ошибки: `{WEB}{returnTo}?github=...`, где `access_denied` — человек отказался на GitHub,
+  `account_linked_elsewhere` — этот GitHub-аккаунт уже привязан к другому пользователю, `another_account_linked` — у
+  текущего пользователя уже привязан другой GitHub-аккаунт, `oauth_failed` — GitHub не настроен или недоступен, не
+  подтверждён `state`, не выданы токены или не удалось сохранить привязку. Сессия остаётся прежней. Поток входа
+  (`/login?error=...`) не меняется: там конфликт привязки по-прежнему `oauth_failed`.
+- Отвязка (KAN-156): кнопка «Отключить GitHub-аккаунт» в карточке GitHub открывает подтверждение и вызывает
+  `DELETE /api/auth/github/link` (`204`, идемпотентно). Удаляется только строка `user_github_accounts` текущего
+  пользователя с зашифрованными токенами; в GitHub токен не отзывается, подключение репозитория проекта, вебхуки и
+  уведомления продолжают работать. Сессия остаётся, поэтому отвязать GitHub может и пользователь без пароля — UI
+  предупреждает, что после выхода пароль задаётся через восстановление по email. Заменить GitHub в один шаг нельзя:
+  сначала явно отвязать, затем подключить другой.
 
 Зачем нужна привязка и как устроены state, токены и их обновление на бэкенде — [ADR-0027](./adr/0027-github-integration.md#токены-пользователей);
 настройка GitHub App — [README API](../apps/api/README.md#github-интеграция-kan-139).
