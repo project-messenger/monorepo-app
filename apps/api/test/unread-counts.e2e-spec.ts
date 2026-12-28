@@ -12,7 +12,11 @@ import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
 import { MessagesService } from './../src/conversations/messages.service.js';
-import { conversationMembers } from './../src/conversations/conversations.table.js';
+import {
+  conversationMembers,
+  conversations,
+  messages,
+} from './../src/conversations/conversations.table.js';
 import type { Database, Transaction } from './../src/database/database.js';
 import { projectMembers } from './../src/projects/projects.table.js';
 import { users } from './../src/users/users.table.js';
@@ -350,6 +354,64 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
         if (released) return;
         released = true;
         allowRelease();
+        await transaction;
+      },
+    };
+  }
+
+  /**
+   * Mimics an in-flight message send: holds the conversation row lock after
+   * incrementing last_seq and inserting the message, until `release()`.
+   */
+  async function holdConversationSend(
+    conversationId: string,
+    userId: string,
+    text: string,
+  ) {
+    let locked!: (info: { pid: number; seq: string }) => void;
+    let allowCommit!: () => void;
+    const ready = new Promise<{ pid: number; seq: string }>((resolve) => {
+      locked = resolve;
+    });
+    const mayCommit = new Promise<void>((resolve) => {
+      allowCommit = resolve;
+    });
+    const transaction = db.transaction(async (tx) => {
+      const rows = (await tx.execute(
+        sql`select pg_backend_pid() as pid`,
+        'objects',
+      )) as { pid: number }[];
+      const [conversation] = await tx
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(eq(conversations.id, conversationId))
+        .for('update');
+      if (!conversation) throw new Error('Conversation not found');
+      const [updated] = await tx
+        .update(conversations)
+        .set({ lastSeq: sql`${conversations.lastSeq} + 1` })
+        .where(eq(conversations.id, conversationId))
+        .returning({ lastSeq: conversations.lastSeq });
+      await tx.insert(messages).values({
+        conversationId,
+        kind: 'user',
+        userId,
+        clientId: randomUUID(),
+        seq: updated.lastSeq,
+        changeSeq: updated.lastSeq,
+        text,
+      });
+      locked({ pid: rows[0].pid, seq: updated.lastSeq });
+      await mayCommit;
+    });
+    const info = await ready;
+    let released = false;
+    return {
+      ...info,
+      async release() {
+        if (released) return;
+        released = true;
+        allowCommit();
         await transaction;
       },
     };
@@ -1051,6 +1113,35 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
       expect(bobTab.received('conversation:read_updated')).toHaveLength(2);
     });
 
+    it('makes adding a project member wait for an in-flight message so the message is not unread', async () => {
+      const { projectId, defaultChannelId } =
+        await createProjectWithDefaultChannel([]);
+      const inFlight = await holdConversationSend(
+        defaultChannelId,
+        owner.id,
+        'in flight',
+      );
+      let added: Promise<{ status: number }> | undefined;
+      try {
+        added = http(owner)
+          .post(`/api/workspaces/${workspaceId}/projects/${projectId}/members`)
+          .send({ userId: bob.id, role: 'developer' })
+          .then((response) => response);
+        await waitForBlockedBy(inFlight.pid);
+        await inFlight.release();
+        expect((await added).status).toBe(201);
+        expect(await channel(bob, projectId, defaultChannelId)).toMatchObject({
+          lastReadSeq: inFlight.seq,
+          unreadCount: 0,
+          mentionCount: 0,
+          firstUnreadSeq: null,
+        });
+      } finally {
+        await inFlight.release();
+        await ignoreFailure(added);
+      }
+    });
+
     it('treats an open-channel member without a membership row as having read up to the current lastSeq until markRead persists the row', async () => {
       const { projectId, defaultChannelId } =
         await createProjectWithDefaultChannel([
@@ -1266,7 +1357,10 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
         // lock held outside the read mark.
         await waitForBlockedBy(inserter.pid, 2);
         await inserter.release();
-        expect((await mark).status).toBe(200);
+        // The mark commits before removal starts waiting on its lock, but the
+        // fresh read after the commit may already run after removal commits:
+        // then access is gone and 404 is the correct answer.
+        expect([200, 404]).toContain((await mark).status);
         expect((await removal).status).toBe(204);
         expect(await channelMemberRows(defaultChannelId, ann.id)).toEqual([]);
       } finally {

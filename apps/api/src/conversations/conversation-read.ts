@@ -132,8 +132,11 @@ export async function loadConversationReadStates(
 /**
  * The conversation's current last_seq as a scalar subquery, for a new member
  * insert in the same statement: the member starts with the current counter
- * and does not get the history as unread (KAN-150).
+ * and does not get the history as unread (KAN-150). The row is locked FOR
+ * UPDATE while reading the counter, so a message send in progress (which
+ * locks the same row before incrementing last_seq) commits first and the new
+ * member starts at the new counter instead of getting that message as unread.
  */
 export function conversationLastReadSeqSubquery(conversationId: string) {
-  return sql<string>`(select ${conversations.lastSeq} from ${conversations} where ${conversations.id} = ${conversationId})`;
+  return sql<string>`(select ${conversations.lastSeq} from ${conversations} where ${conversations.id} = ${conversationId} for update)`;
 }

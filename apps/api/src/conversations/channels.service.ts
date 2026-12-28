@@ -800,7 +800,11 @@ export class ChannelsService implements OnModuleDestroy {
                         eq(conversations.isPrivate, false),
                         isNull(conversationMembers.userId),
                       ),
-                    ),
+                    )
+                    // Lock the channel row while taking its last_seq, so an
+                    // in-flight message send commits first and is not
+                    // immediately unread for the new member (KAN-150).
+                    .for('update', { of: conversations }),
                 )
                 .onConflictDoNothing();
               if (created.length === 0) return [];
@@ -889,7 +893,10 @@ export class ChannelsService implements OnModuleDestroy {
           eq(conversations.kind, 'channel'),
           eq(conversations.isPrivate, false),
         ),
-      );
+      )
+      // Each insert locks its channel row while reading last_seq; keep the
+      // lock order deterministic (KAN-150).
+      .orderBy(asc(conversations.id));
     if (channels.length === 0) return [];
     await tx
       .insert(conversationMembers)

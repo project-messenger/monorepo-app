@@ -1331,6 +1331,7 @@ describe('ChannelsService', () => {
         const { sql: text, params } = dialect.sqlToQuery(value.lastReadSeq);
         expect(text).toContain('select');
         expect(text).toContain('last_seq');
+        expect(text).toMatch(/for update/i);
         expect(params).toContain(value.conversationId);
       }
     });
