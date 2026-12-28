@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { sessionQueryKey, type User } from "@/shared/api";
@@ -134,17 +133,18 @@ export function setSessionNeedsVerification(
   notify(state);
 }
 
-/** Subscribe React providers and guards to the in-memory session coordinator. */
-export function useSessionCoordinatorRevision(
+/** Subscribe to changes in the in-memory session coordinator. */
+export function subscribeSessionCoordinator(
+  queryClient: QueryClient,
+  listener: () => void,
+): () => void {
+  const state = stateFor(queryClient);
+  state.listeners.add(listener);
+  return () => state.listeners.delete(listener);
+}
+
+export function getSessionCoordinatorRevision(
   queryClient: QueryClient,
 ): number {
-  const state = stateFor(queryClient);
-  return useSyncExternalStore(
-    (listener) => {
-      state.listeners.add(listener);
-      return () => state.listeners.delete(listener);
-    },
-    () => state.revision,
-    () => 0,
-  );
+  return stateFor(queryClient).revision;
 }

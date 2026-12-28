@@ -20,8 +20,8 @@ import {
   sessionNeedsVerification,
   setSessionNeedsVerification,
   setSessionOwnerId,
-  useSessionCoordinatorRevision,
 } from "../model/session-version";
+import { useSessionCoordinatorRevision } from "../model/use-session-coordinator-revision";
 import {
   ensureDirectMessageDraftStoreHydrated,
   setDirectMessageDraftOwner,
