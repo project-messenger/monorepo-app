@@ -43,7 +43,7 @@ function accountHandlers(viewer: GithubViewer) {
 }
 
 function accountLoader(viewer: GithubViewer) {
-  return createMswLoader(...accountHandlers(viewer));
+  return createMswLoader(() => accountHandlers(viewer));
 }
 
 const meta = {
