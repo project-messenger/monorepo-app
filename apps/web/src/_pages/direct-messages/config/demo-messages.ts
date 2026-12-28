@@ -50,7 +50,6 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
       isMentioned: true,
       reactionCount: 2,
       replyCount: 3,
-      isThreadSelected: true,
     },
   },
   {
@@ -69,22 +68,6 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
 
 /** Демонстрационные данные ветки обсуждения. */
 const THREAD_DEMO_ENTRIES: MessageListEntry[] = [
-  {
-    type: "message",
-    id: "thread-message-1",
-    item: {
-      authorName: "Максим Волков",
-      message: {
-        text: "@Анна, в сайдбаре непрочитанные лички подсвечиваем бейджем. Ветка — только для участников диалога.",
-        createdAt: "2026-11-29T09:08:00.000Z",
-      },
-    },
-  },
-  {
-    type: "thread-replies",
-    id: "thread-replies-1",
-    count: 3,
-  },
   {
     type: "message",
     id: "thread-message-2",
