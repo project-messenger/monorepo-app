@@ -391,6 +391,21 @@ export class ConversationsService {
           requested > BigInt(conversation.lastSeq)
             ? conversation.lastSeq
             : requested.toString();
+        // Lock the workspace membership shared, so removing the user from the
+        // workspace waits for this transaction; if the removal committed
+        // first, the mark is not written and the request answers 404 instead
+        // of saving a mark the user can no longer use (KAN-150).
+        const [workspaceMember] = await tx
+          .select({ userId: workspaceMembers.userId })
+          .from(workspaceMembers)
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, conversation.workspaceId),
+              eq(workspaceMembers.userId, userId),
+            ),
+          )
+          .for('share');
+        if (!workspaceMember) throw conversationNotFound();
         const membership = and(
           eq(conversationMembers.conversationId, conversationId),
           eq(conversationMembers.userId, userId),
@@ -421,22 +436,11 @@ export class ConversationsService {
           ) {
             throw conversationNotFound();
           }
-          // Lock the workspace and project membership rows shared, so a
-          // concurrent removal from the workspace or the project waits until
-          // this transaction commits and then removes the new row; if the
-          // removal committed first, the locks find no row and the request
-          // answers 404 instead of restoring a stale membership (KAN-150).
-          const [workspaceMember] = await tx
-            .select({ userId: workspaceMembers.userId })
-            .from(workspaceMembers)
-            .where(
-              and(
-                eq(workspaceMembers.workspaceId, conversation.workspaceId),
-                eq(workspaceMembers.userId, userId),
-              ),
-            )
-            .for('share');
-          if (!workspaceMember) throw conversationNotFound();
+          // Lock the project membership row shared, so a concurrent removal
+          // from the project waits until this transaction commits and then
+          // removes the new row; if the removal committed first, the lock
+          // finds no row and the request answers 404 instead of restoring a
+          // stale membership (KAN-150).
           const [projectMember] = await tx
             .select({ userId: projectMembers.userId })
             .from(projectMembers)

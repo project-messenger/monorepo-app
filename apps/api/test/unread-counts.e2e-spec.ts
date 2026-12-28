@@ -815,6 +815,45 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
       expect(annTab.received('conversation:read_updated')).toEqual([]);
     });
 
+    it('does not save a read mark when workspace removal commits during the request', async () => {
+      const opened = await openDm(ann, owner);
+      const annTab = await socketOf(ann, second);
+      const message = await sent(annTab, opened.id, 'before removal');
+      const removal = await lockMembership(
+        workspaceId,
+        ann.id,
+        'update',
+        async (tx) => {
+          await tx
+            .delete(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.workspaceId, workspaceId),
+                eq(workspaceMembers.userId, ann.id),
+              ),
+            );
+        },
+      );
+      let request: Promise<number> | undefined;
+      try {
+        request = markRead(ann, opened.id, message.seq, second).then(
+          (response) => response.status,
+        );
+        // The initial access check saw the row; the mark then waits on the
+        // workspace membership lock until the removal commits.
+        await waitForBlockedBy(removal.pid);
+        await removal.release();
+        expect(await request).toBe(404);
+        expect(await channelMemberRows(opened.id, ann.id)).toEqual([
+          { lastReadSeq: '0' },
+        ]);
+        expect(annTab.received('conversation:read_updated')).toEqual([]);
+      } finally {
+        await removal.release();
+        await ignoreFailure(request);
+      }
+    });
+
     it('keeps a self chat at zero unread for the owner’s own messages and emits read updates to the owner’s room', async () => {
       const self = await openSelfChat(owner);
       expect(self).toMatchObject({

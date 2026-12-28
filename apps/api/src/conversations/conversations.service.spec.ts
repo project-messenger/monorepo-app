@@ -506,6 +506,7 @@ describe('ConversationsService', () => {
       };
       const conversations = service([
         [accessibleDm],
+        [{ userId: me }],
         [{ lastReadSeq: '2' }],
         [{ lastReadSeq: '7' }],
         [stateRow],
@@ -515,8 +516,9 @@ describe('ConversationsService', () => {
       const state = await conversations.markRead(me, 'c-1', '99');
 
       expect(state).toEqual(stateRow);
-      expect(queries[1].args.for).toBe('update');
-      expect(queries[2].args.set).toMatchObject({
+      expect(queries[1].args.for).toBe('share');
+      expect(queries[2].args.for).toBe('update');
+      expect(queries[3].args.set).toMatchObject({
         lastReadSeq: expect.anything(),
       });
       expect(rooms.emitConversationReadUpdated).toHaveBeenCalledWith(
@@ -535,6 +537,7 @@ describe('ConversationsService', () => {
       };
       const conversations = service([
         [accessibleDm],
+        [{ userId: me }],
         [{ lastReadSeq: '2' }],
         [{ lastReadSeq: '2' }],
         [stateRow],
@@ -567,8 +570,8 @@ describe('ConversationsService', () => {
       };
       const conversations = service([
         [openChannel],
-        [],
         [{ userId: me }],
+        [],
         [{ userId: me }],
         [{ lastReadSeq: '9' }],
         [stateRow],
@@ -602,8 +605,8 @@ describe('ConversationsService', () => {
       };
       const conversations = service([
         [openChannel],
-        [],
         [{ userId: me }],
+        [],
         [{ userId: me }],
         [],
         [{ lastReadSeq: '2' }],
@@ -633,7 +636,7 @@ describe('ConversationsService', () => {
         dmUserB: null,
         memberLastReadSeq: null,
       };
-      const conversations = service([[openChannel], [], []]);
+      const conversations = service([[openChannel], []]);
 
       expect(await statusOf(conversations.markRead(me, 'c-1', '7'))).toBe(404);
       expect(writes()).toEqual([]);
@@ -651,7 +654,7 @@ describe('ConversationsService', () => {
         dmUserB: null,
         memberLastReadSeq: null,
       };
-      const conversations = service([[openChannel], [], [{ userId: me }], []]);
+      const conversations = service([[openChannel], [{ userId: me }], [], []]);
 
       expect(await statusOf(conversations.markRead(me, 'c-1', '7'))).toBe(404);
       expect(writes()).toEqual([]);
@@ -669,6 +672,7 @@ describe('ConversationsService', () => {
       // No answer for the fresh read after commit: it rejects and is caught.
       const conversations = service([
         [accessibleDm],
+        [{ userId: me }],
         [{ lastReadSeq: '2' }],
         [{ lastReadSeq: '7' }],
         [stateRow],
@@ -693,6 +697,7 @@ describe('ConversationsService', () => {
       };
       const conversations = service([
         [accessibleDm],
+        [{ userId: me }],
         [{ lastReadSeq: '2' }],
         [{ lastReadSeq: '7' }],
         [stateRow],
@@ -700,6 +705,14 @@ describe('ConversationsService', () => {
       ]);
 
       expect(await statusOf(conversations.markRead(me, 'c-1', '99'))).toBe(404);
+      expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 without writing when workspace removal commits before the mark lock', async () => {
+      const conversations = service([[accessibleDm], []]);
+
+      expect(await statusOf(conversations.markRead(me, 'c-1', '99'))).toBe(404);
+      expect(writes()).toEqual([]);
       expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
     });
   });

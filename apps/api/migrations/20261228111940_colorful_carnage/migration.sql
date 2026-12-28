@@ -12,13 +12,17 @@ WHERE "conversations"."id" = "conversation_members"."conversation_id";--> statem
 -- a rolling deploy: after the migration it still inserts members without
 -- last_read_seq, which would otherwise get the default 0 and see old history
 -- as unread. An explicit non-zero mark (all current inserts) is left as is.
+-- The conversation row is locked while reading last_seq, so a concurrent
+-- send commits first and its message is not immediately unread for the new
+-- member (the same lock as conversationLastReadSeqSubquery()).
 CREATE FUNCTION "conversation_members_set_last_read_seq"() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW."last_read_seq" = 0 THEN
     SELECT "last_seq" INTO NEW."last_read_seq"
     FROM "conversations"
-    WHERE "id" = NEW."conversation_id";
+    WHERE "id" = NEW."conversation_id"
+    FOR UPDATE;
   END IF;
   RETURN NEW;
 END;
