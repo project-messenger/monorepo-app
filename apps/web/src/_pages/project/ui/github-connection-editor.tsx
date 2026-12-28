@@ -110,7 +110,10 @@ function GithubConnectionEditor(props: GithubConnectionEditorProps) {
   }
 
   async function confirmDisconnect() {
-    const ok = await disconnect();
+    const ok = await disconnect({
+      expectedConnectionId: connection.id,
+      expectedVersion: connection.version,
+    });
     if (ok) setDisconnectOpen(false);
   }
 

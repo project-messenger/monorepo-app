@@ -6,6 +6,11 @@
  */
 import * as zod from "zod";
 
+export const githubConnectionIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const githubConnectionVersionMax = 9007199254740991;
+
 export const githubConnectionRepositoryIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
@@ -32,6 +37,19 @@ export const githubConnectionUpdatedAtRegExp = new RegExp(
 );
 
 export const GithubConnection = zod.object({
+  id: zod
+    .uuid()
+    .regex(githubConnectionIdRegExp)
+    .describe(
+      "Id of this connection. Pass it as `expectedConnectionId` to PATCH or DELETE so a stale form cannot change or remove a replacement connection.",
+    ),
+  version: zod
+    .int()
+    .min(1)
+    .max(githubConnectionVersionMax)
+    .describe(
+      "Optimistic concurrency version. Pass it as `expectedVersion` to PATCH or DELETE; the server answers 409 github_connection_conflict if the connection has changed.",
+    ),
   repository: zod.object({
     id: zod
       .string()

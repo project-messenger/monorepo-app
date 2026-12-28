@@ -1,0 +1,76 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "b9c4716f-3449-42f2-9bc8-de2a1508bc09",
+  "prevIds": [
+    "bd2b690a-0fb7-4588-90d5-6d88b03fec1b"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "github_connections",
+        "version"
+      ],
+      "writes": [
+        "s|col|public.github_connections.version",
+        "n|col|public.github_connections.version",
+        "e|col|public.github_connections.version"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_connections"
+      ],
+      "writes": [
+        "s|ck|public.github_connections.github_connections_version_positive",
+        "n|ck|public.github_connections.github_connections_version_positive",
+        "e|ck|public.github_connections.github_connections_version_positive",
+        "n|con|public.github_connections.github_connections_version_positive"
+      ],
+      "reads": [
+        "n|tbl|public.github_connections",
+        "n|sch|public",
+        "n|col|public.github_connections.version"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "version",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "1",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "github_connections",
+        "name": "github_connections_version_positive",
+        "value": "\"version\" > 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

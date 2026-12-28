@@ -25,6 +25,7 @@ import type {
   CreateGithubConnectionRequest,
   ErrorResponse,
   GithubConnection,
+  GithubControllerRemoveConnectionParams,
   GithubInstallation,
   GithubRepository,
   GithubSettings,
@@ -951,19 +952,36 @@ export const useGithubControllerUpdateConnection = <
 export const getGithubControllerRemoveConnectionUrl = (
   id: string,
   projectId: string,
+  params: GithubControllerRemoveConnectionParams,
 ) => {
-  return `/api/workspaces/${id}/projects/${projectId}/github/connection`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/workspaces/${id}/projects/${projectId}/github/connection?${stringifiedParams}`
+    : `/api/workspaces/${id}/projects/${projectId}/github/connection`;
 };
 
 export const githubControllerRemoveConnection = async (
   id: string,
   projectId: string,
+  params: GithubControllerRemoveConnectionParams,
   options?: Parameters<typeof apiFetch>[1],
 ): Promise<void> => {
-  return apiFetch<void>(getGithubControllerRemoveConnectionUrl(id, projectId), {
-    ...options,
-    method: "DELETE",
-  });
+  return apiFetch<void>(
+    getGithubControllerRemoveConnectionUrl(id, projectId, params),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
 };
 
 export const getGithubControllerRemoveConnectionMutationKey = () =>
@@ -999,9 +1017,14 @@ export const getGithubControllerRemoveConnectionMutationOptions = <
     Awaited<ReturnType<typeof githubControllerRemoveConnection>>,
     GithubControllerRemoveConnectionMutationVariables
   > = (props) => {
-    const { id, projectId } = props ?? {};
+    const { id, projectId, params } = props ?? {};
 
-    return githubControllerRemoveConnection(id, projectId, requestOptions);
+    return githubControllerRemoveConnection(
+      id,
+      projectId,
+      params,
+      requestOptions,
+    );
   };
 
   return { mutationFn, ...mutationOptions };
@@ -1017,6 +1040,7 @@ export type GithubControllerRemoveConnectionMutationError = ErrorType<
 export type GithubControllerRemoveConnectionMutationVariables = {
   id: string;
   projectId: string;
+  params: GithubControllerRemoveConnectionParams;
 };
 
 export const useGithubControllerRemoveConnection = <

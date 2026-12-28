@@ -1,34 +1,53 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  Message,
-  MessageError,
-  MessageKind,
-  SendMessageAck,
-  SendMessagePayload,
-  SyncMessagesAck,
-  SyncMessagesPayload,
+import {
+  extractMentionUserIds,
+  type Message,
+  type MessageError,
+  type MessageKind,
+  type MessageMention,
+  type NotificationChanged,
+  type SendMessageAck,
+  type SendMessagePayload,
+  type SyncMessagesAck,
+  type SyncMessagesPayload,
 } from '@app/shared';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
+import type { ValidationErrorResponse } from '../common/error.schema.js';
 import type { Database, Transaction } from '../database/database.js';
 import { withDeadlockRetry } from '../database/deadlock-retry.js';
 import {
   isForeignKeyViolation,
   isUniqueViolation,
 } from '../database/constraint-violation.js';
+import { notifications } from '../notifications/notifications.table.js';
+import { RealtimeRooms } from '../realtime/realtime-rooms.js';
+import { tasks } from '../tasks/tasks.table.js';
+import { users } from '../users/users.table.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import {
   conversationNotFound,
   findAccessibleConversation,
   findAccessibleMessage,
+  findAccessibleUsers,
 } from './conversation-access.js';
 import type {
   ConversationKind,
   MessageHistoryQuery,
   MessagePage,
 } from './conversations.schema.js';
-import { conversations, messages } from './conversations.table.js';
+import {
+  conversations,
+  messageMentions,
+  messages,
+} from './conversations.table.js';
 
 /** Most messages in one `message:sync` answer. */
 export const SYNC_PAGE_SIZE = 100;
@@ -55,6 +74,8 @@ const messageColumns = {
   kind: messages.kind,
   userId: messages.userId,
   text: messages.text,
+  editedAt: messages.editedAt,
+  deletedAt: messages.deletedAt,
   savedFromConversationId: messages.savedFromConversationId,
   savedFromMessageId: messages.savedFromMessageId,
   parentId: messages.parentId,
@@ -70,6 +91,8 @@ type MessageRow = {
   kind: MessageKind;
   userId: string | null;
   text: string;
+  editedAt: Date | null;
+  deletedAt: Date | null;
   savedFromConversationId: string | null;
   savedFromMessageId: string | null;
   parentId: string | null;
@@ -81,6 +104,18 @@ interface ThreadSummary {
   replyCount: number;
   lastReplyAt: Date | null;
   replyParticipantIds: string[];
+}
+
+/** A `notification:changed` event to send after the transaction commits. */
+interface MentionNotificationChange {
+  userId: string;
+  change: NotificationChanged;
+}
+
+/** A mentioned user with their current display name. */
+interface ResolvedMention {
+  id: string;
+  name: string;
 }
 
 const EMPTY_THREAD_SUMMARY: ThreadSummary = {
@@ -103,7 +138,10 @@ const SNAPSHOT = {
  */
 @Injectable()
 export class MessagesService {
-  constructor(@InjectDrizzle() private readonly db: Database) {}
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly rooms: RealtimeRooms,
+  ) {}
 
   /**
    * Saves a message, or returns the one saved with the same `clientId`
@@ -131,12 +169,21 @@ export class MessagesService {
     userId: string,
     payload: SendMessagePayload,
   ): Promise<SendMessageResult> {
+    let notificationChanges: MentionNotificationChange[] = [];
     try {
-      return await withDeadlockRetry(() =>
-        this.db.transaction((tx) =>
-          this.sendInTransaction(tx, userId, payload),
-        ),
+      const result = await withDeadlockRetry(() =>
+        this.db.transaction(async (tx) => {
+          notificationChanges = [];
+          return this.sendInTransaction(
+            tx,
+            userId,
+            payload,
+            notificationChanges,
+          );
+        }),
       );
+      this.emitNotificationChanges(notificationChanges);
+      return result;
     } catch (err) {
       // The source of a saved copy was deleted between the check and the
       // INSERT: the FK points nowhere, so the copy cannot be saved. The text
@@ -206,6 +253,390 @@ export class MessagesService {
   }
 
   /**
+   * Edits the author's live user message (KAN-148, KAN-154). Access,
+   * authorship, kind and state are checked after the conversation row lock,
+   * so concurrent edits and deletes are serialized in commit order. Takes the
+   * next conversation number for `changeSeq`, keeps `seq`, `createdAt`,
+   * `parentId` and `savedFrom`, and emits `message:updated` after the commit.
+   * A read-only DM still allows the author to edit their own message.
+   *
+   * Mentions are recalculated from the new text against stored rows in the
+   * same transaction: mentioned users must be participants with access to the
+   * conversation (a saved copy in a self chat keeps its stored mentions
+   * without re-checking access and never notifies). Removed mentions
+   * delete their notifications, new mentions create notifications, and both
+   * emit `notification:changed` after commit (removed only to recipients who
+   * still have access).
+   */
+  async edit(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    text: string,
+  ): Promise<Message> {
+    let notificationChanges: MentionNotificationChange[] = [];
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        notificationChanges = [];
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+          { lock: true },
+        );
+        if (!conversation) throw conversationNotFound();
+        const current = await this.findMessageInConversation(
+          tx,
+          conversationId,
+          messageId,
+        );
+        if (!current) throw messageNotFound();
+        if (current.kind !== 'user') throw messageNotEditable();
+        if (current.userId !== userId) throw messageNotAuthor();
+        if (current.deletedAt !== null) throw messageNotEditable();
+
+        const storedMentionIds = await this.loadMessageMentionIds(
+          tx,
+          messageId,
+        );
+        const storedMentionSet = new Set(storedMentionIds);
+        // A saved copy in a self chat may keep its stored mentions without
+        // access to the self chat (they came from the source conversation).
+        // The savedFrom link is cleared when the source is deleted, but the
+        // stored rows remain, so the exception uses stored rows rather than
+        // savedFrom or tokens re-parsed from the text. New tokens are still
+        // checked against the self chat, which only the owner can access.
+        const preservedMentionIds =
+          conversation.kind === 'self' && storedMentionIds.length > 0
+            ? storedMentionSet
+            : undefined;
+        // Tokens already in the edited message without stored rows (legacy
+        // messages or copies of legacy messages) must not block editing when
+        // their user is unknown or inaccessible: they stay literal text
+        // without mention rows, names or notifications. Accessible ones are
+        // resolved as usual, and newly added tokens are always validated.
+        const literalMentionIds = new Set(
+          extractMentionUserIds(current.text).filter(
+            (id) => !storedMentionSet.has(id),
+          ),
+        );
+        const resolvedMentions = await this.resolveMentions(
+          tx,
+          conversationId,
+          text,
+          preservedMentionIds,
+          literalMentionIds,
+        );
+        if (resolvedMentions === null) throw invalidMentionsError();
+        const newMentionSet = new Set(resolvedMentions.map(({ id }) => id));
+        const removedMentionIds = storedMentionIds.filter(
+          (id) => !newMentionSet.has(id),
+        );
+        const addedMentionIds = resolvedMentions
+          .map(({ id }) => id)
+          .filter((id) => !storedMentionSet.has(id));
+
+        const [{ lastSeq }] = await tx
+          .update(conversations)
+          .set({ lastSeq: sql`${conversations.lastSeq} + 1` })
+          .where(eq(conversations.id, conversationId))
+          .returning({ lastSeq: conversations.lastSeq });
+        const [row] = await tx
+          .update(messages)
+          .set({
+            text,
+            editedAt: sql`clock_timestamp()`,
+            changeSeq: lastSeq,
+          })
+          .where(
+            and(
+              eq(messages.id, messageId),
+              eq(messages.conversationId, conversationId),
+            ),
+          )
+          .returning(messageColumns);
+        if (!row) throw messageNotFound();
+
+        if (removedMentionIds.length > 0) {
+          await tx
+            .delete(messageMentions)
+            .where(
+              and(
+                eq(messageMentions.messageId, messageId),
+                inArray(messageMentions.userId, removedMentionIds),
+              ),
+            );
+        }
+        if (addedMentionIds.length > 0) {
+          await tx
+            .insert(messageMentions)
+            .values(
+              addedMentionIds.map((mentionedUserId) => ({
+                messageId,
+                conversationId,
+                userId: mentionedUserId,
+              })),
+            )
+            .onConflictDoNothing();
+        }
+
+        if (conversation.kind !== 'self') {
+          const removedRecipients = removedMentionIds.filter(
+            (id) => id !== userId,
+          );
+          if (removedRecipients.length > 0) {
+            const deletedNotifications = await tx
+              .delete(notifications)
+              .where(
+                and(
+                  eq(notifications.type, 'mention'),
+                  eq(notifications.messageId, messageId),
+                  inArray(notifications.recipientId, removedRecipients),
+                ),
+              )
+              .returning({
+                id: notifications.id,
+                recipientId: notifications.recipientId,
+              });
+            if (deletedNotifications.length > 0) {
+              // Do not signal a recipient who already lost access to the
+              // conversation: their notification is hidden from GET, and a
+              // later event must not reveal activity in a closed channel.
+              const accessibleRecipients = await this.accessibleRecipients(
+                tx,
+                conversationId,
+                deletedNotifications.map(
+                  (notification) => notification.recipientId,
+                ),
+              );
+              for (const notification of deletedNotifications) {
+                if (!accessibleRecipients.has(notification.recipientId)) {
+                  continue;
+                }
+                notificationChanges.push({
+                  userId: notification.recipientId,
+                  change: {
+                    kind: 'removed',
+                    type: 'mention',
+                    notificationId: notification.id,
+                    conversationId,
+                    messageId,
+                  },
+                });
+              }
+            }
+          }
+          const addedRecipients = addedMentionIds.filter((id) => id !== userId);
+          if (addedRecipients.length > 0) {
+            const createdNotifications = await tx
+              .insert(notifications)
+              .values(
+                addedRecipients.map((recipientId) => ({
+                  recipientId,
+                  type: 'mention' as const,
+                  conversationId,
+                  messageId,
+                  actorId: userId,
+                })),
+              )
+              .onConflictDoNothing()
+              .returning({
+                id: notifications.id,
+                recipientId: notifications.recipientId,
+              });
+            for (const notification of createdNotifications) {
+              notificationChanges.push({
+                userId: notification.recipientId,
+                change: {
+                  kind: 'created',
+                  type: 'mention',
+                  notificationId: notification.id,
+                  conversationId,
+                  messageId,
+                },
+              });
+            }
+          }
+        }
+
+        const mentionList = toMentionList(resolvedMentions);
+        return {
+          message: await this.withThreadSummary(tx, row, mentionList),
+          conversationKind: conversation.kind,
+        };
+      }),
+    );
+    this.rooms.emitUpdatedMessage(
+      result.message,
+      result.conversationKind === 'self' ? userId : undefined,
+    );
+    this.emitNotificationChanges(notificationChanges);
+    return result.message;
+  }
+
+  /**
+   * Soft-deletes the author's user message (KAN-153, ADR-0011): the row stays
+   * with empty text, `deletedAt` set, the same `seq` and a new `changeSeq`;
+   * there is no restore. Repeating the delete by the author returns the same
+   * tombstone without a new counter number and re-emits `message:updated`
+   * with the same `changeSeq` (like a repeated send): clients ignore an
+   * equal `changeSeq`, and a retry can recover a missed broadcast. Soft
+   * delete does not fire physical-delete actions, so it clears saved copies'
+   * `savedFrom` links (the existing trigger gives each copy a new `changeSeq`
+   * and its conversation a new counter number) and task sources in the same
+   * transaction. Mentions and their notification rows are cleared here too
+   * (KAN-154), emitting `notification:changed` with `removed` after commit;
+   * reactions, pins, unread counters and other message-linked data added
+   * later must be cleared here too.
+   */
+  async remove(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<Message> {
+    let notificationChanges: MentionNotificationChange[] = [];
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        notificationChanges = [];
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+          { lock: true },
+        );
+        if (!conversation) throw conversationNotFound();
+        const current = await this.findMessageInConversation(
+          tx,
+          conversationId,
+          messageId,
+        );
+        if (!current) throw messageNotFound();
+        if (current.kind !== 'user') throw messageNotDeletable();
+        if (current.userId !== userId) throw messageNotAuthor();
+        if (current.deletedAt !== null) {
+          return {
+            message: await this.withThreadSummary(tx, current, []),
+            conversationKind: conversation.kind,
+          };
+        }
+        const hadMentions = extractMentionUserIds(current.text).length > 0;
+
+        const [{ lastSeq }] = await tx
+          .update(conversations)
+          .set({ lastSeq: sql`${conversations.lastSeq} + 1` })
+          .where(eq(conversations.id, conversationId))
+          .returning({ lastSeq: conversations.lastSeq });
+        const [row] = await tx
+          .update(messages)
+          .set({
+            text: '',
+            deletedAt: sql`clock_timestamp()`,
+            changeSeq: lastSeq,
+          })
+          .where(
+            and(
+              eq(messages.id, messageId),
+              eq(messages.conversationId, conversationId),
+            ),
+          )
+          .returning(messageColumns);
+        if (!row) throw messageNotFound();
+
+        await tx
+          .update(messages)
+          .set({ savedFromConversationId: null, savedFromMessageId: null })
+          .where(
+            and(
+              eq(messages.savedFromConversationId, conversationId),
+              eq(messages.savedFromMessageId, messageId),
+            ),
+          );
+        await tx
+          .update(tasks)
+          .set({ sourceConversationId: null, sourceMessageId: null })
+          .where(
+            and(
+              eq(tasks.sourceConversationId, conversationId),
+              eq(tasks.sourceMessageId, messageId),
+            ),
+          );
+        if (hadMentions) {
+          await tx
+            .delete(messageMentions)
+            .where(eq(messageMentions.messageId, messageId));
+          const removedNotifications = await tx
+            .delete(notifications)
+            .where(
+              and(
+                eq(notifications.type, 'mention'),
+                eq(notifications.messageId, messageId),
+              ),
+            )
+            .returning({
+              id: notifications.id,
+              recipientId: notifications.recipientId,
+            });
+          if (removedNotifications.length > 0) {
+            // Recipients who lost access to the conversation get no removed
+            // event: the notification is already hidden from them.
+            const accessibleRecipients = await this.accessibleRecipients(
+              tx,
+              conversationId,
+              removedNotifications.map(
+                (notification) => notification.recipientId,
+              ),
+            );
+            for (const notification of removedNotifications) {
+              if (!accessibleRecipients.has(notification.recipientId)) continue;
+              notificationChanges.push({
+                userId: notification.recipientId,
+                change: {
+                  kind: 'removed',
+                  type: 'mention',
+                  notificationId: notification.id,
+                  conversationId,
+                  messageId,
+                },
+              });
+            }
+          }
+        }
+
+        return {
+          message: await this.withThreadSummary(tx, row, []),
+          conversationKind: conversation.kind,
+        };
+      }),
+    );
+    this.rooms.emitUpdatedMessage(
+      result.message,
+      result.conversationKind === 'self' ? userId : undefined,
+    );
+    this.emitNotificationChanges(notificationChanges);
+    return result.message;
+  }
+
+  /**
+   * Whether the user may announce typing in the conversation (KAN-142): the
+   * same rules as sending a message — the user is in the conversation and
+   * still in its workspace, and a DM is not read-only because the other
+   * person left the workspace. Read-only: no lock and no writes. Throws only
+   * when the database fails.
+   */
+  async checkTypingAccess(
+    userId: string,
+    conversationId: string,
+  ): Promise<boolean> {
+    const conversation = await findAccessibleConversation(
+      this.db,
+      userId,
+      conversationId,
+    );
+    if (!conversation) return false;
+    return this.canWriteConversation(this.db, conversation, userId);
+  }
+
+  /**
    * Writes a system message inside the caller's transaction (KAN-106): the
    * server chooses the text, the author is none. The caller broadcasts it as
    * `message:new` after the commit (`RealtimeRooms.emitNewMessage`).
@@ -268,6 +699,7 @@ export class MessagesService {
             eq(messages.id, parentId),
             eq(messages.conversationId, conversationId),
             isNull(messages.parentId),
+            isNull(messages.deletedAt),
             inArray(messages.kind, ['user', 'integration']),
           ),
         )
@@ -383,12 +815,13 @@ export class MessagesService {
         .orderBy(desc(messages.seq))
         .limit(limit + 1);
       return {
-        // A reply has no thread of its own: toMessage() fills the empty
-        // summary (0, null, []).
-        messages: rows
-          .slice(0, limit)
-          .reverse()
-          .map((row) => toMessage(row)),
+        // A reply has no thread of its own: the empty summary (0, null, [])
+        // stays, while mentions are loaded for the page.
+        messages: await this.withThreadSummaries(
+          tx,
+          conversationId,
+          rows.slice(0, limit).reverse(),
+        ),
         hasMore: rows.length > limit,
         lastChangeSeq: conversation.lastSeq,
       };
@@ -399,14 +832,17 @@ export class MessagesService {
     tx: Transaction,
     userId: string,
     { conversationId, clientId, text, savedFrom, parentId }: SendMessagePayload,
+    notificationChanges: MentionNotificationChange[],
   ): Promise<SendMessageResult> {
     // Saving a copy is allowed only in the personal self chat (KAN-108). The
-    // source message is checked and locked FOR KEY SHARE before the self chat
-    // row: deleting the source clears existing copies and its trigger updates
-    // the copy conversation's counter, so locking the self chat first would
-    // let a deletion and a copy send wait for each other. The stored columns
-    // stay generic, so forwarding can allow other target kinds later.
+    // source message is checked and locked FOR SHARE (blocking physical and
+    // soft deletion) before the self chat row: deleting the source clears
+    // existing copies and its trigger updates the copy conversation's
+    // counter, so locking the self chat first would let a deletion and a copy
+    // send wait for each other. The stored columns stay generic, so
+    // forwarding can allow other target kinds later.
     let savedText: string | undefined;
+    let savedMentions: ResolvedMention[] | undefined;
     if (savedFrom) {
       const target = await findAccessibleConversation(
         tx,
@@ -418,14 +854,15 @@ export class MessagesService {
         return { ok: false, error: 'invalid_payload' };
       }
       // Access to the source and its message are checked in one statement,
-      // against one snapshot, and locked FOR KEY SHARE before the target: a
-      // concurrent source deletion finishes first (its ON DELETE SET NULL and
-      // trigger update wait for nothing here), then this check finds no row
-      // and answers not_found. It also cannot copy a message that became
-      // visible only after access to the source was revoked (READ COMMITTED
-      // would give a second SELECT a newer snapshot). The copy's text comes
-      // from the source row, not from the client payload, so the server
-      // guarantees the saved copy matches the original.
+      // against one snapshot, and locked FOR SHARE before the target: a
+      // concurrent physical or soft source deletion waits for this copy (its
+      // trigger update waits for nothing here) or finishes first, after which
+      // this check re-reads `deleted_at` and answers not_found. It also cannot
+      // copy a message that became visible only after access to the source
+      // was revoked (READ COMMITTED would give a second SELECT a newer
+      // snapshot). The copy's text comes from the source row, not from the
+      // client payload, so the server guarantees the saved copy matches the
+      // original.
       const sourceMessage = await findAccessibleMessage(
         tx,
         userId,
@@ -442,6 +879,11 @@ export class MessagesService {
         );
       }
       savedText = sourceMessage.text;
+      savedMentions = await this.loadStoredMentions(
+        tx,
+        sourceMessage.id,
+        sourceMessage.text,
+      );
     }
 
     // Locked first: sends to one conversation take numbers one at a time, in
@@ -474,6 +916,7 @@ export class MessagesService {
             eq(messages.id, parentId),
             eq(messages.conversationId, conversationId),
             isNull(messages.parentId),
+            isNull(messages.deletedAt),
             inArray(messages.kind, ['user', 'integration']),
           ),
         );
@@ -481,22 +924,23 @@ export class MessagesService {
     }
 
     // A direct conversation is read-only once the other person has left the
-    // workspace (ADR-0019).
-    const otherId =
-      conversation.dmUserA === userId
-        ? conversation.dmUserB
-        : conversation.dmUserA;
-    if (otherId !== null) {
-      const [other] = await tx
-        .select({ userId: workspaceMembers.userId })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, conversation.workspaceId),
-            eq(workspaceMembers.userId, otherId),
-          ),
-        );
-      if (!other) return { ok: false, error: 'read_only' };
+    // workspace (ADR-0019). Checked before mentions: a mention of the removed
+    // participant must still answer read_only, not invalid_payload.
+    if (!(await this.canWriteConversation(tx, conversation, userId))) {
+      return { ok: false, error: 'read_only' };
+    }
+
+    // Mentions (KAN-154): only participants with access to this conversation
+    // may be mentioned. A saved copy takes the source message's stored mention
+    // rows, not tokens re-parsed from its text (legacy messages without rows
+    // keep mentions []), without re-checking access and without notifying
+    // anyone. A rejected mention leaves the conversation counter untouched.
+    const messageText = savedText ?? text;
+    const resolvedMentions =
+      savedMentions ??
+      (await this.resolveMentions(tx, conversationId, messageText));
+    if (resolvedMentions === null) {
+      return { ok: false, error: 'invalid_payload' };
     }
 
     // `clock_timestamp()`, not `now()`: `now()` is when the transaction
@@ -521,7 +965,7 @@ export class MessagesService {
         clientId,
         seq: lastSeq,
         changeSeq: lastSeq,
-        text: savedText ?? text,
+        text: messageText,
         savedFromConversationId: savedFrom?.conversationId ?? null,
         savedFromMessageId: savedFrom?.messageId ?? null,
         parentId: parentId ?? null,
@@ -529,9 +973,62 @@ export class MessagesService {
         createdAt: lastMessageAt ?? undefined,
       })
       .returning(messageColumns);
+
+    if (resolvedMentions.length > 0) {
+      await tx
+        .insert(messageMentions)
+        .values(
+          resolvedMentions.map(({ id: mentionedUserId }) => ({
+            messageId: row.id,
+            conversationId,
+            userId: mentionedUserId,
+          })),
+        )
+        .onConflictDoNothing();
+    }
+    if (savedFrom === undefined && resolvedMentions.length > 0) {
+      const recipients = resolvedMentions
+        .map(({ id }) => id)
+        .filter((id) => id !== userId);
+      if (recipients.length > 0) {
+        const createdNotifications = await tx
+          .insert(notifications)
+          .values(
+            recipients.map((recipientId) => ({
+              recipientId,
+              type: 'mention' as const,
+              conversationId,
+              messageId: row.id,
+              actorId: userId,
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({
+            id: notifications.id,
+            recipientId: notifications.recipientId,
+          });
+        for (const notification of createdNotifications) {
+          notificationChanges.push({
+            userId: notification.recipientId,
+            change: {
+              kind: 'created',
+              type: 'mention',
+              notificationId: notification.id,
+              conversationId,
+              messageId: row.id,
+            },
+          });
+        }
+      }
+    }
+
     return {
       ok: true,
-      message: toMessage(row),
+      message: toMessage(
+        row,
+        EMPTY_THREAD_SUMMARY,
+        toMentionList(resolvedMentions),
+      ),
       conversationKind: conversation.kind,
     };
   }
@@ -562,6 +1059,37 @@ export class MessagesService {
       : { ok: false, error: 'not_found' };
   }
 
+  /**
+   * Whether the user may write in the conversation: a DM is read-only once
+   * the other person has left the workspace (ADR-0019); other kinds have no
+   * such check.
+   */
+  private async canWriteConversation(
+    db: Database | Transaction,
+    conversation: {
+      workspaceId: string;
+      dmUserA: string | null;
+      dmUserB: string | null;
+    },
+    userId: string,
+  ): Promise<boolean> {
+    const otherId =
+      conversation.dmUserA === userId
+        ? conversation.dmUserB
+        : conversation.dmUserA;
+    if (otherId === null) return true;
+    const [other] = await db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, conversation.workspaceId),
+          eq(workspaceMembers.userId, otherId),
+        ),
+      );
+    return other !== undefined;
+  }
+
   private async conversationKindOf(
     db: Database,
     conversationId: string,
@@ -571,6 +1099,24 @@ export class MessagesService {
       .from(conversations)
       .where(eq(conversations.id, conversationId));
     return row?.kind ?? null;
+  }
+
+  private async findMessageInConversation(
+    db: Database | Transaction,
+    conversationId: string,
+    messageId: string,
+  ): Promise<MessageRow | undefined> {
+    const [row] = await db
+      .select(messageColumns)
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          eq(messages.id, messageId),
+        ),
+      )
+      .limit(1);
+    return row;
   }
 
   /**
@@ -606,27 +1152,187 @@ export class MessagesService {
     };
   }
 
-  private async withThreadSummary(
-    db: Database | Transaction,
-    row: MessageRow,
-  ): Promise<Message> {
-    const [message] = await this.withThreadSummaries(db, row.conversationId, [
-      row,
-    ]);
-    return message ?? toMessage(row);
+  private emitNotificationChanges(
+    changes: readonly MentionNotificationChange[],
+  ): void {
+    for (const { userId, change } of changes) {
+      this.rooms.emitNotificationChanged(userId, change);
+    }
   }
 
   /**
-   * Adds the thread summary to root user and integration messages (KAN-123,
-   * KAN-140): two batched queries for the whole page, in the caller's
-   * snapshot. A reply has the empty summary; a system root cannot have
-   * replies.
+   * Resolves `<@userId>` tokens to users with current names in text order.
+   * Every mentioned user must exist and be able to read the conversation now
+   * (the same rule as conversation-access.ts), except ids in `preservedIds`:
+   * stored mentions of a saved copy in a self chat stay without re-checking
+   * conversation access (only existing users are kept). Ids in `literalIds`
+   * that are not accessible are left as literal text without becoming
+   * mentions. `null` means at least one token names an unknown or inaccessible
+   * user and is not an allowed literal token.
+   */
+  private async resolveMentions(
+    db: Database | Transaction,
+    conversationId: string,
+    text: string,
+    preservedIds?: ReadonlySet<string>,
+    literalIds?: ReadonlySet<string>,
+  ): Promise<ResolvedMention[] | null> {
+    const ids = extractMentionUserIds(text);
+    if (ids.length === 0) return [];
+    const accessibleIds = ids.filter((id) => !preservedIds?.has(id));
+    const found = await findAccessibleUsers(db, conversationId, accessibleIds);
+    const preservedInText = ids.filter((id) => preservedIds?.has(id));
+    if (preservedInText.length > 0) {
+      found.push(
+        ...(await db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .where(inArray(users.id, preservedInText))),
+      );
+    }
+    const byId = new Map(found.map((user) => [user.id, user]));
+    const resolved: ResolvedMention[] = [];
+    for (const id of ids) {
+      const user = byId.get(id);
+      if (!user) {
+        if (preservedIds?.has(id) || literalIds?.has(id)) continue;
+        return null;
+      }
+      resolved.push(user);
+    }
+    return resolved;
+  }
+
+  /** Among `recipientIds`, those who may still read the conversation. */
+  private async accessibleRecipients(
+    db: Database | Transaction,
+    conversationId: string,
+    recipientIds: readonly string[],
+  ): Promise<Set<string>> {
+    const found = await findAccessibleUsers(db, conversationId, [
+      ...new Set(recipientIds),
+    ]);
+    return new Set(found.map((user) => user.id));
+  }
+
+  /** Stored mention ids of one message, the source of truth for edit diffs. */
+  private async loadMessageMentionIds(
+    db: Database | Transaction,
+    messageId: string,
+  ): Promise<string[]> {
+    const rows = await db
+      .select({ userId: messageMentions.userId })
+      .from(messageMentions)
+      .where(eq(messageMentions.messageId, messageId));
+    return rows.map((row) => row.userId);
+  }
+
+  /**
+   * Stored mentions of one message with current display names, in the same
+   * order as loadMentions(). Used for saved copies: the source's rows are the
+   * source of truth, not tokens parsed from its text.
+   */
+  private async loadStoredMentions(
+    db: Database | Transaction,
+    messageId: string,
+    text: string,
+  ): Promise<ResolvedMention[]> {
+    const rows = await db
+      .select({ userId: messageMentions.userId, name: users.name })
+      .from(messageMentions)
+      .innerJoin(users, eq(users.id, messageMentions.userId))
+      .where(eq(messageMentions.messageId, messageId));
+    const names = new Map(rows.map((row) => [row.userId, row.name]));
+    const mentions: ResolvedMention[] = [];
+    for (const id of orderedMentionIds(text, names)) {
+      const name = names.get(id);
+      if (name !== undefined) mentions.push({ id, name });
+    }
+    return mentions;
+  }
+
+  /**
+   * Current mentions of a page of messages, keyed by message id: one batched
+   * query to message_mentions and users for the whole page, in the caller's
+   * snapshot. Messages without mention tokens are skipped without a query;
+   * tokens are ordered as in the message text (code spans and blocks skipped).
+   */
+  private async loadMentions(
+    db: Database | Transaction,
+    rows: readonly MessageRow[],
+  ): Promise<Map<string, MessageMention[]>> {
+    const result = new Map<string, MessageMention[]>();
+    const candidates = rows.filter(
+      (row) =>
+        row.kind === 'user' &&
+        row.deletedAt === null &&
+        extractMentionUserIds(row.text).length > 0,
+    );
+    if (candidates.length === 0) return result;
+    const mentionRows = await db
+      .select({
+        messageId: messageMentions.messageId,
+        userId: messageMentions.userId,
+        name: users.name,
+      })
+      .from(messageMentions)
+      .innerJoin(users, eq(users.id, messageMentions.userId))
+      .where(
+        inArray(
+          messageMentions.messageId,
+          candidates.map((row) => row.id),
+        ),
+      );
+    const namesByMessage = new Map<string, Map<string, string>>();
+    for (const row of mentionRows) {
+      const names =
+        namesByMessage.get(row.messageId) ?? new Map<string, string>();
+      names.set(row.userId, row.name);
+      namesByMessage.set(row.messageId, names);
+    }
+    for (const row of candidates) {
+      const names = namesByMessage.get(row.id);
+      if (!names || names.size === 0) continue;
+      const list: MessageMention[] = [];
+      for (const id of orderedMentionIds(row.text, names)) {
+        const name = names.get(id);
+        if (name !== undefined) list.push({ userId: id, name });
+      }
+      result.set(row.id, list);
+    }
+    return result;
+  }
+
+  private async withThreadSummary(
+    db: Database | Transaction,
+    row: MessageRow,
+    mentions?: MessageMention[],
+  ): Promise<Message> {
+    const mentionsByMessage =
+      mentions === undefined
+        ? undefined
+        : new Map<string, MessageMention[]>([[row.id, mentions]]);
+    const [message] = await this.withThreadSummaries(
+      db,
+      row.conversationId,
+      [row],
+      mentionsByMessage,
+    );
+    return message ?? toMessage(row, EMPTY_THREAD_SUMMARY, mentions ?? []);
+  }
+
+  /**
+   * Adds the thread summary (KAN-123, KAN-140) and mentions (KAN-154) to
+   * messages: batched queries for the whole page, in the caller's snapshot. A
+   * reply has the empty summary; a system root cannot have replies.
    */
   private async withThreadSummaries(
     db: Database | Transaction,
     conversationId: string,
     rows: MessageRow[],
+    providedMentions?: Map<string, MessageMention[]>,
   ): Promise<Message[]> {
+    const mentions = providedMentions ?? (await this.loadMentions(db, rows));
     const rootIds = [
       ...new Set(
         rows
@@ -638,7 +1344,11 @@ export class MessagesService {
           .map((row) => row.id),
       ),
     ];
-    if (rootIds.length === 0) return rows.map((row) => toMessage(row));
+    if (rootIds.length === 0) {
+      return rows.map((row) =>
+        toMessage(row, EMPTY_THREAD_SUMMARY, mentions.get(row.id) ?? []),
+      );
+    }
 
     const counts = await db
       .select({
@@ -721,8 +1431,12 @@ export class MessagesService {
     return rows.map((row) =>
       (row.kind === 'user' || row.kind === 'integration') &&
       row.parentId === null
-        ? toMessage(row, summaries.get(row.id) ?? EMPTY_THREAD_SUMMARY)
-        : toMessage(row),
+        ? toMessage(
+            row,
+            summaries.get(row.id) ?? EMPTY_THREAD_SUMMARY,
+            mentions.get(row.id) ?? [],
+          )
+        : toMessage(row, EMPTY_THREAD_SUMMARY, mentions.get(row.id) ?? []),
     );
   }
 }
@@ -747,6 +1461,67 @@ function messageNotFound() {
   return new NotFoundException('Message not found');
 }
 
+function messageNotAuthor() {
+  return new ForbiddenException('Only the author can change this message', {
+    errorCode: 'message_not_author',
+  });
+}
+
+function messageNotEditable() {
+  return new ConflictException('Message cannot be edited', {
+    errorCode: 'message_not_editable',
+  });
+}
+
+function messageNotDeletable() {
+  return new ConflictException('Message cannot be deleted', {
+    errorCode: 'message_not_deletable',
+  });
+}
+
+function invalidMentionsError() {
+  const body: ValidationErrorResponse = {
+    statusCode: 400,
+    message: 'Validation failed',
+    error: 'Bad Request',
+    errorCode: 'validation_failed',
+    errors: [
+      {
+        path: 'text',
+        code: 'custom',
+        message: 'Mentioned users must be participants of this conversation',
+      },
+    ],
+  };
+  return new BadRequestException(body);
+}
+
+function toMentionList(mentions: readonly ResolvedMention[]): MessageMention[] {
+  return mentions.map(({ id, name }) => ({ userId: id, name }));
+}
+
+/**
+ * Ids from `names`, ordered by mention tokens in `text`, then any stored ids
+ * missing from the text (stale rows) sorted for stable diagnostics.
+ */
+function orderedMentionIds(
+  text: string,
+  names: ReadonlyMap<string, string>,
+): string[] {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  for (const id of extractMentionUserIds(text)) {
+    if (names.has(id) && !seen.has(id)) {
+      seen.add(id);
+      ordered.push(id);
+    }
+  }
+  for (const id of [...names.keys()].sort()) {
+    if (!seen.has(id)) ordered.push(id);
+  }
+  return ordered;
+}
+
 // The database gives a Date; the contract has an ISO string. The two source
 // columns become one nullable `savedFrom` object (never leak the raw columns).
 // `summary` is computed for roots by withThreadSummaries(); replies and system
@@ -754,6 +1529,7 @@ function messageNotFound() {
 function toMessage(
   row: MessageRow,
   summary: ThreadSummary = EMPTY_THREAD_SUMMARY,
+  mentions: MessageMention[] = [],
 ): Message {
   return {
     id: row.id,
@@ -764,6 +1540,7 @@ function toMessage(
     kind: row.kind,
     userId: row.userId,
     text: row.text,
+    mentions: row.kind === 'user' && row.deletedAt === null ? mentions : [],
     savedFrom:
       row.savedFromConversationId && row.savedFromMessageId
         ? {
@@ -771,6 +1548,8 @@ function toMessage(
             messageId: row.savedFromMessageId,
           }
         : null,
+    editedAt: row.editedAt?.toISOString() ?? null,
+    deletedAt: row.deletedAt?.toISOString() ?? null,
     parentId: row.parentId,
     replyCount: summary.replyCount,
     lastReplyAt: summary.lastReplyAt?.toISOString() ?? null,

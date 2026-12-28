@@ -59,6 +59,10 @@ const directMessages: DirectMessage[] = [
       isMember: true,
     },
     lastChangeSeq: "2",
+    lastReadSeq: "0",
+    unreadCount: 0,
+    mentionCount: 0,
+    firstUnreadSeq: null,
     lastMessageAt: "2026-12-16T10:00:00.000Z",
     createdAt: "2026-12-16T09:00:00.000Z",
   },
@@ -71,6 +75,10 @@ const directMessages: DirectMessage[] = [
       isMember: true,
     },
     lastChangeSeq: "0",
+    lastReadSeq: "0",
+    unreadCount: 0,
+    mentionCount: 0,
+    firstUnreadSeq: null,
     lastMessageAt: null,
     createdAt: "2026-12-16T08:00:00.000Z",
   },
@@ -174,6 +182,20 @@ beforeEach(() => {
 });
 
 describe("WorkspaceSidebar", () => {
+  it.each(["/home", "/home/"])("marks Home as active at %s", async (path) => {
+    mockApi();
+    pathname = path;
+    renderSidebar(true);
+    const navigation = screen.getByRole("navigation", {
+      name: "Общая навигация",
+    });
+    const home = await within(navigation).findByRole("link", {
+      name: "Главная",
+    });
+    expect(home).toHaveAttribute("aria-current", "page");
+    expect(home).toHaveAttribute("data-variant", "selected");
+  });
+
   it("retries a failed workspace request from the workspace menu", async () => {
     mockApi();
     let attempts = 0;

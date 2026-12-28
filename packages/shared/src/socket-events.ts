@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ConversationReadState } from './schemas/conversation.ts';
 import type { GithubPullRequestsUpdatedPayload } from './schemas/github.ts';
 import type {
   Message,
@@ -14,6 +15,10 @@ import type {
   TaskDeletedPayload,
   TaskMoveResult,
 } from './schemas/task.ts';
+import type {
+  TypingChangedPayload,
+  TypingSetPayload,
+} from './schemas/typing.ts';
 
 /**
  * Why the server refused a connection: the client gets it as
@@ -64,6 +69,13 @@ export interface ClientToServerEvents {
     payload: SyncMessagesPayload,
     ack: (answer: SyncMessagesAck) => void,
   ) => void;
+  /**
+   * Started or stopped typing in a conversation (KAN-142), fire-and-forget:
+   * no ack, accepted or rejected. Ephemeral: no database write, no counters,
+   * not in `message:sync`. The server checks access like `message:send` and
+   * sends `typing:changed` to the other sockets in the conversation room.
+   */
+  'typing:set': (payload: TypingSetPayload) => void;
 }
 
 /**
@@ -78,6 +90,22 @@ export interface ServerToClientEvents {
    * `message:sync`. An older or repeated number is not a gap.
    */
   'message:new': (message: Message) => void;
+  /**
+   * A message changed: edited or soft-deleted (KAN-148, KAN-153). The full
+   * current state is sent, with `editedAt` or `deletedAt` set and empty
+   * `text` for a deleted message. Sent after the HTTP mutation commits to the
+   * conversation room, including the author's other tabs.
+   */
+  'message:updated': (message: Message) => void;
+  /** A user started or stopped typing in a conversation (KAN-142). */
+  'typing:changed': (payload: TypingChangedPayload) => void;
+  /**
+   * The recipient's read state of a conversation changed (KAN-150). Sent
+   * only to the recipient's `user:<userId>` room, so every tab and every
+   * backend instance sees the same counters; it is never sent to the other
+   * participants.
+   */
+  'conversation:read_updated': (state: ConversationReadState) => void;
   'notification:changed': (change: NotificationChanged) => void;
   /** A task was created in the project (KAN-121). */
   'task:created': (task: TaskCard) => void;

@@ -96,6 +96,11 @@ export const ErrorCodeSchema = z
     // 409 on connecting a repository: it is connected to another project;
     // one repository may be connected to only one project (ADR-0027).
     'github_repository_taken',
+    // 409 on changing/disconnecting the GitHub connection: the expected
+    // connection id or version no longer matches, so the connection was
+    // replaced or its settings changed (KAN-145, ADR-0027). Nothing is
+    // changed; reload settings and retry.
+    'github_connection_conflict',
     // 404 on listing installation repositories: no such installation, or it
     // is not accessible to the current user through their GitHub token
     // (ADR-0027).
@@ -117,6 +122,16 @@ export const ErrorCodeSchema = z
     // 409 on manually linking a PR: it is already linked to this task
     // (ADR-0027).
     'github_pull_request_already_linked',
+    // 403 on editing or soft-deleting a message: only its author may do it
+    // (KAN-148, KAN-153).
+    'message_not_author',
+    // 409 on editing a message: it is deleted, system or integration; only a
+    // live user message can be edited (KAN-148).
+    'message_not_editable',
+    // 409 on soft-deleting a message: system and integration messages cannot
+    // be deleted through the API (KAN-153). Deleting an already deleted
+    // message by its author is an idempotent success.
+    'message_not_deletable',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

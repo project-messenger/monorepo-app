@@ -129,7 +129,7 @@ function GithubSettingsAccess(props: GithubSettingsAccessProps) {
       )}
       {settings.connection ? (
         <GithubConnectionEditor
-          key={settings.connection.updatedAt}
+          key={`${settings.connection.id}:${settings.connection.version}`}
           workspaceId={workspaceId}
           projectId={projectId}
           connection={settings.connection}

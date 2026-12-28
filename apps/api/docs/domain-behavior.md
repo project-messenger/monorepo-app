@@ -45,9 +45,12 @@ are bigint decimal strings with step 1024, appended at the maximum of the target
 `<project.key>-<number>`. `statusId` must be a status of the same project and `assigneeId` a member of the same
 project, both checked in the transaction and answered 400; otherwise 404. A `source` is `{ conversationId, messageId }`
 of a channel in the same project that the caller may currently read (`requireAccessibleChannelMessage()` follows
-closed-channel membership), otherwise the same 404; messages deleted later clear both source columns
-(`ON DELETE SET NULL`) leaving the task, and project members see the source only as ids even without access to the
-closed channel. `PATCH` records one `task_history` row per field whose value really changes (no row on no-op;
+closed-channel membership, ignores soft-deleted messages and locks the conversation `FOR KEY SHARE` and then the
+source row `FOR SHARE` until the task is inserted, matching the conversation-then-message order of message edits and
+deletes, so a concurrent soft delete waits and then clears the new link, or the check answers 404 if the delete
+finished first), otherwise the same 404; a later soft delete clears both
+source columns in the same transaction (KAN-153; a physical delete also has `ON DELETE SET NULL`) leaving the task,
+and project members see the source only as ids even without access to the closed channel. `PATCH` records one `task_history` row per field whose value really changes (no row on no-op;
 checklist changes are not in history; author is null for automatic changes), storing status/user `{ id, label }`
 labels at the time of change; an actual status change moves the task to the end of the target status. Archiving,
 restoring and deleting are Project Admin only (`canArchiveTask()`, `canDeleteTask()`; Developer gets 403 on an
@@ -96,8 +99,9 @@ task history field and the board column position index.
 
 Conversations (KAN-96, KAN-106, KAN-107, KAN-108, `src/conversations/`, [ADR-0019](../../../docs/adr/0019-direct-messages.md),
 [ADR-0025](../../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
-(`dm`, `channel`, `group`, `self`), `conversation_members`, `messages` (`kind` user/system, nullable author for system
-messages; nullable `saved_from_conversation_id` and `saved_from_message_id` for a saved copy). Read or write a
+(`dm`, `channel`, `group`, `self`), `conversation_members`, `messages` (`kind` user/system/integration, nullable
+author for system and integration messages; nullable `saved_from_conversation_id` and `saved_from_message_id` for a
+saved copy, `edited_at` and `deleted_at` for edits and soft deletes). Read or write a
 conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the
 user is still in its workspace and either in `conversation_members` for a dm or group, in the project of an open
 channel, both in the project and in `conversation_members` for a closed channel, or its owner (and in
@@ -156,10 +160,11 @@ cannot be copied), takes the source message's text from the database (not from t
 the two nullable columns (generic, so forwarding can allow other
 target kinds later without a migration). A composite FK `(saved_from_conversation_id, saved_from_message_id) →
 messages(conversation_id, id)` with `ON DELETE SET NULL` keeps the saved copy's text when the original message or
-conversation is deleted; losing access to the source never affects the copy. Clearing the link goes through the
-trigger `messages_saved_from_clear`: it takes a new `changeSeq` from the copy conversation's `lastSeq` (same
-transaction), so `message:sync` returns the copy with `savedFrom: null`; the partial index
-`messages_saved_from_idx` serves the FK's lookup of copies. A copy send locks the source message `FOR KEY SHARE`
+conversation is physically deleted; a soft delete clears the link in the delete transaction (KAN-153), so a new copy
+from a deleted source is refused as `not_found`. Losing access to the source never affects the copy. Clearing the link
+goes through the trigger `messages_saved_from_clear`: it takes a new `changeSeq` from the copy conversation's
+`lastSeq` (same transaction), so `message:sync` returns the copy with `savedFrom: null`; the partial index
+`messages_saved_from_idx` serves the lookup of copies. A copy send locks the source message `FOR KEY SHARE`
 before locking the self chat row, so a concurrent source deletion and send do not deadlock. This order does not
 cover every deletion path: workspace deletion, project deletion with a channel message saved into another
 workspace, and two workspaces with saved copies of each other can still lock saved-from rows, copy conversations and
@@ -182,6 +187,7 @@ membership leave the joined rooms at once (fail closed). There is no background 
 could read membership after a return and join after the next removal's leave, leaving an excluded socket in the room
 if the process stops before its re-check. A member who is still in the workspace may miss events until reconnecting or
 opening the chat (`message:sync` catches up). Two remote orderings are possible:
+
 - A late `socketsLeave` after a join from another instance can leave a DM socket out of `chat:<id>` until the socket
   reconnects or the chat is opened again (`openDirectMessage`/`openSelfChat` reconcile for an active member);
   `message:sync` catches up. In a self chat `message:send` additionally broadcasts `message:new` only for
@@ -196,35 +202,172 @@ opening the chat (`message:sync` catches up). Two remote orderings are possible:
   `openDirectMessage()`/`openSelfChat()` return 404 before any room reconciliation, so opening the chat does
   not remove that subscription; reconnecting the socket does (the old connection closes and the new one gets
   only current rooms). History, send and `message:sync` still check access in the DB, not in the room.
-An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
-from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
-The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
-subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
-only to `chat:<id>`. Account deletion is not implemented yet
-(ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
-`owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
-
+  An already-authorized self-chat send can still reach the owner's other tabs through that user room after a local leave
+  from `chat:<id>` (the ADR-0020 check-then-act window); it reveals nothing to other users and new requests are refused.
+  The sender is the only recipient in a self chat, so the owner's open tabs get new messages even if the `chat:<id>`
+  subscription is lost or delayed, and `message:sync` recovers anything missed; other conversation kinds broadcast
+  only to `chat:<id>`. Account deletion is not implemented yet
+  (ADR-0016/KAN-90); when it is, it must delete the self conversation and its messages in the same transaction (the
+  `owner_id` FK already cascades on a hard user delete, and workspace deletion cascades conversations and messages).
 
 ## Threads
 
-Threads (`MessagesService`, KAN-123): one-level replies. `messages.parent_id` points at a root user message
-(`parent_id IS NULL`, `kind = 'user'`) of the same conversation. A composite FK
+Threads (`MessagesService`, KAN-123): one-level replies. `messages.parent_id` points at a root user or integration
+message (`parent_id IS NULL`, `kind IN ('user', 'integration')`) of the same conversation. A composite FK
 `(conversation_id, parent_id) → messages(conversation_id, id)` and the check `parent_id <> id` keep it in the
 same conversation and not to itself, with no `ON DELETE` action; partial indexes `messages_thread_replies_idx`
 and `messages_root_history_idx` serve thread pages and root-only history. A reply is an ordinary message with
 `parentId`: same `seq`/`changeSeq` counter, same `chat:<id>` room (a self chat still also goes to the owner's
-`user:<id>` room), same access and `clientId` idempotency; there is no separate thread room and no
-`message:updated` for the root. `message:send` accepts optional `parentId`; it is validated inside the
-conversation transaction after the retry lookup by `clientId` and before taking the next `seq`, and a
-missing/non-root/system/foreign message returns `invalid_payload` (a retry returns the saved message with its own
-`parentId` and current summary). The root summary (`replyCount`, `lastReplyAt`, `replyParticipantIds` ordered by
-each author's latest reply, latest first) is computed in the same snapshot for a page, `message:sync` or retry,
-never stored, and does not change the root's `changeSeq`; replies always carry the empty summary.
-`GET /api/conversations/:id/messages` returns only roots; `GET /api/conversations/:id/messages/:messageId/replies`
-pages one root's replies (404 without access or for a message that is not a root user message of the
-conversation); `message:sync` returns changed roots and replies. A `MessagePage.lastChangeSeq` cursor only catches
-changes after its snapshot — it is not confirmation that existing replies were loaded, so read a root's thread via
-`/replies`. System messages are never replies.
+`user:<id>` room), same access and `clientId` idempotency; there is no separate thread room. Root edits and soft
+deletes emit `message:updated` for the root, while replies do not change the root's `changeSeq`. `message:send`
+accepts optional `parentId`; it is validated inside the conversation transaction after the retry lookup by
+`clientId` and before taking the next `seq`, and a missing/deleted/non-root/system/foreign message returns
+`invalid_payload` (a retry returns the saved message with its own `parentId` and current summary). Integration
+message roots reject a deleted parent with 404. The root summary (`replyCount`, `lastReplyAt`,
+`replyParticipantIds` ordered by each author's latest reply, latest first) is computed in the same snapshot for a
+page, `message:sync`, reply creation or retry, never stored, and does not change the root's `changeSeq`; replies
+always carry the empty summary. A root with replies can be soft-deleted: the tombstone stays as the thread root,
+its existing replies and `/replies` remain readable, and a new reply to it is refused. A deleted reply stays a
+tombstone in `/replies` and its parent's summary still counts it. `GET /api/conversations/:id/messages` returns only
+roots; `GET /api/conversations/:id/messages/:messageId/replies` pages one root's replies (404 without access or for
+a message that is not a root user or integration message of the conversation); `message:sync` returns changed
+roots and replies. A `MessagePage.lastChangeSeq` cursor only catches changes after its snapshot — it is not
+confirmation that existing replies were loaded, so read a root's thread via `/replies`. System messages are never
+replies.
+
+## Message edits and soft deletes
+
+Message mutations (`MessagesService.edit` / `remove`, KAN-148, KAN-153,
+[ADR-0011](../../../docs/adr/0011-realtime-messaging.md)): `PATCH /api/conversations/:id/messages/:messageId` with
+`{ text }` edits and `DELETE` soft-deletes a live message; both return the updated `Message` and are not retried over
+WebSocket. Access is checked first (a missing conversation, an outsider or a non-member gets 404; a read-only DM and
+a closed channel still allow the author to change their own messages). The conversation row is locked `FOR UPDATE`
+and the mutation runs inside `withDeadlockRetry()`, so concurrent edits and deletes get consecutive `changeSeq`
+numbers without gaps; `seq`, `createdAt`, `userId`, `parentId`, `savedFrom` and the thread summary stay, while
+`lastMessageAt` is not changed. Only the author of a live `user` message may edit or delete: another member gets
+`403 message_not_author`; system and integration messages cannot be edited (`409 message_not_editable`) or deleted
+(`409 message_not_deletable`); a deleted message cannot be edited (`409 message_not_editable`). `text` obeys the
+same `MessageTextSchema` rules as sending (trimmed 1–4000 characters including markup, no NUL). Editing sets
+`editedAt = clock_timestamp()` and the next `changeSeq`. Deleting is soft and irreversible: the row stays with
+`deleted_at` set, `text = ''`, the same `seq` and a new `changeSeq`; tombstone rows are returned by history, replies
+and `message:sync` and never expose the old text. Deleting also clears `savedFrom` on saved copies in the same
+transaction (the existing trigger bumps their `changeSeq` and counter) and clears `tasks.sourceConversationId` /
+`sourceMessageId`; deleted messages are excluded from saved-copy sources, task sources, new replies, and later
+reaction/pin/unread/notification features must exclude and clear them as well (mention rows and mention
+notifications are already handled as described below; extension points are noted in `MessagesService.edit`/`remove`).
+Repeating a delete by the author returns the same tombstone without a counter
+bump and re-emits `message:updated` with the same state (like a repeated send, so a retry can recover a missed
+broadcast; clients ignore an equal `changeSeq`). After commit, `RealtimeRooms.emitUpdatedMessage()` broadcasts
+`message:updated` with the whole current `Message` to `chat:<conversationId>` (and `user:<ownerId>` for self chats),
+so other instances and the author's other tabs receive it; it is not emitted for a refused mutation.
+
+## Mentions and mention notifications (KAN-154)
+
+Mentions are `<@uuid>` tokens in user message text (`extractMentionUserIds()` in `@app/shared`, see
+[`docs/message-formatting.md`](../../../docs/message-formatting.md)); tokens inside inline/fenced code are ordinary
+text. `message_mentions` stores the current mentions of a message: `(message_id, user_id)` primary key,
+`conversation_id` kept equal to the message's conversation by a composite FK `(conversation_id, message_id) →
+messages(conversation_id, id) ON DELETE CASCADE`, `user_id → users(id) ON DELETE CASCADE`, indexes
+`message_mentions_user_id_idx (user_id, conversation_id)` and `message_mentions_conversation_id_idx
+(conversation_id, user_id)`, plus `created_at`. `Message.mentions` is a required array of unique `{ userId, name }`
+with the user's current display name, ordered by tokens in the text; it is loaded in one batched query per page
+(`loadMentions()`), and is `[]` for `system`, `integration` and soft-deleted messages.
+
+On `message:send` and `edit`, mentioned users are validated inside the message transaction by
+`findAccessibleUsers()` (`conversation-access.ts`), which applies the same `accessibilityFilter` as reading the
+conversation to all mentioned ids in one query. An unknown id or a user without current access rejects the send with
+`invalid_payload` and an edit with `400 validation_failed` (path `text`); in a read-only DM send checks `read_only`
+before mention validation. Duplicate tokens of one user collapse into
+one mention; self-mention is stored but creates no notification. A saved copy in a self chat uses its copied source
+text instead of the client text and copies the source message's stored `message_mentions` rows, not tokens re-parsed
+from its text: a legacy source without rows yields a copy with `mentions: []`. Mention names are read from `users`
+without re-checking access to the self chat; neither saving nor editing a saved copy creates mention notifications.
+Editing a saved copy keeps its stored mentions (including after the source is deleted and `savedFrom` is cleared,
+when the stored rows remain) without re-checking access, but new tokens must pass the normal access check. A token
+already present in the edited message without a stored row is resolved normally: if its user is accessible (including
+the owner in a self chat), edit creates a `message_mentions` row (self-mention creates no notification); if the user is
+unknown or inaccessible, the token stays literal text without a row, name or notification; another occurrence of the
+same UUID is allowed and stays literal text too. A newly added inaccessible token — a UUID absent from the recognized
+mentions of the previous text — still rejects the edit. Legacy messages with tokens but no stored rows get rows created
+on edit when the user is accessible, by diffing against `message_mentions` rather than the old text.
+
+`notifications` (KAN-79, KAN-154) now has enum `notification_type` values `workspace_invitation` and `mention` (the
+migration rebuilds the enum because Drizzle applies all migrations in one transaction); `invitation_id` is nullable
+and mention rows use `conversation_id`, `message_id`, `actor_id` (message author) with a CHECK
+`notifications_type_fields` enforcing exactly the fields of each type, a composite FK
+`(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, a partial unique index
+`notifications_mention_unique (recipient_id, message_id) WHERE type = 'mention'` for idempotency, and
+`notifications_message_id_idx` for cleanup. Mention notifications are inserted in the same transaction as the new
+message or the edited mention set, only for recipients other than the author; `edit` diffs the old and new mention
+ids (against stored `message_mentions` rows, the source of truth; legacy rows missing for old tokens are inserted on
+edit), deletes mention rows/notifications for gone users and inserts ones for added users; `remove` deletes all
+message mentions and mention notifications; no duplicate notification is created. After commit, recipients get
+`notification:changed` (`kind: created|removed`, `type: mention`, `notificationId`, `conversationId`, `messageId`)
+via `RealtimeRooms.emitNotificationChanged()`; a `removed` event is skipped for a recipient who no longer has access to
+the conversation (their notification is already hidden from `GET`).
+
+`NotificationSchema` is a discriminated union by `type`: `workspace_invitation` carries `data.invitationId` and
+`data.workspace`, `mention` carries `data.conversationId`, `data.messageId` and `data.author { id, name }`;
+`NotificationReadSchema` stays `{ id, readAt }`. `GET /api/notifications` lists invitation notifications for the
+recipient and mention notifications only while `accessibilityFilter(recipientId)` still allows reading that
+conversation (losing access to a closed channel or workspace hides it; the notification itself never grants access).
+`PATCH /api/notifications/:id/read` checks ownership, returns the first read time and emits the type-specific `read`
+event only on the first read (a repeated PATCH returns the original `readAt` without another event); invitation
+create/cancel/decline/accept/revoke events also carry `type: workspace_invitation` and the notification id. Accept and
+decline always emit `removed` for the user's other tabs; cancel emits it to the verified account with the invitation's
+email, including when the invitation was created before verification and has no notification row. `notificationId` is
+`null` when the invitation had no notification row.
+
+## Read marks and unread counters (KAN-150)
+
+The read model is one high-water mark per member: `conversation_members.last_read_seq` (bigint, non-negative,
+default 0). There are no per-message read receipts and no delivery/read checkmarks. The migration that adds the
+column backfills every existing member with `conversations.last_seq`, so old history is not unread; a member added
+later (group participant, closed-channel member, new project member in every open channel) is inserted with the
+conversation's current `last_seq` in the same statement. The trigger `conversation_members_set_last_read_seq` also
+fills a new row whose mark is the default 0, so the old API running during a rolling deploy cannot leave a member
+with the whole history unread. A new conversation starts at 0. The counter for a user is
+always computed from the database rows in one batched query per conversation list (no N+1) and returned in
+`DirectMessage`, `SelfChat`, `Channel` and `Group` as `lastReadSeq`, `unreadCount`, `mentionCount` and
+`firstUnreadSeq`.
+
+Unread messages are live root messages (`parent_id IS NULL`, `deleted_at IS NULL`) of kind `user` or `integration`
+with `seq > last_read_seq` that the user did not write (`messages.user_id IS DISTINCT FROM member.user_id`). System
+messages are excluded entirely; integration messages have no author and are counted; own messages, thread replies
+and soft-deleted messages are excluded. Edits keep `seq`, so they do not change the unread set; deleting an unread
+message removes it from the count and advances `firstUnreadSeq` to the next unread root. `mentionCount` counts the
+unread messages that have a `message_mentions` row for the user (self-mentions are on own messages and are therefore
+not unread). `firstUnreadSeq` is the smallest unread `seq` under the same rules, or `null` when `unreadCount` is 0
+(it is also the "has unread" flag). A Project Admin who only sees the card of a closed channel they have not joined
+gets `lastReadSeq: "0"`, zero counters and `firstUnreadSeq: null`.
+
+`PATCH /api/conversations/:id/read` with `{ lastReadSeq }` (a decimal bigint string validated by `SeqSchema`) marks
+the conversation read up to that value and returns `ConversationReadState` (`conversationId`, `lastReadSeq`,
+`unreadCount`, `mentionCount`, `firstUnreadSeq`). Access is checked like reading the conversation: a missing
+conversation, an outsider and a non-member all get 404. The value is clamped to the conversation's current `lastSeq`
+and the update is monotonic (`GREATEST`), so repeating the same or a smaller value is idempotent and returns the
+current state without lowering the mark. Open channels follow project membership; if an open-channel member has no
+`conversation_members` row yet (a member added by the old API after the migration; the startup backfill creates the
+row with `last_seq`), reads treat them as having read everything up to the conversation's current `last_seq`, so old
+history is not unread. `markRead` persists that implicit mark in a new row with the conversation's current `last_seq`
+(not the requested value) and emits no event because the mark did not grow; later marks update the row normally.
+`markRead` locks the member's row (`FOR UPDATE`) so concurrent requests of the same user are serialized and only the
+request that actually moves the mark emits. Creating a missing open-channel row locks the user's workspace and
+project membership rows shared, so a concurrent removal waits for the commit and then deletes the new row (or the
+lock finds no row and the request answers 404). After commit the read state is computed again from the database, so a
+message that arrived meanwhile is reflected; if that fresh read fails, the state read inside the transaction is used
+as a fallback so the event is still sent. The state query itself includes `accessibilityFilter()`, so a user who lost
+access before the fresh read answers 404 and gets no event. Only when the mark actually grew,
+`RealtimeRooms.emitConversationReadUpdated()` sends `conversation:read_updated` with the same
+`ConversationReadState` payload to the user's `user:<userId>` room on every instance, so all their tabs know to
+refresh; other participants receive nothing. A repeated or smaller mark emits no event. The event is a signal to
+refetch the conversation over HTTP, not a sole state replacement: delivery order across instances is not guaranteed,
+and `lastReadSeq` does not distinguish two counter snapshots with the same mark. Direct-message, group and channel
+list, card and open reads run in a read-only `REPEATABLE READ` snapshot, so `lastReadSeq` and the counters match the
+returned `lastChangeSeq`. The contract lives in `@app/shared` (`ConversationReadStateSchema`,
+`ServerToClientEvents['conversation:read_updated']`, regenerated in `docs/websocket.md`). Counters are read-only
+derived data; marking read never changes `conversations.last_seq` or `change_seq`, and edits/deletes of messages
+update the counters on the next read.
 
 ## Rate limiting
 

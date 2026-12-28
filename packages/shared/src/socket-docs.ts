@@ -1,4 +1,5 @@
 import { z, type ZodType } from "zod";
+import { ConversationReadStateSchema } from "./schemas/conversation.ts";
 import { GithubPullRequestsUpdatedPayloadSchema } from "./schemas/github.ts";
 import {
   MessageSchema,
@@ -15,6 +16,10 @@ import {
   TaskDeletedPayloadSchema,
   TaskMoveResultSchema,
 } from "./schemas/task.ts";
+import {
+  TypingChangedPayloadSchema,
+  TypingSetPayloadSchema,
+} from "./schemas/typing.ts";
 import {
   SocketExceptionSchema,
   type ClientToServerEvents,
@@ -40,15 +45,21 @@ type ClientEventDoc<K extends keyof ClientToServerEvents> = {
     /** Descriptions of the schema's top-level fields, by field name. */
     fields: Readonly<Record<string, string>>;
   };
-  ack: {
-    schema: ZodType<Parameters<Parameters<ClientToServerEvents[K]>[1]>[0]>;
-    typeName: string;
-    /** Descriptions of the `ok: true` branch's fields, by field name. */
-    fields: Readonly<Record<string, string>>;
-    /** Descriptions of the `ok: false` branch's error codes. */
-    errorDescriptions?: Readonly<Record<string, string>>;
-  };
-};
+} & (Parameters<ClientToServerEvents[K]> extends [
+  unknown,
+  (answer: infer Ack) => void,
+]
+  ? {
+      ack: {
+        schema: ZodType<Ack>;
+        typeName: string;
+        /** Descriptions of the `ok: true` branch's fields, by field name. */
+        fields: Readonly<Record<string, string>>;
+        /** Descriptions of the `ok: false` branch's error codes. */
+        errorDescriptions?: Readonly<Record<string, string>>;
+      };
+    }
+  : { ack?: never });
 
 type ServerEventDoc<K extends keyof ServerToClientEvents> = {
   summary: string;
@@ -58,13 +69,17 @@ type ServerEventDoc<K extends keyof ServerToClientEvents> = {
     typeName: string;
     /** Descriptions of the schema's top-level fields, by field name. */
     fields: Readonly<Record<string, string>>;
+    /** Field description overrides per union variant, by discriminator. */
+    variantFields?: Readonly<
+      Record<string, Readonly<Record<string, string>>>
+    >;
   };
 };
 
 /** Shared by every event whose ack can fail with `MessageError`. */
 export const messageErrorDescriptions = {
   invalid_payload:
-    "Payload не прошёл схему, `clientId` уже занят в другой переписке, `savedFrom` отправлен не в своё «Избранное» или `parentId` указывает не на корневое пользовательское сообщение этой же переписки (ответ на ответ, системное или чужое сообщение). Ошибка клиента, не повторять.",
+    "Payload не прошёл схему, `clientId` уже занят в другой переписке, `savedFrom` отправлен не в своё «Избранное», `parentId` указывает не на корневое пользовательское или integration-сообщение этой же переписки (ответ на ответ, системное, удалённое или чужое сообщение), или `<@userId>` в тексте называет неизвестного пользователя либо пользователя без доступа к этой переписке. Ошибка клиента, не повторять.",
   not_found:
     "Переписки нет или пользователь не в ней (в том числе уже не в её пространстве); или `savedFrom` указывает на недоступную пользователю переписку или сообщение.",
   read_only:
@@ -101,11 +116,11 @@ export const clientToServerEventDocs = {
       fields: {
         conversationId: "Id переписки.",
         clientId: "UUID, созданный клиентом (`crypto.randomUUID()`).",
-        text: "Текст сообщения; сервер обрежет пробелы по краям. Запрещён символ `U+0000`. При переданном `savedFrom` не используется: текст копии сервер берёт из исходного сообщения в БД.",
+        text: "Текст сообщения: исходный Markdown-подмножества с упоминаниями `<@userId>` (правила и безопасный рендер — [Форматирование сообщений](./message-formatting.md)). Сервер обрежет пробелы по краям, хранит текст как есть и не рендерит HTML; лимит 4000 символов считается вместе с разметкой. Запрещён символ `U+0000`. Упомянутый `<@userId>` должен существовать и иметь доступ к переписке, иначе ack — `invalid_payload` (в read-only DM `read_only` проверяется раньше). При переданном `savedFrom` не используется: текст копии сервер берёт из исходного сообщения в БД.",
         savedFrom:
           "Необязательно, только в своём «Избранном»: `{ conversationId, messageId }` — исходная переписка и сообщение. `messageId` — десятичная строка. Текст копии берётся из исходного сообщения в БД.",
         parentId:
-          "Необязательно: `id` корневого пользовательского сообщения этой же переписки (десятичная строка), если это ответ в ветке. Без поля — корневое сообщение. Ответ на ответ, системное или чужое сообщение отклоняется `invalid_payload`.",
+          "Необязательно: `id` корневого пользовательского или integration-сообщения этой же переписки (десятичная строка), если это ответ в ветке. Без поля — корневое сообщение. Ответ на ответ, системное, удалённое или чужое сообщение отклоняется `invalid_payload`.",
       },
     },
     ack: {
@@ -148,6 +163,26 @@ export const clientToServerEventDocs = {
       errorDescriptions: syncMessageErrorDescriptions,
     },
   },
+  "typing:set": {
+    summary:
+      "Сообщить, что пользователь печатает или перестал печатать в переписке. Событие эфемерное, в БД не сохраняется, отправляется без ack.",
+    notes: [
+      "Отправляется без ack: сервер не отвечает ни при успехе, ни при отказе (неверный payload, нет доступа или переписка только для чтения).",
+      "Сервер проверяет доступ к переписке так же, как `message:send` (включая `read_only` для DM, где собеседник вышел из пространства), и при отказе ничего не рассылает.",
+      "`typing:changed` получают все остальные сокеты в комнате `chat:<conversationId>`, кроме отправившего: другие участники и другие вкладки того же пользователя. Отправляющий сокет не получает ни `typing:changed`, ни ack.",
+      "Другие вкладки автора получают `typing:changed` с его `userId`: клиент должен пропускать события, где `userId` совпадает с текущим пользователем, иначе покажет «вы печатаете».",
+      "В БД ничего не пишется, `seq` и `changeSeq` не меняются, в `message:sync` событие не попадает; повторная или задержанная доставка не критична.",
+      "Ограничение частоты отправки и локальный таймаут индикатора — на стороне фронтенда.",
+    ],
+    payload: {
+      schema: TypingSetPayloadSchema,
+      typeName: "TypingSetPayload",
+      fields: {
+        conversationId: "Id переписки.",
+        isTyping: "`true` — начал печатать, `false` — перестал печатать.",
+      },
+    },
+  },
 } satisfies { [K in keyof ClientToServerEvents]: ClientEventDoc<K> };
 
 export const serverToClientEventDocs = {
@@ -175,11 +210,17 @@ export const serverToClientEventDocs = {
         kind: "`user` — написал человек, `system` — создал сервер, `integration` — событие GitHub без автора.",
         userId:
           "Автор сообщения; `null` для системного или integration-сообщения.",
-        text: "Текст сообщения.",
+        text: "Текст сообщения: исходный Markdown-подмножества с упоминаниями `<@userId>` (правила — [Форматирование сообщений](./message-formatting.md)); сервер не рендерит HTML. Удалённое сообщение приходит с пустой строкой.",
+        mentions:
+          "Актуальные упоминания сообщения: уникальные по `userId` пары `{ userId, name }` с текущим отображаемым именем пользователя; у `system`, `integration` и удалённых сообщений всегда `[]`.",
         savedFrom:
           "Источник сохранённой копии `{ conversationId, messageId }` или `null`. Ссылка не даёт доступа к оригиналу; если оригинал недоступен или удалён, копия текста остаётся (при удалении `savedFrom` становится `null`, и копия приходит в `message:sync` с новым `changeSeq`).",
+        editedAt:
+          "Время последней правки (ISO 8601) или `null`, если сообщение не редактировали. История правок не хранится.",
+        deletedAt:
+          "Время мягкого удаления (ISO 8601) или `null` для живого сообщения. У удалённого сообщения `text` пустой, `seq` прежний, `changeSeq` новый; восстановления нет.",
         parentId:
-          "`id` корневого сообщения, если это ответ в ветке; `null` для корневого. Десятичная строка.",
+          "`id` корневого сообщения, если это ответ в ветке; `null` для корневого. Десятичная строка. После мягкого удаления корня новые ответы в ветке запрещены; существующие ответы остаются.",
         replyCount:
           "Для корня — число ответов в ветке (целое ≥ 0); у ответа всегда `0`.",
         lastReplyAt:
@@ -190,17 +231,126 @@ export const serverToClientEventDocs = {
       },
     },
   },
+  "message:updated": {
+    summary:
+      "Сообщение изменено: отредактировано или мягко удалено. Приходит в комнату переписки после коммита HTTP-запроса.",
+    notes: [
+      "Событие содержит текущее состояние сообщения целиком; применяйте его, только если `changeSeq` больше сохранённого у клиента (старое или задержавшееся событие не откатит правку).",
+      "Приходит всем сокетам комнаты `chat:<conversationId>`, включая другие вкладки автора и отправивший HTTP-запрос сокет; в «Избранном» дополнительно шлётся в `user:<id>`. Живой ответ HTTP-запроса и событие могут прийти в любом порядке — сверяйте `changeSeq`.",
+      "Повторный `DELETE` того же сообщения автором возвращает тот же tombstone с тем же `changeSeq` и снова рассылает `message:updated` (как повтор `message:send`): клиент с уже применённым `changeSeq` его игнорирует, а тот, кто пропустил рассылку, догоняет состояние.",
+      "После мягкого удаления `deletedAt` не `null`, `text` пустой, `seq` прежний; `editedAt` остаётся прежним. Восстановления нет.",
+      "Правка не меняет `seq`, `createdAt`, `parentId`, `savedFrom` и сводку ветки у корня; событие не меняет `changeSeq` ответов. Если корень был в ветке, его сводка приходит актуальной.",
+      "При мягком удалении оригинала у сохранённых копий очищается `savedFrom` и меняется `changeSeq`; копия придёт в `message:sync` своей переписки (отдельного события в комнату копии нет).",
+    ],
+    payload: {
+      schema: MessageSchema,
+      typeName: "Message",
+      fields: {
+        id: "Id сообщения.",
+        conversationId: "Id переписки.",
+        seq: "Место сообщения в переписке; не меняется при правке и удалении.",
+        changeSeq: "Номер последнего изменения в переписке.",
+        clientId:
+          "UUID, который создал отправитель; по нему сопоставить с ожидающим сообщением.",
+        kind: "`user` — написал человек, `system` — создал сервер, `integration` — событие GitHub без автора.",
+        userId:
+          "Автор сообщения; `null` для системного или integration-сообщения.",
+        text: "Текст сообщения: исходный Markdown-подмножества с упоминаниями `<@userId>` (правила — [Форматирование сообщений](./message-formatting.md)); пустая строка у удалённого сообщения.",
+        mentions:
+          "Актуальные упоминания сообщения: уникальные по `userId` пары `{ userId, name }`; после правки список пересчитан, у удалённого сообщения всегда `[]`.",
+        savedFrom:
+          "Источник сохранённой копии `{ conversationId, messageId }` или `null`.",
+        editedAt:
+          "Время последней правки (ISO 8601) или `null`, если сообщение не редактировали.",
+        deletedAt:
+          "Время мягкого удаления (ISO 8601) или `null` для живого сообщения.",
+        parentId:
+          "`id` корневого сообщения, если это ответ в ветке; `null` для корневого.",
+        replyCount:
+          "Для корня — число ответов в ветке (целое ≥ 0); у ответа всегда `0`.",
+        lastReplyAt:
+          "Для корня — время последнего ответа (ISO 8601) или `null`, если ответов нет; у ответа всегда `null`.",
+        replyParticipantIds:
+          "Для корня — уникальные `userId` авторов ответов, от недавних к ранним; у ответа всегда `[]`.",
+        createdAt: "Время создания, ISO 8601.",
+      },
+    },
+  },
+  "typing:changed": {
+    summary: "Пользователь печатает или перестал печатать в переписке.",
+    notes: [
+      "Приходит сокетам комнаты `chat:<conversationId>`, кроме сокета, отправившего `typing:set`; другие вкладки этого же пользователя его тоже получают.",
+      "Другие вкладки автора тоже получают событие с его `userId`: клиент должен пропускать события, где `userId` совпадает с текущим пользователем, иначе покажет «вы печатаете».",
+      "`typing:set` отправляется без ack: отправивший сокет не получает ни ответа на событие, ни `typing:changed`.",
+      "Событие эфемерное: не сохраняется в БД, не меняет `seq`/`changeSeq` и не приходит в `message:sync`; после переподключения не восстанавливается.",
+      "Повторная или задержанная доставка не критична: клиент сбрасывает индикатор по локальному таймауту.",
+    ],
+    payload: {
+      schema: TypingChangedPayloadSchema,
+      typeName: "TypingChangedPayload",
+      fields: {
+        conversationId: "Id переписки.",
+        userId: "Id пользователя, который печатает.",
+        isTyping: "`true` — печатает, `false` — перестал печатать.",
+      },
+    },
+  },
+  "conversation:read_updated": {
+    summary:
+      "Состояние прочитанного переписки у адресата изменилось (KAN-150). Событие получают все соединения адресата на всех инстансах.",
+    notes: [
+      "Отправляется только в комнату `user:<userId>` после коммита `PATCH /api/conversations/:id/read`, если `lastReadSeq` адресата действительно вырос. Другие участники переписки события не получают.",
+      "Payload — та же форма, что возвращает `PATCH /api/conversations/:id/read` и поля переписки в HTTP-ответах: `lastReadSeq`, `unreadCount`, `mentionCount`, `firstUnreadSeq`.",
+      "Непрочитанные — корневые (`parentId: null`) неудалённые сообщения `kind: user` и `kind: integration` с `seq > lastReadSeq`, кроме собственных сообщений пользователя; системные сообщения и ответы в ветках не учитываются. `mentionCount` считает непрочитанные сообщения, в которых упомянут пользователь; собственные сообщения и упоминания в них не считаются.",
+      "`firstUnreadSeq` — минимальный `seq` среди непрочитанных сообщений по тем же правилам или `null`, если непрочитанных нет (он же признак наличия непрочитанного).",
+      "Событие — сигнал перечитать состояние переписки по HTTP (`GET` списка или карточки либо `PATCH`): порядок доставки событий с разных инстансов не гарантирован, а `lastReadSeq` не отличает два снимка счётчиков с одинаковой отметкой (сообщение могло прийти между чтениями). Payload содержит состояние на момент чтения после коммита, но не заменяет более новый HTTP-ответ; после переподключения перечитывайте список на случай пропущенного события.",
+      "Если отметка прочитанного не изменила `lastReadSeq` (повтор того же значения или меньшее значение), событие не отправляется; HTTP-ответ всё равно возвращает актуальное состояние.",
+      "Состояние в payload читается после коммита: сообщение, пришедшее в этот момент, уже может увеличить `unreadCount`, а `lastReadSeq` остаётся значением изменённой отметки.",
+    ],
+    payload: {
+      schema: ConversationReadStateSchema,
+      typeName: "ConversationReadState",
+      fields: {
+        conversationId: "Id переписки.",
+        lastReadSeq:
+          "Новый high-water mark прочитанного у пользователя (десятичная строка bigint).",
+        unreadCount:
+          "Число непрочитанных корневых пользовательских и integration-сообщений (не своих, неудалённых).",
+        mentionCount:
+          "Число непрочитанных сообщений, в которых упомянут текущий пользователь.",
+        firstUnreadSeq:
+          "Минимальный `seq` среди непрочитанных сообщений или `null`, если их нет.",
+      },
+    },
+  },
   "notification:changed": {
-    summary: "Изменилось уведомление о приглашении. Событие получают все соединения адресата.",
+    summary:
+      "Уведомление адресата создано, прочитано или удалено (приглашение или упоминание). Событие получают все соединения адресата.",
     notes: [
       "Событие отправляется после фиксации изменения в БД. Перечитайте уведомления и входящие приглашения по HTTP также после подключения и переподключения.",
+      "`type` совпадает с `type` уведомления в `GET /api/notifications`: `workspace_invitation` содержит `invitationId`, `mention` — `conversationId` и `messageId` для перехода к сообщению. Уведомление об упоминании не даёт доступа к переписке: откроется она только при действующем доступе пользователя.",
+      "Событие приходит и когда упоминание удалено правкой сообщения или мягким удалением сообщения (`kind: removed`): уберите уведомление из локального списка по `notificationId`. Получателю, потерявшему доступ к переписке, событие `removed` об упоминании не отправляется.",
+      "У события `workspace_invitation` поле `notificationId` может быть `null`, если у приглашения не было строки уведомления (email получателя подтверждён уже после создания приглашения): событие всё равно обновляет список входящих приглашений.",
     ],
     payload: {
       schema: NotificationChangedSchema,
       typeName: "NotificationChanged",
       fields: {
         kind: "Создано (`created`), прочитано (`read`) или удалено (`removed`).",
-        invitationId: "UUID входящего приглашения.",
+        type: "Тип уведомления: `workspace_invitation` или `mention`.",
+        notificationId:
+          "Id созданного, прочитанного или удалённого уведомления.",
+        invitationId:
+          "UUID входящего приглашения (вариант `type: workspace_invitation`).",
+        conversationId: "Id переписки с упоминанием (вариант `type: mention`).",
+        messageId:
+          "Id сообщения с упоминанием, десятичная строка (вариант `type: mention`).",
+      },
+      variantFields: {
+        workspace_invitation: {
+          notificationId:
+            "Id созданного, прочитанного или удалённого уведомления; `null`, если приглашение было создано без строки уведомления.",
+        },
       },
     },
   },

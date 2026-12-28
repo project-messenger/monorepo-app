@@ -1,0 +1,520 @@
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { SessionService } from '@nestjs/authentication';
+import { getDrizzleToken } from '@nestjs/drizzle';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { eq, inArray } from 'drizzle-orm';
+import request from 'supertest';
+import type { Server } from 'node:http';
+import { AppModule } from './../src/app.module.js';
+import { connectWebSockets, setupApp } from './../src/app.setup.js';
+import {
+  conversations,
+  messages,
+} from './../src/conversations/conversations.table.js';
+import type { Database } from './../src/database/database.js';
+import { RealtimeRooms } from './../src/realtime/realtime-rooms.js';
+import { users } from './../src/users/users.table.js';
+import {
+  workspaceMembers,
+  workspaces,
+} from './../src/workspaces/workspaces.table.js';
+import { connectSocket, type TestSocket } from './socket-client.js';
+
+// Ephemeral typing indicator end to end (KAN-142): fire-and-forget WebSocket
+// events, on two backend instances with the Redis adapter, as in production.
+// Needs PostgreSQL with migrations and Redis (`pnpm infra:up`,
+// `pnpm --filter api db:migrate`).
+
+/** An id no conversation has. */
+const MISSING_ID = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
+
+interface Instance {
+  app: INestApplication<Server>;
+  port: number;
+}
+
+interface TestUser {
+  id: string;
+  cookie: string;
+}
+
+interface DirectMessageBody {
+  id: string;
+}
+
+interface GroupBody {
+  id: string;
+}
+
+interface TypingChanged {
+  conversationId: string;
+  userId: string;
+  isTyping: boolean;
+}
+
+describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
+  const origin = 'http://localhost:3000';
+  let first: Instance;
+  let second: Instance;
+  let db: Database;
+  const openSockets: TestSocket[] = [];
+  const userIds: string[] = [];
+  const workspaceIds: string[] = [];
+  let owner: TestUser;
+  let ann: TestUser;
+  let bob: TestUser;
+  let workspaceId: string;
+
+  async function startInstance(): Promise<Instance> {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    const app = moduleRef.createNestApplication<INestApplication<Server>>();
+    setupApp(app);
+    await connectWebSockets(app);
+    await app.listen(0, '127.0.0.1');
+    const { port } = app.getHttpServer().address() as AddressInfo;
+    return { app, port };
+  }
+
+  beforeAll(async () => {
+    first = await startInstance();
+    second = await startInstance();
+    db = first.app.get<Database>(getDrizzleToken());
+  });
+
+  beforeEach(async () => {
+    [owner, ann, bob] = await Promise.all(
+      ['Olga Owner', 'Ann', 'Bob'].map(createUser),
+    );
+    const response = await http(owner)
+      .post('/api/workspaces')
+      .send({ name: 'Dev team' })
+      .expect(201);
+    workspaceId = response.body.id;
+    workspaceIds.push(workspaceId);
+    await db.insert(workspaceMembers).values([
+      { workspaceId, userId: ann.id, role: 'member' },
+      { workspaceId, userId: bob.id, role: 'member' },
+    ]);
+  });
+
+  afterEach(() => {
+    for (const socket of openSockets.splice(0)) socket.close();
+  });
+
+  afterAll(async () => {
+    if (workspaceIds.length > 0) {
+      await db.delete(workspaces).where(inArray(workspaces.id, workspaceIds));
+    }
+    await db.delete(users).where(inArray(users.id, userIds));
+    await Promise.all([first.app.close(), second.app.close()]);
+  });
+
+  async function createUser(name: string): Promise<TestUser> {
+    const [user] = await db
+      .insert(users)
+      .values({
+        email: `typing-${randomUUID()}@example.test`,
+        name,
+        passwordHash: 'not-a-real-hash',
+      })
+      .returning({ id: users.id });
+    userIds.push(user.id);
+    const issued = await first.app.get(SessionService).create(user.id);
+    return { id: user.id, cookie: issued.cookie.split(';')[0] };
+  }
+
+  function http(user: TestUser) {
+    return request.agent(first.app.getHttpServer()).set('Cookie', user.cookie);
+  }
+
+  async function socketOf(
+    user: TestUser,
+    instance: Instance = first,
+  ): Promise<TestSocket> {
+    const result = await connectSocket(instance.port, {
+      cookie: user.cookie,
+      origin,
+    });
+    if (!result.connected) {
+      throw new Error(`Expected a connection, got "${result.error}"`);
+    }
+    openSockets.push(result.socket);
+    // Every event waits for the room joins; an ack of message:sync means the
+    // socket is ready to receive broadcasts.
+    await result.socket.emitWithAck('message:sync', {
+      conversationId: randomUUID(),
+      afterChangeSeq: null,
+    });
+    return result.socket;
+  }
+
+  async function openDm(user: TestUser, other: TestUser) {
+    const response = await http(user)
+      .post(`/api/workspaces/${workspaceId}/direct-messages`)
+      .send({ userId: other.id })
+      .expect(200);
+    return response.body as DirectMessageBody;
+  }
+
+  async function createGroup(
+    user: TestUser,
+    participantIds: string[],
+    instanceWorkspaceId = workspaceId,
+  ): Promise<GroupBody> {
+    const response = await http(user)
+      .post(`/api/workspaces/${instanceWorkspaceId}/groups`)
+      .send({ participantIds })
+      .expect(201);
+    return response.body as GroupBody;
+  }
+
+  /** `typing:set` is fire-and-forget: no ack is requested or awaited. */
+  function emitTyping(
+    socket: TestSocket,
+    conversationId: string,
+    isTyping: boolean,
+  ) {
+    socket.emit('typing:set', { conversationId, isTyping });
+  }
+
+  function receivedTyping(socket: TestSocket): TypingChanged[] {
+    return socket.received('typing:changed') as TypingChanged[];
+  }
+
+  /**
+   * Waits for a matching `typing:changed` on a socket. Unlike `waitFor`, it
+   * finds the event by its fields, so an unexpected earlier event is still
+   * caught by the exact-list assertions afterwards.
+   */
+  async function waitForTyping(
+    socket: TestSocket,
+    predicate: (event: TypingChanged) => boolean,
+    ms = 2000,
+  ): Promise<TypingChanged> {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const found = receivedTyping(socket).find(predicate);
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`No matching typing:changed in ${ms} ms`);
+  }
+
+  /**
+   * Bounded wait for an erroneous remote broadcast to arrive after a sentinel
+   * proved that the rejected event was handled.
+   */
+  function settle(ms = 200) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function socketRooms(
+    instance: Instance,
+    socket: TestSocket,
+  ): Set<string> | undefined {
+    const rooms = instance.app.get(RealtimeRooms) as unknown as {
+      server?: {
+        sockets: { sockets: Map<string, { rooms: Set<string> }> };
+      };
+    };
+    return rooms.server?.sockets.sockets.get(socket.id)?.rooms;
+  }
+
+  async function waitForSocketToLeave(
+    instance: Instance,
+    socket: TestSocket,
+    room: string,
+  ): Promise<void> {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      if (socketRooms(instance, socket)?.has(room) === false) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`Socket ${socket.id} did not leave ${room} in 2 s`);
+  }
+
+  it('broadcasts typing:changed to the other participant and other tabs, not the sender socket, without writing to the database', async () => {
+    const dm = await openDm(ann, bob);
+    const annTab = await socketOf(ann, first);
+    const annOtherTab = await socketOf(ann, second);
+    const bobTab = await socketOf(bob, second);
+    const ownerTab = await socketOf(owner, first);
+
+    emitTyping(annTab, dm.id, true);
+    const started: TypingChanged = {
+      conversationId: dm.id,
+      userId: ann.id,
+      isTyping: true,
+    };
+    expect(
+      await waitForTyping(bobTab, (event) => event.conversationId === dm.id),
+    ).toEqual(started);
+    expect(
+      await waitForTyping(
+        annOtherTab,
+        (event) => event.conversationId === dm.id,
+      ),
+    ).toEqual(started);
+
+    emitTyping(annTab, dm.id, false);
+    const stopped: TypingChanged = { ...started, isTyping: false };
+    expect(
+      await waitForTyping(
+        bobTab,
+        (event) => event.conversationId === dm.id && !event.isTyping,
+      ),
+    ).toEqual(stopped);
+    expect(
+      await waitForTyping(
+        annOtherTab,
+        (event) => event.conversationId === dm.id && !event.isTyping,
+      ),
+    ).toEqual(stopped);
+
+    await settle();
+    expect(receivedTyping(bobTab)).toEqual([started, stopped]);
+    expect(receivedTyping(annOtherTab)).toEqual([started, stopped]);
+    expect(receivedTyping(annTab)).toEqual([]);
+    expect(receivedTyping(ownerTab)).toEqual([]);
+    expect(annTab.received('exception')).toEqual([]);
+
+    // Ephemeral: no message, no counter change, no message:sync records.
+    const [conversation] = await db
+      .select({ lastSeq: conversations.lastSeq })
+      .from(conversations)
+      .where(eq(conversations.id, dm.id));
+    expect(conversation?.lastSeq).toBe('0');
+    const rows = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.conversationId, dm.id));
+    expect(rows).toEqual([]);
+    expect(
+      await bobTab.emitWithAck('message:sync', {
+        conversationId: dm.id,
+        afterChangeSeq: null,
+      }),
+    ).toEqual({
+      ok: true,
+      messages: [],
+      hasMore: false,
+      lastChangeSeq: '0',
+    });
+  });
+
+  it('ignores a bad payload without a response or broadcast', async () => {
+    const dm = await openDm(ann, bob);
+    const annTab = await socketOf(ann);
+    const bobTab = await socketOf(bob, second);
+
+    for (const payload of [
+      { conversationId: dm.id, isTyping: 'yes' },
+      { conversationId: dm.id },
+      { conversationId: 'not-a-uuid', isTyping: true },
+      'not an object',
+    ]) {
+      annTab.emit('typing:set', payload);
+    }
+    // Same socket and event kind: processed after the bad payloads and gives
+    // the recipient a positive signal that the whole sequence was handled.
+    emitTyping(annTab, dm.id, false);
+    const sentinel: TypingChanged = {
+      conversationId: dm.id,
+      userId: ann.id,
+      isTyping: false,
+    };
+
+    expect(
+      await waitForTyping(bobTab, (event) => event.conversationId === dm.id),
+    ).toEqual(sentinel);
+    expect(receivedTyping(bobTab)).toEqual([sentinel]);
+    expect(receivedTyping(annTab)).toEqual([]);
+    expect(annTab.received('exception')).toEqual([]);
+  });
+
+  it('ignores typing:set without access and broadcasts nothing', async () => {
+    const dm = await openDm(ann, bob);
+    // Owner is not a participant of Ann’s DM with Bob, Ann is not a
+    // participant of Owner’s DM with Bob.
+    const ownerBobDm = await openDm(owner, bob);
+    const control = await createGroup(owner, [ann.id]);
+    const ownerTab = await socketOf(owner, first);
+    const annTab = await socketOf(ann, second);
+    const bobTab = await socketOf(bob, second);
+
+    emitTyping(ownerTab, dm.id, true);
+    emitTyping(ownerTab, control.id, true);
+    const ownerSentinel: TypingChanged = {
+      conversationId: control.id,
+      userId: owner.id,
+      isTyping: true,
+    };
+    expect(
+      await waitForTyping(
+        annTab,
+        (event) => event.conversationId === control.id,
+      ),
+    ).toEqual(ownerSentinel);
+
+    emitTyping(annTab, ownerBobDm.id, true);
+    emitTyping(annTab, MISSING_ID, true);
+    emitTyping(annTab, dm.id, false);
+    const annSentinel: TypingChanged = {
+      conversationId: dm.id,
+      userId: ann.id,
+      isTyping: false,
+    };
+    expect(
+      await waitForTyping(bobTab, (event) => event.conversationId === dm.id),
+    ).toEqual(annSentinel);
+
+    await settle();
+    expect(receivedTyping(annTab)).toEqual([ownerSentinel]);
+    expect(receivedTyping(bobTab)).toEqual([annSentinel]);
+    expect(receivedTyping(ownerTab)).toEqual([]);
+    expect(annTab.received('exception')).toEqual([]);
+    expect(ownerTab.received('exception')).toEqual([]);
+  });
+
+  it('ignores typing after removal from the workspace: removed member and read-only DM', async () => {
+    const dm = await openDm(ann, bob);
+    const control = await createGroup(owner, [ann.id]);
+    const annTab = await socketOf(ann, first);
+    const annOtherTab = await socketOf(ann, second);
+    const ownerTab = await socketOf(owner, first);
+    const bobTab = await socketOf(bob, second);
+
+    await http(owner)
+      .delete(`/api/workspaces/${workspaceId}/members/${bob.id}`)
+      .expect(204);
+    await waitForSocketToLeave(second, bobTab, `chat:${dm.id}`);
+
+    // Bob still has a conversation in another workspace: his own second tab
+    // there proves the rejected typing in this workspace was handled.
+    const otherWorkspace = await http(bob)
+      .post('/api/workspaces')
+      .send({ name: 'Other team' })
+      .expect(201);
+    const otherWorkspaceId = otherWorkspace.body.id as string;
+    workspaceIds.push(otherWorkspaceId);
+    const bobControl = await createGroup(bob, [], otherWorkspaceId);
+    const bobOtherTab = await socketOf(bob, second);
+
+    emitTyping(bobTab, dm.id, true);
+    emitTyping(bobTab, bobControl.id, true);
+    const bobSentinel: TypingChanged = {
+      conversationId: bobControl.id,
+      userId: bob.id,
+      isTyping: true,
+    };
+    expect(
+      await waitForTyping(
+        bobOtherTab,
+        (event) => event.conversationId === bobControl.id,
+      ),
+    ).toEqual(bobSentinel);
+
+    // Ann is still in the workspace, but the DM is read-only without Bob.
+    emitTyping(annTab, dm.id, false);
+    emitTyping(annTab, control.id, true);
+    const annSentinel: TypingChanged = {
+      conversationId: control.id,
+      userId: ann.id,
+      isTyping: true,
+    };
+    expect(
+      await waitForTyping(
+        ownerTab,
+        (event) => event.conversationId === control.id,
+      ),
+    ).toEqual(annSentinel);
+    expect(
+      await waitForTyping(
+        annOtherTab,
+        (event) => event.conversationId === control.id,
+      ),
+    ).toEqual(annSentinel);
+
+    await settle();
+    expect(receivedTyping(bobOtherTab)).toEqual([bobSentinel]);
+    expect(receivedTyping(annTab)).toEqual([]);
+    expect(receivedTyping(annOtherTab)).toEqual([annSentinel]);
+    expect(receivedTyping(ownerTab)).toEqual([annSentinel]);
+    expect(receivedTyping(bobTab)).toEqual([]);
+    expect(annTab.received('exception')).toEqual([]);
+    expect(bobTab.received('exception')).toEqual([]);
+  });
+
+  it('stops delivering typing to a member removed from a group and ignores their typing', async () => {
+    const group = await createGroup(owner, [ann.id, bob.id]);
+    const control = await createGroup(owner, [ann.id, bob.id]);
+    const ownerTab = await socketOf(owner);
+    const annTab = await socketOf(ann, second);
+    const bobTab = await socketOf(bob, second);
+
+    emitTyping(annTab, group.id, true);
+    const started: TypingChanged = {
+      conversationId: group.id,
+      userId: ann.id,
+      isTyping: true,
+    };
+    expect(
+      await waitForTyping(bobTab, (event) => event.conversationId === group.id),
+    ).toEqual(started);
+    expect(
+      await waitForTyping(
+        ownerTab,
+        (event) => event.conversationId === group.id,
+      ),
+    ).toEqual(started);
+
+    await http(owner)
+      .delete(
+        `/api/workspaces/${workspaceId}/groups/${group.id}/members/${bob.id}`,
+      )
+      .expect(204);
+    await waitForSocketToLeave(second, bobTab, `chat:${group.id}`);
+
+    emitTyping(bobTab, group.id, false);
+    emitTyping(bobTab, control.id, false);
+    const bobSentinel: TypingChanged = {
+      conversationId: control.id,
+      userId: bob.id,
+      isTyping: false,
+    };
+    expect(
+      await waitForTyping(
+        annTab,
+        (event) => event.conversationId === control.id,
+      ),
+    ).toEqual(bobSentinel);
+    expect(
+      await waitForTyping(
+        ownerTab,
+        (event) => event.conversationId === control.id,
+      ),
+    ).toEqual(bobSentinel);
+    await settle();
+    expect(receivedTyping(annTab)).toEqual([bobSentinel]);
+    expect(receivedTyping(ownerTab)).toEqual([started, bobSentinel]);
+
+    emitTyping(annTab, group.id, false);
+    const stopped: TypingChanged = { ...started, isTyping: false };
+    expect(
+      await waitForTyping(
+        ownerTab,
+        (event) => event.conversationId === group.id && !event.isTyping,
+      ),
+    ).toEqual(stopped);
+    await settle();
+    expect(receivedTyping(ownerTab)).toEqual([started, bobSentinel, stopped]);
+    expect(receivedTyping(annTab)).toEqual([bobSentinel]);
+    expect(receivedTyping(bobTab)).toEqual([started]);
+    expect(annTab.received('exception')).toEqual([]);
+    expect(bobTab.received('exception')).toEqual([]);
+  });
+});

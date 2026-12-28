@@ -1,6 +1,7 @@
 import {
   SendMessagePayloadSchema,
   SyncMessagesPayloadSchema,
+  TypingSetPayloadSchema,
   type SendMessageAck,
   type SyncMessagesAck,
 } from '@app/shared';
@@ -200,6 +201,40 @@ export class RealtimeGateway
       this.logger.warn(`message:sync failed: ${describeDatabaseError(err)}`);
       return { ok: false, error: 'unavailable' };
     }
+  }
+
+  /**
+   * Announces whether the user is typing in a conversation (KAN-142).
+   * Fire-and-forget: no ack, accepted or rejected. Ephemeral: no database
+   * write, no counters, not in `message:sync`. Access is checked in the
+   * database like `message:send`; only after it passes does `typing:changed`
+   * go to the other sockets in the conversation room (broadcast by the Redis
+   * adapter to every instance).
+   */
+  @SubscribeMessage('typing:set')
+  async setTyping(
+    @ConnectedSocket() socket: AppSocket,
+    @MessageBody() body: unknown,
+  ): Promise<void> {
+    await this.ready.get(socket.id);
+    const payload = TypingSetPayloadSchema.safeParse(body);
+    if (!payload.success) return;
+    let allowed: boolean;
+    try {
+      allowed = await this.messages.checkTypingAccess(
+        socket.data.userId,
+        payload.data.conversationId,
+      );
+    } catch (err) {
+      this.logger.warn(`typing:set failed: ${describeDatabaseError(err)}`);
+      return;
+    }
+    if (!allowed) return;
+    socket.to(chatRoom(payload.data.conversationId)).emit('typing:changed', {
+      conversationId: payload.data.conversationId,
+      userId: socket.data.userId,
+      isTyping: payload.data.isTyping,
+    });
   }
 
   onModuleDestroy(): void {

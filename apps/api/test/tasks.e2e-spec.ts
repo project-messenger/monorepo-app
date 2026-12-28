@@ -258,6 +258,45 @@ describe('Tasks (e2e)', () => {
     return row.id;
   }
 
+  function settle(ms = 20) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /** Waits until `count` backends are blocked by the transaction of `pid`. */
+  async function waitForBlockedBy(pid: number, count = 1): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const rows = (await db.execute(
+        sql`
+          select pid, pg_blocking_pids(pid) as blockers
+          from pg_stat_activity
+          where datname = current_database()
+            and pid <> pg_backend_pid()
+            and cardinality(pg_blocking_pids(pid)) > 0
+        `,
+        'objects',
+      )) as { pid: number; blockers: number[] }[];
+      const blocked = new Set<number>([pid]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const row of rows) {
+          if (
+            !blocked.has(row.pid) &&
+            row.blockers.some((blocker) => blocked.has(blocker))
+          ) {
+            blocked.add(row.pid);
+            grew = true;
+          }
+        }
+      }
+      if (blocked.size - 1 >= count) return;
+      await settle();
+    }
+    throw new Error(
+      `Fewer than ${count} backends wait for the transaction ${pid}`,
+    );
+  }
+
   async function historyOf(
     taskId: string,
     user: TestUser = owner,
@@ -1729,7 +1768,7 @@ describe('Tasks (e2e)', () => {
       expect(list.body).toEqual([]);
     });
 
-    it('clears source with the deleted message and keeps the task', async () => {
+    it('clears source with the soft-deleted message and keeps the task', async () => {
       const open = await defaultChannelOf();
       const messageId = await createMessage(open, owner.id, 'Delete me');
       const created = await createTask(owner, {
@@ -1738,7 +1777,14 @@ describe('Tasks (e2e)', () => {
         source: { conversationId: open, messageId },
       });
 
-      await db.delete(messages).where(eq(messages.id, messageId));
+      const deleted = await http(owner)
+        .delete(`/api/conversations/${open}/messages/${messageId}`)
+        .expect(200);
+      expect(deleted.body).toMatchObject({
+        id: messageId,
+        text: '',
+        deletedAt: expect.any(String),
+      });
 
       const fetched = await http(owner).get(taskPath(created.id)).expect(200);
       expect(fetched.body).toMatchObject({
@@ -1750,6 +1796,129 @@ describe('Tasks (e2e)', () => {
       const list = await http(owner).get(tasksPath()).expect(200);
       expect(list.body).toHaveLength(1);
       expect(list.body[0].source).toBeNull();
+
+      // A soft-deleted message is gone for new tasks too.
+      await http(owner)
+        .post(tasksPath())
+        .send({
+          title: 'From a tombstone',
+          source: { conversationId: open, messageId },
+        })
+        .expect(404);
+    });
+
+    it('rejects a task source whose soft delete is in progress', async () => {
+      const open = await defaultChannelOf();
+      const messageId = await createMessage(open, dev.id, 'Delete first');
+      let locked!: (pid: number) => void;
+      let allowCommit!: () => void;
+      const lockedPromise = new Promise<number>((resolve) => {
+        locked = resolve;
+      });
+      const mayCommit = new Promise<void>((resolve) => {
+        allowCommit = resolve;
+      });
+      const deleting = db.transaction(async (tx) => {
+        const rows = (await tx.execute(
+          sql`select pg_backend_pid() as pid`,
+          'objects',
+        )) as { pid: number }[];
+        await tx
+          .update(messages)
+          .set({ text: '', deletedAt: sql`clock_timestamp()` })
+          .where(eq(messages.id, messageId));
+        locked(rows[0].pid);
+        await mayCommit;
+      });
+      const pid = await lockedPromise;
+
+      const creating = http(dev)
+        .post(tasksPath())
+        .send({
+          title: 'Lost race',
+          source: { conversationId: open, messageId },
+        })
+        .then((response) => response);
+      try {
+        await waitForBlockedBy(pid);
+      } finally {
+        allowCommit();
+      }
+      const [response] = await Promise.all([creating, deleting]);
+      expect(response.status).toBe(404);
+      expect(
+        await db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(eq(tasks.projectId, projectId)),
+      ).toEqual([]);
+    });
+
+    it('clears the source of a task created while the delete waits on the row lock', async () => {
+      const open = await defaultChannelOf();
+      const messageId = await createMessage(open, owner.id, 'Source');
+      const [status] = await statusesOf();
+      let locked!: (pid: number) => void;
+      let allowRelease!: () => void;
+      const lockedPromise = new Promise<number>((resolve) => {
+        locked = resolve;
+      });
+      const mayRelease = new Promise<void>((resolve) => {
+        allowRelease = resolve;
+      });
+      const holding = db.transaction(async (tx) => {
+        const rows = (await tx.execute(
+          sql`select pg_backend_pid() as pid`,
+          'objects',
+        )) as { pid: number }[];
+        // Lock only the status row this task uses, not the whole tasks table:
+        // parallel e2e files keep writing tasks. The create reads the status
+        // and takes the conversation FOR KEY SHARE and message FOR SHARE, then
+        // blocks at its INSERT on the status foreign-key check; the delete
+        // waits on the conversation FOR UPDATE. Releasing the row lets the
+        // create commit and the delete clear the new task's source.
+        await tx
+          .select({ id: taskStatuses.id })
+          .from(taskStatuses)
+          .where(eq(taskStatuses.id, status.id))
+          .for('update');
+        locked(rows[0].pid);
+        await mayRelease;
+      });
+      const pid = await lockedPromise;
+
+      const creating = http(owner)
+        .post(tasksPath())
+        .send({
+          title: 'Created while delete waits',
+          source: { conversationId: open, messageId },
+        })
+        .then((response): request.Response => response);
+      let deleting: Promise<request.Response> | undefined;
+      try {
+        await waitForBlockedBy(pid);
+        deleting = http(owner)
+          .delete(`/api/conversations/${open}/messages/${messageId}`)
+          .then((response): request.Response => response);
+        await waitForBlockedBy(pid, 2);
+      } finally {
+        allowRelease();
+      }
+      const [created, deleted] = await Promise.all([
+        creating,
+        deleting ?? Promise.reject(new Error('Delete did not start')),
+        holding,
+      ]);
+      expect(created.status).toBe(201);
+      expect(created.body.source).toEqual({
+        conversationId: open,
+        messageId,
+      });
+      expect(deleted.status).toBe(200);
+      const fetched = await http(owner)
+        .get(taskPath(created.body.id))
+        .expect(200);
+      expect(fetched.body.source).toBeNull();
     });
   });
 

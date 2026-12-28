@@ -1,16 +1,19 @@
-import { MessageIdSchema } from '@app/shared';
+import { MessageIdSchema, type Message } from '@app/shared';
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiConflictResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -33,12 +36,19 @@ import {
 import { WorkspaceIdSchema } from '../workspaces/workspaces.schema.js';
 import {
   ConversationIdSchema,
+  ConversationReadStateSchema,
   DirectMessageSchema,
+  EditMessageRequestSchema,
+  MarkConversationReadRequestSchema,
   MessageHistoryQuerySchema,
   MessagePageSchema,
+  MessageSchema,
   OpenDirectMessageRequestSchema,
   SelfChatSchema,
+  type ConversationReadState,
   type DirectMessage,
+  type EditMessageRequest,
+  type MarkConversationReadRequest,
   type MessageHistoryQuery,
   type MessagePage,
   type OpenDirectMessageRequest,
@@ -138,6 +148,39 @@ export class ConversationsController {
     return this.conversations.findDirectMessages(user.id, id);
   }
 
+  @Patch('conversations/:id/read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: ConversationReadStateSchema,
+    description:
+      'The conversation is marked read up to `lastReadSeq` (KAN-150). The value is clamped to the conversation’s current `lastSeq` and never decreases the current mark; repeating the same or a smaller value is idempotent and returns the current state. When the mark grows, all the current user’s connections get `conversation:read_updated` in `user:<userId>` after commit; other participants get nothing.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`lastReadSeq\` is not a decimal bigint string.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation, or the current user is not in it or no longer a member of its workspace. One answer for all.',
+  })
+  markRead(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Body({ schema: MarkConversationReadRequestSchema })
+    body: MarkConversationReadRequest,
+  ): Promise<ConversationReadState> {
+    return this.conversations.markRead(user.id, id, body.lastReadSeq);
+  }
+
   @Get('conversations/:id/messages')
   @ApiOkResponse({
     standardSchema: MessagePageSchema,
@@ -163,6 +206,80 @@ export class ConversationsController {
     @Query({ schema: MessageHistoryQuerySchema }) query: MessageHistoryQuery,
   ): Promise<MessagePage> {
     return this.messages.findPage(user.id, id, query);
+  }
+
+  @Patch('conversations/:id/messages/:messageId')
+  @ApiOkResponse({
+    standardSchema: MessageSchema,
+    description:
+      'The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps stored mentions from its source without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated`, and affected recipients get `notification:changed` (`created` or `removed`) after commit. History, replies and `message:sync` return the updated message.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: \`text\` is empty after trim, longer than 4000 characters, contains NUL, or mentions an unknown or inaccessible user (\`validation_failed\`, path \`text\`).`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${CROSS_ORIGIN_REFUSED} Or: the current user is not the author of the message (\`errorCode: message_not_author\`). A non-member gets 404, not 403.`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation or the current user may not read it; or no such message in it. One answer for all.',
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The message is deleted, system or integration: only a live user message can be edited (`errorCode: message_not_editable`).',
+  })
+  editMessage(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+    @Body({ schema: EditMessageRequestSchema }) body: EditMessageRequest,
+  ): Promise<Message> {
+    return this.messages.edit(user.id, id, messageId, body.text);
+  }
+
+  @Delete('conversations/:id/messages/:messageId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: MessageSchema,
+    description:
+      'The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, no `mentions` (`[]`), the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, mention rows and mention notifications are cleared, and recipients get `notification:changed` (`removed`) after commit; all sockets in the conversation room get `message:updated`.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`messageId\` is not a positive decimal bigint.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: `${CROSS_ORIGIN_REFUSED} Or: the current user is not the author of the message (\`errorCode: message_not_author\`). A non-member gets 404, not 403.`,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation or the current user may not read it; or no such message in it. One answer for all.',
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The message is system or integration: only a user message can be deleted (`errorCode: message_not_deletable`). Deleting an already deleted message by its author is idempotent.',
+  })
+  deleteMessage(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+  ): Promise<Message> {
+    return this.messages.remove(user.id, id, messageId);
   }
 
   @Get('conversations/:id/messages/:messageId/replies')

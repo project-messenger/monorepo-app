@@ -13,6 +13,16 @@ export const selfChatWorkspaceIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
 export const selfChatLastChangeSeqRegExp = new RegExp("^(0|[1-9][0-9]{0,18})$");
+export const selfChatLastReadSeqRegExp = new RegExp("^(0|[1-9][0-9]{0,18})$");
+export const selfChatUnreadCountMin = 0;
+export const selfChatUnreadCountMax = 9007199254740991;
+
+export const selfChatMentionCountMin = 0;
+export const selfChatMentionCountMax = 9007199254740991;
+
+export const selfChatFirstUnreadSeqRegExp = new RegExp(
+  "^(0|[1-9][0-9]{0,18})$",
+);
 export const selfChatLastMessageAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
@@ -24,6 +34,16 @@ export const SelfChat = zod.object({
   id: zod.uuid().regex(selfChatIdRegExp),
   workspaceId: zod.uuid().regex(selfChatWorkspaceIdRegExp),
   lastChangeSeq: zod.string().regex(selfChatLastChangeSeqRegExp),
+  lastReadSeq: zod.string().regex(selfChatLastReadSeqRegExp),
+  unreadCount: zod
+    .int()
+    .min(selfChatUnreadCountMin)
+    .max(selfChatUnreadCountMax),
+  mentionCount: zod
+    .int()
+    .min(selfChatMentionCountMin)
+    .max(selfChatMentionCountMax),
+  firstUnreadSeq: zod.string().regex(selfChatFirstUnreadSeqRegExp).nullable(),
   lastMessageAt: zod.iso
     .datetime({ offset: true })
     .regex(selfChatLastMessageAtRegExp)

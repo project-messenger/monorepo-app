@@ -25,3 +25,6 @@ export const GITHUB_ACCESS_DENIED =
   'The current user’s GitHub account cannot read the private repository: `errorCode: github_repository_access_denied`.';
 
 export const GITHUB_CONNECTION_NOT_FOUND = `${PROJECT_NOT_FOUND} Also: the project has no connected GitHub repository: \`errorCode: github_not_connected\`.`;
+
+export const GITHUB_CONNECTION_CONFLICT =
+  'The connection was replaced or its settings changed since the client loaded them (`expectedConnectionId` or `expectedVersion` does not match): `errorCode: github_connection_conflict`. Nothing was changed; reload settings and retry.';

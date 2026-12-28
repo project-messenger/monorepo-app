@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import {
@@ -38,6 +39,7 @@ import {
 import { WorkspaceIdSchema } from '../workspaces/workspaces.schema.js';
 import {
   GITHUB_AUTHORIZATION_REQUIRED,
+  GITHUB_CONNECTION_CONFLICT,
   GITHUB_CONNECTION_NOT_FOUND,
   GITHUB_INSTALLATION_ACCESS_DENIED,
   GITHUB_NOT_CONFIGURED,
@@ -51,12 +53,14 @@ import {
   GithubInstallationSchema,
   GithubRepositorySchema,
   GithubSettingsSchema,
+  RemoveGithubConnectionQuerySchema,
   UpdateGithubConnectionRequestSchema,
   type CreateGithubConnectionRequest,
   type GithubConnection,
   type GithubInstallation,
   type GithubRepository,
   type GithubSettings,
+  type RemoveGithubConnectionQuery,
   type UpdateGithubConnectionRequest,
 } from './github.schema.js';
 import { GithubConnectionsService } from './github-connections.service.js';
@@ -218,11 +222,11 @@ export class GithubController {
   @ApiOkResponse({
     standardSchema: GithubConnectionSchema,
     description:
-      'The channel and/or auto-transitions are changed. Absent fields keep their value; `null` for a status disables that transition. The repository itself is changed only by disconnecting and connecting another one.',
+      'The channel and/or auto-transitions are changed and `version` is incremented. Absent fields keep their value; `null` for a status disables that transition. The repository itself is changed only by disconnecting and connecting another one. `expectedConnectionId` and `expectedVersion` must match the connection loaded by the client; otherwise the request is refused with 409 `github_connection_conflict` and nothing is changed.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
-    description: `${BAD_REQUEST} ${BAD_ID} Also: neither \`channelId\` nor an auto-transition field is given, \`channelId\` is not a channel of this project, or a status is not a status of this project.`,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: \`expectedConnectionId\` is not a UUID, \`expectedVersion\` is not a positive integer, neither \`channelId\` nor an auto-transition field is given, \`channelId\` is not a channel of this project, or a status is not a status of this project.`,
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
@@ -235,6 +239,10 @@ export class GithubController {
   @ApiNotFoundResponse({
     standardSchema: ErrorResponseSchema,
     description: GITHUB_CONNECTION_NOT_FOUND,
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description: GITHUB_CONNECTION_CONFLICT,
   })
   updateConnection(
     @CurrentUser() user: PublicUser,
@@ -250,11 +258,11 @@ export class GithubController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
     description:
-      'The repository is disconnected. Stored pull request data and task-PR links of this project are deleted with it; already posted channel messages and task history stay.',
+      'The repository is disconnected. Stored pull request data and task-PR links of this project are deleted with it; already posted channel messages and task history stay. `expectedConnectionId` and `expectedVersion` must match the connection confirmed by the user; otherwise the request is refused with 409 `github_connection_conflict` and nothing is deleted.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
-    description: BAD_ID,
+    description: `${BAD_ID} Also: \`expectedConnectionId\` is not a UUID or \`expectedVersion\` is not a positive integer.`,
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
@@ -268,11 +276,17 @@ export class GithubController {
     standardSchema: ErrorResponseSchema,
     description: GITHUB_CONNECTION_NOT_FOUND,
   })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description: GITHUB_CONNECTION_CONFLICT,
+  })
   removeConnection(
     @CurrentUser() user: PublicUser,
     @Param('id', { schema: WorkspaceIdSchema }) id: string,
     @Param('projectId', { schema: ProjectIdSchema }) projectId: string,
+    @Query({ schema: RemoveGithubConnectionQuerySchema })
+    query: RemoveGithubConnectionQuery,
   ): Promise<void> {
-    return this.connections.removeConnection(user.id, id, projectId);
+    return this.connections.removeConnection(user.id, id, projectId, query);
   }
 }

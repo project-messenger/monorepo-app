@@ -57,7 +57,10 @@ const incomingMessage: Message = {
   kind: "user",
   userId: "6f1c1c3e-0000-4000-8000-000000000002",
   text: "Новое сообщение",
+  mentions: [],
   savedFrom: null,
+  editedAt: null,
+  deletedAt: null,
   parentId: null,
   replyCount: 0,
   lastReplyAt: null,
@@ -99,7 +102,12 @@ function renderConnection(currentUser: User | null) {
 
 function emitSocketEvent(
   event:
-    "connect" | "disconnect" | "connect_error" | "exception" | "message:new",
+    | "connect"
+    | "disconnect"
+    | "connect_error"
+    | "exception"
+    | "message:new"
+    | "message:updated",
   ...args: unknown[]
 ) {
   const handler = socket.on.mock.calls.find(
@@ -194,8 +202,12 @@ describe("RealtimeConnection", () => {
     const messageHandler = socket.on.mock.calls.find(
       ([eventName]) => eventName === "message:new",
     )?.[1];
+    const updatedMessageHandler = socket.on.mock.calls.find(
+      ([eventName]) => eventName === "message:updated",
+    )?.[1];
 
     expect(messageHandler).toBeDefined();
+    expect(updatedMessageHandler).toBeDefined();
 
     unmount();
 
@@ -208,6 +220,10 @@ describe("RealtimeConnection", () => {
     expect(socket.disconnect).toHaveBeenCalledOnce();
     expect(socket.off).toHaveBeenCalledWith("exception", expect.any(Function));
     expect(socket.off).toHaveBeenCalledWith("message:new", messageHandler);
+    expect(socket.off).toHaveBeenCalledWith(
+      "message:updated",
+      updatedMessageHandler,
+    );
   });
 
   it("не дублирует автоматическое переподключение Socket.IO", () => {
@@ -463,6 +479,97 @@ describe("RealtimeConnection", () => {
     );
   });
 
+  it("обновляет историю при получении message:updated по большему changeSeq", () => {
+    const { queryClient } = renderConnection(user);
+
+    queryClient.setQueryData(historyQueryKey, {
+      pages: [
+        {
+          messages: [incomingMessage],
+          hasMore: false,
+          lastChangeSeq: incomingMessage.changeSeq,
+        },
+      ],
+      pageParams: [null],
+    });
+
+    emitSocketEvent("connect");
+
+    const updatedMessage: Message = {
+      ...incomingMessage,
+      changeSeq: "2",
+      text: "Изменённое сообщение",
+      editedAt: "2026-12-19T10:05:00.000Z",
+    };
+
+    emitSocketEvent("message:updated", updatedMessage);
+
+    const history =
+      queryClient.getQueryData<InfiniteData<MessagePage, string | null>>(
+        historyQueryKey,
+      );
+
+    expect(history?.pages[0].messages).toEqual([updatedMessage]);
+
+    emitSocketEvent("message:updated", {
+      ...incomingMessage,
+      text: "Устаревшая версия",
+    });
+
+    expect(
+      queryClient.getQueryData<InfiniteData<MessagePage, string | null>>(
+        historyQueryKey,
+      )?.pages[0].messages,
+    ).toEqual([updatedMessage]);
+  });
+
+  it("сохраняет время последнего сообщения при message:updated", async () => {
+    const { queryClient } = renderConnection(user);
+
+    const workspaceId = "6f1c1c3e-0000-4000-8000-000000000006";
+
+    const listQueryKey =
+      getConversationsControllerFindDirectMessagesQueryKey(workspaceId);
+
+    const conversation: DirectMessage = {
+      id: conversationId,
+      workspaceId,
+      otherUser: {
+        id: "6f1c1c3e-0000-4000-8000-000000000002",
+        name: "Максим",
+        isMember: true,
+      },
+      lastChangeSeq: "1",
+      lastReadSeq: "0",
+      unreadCount: 0,
+      mentionCount: 0,
+      firstUnreadSeq: null,
+      lastMessageAt: "2026-12-19T11:00:00.000Z",
+      createdAt: "2026-12-19T09:00:00.000Z",
+    };
+
+    emitSocketEvent("connect");
+
+    await queryClient.query({
+      queryKey: listQueryKey,
+      queryFn: () => Promise.resolve([conversation]),
+      meta: {
+        directMessagesWorkspaceId: workspaceId,
+      },
+    });
+
+    const updated = { ...incomingMessage, changeSeq: "2" };
+
+    emitSocketEvent("message:updated", updated);
+
+    expect(queryClient.getQueryData(listQueryKey)).toEqual([
+      {
+        ...conversation,
+        lastChangeSeq: updated.changeSeq,
+      },
+    ]);
+  });
+
   it("обновляет список переписок без создания незагруженной истории", async () => {
     const { queryClient } = renderConnection(user);
 
@@ -480,6 +587,10 @@ describe("RealtimeConnection", () => {
         isMember: true,
       },
       lastChangeSeq: "0",
+      lastReadSeq: "0",
+      unreadCount: 0,
+      mentionCount: 0,
+      firstUnreadSeq: null,
       lastMessageAt: null,
       createdAt: "2026-12-19T09:00:00.000Z",
     };

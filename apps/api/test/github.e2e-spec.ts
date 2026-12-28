@@ -12,6 +12,7 @@ import { GithubTokenCipher } from './../src/auth/github-token-cipher.js';
 import { userGithubAccounts } from './../src/auth/user-github-accounts.table.js';
 import type { Env } from './../src/config/env.schema.js';
 import type { Database } from './../src/database/database.js';
+import type { UpdateGithubConnectionRequest } from './../src/github/github.schema.js';
 import {
   githubChecks,
   githubConnections,
@@ -276,10 +277,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
   async function connectGithub(
     project: Awaited<ReturnType<typeof createProject>>,
-  ) {
+  ): Promise<{ id: string; version: number }> {
     await linkGithub(adminCookie, defaultHandlerWithRepos());
     mockGithub(defaultHandlerWithRepos());
-    return signedIn()
+    const created = await signedIn()
       .post(`${project.github}/connection`)
       .send({
         installationId: INSTALLATION_ID,
@@ -287,6 +288,26 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
         channelId: project.channelId,
       })
       .expect(201);
+    return created.body as { id: string; version: number };
+  }
+
+  async function patchGithubConnection(
+    project: Awaited<ReturnType<typeof createProject>>,
+    connection: { id: string; version: number },
+    body: Omit<
+      UpdateGithubConnectionRequest,
+      'expectedConnectionId' | 'expectedVersion'
+    >,
+  ): Promise<{ id: string; version: number }> {
+    const updated = await signedIn()
+      .patch(`${project.github}/connection`)
+      .send({
+        expectedConnectionId: connection.id,
+        expectedVersion: connection.version,
+        ...body,
+      })
+      .expect(200);
+    return updated.body as { id: string; version: number };
   }
 
   async function addDeveloper(
@@ -617,30 +638,50 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       .expect(409);
     expect(taken.body.errorCode).toBe('github_repository_taken');
 
+    const createdConnection = created.body as {
+      id: string;
+      version: number;
+    };
+    expect(createdConnection.id).toEqual(expect.any(String));
+    expect(createdConnection.version).toBe(1);
     const updated = await signedIn()
       .patch(`${project.github}/connection`)
       .send({
+        expectedConnectionId: createdConnection.id,
+        expectedVersion: createdConnection.version,
         autoTransitions: {
           openedStatusId: null,
           closedStatusId: project.openedStatusId,
         },
       })
       .expect(200);
-    expect(updated.body.autoTransitions).toEqual({
-      openedStatusId: null,
-      reopenedStatusId: project.openedStatusId,
-      mergedStatusId: project.doneStatusId,
-      closedStatusId: project.openedStatusId,
+    expect(updated.body).toMatchObject({
+      id: createdConnection.id,
+      version: 2,
+      autoTransitions: {
+        openedStatusId: null,
+        reopenedStatusId: project.openedStatusId,
+        mergedStatusId: project.doneStatusId,
+        closedStatusId: project.openedStatusId,
+      },
     });
 
     const badStatus = await signedIn()
       .patch(`${project.github}/connection`)
-      .send({ autoTransitions: { mergedStatusId: randomUUID() } })
+      .send({
+        expectedConnectionId: createdConnection.id,
+        expectedVersion: updated.body.version as number,
+        autoTransitions: { mergedStatusId: randomUUID() },
+      })
       .expect(400);
     expect(badStatus.body.statusCode).toBe(400);
     const badChannel = await signedIn()
       .patch(`${project.github}/connection`)
-      .send({ channelId: randomUUID() })
+      .send({
+        expectedConnectionId: createdConnection.id,
+        expectedVersion: updated.body.version as number,
+        channelId: randomUUID(),
+      })
       .expect(400);
     expect(badChannel.body.statusCode).toBe(400);
 
@@ -657,7 +698,13 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       .get(`${project.github}/installations`)
       .expect(404);
 
-    await signedIn().delete(`${project.github}/connection`).expect(204);
+    await signedIn()
+      .delete(`${project.github}/connection`)
+      .query({
+        expectedConnectionId: createdConnection.id,
+        expectedVersion: updated.body.version as number,
+      })
+      .expect(204);
     const settings = await signedIn().get(project.github).expect(200);
     expect(settings.body.connection).toBeNull();
     const [row] = await db
@@ -668,6 +715,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     const again = await signedIn()
       .delete(`${project.github}/connection`)
+      .query({ expectedConnectionId: randomUUID(), expectedVersion: 1 })
       .expect(404);
     expect(again.body.errorCode).toBe('github_not_connected');
   });
@@ -779,11 +827,11 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     }
   });
 
-  it('clears a GitHub auto-transition when its board column is deleted', async () => {
+  it('clears a GitHub auto-transition and bumps the connection version when its board column is deleted', async () => {
     const project = await createProject();
     await linkGithub(adminCookie, defaultHandlerWithRepos());
     mockGithub(defaultHandlerWithRepos());
-    await signedIn()
+    const created = await signedIn()
       .post(`${project.github}/connection`)
       .send({
         installationId: INSTALLATION_ID,
@@ -797,11 +845,30 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       .expect(204);
 
     const settings = await signedIn().get(project.github).expect(200);
-    expect(settings.body.connection.autoTransitions).toEqual({
-      openedStatusId: null,
-      reopenedStatusId: null,
-      mergedStatusId: project.doneStatusId,
-      closedStatusId: null,
+    expect(settings.body.connection).toMatchObject({
+      id: created.body.id,
+      version: created.body.version + 1,
+      autoTransitions: {
+        openedStatusId: null,
+        reopenedStatusId: null,
+        mergedStatusId: project.doneStatusId,
+        closedStatusId: null,
+      },
+    });
+
+    const staleDelete = await signedIn()
+      .delete(`${project.github}/connection`)
+      .query({
+        expectedConnectionId: created.body.id,
+        expectedVersion: created.body.version,
+      })
+      .expect(409);
+    expect(staleDelete.body.errorCode).toBe('github_connection_conflict');
+
+    const afterConflict = await signedIn().get(project.github).expect(200);
+    expect(afterConflict.body.connection).toMatchObject({
+      id: created.body.id,
+      version: created.body.version + 1,
     });
   });
 
@@ -1130,16 +1197,13 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     it('moves a task on a PR reopened using the separate reopened transition', async () => {
       const project = await createProject();
-      await connectGithub(project);
-      await signedIn()
-        .patch(`${project.github}/connection`)
-        .send({
-          autoTransitions: {
-            openedStatusId: null,
-            reopenedStatusId: project.doneStatusId,
-          },
-        })
-        .expect(200);
+      const connection = await connectGithub(project);
+      await patchGithubConnection(project, connection, {
+        autoTransitions: {
+          openedStatusId: null,
+          reopenedStatusId: project.doneStatusId,
+        },
+      });
       const task = await createTask(project, 'Reopened PR');
       const title = `Reopened ${task.key}`;
       await sendWebhook(
@@ -1172,13 +1236,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     it('moves a task on a PR closed without merge when that transition is configured', async () => {
       const project = await createProject();
-      await connectGithub(project);
-      await signedIn()
-        .patch(`${project.github}/connection`)
-        .send({
-          autoTransitions: { closedStatusId: project.openedStatusId },
-        })
-        .expect(200);
+      const connection = await connectGithub(project);
+      await patchGithubConnection(project, connection, {
+        autoTransitions: { closedStatusId: project.openedStatusId },
+      });
       const task = await createTask(project, 'Closed without merge');
       await sendWebhook(
         'pull_request',
@@ -1525,16 +1586,13 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     it('applies a delayed reopened transition after a newer synchronize', async () => {
       const project = await createProject();
-      await connectGithub(project);
-      await signedIn()
-        .patch(`${project.github}/connection`)
-        .send({
-          autoTransitions: {
-            openedStatusId: null,
-            reopenedStatusId: project.doneStatusId,
-          },
-        })
-        .expect(200);
+      const connection = await connectGithub(project);
+      await patchGithubConnection(project, connection, {
+        autoTransitions: {
+          openedStatusId: null,
+          reopenedStatusId: project.doneStatusId,
+        },
+      });
       const task = await createTask(project, 'Delayed reopened');
       const title = `Delayed reopened ${task.key}`;
       await sendWebhook(
@@ -1605,16 +1663,13 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     it('notifies a second reopen after an edit closed the PR without a closed webhook', async () => {
       const project = await createProject();
-      await connectGithub(project);
-      await signedIn()
-        .patch(`${project.github}/connection`)
-        .send({
-          autoTransitions: {
-            openedStatusId: null,
-            reopenedStatusId: project.doneStatusId,
-          },
-        })
-        .expect(200);
+      const connection = await connectGithub(project);
+      await patchGithubConnection(project, connection, {
+        autoTransitions: {
+          openedStatusId: null,
+          reopenedStatusId: project.doneStatusId,
+        },
+      });
       const task = await createTask(project, 'Reopen after edit-only close');
       const title = `Reopen after edit ${task.key}`;
       await sendWebhook(
@@ -1687,16 +1742,13 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     it('applies a delayed closed-without-merge transition after a newer edit', async () => {
       const project = await createProject();
-      await connectGithub(project);
-      await signedIn()
-        .patch(`${project.github}/connection`)
-        .send({
-          autoTransitions: {
-            openedStatusId: null,
-            closedStatusId: project.doneStatusId,
-          },
-        })
-        .expect(200);
+      const connection = await connectGithub(project);
+      await patchGithubConnection(project, connection, {
+        autoTransitions: {
+          openedStatusId: null,
+          closedStatusId: project.doneStatusId,
+        },
+      });
       const task = await createTask(project, 'Delayed closed');
       const title = `Delayed closed ${task.key}`;
       await sendWebhook(
@@ -1760,16 +1812,13 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     it('processes a second reopen with the same updated_at while close is delayed', async () => {
       const project = await createProject();
-      await connectGithub(project);
-      await signedIn()
-        .patch(`${project.github}/connection`)
-        .send({
-          autoTransitions: {
-            openedStatusId: null,
-            reopenedStatusId: project.doneStatusId,
-          },
-        })
-        .expect(200);
+      const connection = await connectGithub(project);
+      await patchGithubConnection(project, connection, {
+        autoTransitions: {
+          openedStatusId: null,
+          reopenedStatusId: project.doneStatusId,
+        },
+      });
       const task = await createTask(project, 'Same-time reopen');
       const title = `Same-time reopen ${task.key}`;
       await sendWebhook(
@@ -1829,16 +1878,13 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     it('processes a second close with the same updated_at while reopen is delayed', async () => {
       const project = await createProject();
-      await connectGithub(project);
-      await signedIn()
-        .patch(`${project.github}/connection`)
-        .send({
-          autoTransitions: {
-            openedStatusId: null,
-            closedStatusId: project.doneStatusId,
-          },
-        })
-        .expect(200);
+      const connection = await connectGithub(project);
+      await patchGithubConnection(project, connection, {
+        autoTransitions: {
+          openedStatusId: null,
+          closedStatusId: project.doneStatusId,
+        },
+      });
       const task = await createTask(project, 'Same-time close');
       const title = `Same-time close ${task.key}`;
       await sendWebhook(
@@ -2313,7 +2359,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
     it('posts private PR notifications as integration roots and thread replies', async () => {
       const project = await createProject();
-      await connectGithub(project);
+      const connection = await connectGithub(project);
       const task = await createTask(project, 'Notifications task');
       const channelMessages = `/api/conversations/${project.channelId}/messages`;
       const history = () =>
@@ -2481,10 +2527,9 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
         )
         .send({ name: 'GitHub notifications', isPrivate: false })
         .expect(201);
-      await signedIn()
-        .patch(`${project.github}/connection`)
-        .send({ channelId: channel.body.id })
-        .expect(200);
+      await patchGithubConnection(project, connection, {
+        channelId: channel.body.id,
+      });
       await sendWebhook(
         'pull_request',
         pullRequestPayload('reopened', {
@@ -2749,13 +2794,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
   it('keeps the closed status when a delayed opened arrives after closed without merge', async () => {
     const project = await createProject();
-    await connectGithub(project);
-    await signedIn()
-      .patch(`${project.github}/connection`)
-      .send({
-        autoTransitions: { closedStatusId: project.doneStatusId },
-      })
-      .expect(200);
+    const connection = await connectGithub(project);
+    await patchGithubConnection(project, connection, {
+      autoTransitions: { closedStatusId: project.doneStatusId },
+    });
     const task = await createTask(project, 'Closed before opened');
     const title = `Closed before opened ${task.key}`;
     await sendWebhook(
@@ -2840,11 +2882,10 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
   it('checks GitHub before locking the project and retries when the connection changes', async () => {
     const project = await createProject();
-    await connectGithub(project);
-    await signedIn()
-      .patch(`${project.github}/connection`)
-      .send({ autoTransitions: { closedStatusId: project.openedStatusId } })
-      .expect(200);
+    let connection = await connectGithub(project);
+    connection = await patchGithubConnection(project, connection, {
+      autoTransitions: { closedStatusId: project.openedStatusId },
+    });
     const task = await createTask(project, 'Retry after connection change');
     const title = `Retry after connection change ${task.key}`;
     await sendWebhook(
@@ -2907,10 +2948,9 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     // The webhook's GitHub request is pending. It must not hold the project
     // lock while waiting: this PATCH updates the connection and runs to
     // completion before GitHub answers.
-    await signedIn()
-      .patch(`${project.github}/connection`)
-      .send({ autoTransitions: { closedStatusId: project.doneStatusId } })
-      .expect(200);
+    await patchGithubConnection(project, connection, {
+      autoTransitions: { closedStatusId: project.doneStatusId },
+    });
     expect(pullsCalls).toBe(1);
     releaseFetch();
     await webhook;
@@ -2924,17 +2964,14 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
   it('keeps reopened when a same-time closed arrives last and GitHub is open', async () => {
     const project = await createProject();
-    await connectGithub(project);
-    await signedIn()
-      .patch(`${project.github}/connection`)
-      .send({
-        autoTransitions: {
-          openedStatusId: null,
-          reopenedStatusId: project.doneStatusId,
-          closedStatusId: project.openedStatusId,
-        },
-      })
-      .expect(200);
+    const connection = await connectGithub(project);
+    await patchGithubConnection(project, connection, {
+      autoTransitions: {
+        openedStatusId: null,
+        reopenedStatusId: project.doneStatusId,
+        closedStatusId: project.openedStatusId,
+      },
+    });
     const task = await createTask(project, 'Closed last after reopen');
     const title = `Closed last ${task.key}`;
     await sendWebhook(
@@ -3001,17 +3038,14 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
 
   it('keeps closed when a same-time reopened arrives last and GitHub is closed', async () => {
     const project = await createProject();
-    await connectGithub(project);
-    await signedIn()
-      .patch(`${project.github}/connection`)
-      .send({
-        autoTransitions: {
-          openedStatusId: null,
-          reopenedStatusId: project.doneStatusId,
-          closedStatusId: project.openedStatusId,
-        },
-      })
-      .expect(200);
+    const connection = await connectGithub(project);
+    await patchGithubConnection(project, connection, {
+      autoTransitions: {
+        openedStatusId: null,
+        reopenedStatusId: project.doneStatusId,
+        closedStatusId: project.openedStatusId,
+      },
+    });
     const task = await createTask(project, 'Reopened last after close');
     const title = `Reopened last ${task.key}`;
     await sendWebhook(
@@ -3447,11 +3481,14 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       expect(invalid.body.errors[0]).toMatchObject({ path: 'repositoryId' });
     });
 
-    it('PATCH connection validates that a field is given', async () => {
+    it('PATCH connection validates that a field and the expected connection are given', async () => {
       const project = await createProject();
       const response = await signedIn()
         .patch(`${project.github}/connection`)
-        .send({})
+        .send({
+          expectedConnectionId: randomUUID(),
+          expectedVersion: 1,
+        })
         .expect(400);
       expect(response.body).toMatchObject({
         errorCode: 'validation_failed',
@@ -3459,8 +3496,31 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       });
       await signedIn()
         .patch(`${project.github}/connection`)
+        .send({
+          expectedConnectionId: randomUUID(),
+          expectedVersion: 1,
+          autoTransitions: {},
+        })
+        .expect(400);
+      const missing = await signedIn()
+        .patch(`${project.github}/connection`)
         .send({ autoTransitions: {} })
         .expect(400);
+      expect(
+        (missing.body.errors as Array<{ path: string }>).map(
+          (error) => error.path,
+        ),
+      ).toEqual(
+        expect.arrayContaining(['expectedConnectionId', 'expectedVersion']),
+      );
+      const badDelete = await signedIn()
+        .delete(`${project.github}/connection`)
+        .query({ expectedConnectionId: randomUUID(), expectedVersion: '0' })
+        .expect(400);
+      expect(badDelete.body).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'expectedVersion' }],
+      });
     });
 
     it('task pull request endpoints validate ids and the URL body', async () => {
@@ -3546,6 +3606,15 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
         ref('GithubConnection'),
       );
       expect(connection.delete.responses['204']).toBeDefined();
+      expect(connection.patch.responses['409']).toBeDefined();
+      expect(connection.delete.responses['409']).toBeDefined();
+      expect(
+        (connection.delete.parameters as Array<{ name: string }>).map(
+          (parameter) => parameter.name,
+        ),
+      ).toEqual(
+        expect.arrayContaining(['expectedConnectionId', 'expectedVersion']),
+      );
       expect(
         doc.paths['/api/auth/github/link'].get.responses['302'],
       ).toBeDefined();
@@ -3562,6 +3631,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
           'github_not_connected',
           'github_already_connected',
           'github_repository_taken',
+          'github_connection_conflict',
           'github_installation_not_found',
           'github_repository_not_found',
         ]),

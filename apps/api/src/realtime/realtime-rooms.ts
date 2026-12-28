@@ -1,5 +1,6 @@
 import type {
   BoardColumn,
+  ConversationReadState,
   GithubPullRequestsUpdatedPayload,
   Message,
   NotificationChanged,
@@ -57,6 +58,18 @@ export class RealtimeRooms {
   }
 
   /**
+   * Sends the user's new read state of a conversation (KAN-150) only to
+   * their `user:<userId>` room: every tab and every instance, never to the
+   * other participants.
+   */
+  emitConversationReadUpdated(
+    userId: string,
+    state: ConversationReadState,
+  ): void {
+    this.server?.to(userRoom(userId)).emit('conversation:read_updated', state);
+  }
+
+  /**
    * Takes every socket out of a room, here and on other instances. Used when
    * a project is deleted (KAN-121).
    */
@@ -74,6 +87,19 @@ export class RealtimeRooms {
   emitNewMessage(conversationId: string, message: Message): void {
     if (!this.server) return;
     this.server.to(chatRoom(conversationId)).emit('message:new', message);
+  }
+
+  /**
+   * Sends `message:updated` after an HTTP edit or soft delete commits
+   * (KAN-148, KAN-153). Goes to every socket in the conversation room,
+   * including the author's other tabs. A self chat also sends to the owner's
+   * user room, like `message:new`, in case its room subscription was lost.
+   */
+  emitUpdatedMessage(message: Message, selfUserId?: string): void {
+    if (!this.server) return;
+    const rooms = [chatRoom(message.conversationId)];
+    if (selfUserId !== undefined) rooms.push(userRoom(selfUserId));
+    this.server.to(rooms).emit('message:updated', message);
   }
 
   /** Board and task events of a project go to `project:<projectId>`. */

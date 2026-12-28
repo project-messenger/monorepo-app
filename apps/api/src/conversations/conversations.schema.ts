@@ -1,4 +1,9 @@
-import { MessageSchema as SocketMessageSchema, SeqSchema } from '@app/shared';
+import {
+  ConversationReadStateSchema as SocketConversationReadStateSchema,
+  MessageSchema as SocketMessageSchema,
+  MessageTextSchema,
+  SeqSchema,
+} from '@app/shared';
 import { z } from 'zod';
 import { idSchema } from '../common/id.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
@@ -39,6 +44,12 @@ export const ChannelSchema = z
     // The conversation's counter (ADR-0011): `message:sync` with it as
     // `afterChangeSeq` gets what changed after this answer.
     lastChangeSeq: SeqSchema,
+    // The current user's read state (KAN-150). A non-member who only sees the
+    // card of a closed channel gets 0 / 0 / 0 / null.
+    lastReadSeq: SeqSchema,
+    unreadCount: z.number().int().min(0),
+    mentionCount: z.number().int().min(0),
+    firstUnreadSeq: SeqSchema.nullable(),
     // null until the first message.
     lastMessageAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
@@ -133,6 +144,11 @@ export const GroupSchema = z
     // The conversation's counter (ADR-0011): `message:sync` with it as
     // `afterChangeSeq` gets what changed after this answer.
     lastChangeSeq: SeqSchema,
+    // The current user's read state (KAN-150).
+    lastReadSeq: SeqSchema,
+    unreadCount: z.number().int().min(0),
+    mentionCount: z.number().int().min(0),
+    firstUnreadSeq: SeqSchema.nullable(),
     // null until the first message.
     lastMessageAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
@@ -181,6 +197,11 @@ export const DirectMessageSchema = z
     // The conversation's counter (ADR-0011): `message:sync` with it as
     // `afterChangeSeq` gets what changed after this answer.
     lastChangeSeq: SeqSchema,
+    // The current user's read state (KAN-150).
+    lastReadSeq: SeqSchema,
+    unreadCount: z.number().int().min(0),
+    mentionCount: z.number().int().min(0),
+    firstUnreadSeq: SeqSchema.nullable(),
     // null until the first message.
     lastMessageAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
@@ -200,12 +221,50 @@ export const SelfChatSchema = z
     // The conversation's counter (ADR-0011): `message:sync` with it as
     // `afterChangeSeq` gets what changed after this answer.
     lastChangeSeq: SeqSchema,
+    // The current user's read state (KAN-150).
+    lastReadSeq: SeqSchema,
+    unreadCount: z.number().int().min(0),
+    mentionCount: z.number().int().min(0),
+    firstUnreadSeq: SeqSchema.nullable(),
     // null until the first message.
     lastMessageAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
   })
   .meta({ id: 'SelfChat' });
 export type SelfChat = z.infer<typeof SelfChatSchema>;
+
+/**
+ * Marks a conversation read up to `lastReadSeq` (KAN-150). The value is
+ * clamped to the conversation's current `lastSeq` and never decreases the
+ * current mark; repeating a value is idempotent.
+ */
+export const MarkConversationReadRequestSchema = z
+  .object({
+    lastReadSeq: SeqSchema,
+  })
+  .meta({ id: 'MarkConversationReadRequest' });
+export type MarkConversationReadRequest = z.infer<
+  typeof MarkConversationReadRequestSchema
+>;
+
+/**
+ * The user's read state of the conversation after a marked-read mutation.
+ * The same schema as the `conversation:read_updated` WebSocket event payload
+ * in @app/shared, so HTTP and realtime cannot drift.
+ */
+export const ConversationReadStateSchema = SocketConversationReadStateSchema;
+export type ConversationReadState = z.infer<typeof ConversationReadStateSchema>;
+
+/**
+ * Editing a user message (KAN-148). The same text rules as `message:send`:
+ * 1–4000 characters after trim, including markup, no U+0000.
+ */
+export const EditMessageRequestSchema = z
+  .object({
+    text: MessageTextSchema,
+  })
+  .meta({ id: 'EditMessageRequest' });
+export type EditMessageRequest = z.infer<typeof EditMessageRequestSchema>;
 
 /** The largest page of history. */
 export const MESSAGE_PAGE_MAX = 100;

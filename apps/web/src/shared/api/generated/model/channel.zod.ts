@@ -16,6 +16,14 @@ export const channelProjectIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
 export const channelLastChangeSeqRegExp = new RegExp("^(0|[1-9][0-9]{0,18})$");
+export const channelLastReadSeqRegExp = new RegExp("^(0|[1-9][0-9]{0,18})$");
+export const channelUnreadCountMin = 0;
+export const channelUnreadCountMax = 9007199254740991;
+
+export const channelMentionCountMin = 0;
+export const channelMentionCountMax = 9007199254740991;
+
+export const channelFirstUnreadSeqRegExp = new RegExp("^(0|[1-9][0-9]{0,18})$");
 export const channelLastMessageAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
@@ -31,6 +39,13 @@ export const Channel = zod.object({
   isPrivate: zod.boolean(),
   isMember: zod.boolean(),
   lastChangeSeq: zod.string().regex(channelLastChangeSeqRegExp),
+  lastReadSeq: zod.string().regex(channelLastReadSeqRegExp),
+  unreadCount: zod.int().min(channelUnreadCountMin).max(channelUnreadCountMax),
+  mentionCount: zod
+    .int()
+    .min(channelMentionCountMin)
+    .max(channelMentionCountMax),
+  firstUnreadSeq: zod.string().regex(channelFirstUnreadSeqRegExp).nullable(),
   lastMessageAt: zod.iso
     .datetime({ offset: true })
     .regex(channelLastMessageAtRegExp)
