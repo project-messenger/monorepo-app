@@ -174,6 +174,20 @@ beforeEach(() => {
 });
 
 describe("WorkspaceSidebar", () => {
+  it.each(["/home", "/home/"])("marks Home as active at %s", async (path) => {
+    mockApi();
+    pathname = path;
+    renderSidebar(true);
+    const navigation = screen.getByRole("navigation", {
+      name: "Общая навигация",
+    });
+    const home = await within(navigation).findByRole("link", {
+      name: "Главная",
+    });
+    expect(home).toHaveAttribute("aria-current", "page");
+    expect(home).toHaveAttribute("data-variant", "selected");
+  });
+
   it("retries a failed workspace request from the workspace menu", async () => {
     mockApi();
     let attempts = 0;
