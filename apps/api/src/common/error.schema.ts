@@ -132,6 +132,18 @@ export const ErrorCodeSchema = z
     // be deleted through the API (KAN-153). Deleting an already deleted
     // message by its author is an idempotent success.
     'message_not_deletable',
+    // 409 on adding or removing a reaction: only a live user message can have
+    // reactions; system, integration and deleted messages cannot (KAN-151).
+    'message_not_reactable',
+    // 409 on listing, pinning or unpinning messages in a self chat: pins are
+    // supported in channels, DMs and groups only (KAN-152).
+    'pins_not_supported',
+    // 409 on pinning or unpinning a message: only a live user or integration
+    // message can be pinned; system and deleted messages cannot (KAN-152).
+    'message_not_pinnable',
+    // 409 on pinning: the conversation already has 100 pinned messages
+    // (KAN-152). Repeating a pin that already exists is an idempotent success.
+    'message_pin_limit',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

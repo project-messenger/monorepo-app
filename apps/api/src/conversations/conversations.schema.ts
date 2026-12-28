@@ -1,4 +1,6 @@
 import {
+  ConversationReadStateSchema as SocketConversationReadStateSchema,
+  MessageReactionEmojiSchema,
   MessageSchema as SocketMessageSchema,
   MessageTextSchema,
   SeqSchema,
@@ -43,6 +45,12 @@ export const ChannelSchema = z
     // The conversation's counter (ADR-0011): `message:sync` with it as
     // `afterChangeSeq` gets what changed after this answer.
     lastChangeSeq: SeqSchema,
+    // The current user's read state (KAN-150). A non-member who only sees the
+    // card of a closed channel gets 0 / 0 / 0 / null.
+    lastReadSeq: SeqSchema,
+    unreadCount: z.number().int().min(0),
+    mentionCount: z.number().int().min(0),
+    firstUnreadSeq: SeqSchema.nullable(),
     // null until the first message.
     lastMessageAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
@@ -137,6 +145,11 @@ export const GroupSchema = z
     // The conversation's counter (ADR-0011): `message:sync` with it as
     // `afterChangeSeq` gets what changed after this answer.
     lastChangeSeq: SeqSchema,
+    // The current user's read state (KAN-150).
+    lastReadSeq: SeqSchema,
+    unreadCount: z.number().int().min(0),
+    mentionCount: z.number().int().min(0),
+    firstUnreadSeq: SeqSchema.nullable(),
     // null until the first message.
     lastMessageAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
@@ -151,6 +164,19 @@ export type Group = z.infer<typeof GroupSchema>;
 // Already has `id: 'Message'` in @app/shared (the WebSocket reference uses
 // the same schema); re-meta here would register a second schema with that id.
 export const MessageSchema = SocketMessageSchema;
+
+/**
+ * A pinned message of a conversation (KAN-152): the current `Message` and
+ * who pinned it when. The list is ordered by `pinnedAt` newest first.
+ */
+export const PinnedMessageSchema = z
+  .object({
+    message: MessageSchema,
+    pinnedBy: z.uuid(),
+    pinnedAt: z.iso.datetime(),
+  })
+  .meta({ id: 'PinnedMessage' });
+export type PinnedMessage = z.infer<typeof PinnedMessageSchema>;
 
 export const OpenDirectMessageRequestSchema = z
   .object({
@@ -185,6 +211,11 @@ export const DirectMessageSchema = z
     // The conversation's counter (ADR-0011): `message:sync` with it as
     // `afterChangeSeq` gets what changed after this answer.
     lastChangeSeq: SeqSchema,
+    // The current user's read state (KAN-150).
+    lastReadSeq: SeqSchema,
+    unreadCount: z.number().int().min(0),
+    mentionCount: z.number().int().min(0),
+    firstUnreadSeq: SeqSchema.nullable(),
     // null until the first message.
     lastMessageAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
@@ -204,12 +235,39 @@ export const SelfChatSchema = z
     // The conversation's counter (ADR-0011): `message:sync` with it as
     // `afterChangeSeq` gets what changed after this answer.
     lastChangeSeq: SeqSchema,
+    // The current user's read state (KAN-150).
+    lastReadSeq: SeqSchema,
+    unreadCount: z.number().int().min(0),
+    mentionCount: z.number().int().min(0),
+    firstUnreadSeq: SeqSchema.nullable(),
     // null until the first message.
     lastMessageAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
   })
   .meta({ id: 'SelfChat' });
 export type SelfChat = z.infer<typeof SelfChatSchema>;
+
+/**
+ * Marks a conversation read up to `lastReadSeq` (KAN-150). The value is
+ * clamped to the conversation's current `lastSeq` and never decreases the
+ * current mark; repeating a value is idempotent.
+ */
+export const MarkConversationReadRequestSchema = z
+  .object({
+    lastReadSeq: SeqSchema,
+  })
+  .meta({ id: 'MarkConversationReadRequest' });
+export type MarkConversationReadRequest = z.infer<
+  typeof MarkConversationReadRequestSchema
+>;
+
+/**
+ * The user's read state of the conversation after a marked-read mutation.
+ * The same schema as the `conversation:read_updated` WebSocket event payload
+ * in @app/shared, so HTTP and realtime cannot drift.
+ */
+export const ConversationReadStateSchema = SocketConversationReadStateSchema;
+export type ConversationReadState = z.infer<typeof ConversationReadStateSchema>;
 
 /**
  * Editing a user message (KAN-148). The same text rules as `message:send`:
@@ -221,6 +279,19 @@ export const EditMessageRequestSchema = z
   })
   .meta({ id: 'EditMessageRequest' });
 export type EditMessageRequest = z.infer<typeof EditMessageRequestSchema>;
+
+/**
+ * A reaction to add or remove (KAN-151). The emoji is one of the fixed
+ * palette values from `@app/shared`; anything else fails validation.
+ */
+export const MessageReactionRequestSchema = z
+  .object({
+    emoji: MessageReactionEmojiSchema,
+  })
+  .meta({ id: 'MessageReactionRequest' });
+export type MessageReactionRequest = z.infer<
+  typeof MessageReactionRequestSchema
+>;
 
 /** The largest page of history. */
 export const MESSAGE_PAGE_MAX = 100;

@@ -1,4 +1,4 @@
-import { MessageKindSchema } from '@app/shared';
+import { MessageKindSchema, MessageReactionEmojiSchema } from '@app/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -33,6 +33,12 @@ export const conversationKind = pgEnum(
 
 /** Who wrote a message: a user, or the server (KAN-106). */
 export const messageKind = pgEnum('message_kind', MessageKindSchema.enum);
+
+/** The fixed reaction palette, shared with `@app/shared` (KAN-151). */
+export const messageReactionEmoji = pgEnum(
+  'message_reaction_emoji',
+  MessageReactionEmojiSchema.enum,
+);
 
 /**
  * A conversation of a workspace: a direct message, project channel, group or
@@ -190,6 +196,14 @@ export const conversationMembers = pgTable(
   {
     conversationId: uuid('conversation_id').notNull(),
     userId: uuid('user_id').notNull(),
+    // The member's high-water mark of read messages (KAN-150): live root
+    // messages with `seq` above it count as unread. Only grows; a new member
+    // starts at the conversation's current `last_seq`, so old history is not
+    // unread (the migration trigger also fills omitted inserts). Stored as
+    // bigint decimal string like `seq`.
+    lastReadSeq: bigint('last_read_seq', { mode: 'string' })
+      .notNull()
+      .default('0'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -215,6 +229,10 @@ export const conversationMembers = pgTable(
     }).onDelete('cascade'),
     // "Conversations of a user": the rooms to join on connection.
     index('conversation_members_user_id_idx').on(t.userId),
+    check(
+      'conversation_members_last_read_seq_non_negative',
+      sql`${t.lastReadSeq} >= 0`,
+    ),
   ],
 );
 
@@ -338,5 +356,139 @@ export const messages = pgTable(
       t.conversationId,
       t.changeSeq,
     ),
+  ],
+);
+
+/**
+ * The current mentions of a user message (KAN-154): one row per mentioned
+ * participant, unique by message and user. MessagesService recalculates them
+ * from the text on edit and clears them on soft delete. The unique pair
+ * `(message_id, user_id)` is the primary key and serves "mentions of a
+ * message"; the other indexes serve user and conversation lookups. Deleting
+ * the message or its conversation removes the rows.
+ */
+export const messageMentions = pgTable(
+  'message_mentions',
+  {
+    messageId: bigint('message_id', { mode: 'string' }).notNull(),
+    // Stored for conversation-scoped queries; the composite FK keeps it equal
+    // to the message's conversation.
+    conversationId: uuid('conversation_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'message_mentions_pk',
+      columns: [t.messageId, t.userId],
+    }),
+    foreignKey({
+      name: 'message_mentions_message_fk',
+      columns: [t.conversationId, t.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'message_mentions_user_id_fk',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // "Mentions of a user" and "mentions of a user in a conversation".
+    index('message_mentions_user_id_idx').on(t.userId, t.conversationId),
+    // "Mentions in a conversation".
+    index('message_mentions_conversation_id_idx').on(
+      t.conversationId,
+      t.userId,
+    ),
+  ],
+);
+
+/**
+ * Reactions of users to live user messages (KAN-151, ADR-0028): one row per
+ * message, user and emoji. The primary key keeps a user from reacting twice
+ * and serves "reactions of a message"; the `(user_id, conversation_id)`
+ * index serves user lookups and the user FK cascade. MessagesService adds and
+ * removes rows only for accessible live user messages and clears them on soft
+ * delete; deleting a message, conversation or user cascades.
+ */
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    messageId: bigint('message_id', { mode: 'string' }).notNull(),
+    // Stored for conversation-scoped queries and cleanup; the composite FK
+    // keeps it equal to the message's conversation.
+    conversationId: uuid('conversation_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    emoji: messageReactionEmoji('emoji').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'message_reactions_pk',
+      columns: [t.messageId, t.userId, t.emoji],
+    }),
+    foreignKey({
+      name: 'message_reactions_message_fk',
+      columns: [t.conversationId, t.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'message_reactions_user_id_fk',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // "Reactions of a user" and "reactions of a user in a conversation".
+    index('message_reactions_user_id_idx').on(t.userId, t.conversationId),
+  ],
+);
+
+/**
+ * Pinned messages of conversations (KAN-152): at most one row per message.
+ * `conversation_id` is stored for the pinned-list index and is kept equal to
+ * the message's conversation by the composite FK, which also cascades when a
+ * message is physically deleted. The primary key enforces one pin per
+ * message; soft deletion and losing access are handled by MessagesService and
+ * the access-checked HTTP endpoints, not by the table. Deleting the pinner
+ * cascades their pins.
+ */
+export const messagePins = pgTable(
+  'message_pins',
+  {
+    messageId: bigint('message_id', { mode: 'string' }).notNull(),
+    conversationId: uuid('conversation_id').notNull(),
+    pinnedBy: uuid('pinned_by').notNull(),
+    // clock_timestamp(), not now(): now() is the transaction start, before a
+    // wait for the conversation lock, so pins could get out of lock order.
+    // Ordering the pinned list uses pinned_at (newest first, then message id).
+    pinnedAt: timestamp('pinned_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    primaryKey({
+      name: 'message_pins_pk',
+      columns: [t.conversationId, t.messageId],
+    }),
+    foreignKey({
+      name: 'message_pins_message_fk',
+      columns: [t.conversationId, t.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'message_pins_pinned_by_fk',
+      columns: [t.pinnedBy],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // "Pinned messages of a conversation" in pinned order.
+    index('message_pins_conversation_pinned_idx').on(
+      t.conversationId,
+      t.pinnedAt,
+      t.messageId,
+    ),
+    // User deletion cascade and "pins of a user".
+    index('message_pins_pinned_by_idx').on(t.pinnedBy),
   ],
 );

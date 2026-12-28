@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ConversationReadState } from './schemas/conversation.ts';
 import type { GithubPullRequestsUpdatedPayload } from './schemas/github.ts';
 import type {
   Message,
@@ -8,6 +9,10 @@ import type {
   SyncMessagesPayload,
 } from './schemas/message.ts';
 import type { NotificationChanged } from './schemas/notification.ts';
+import type {
+  MessagePinnedPayload,
+  MessageUnpinnedPayload,
+} from './schemas/pin.ts';
 import type {
   BoardColumn,
   TaskCard,
@@ -96,8 +101,27 @@ export interface ServerToClientEvents {
    * conversation room, including the author's other tabs.
    */
   'message:updated': (message: Message) => void;
+  /**
+   * A message was pinned in a conversation (KAN-152). Sent after the HTTP
+   * mutation commits to the conversation room, including the author's other
+   * tabs and other backend instances. Clients refetch the pinned list over
+   * HTTP; pin metadata is not part of `Message`.
+   */
+  'message:pinned': (payload: MessagePinnedPayload) => void;
+  /**
+   * A message was unpinned (KAN-152), including when soft deletion removed
+   * its pin. Clients refetch the pinned list over HTTP.
+   */
+  'message:unpinned': (payload: MessageUnpinnedPayload) => void;
   /** A user started or stopped typing in a conversation (KAN-142). */
   'typing:changed': (payload: TypingChangedPayload) => void;
+  /**
+   * The recipient's read state of a conversation changed (KAN-150). Sent
+   * only to the recipient's `user:<userId>` room, so every tab and every
+   * backend instance sees the same counters; it is never sent to the other
+   * participants.
+   */
+  'conversation:read_updated': (state: ConversationReadState) => void;
   'notification:changed': (change: NotificationChanged) => void;
   /** A task was created in the project (KAN-121). */
   'task:created': (task: TaskCard) => void;

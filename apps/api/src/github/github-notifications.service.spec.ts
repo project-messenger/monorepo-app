@@ -49,6 +49,8 @@ function message(overrides: Partial<Message> = {}): Message {
     kind: 'integration',
     userId: null,
     text: 'text',
+    mentions: [],
+    reactions: [],
     savedFrom: null,
     editedAt: null,
     deletedAt: null,

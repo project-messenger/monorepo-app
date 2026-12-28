@@ -23,6 +23,8 @@ function createMessage(seq: string): Message {
     kind: "user",
     userId: "6f1c1c3e-0000-4000-8000-000000000002",
     text: `Сообщение ${seq}`,
+    mentions: [],
+    reactions: [],
     savedFrom: null,
     editedAt: null,
     deletedAt: null,

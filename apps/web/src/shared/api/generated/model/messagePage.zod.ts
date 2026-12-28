@@ -21,6 +21,11 @@ export const messagePageMessagesItemClientIdRegExp = new RegExp(
 export const messagePageMessagesItemUserIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
+export const messagePageMessagesItemMentionsItemUserIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const messagePageMessagesItemReactionsItemCountMax = 9007199254740991;
+
 export const messagePageMessagesItemSavedFromOneConversationIdRegExp =
   new RegExp(
     "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
@@ -66,6 +71,24 @@ export const MessagePage = zod.object({
       kind: zod.enum(["user", "system", "integration"]),
       userId: zod.uuid().regex(messagePageMessagesItemUserIdRegExp).nullable(),
       text: zod.string(),
+      mentions: zod.array(
+        zod.object({
+          userId: zod
+            .uuid()
+            .regex(messagePageMessagesItemMentionsItemUserIdRegExp),
+          name: zod.string(),
+        }),
+      ),
+      reactions: zod.array(
+        zod.object({
+          emoji: zod.enum(["👍", "❤️", "😂", "🎉", "👀", "✅"]),
+          count: zod
+            .int()
+            .min(1)
+            .max(messagePageMessagesItemReactionsItemCountMax),
+          reactedByMe: zod.boolean(),
+        }),
+      ),
       savedFrom: zod.union([
         zod.object({
           conversationId: zod

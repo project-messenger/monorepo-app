@@ -10,17 +10,39 @@ import type { ValidationErrorResponse } from '../common/error.schema.js';
 import { isForeignKeyViolation } from '../database/constraint-violation.js';
 import { describeDatabaseError } from '../database/database-error.js';
 import type { Database, Transaction } from '../database/database.js';
+import { projectMembers } from '../projects/projects.table.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { chatRoom } from '../realtime/rooms.js';
 import { users } from '../users/users.table.js';
 import { workspaceNotFound } from '../workspaces/workspace-locks.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
-import { findAccessibleConversationIds } from './conversation-access.js';
-import type { DirectMessage, SelfChat } from './conversations.schema.js';
+import {
+  conversationNotFound,
+  findAccessibleConversation,
+  findAccessibleConversationIds,
+} from './conversation-access.js';
+import {
+  conversationLastReadSeqSubquery,
+  emptyReadState,
+  loadConversationReadStates,
+} from './conversation-read.js';
+import type {
+  ConversationReadState,
+  DirectMessage,
+  SelfChat,
+} from './conversations.schema.js';
 import { conversationMembers, conversations } from './conversations.table.js';
 
 /** Immediate membership re-checks while moving rooms before failing closed. */
 export const ROOM_RECONCILE_ATTEMPTS = 3;
+
+// A read only snapshot: a list's rows (lastChangeSeq, lastMessageAt) and its
+// read states are read as of one moment, so lastReadSeq cannot exceed the
+// returned lastChangeSeq and counters match the rows (KAN-150).
+const SNAPSHOT = {
+  isolationLevel: 'repeatable read',
+  accessMode: 'read only',
+} as const;
 
 const selfChatColumns = {
   id: conversations.id,
@@ -127,13 +149,30 @@ export class ConversationsService {
     await this.reconcileOpenedRoom([userId, otherId], workspaceId, [
       chatRoom(conversation.id),
     ]);
+    // Re-read the row and the read state in one snapshot after the room
+    // work: lastChangeSeq and lastReadSeq come from the same moment, and a
+    // user removed meanwhile gets 404 instead of stale conversation data.
+    const { current, readState } = await this.db.transaction(async (tx) => {
+      const current = await findAccessibleConversation(
+        tx,
+        userId,
+        conversation.id,
+      );
+      if (!current) throw workspaceNotFound();
+      const readState =
+        (await loadConversationReadStates(tx, userId, [current.id])).get(
+          current.id,
+        ) ?? emptyReadState();
+      return { current, readState };
+    }, SNAPSHOT);
     return {
-      id: conversation.id,
-      workspaceId: conversation.workspaceId,
+      id: current.id,
+      workspaceId: current.workspaceId,
       otherUser: { id: other.id, name: other.name, isMember: true },
-      lastChangeSeq: conversation.lastSeq,
-      lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
-      createdAt: conversation.createdAt.toISOString(),
+      lastChangeSeq: current.lastSeq,
+      ...readState,
+      lastMessageAt: current.lastMessageAt?.toISOString() ?? null,
+      createdAt: current.createdAt.toISOString(),
     };
   }
 
@@ -206,12 +245,29 @@ export class ConversationsService {
     await this.reconcileOpenedRoom([userId], workspaceId, [
       chatRoom(conversation.id),
     ]);
+    // Re-read the row and the read state in one snapshot after the room
+    // work: lastChangeSeq and lastReadSeq come from the same moment, and an
+    // owner removed meanwhile gets 404 instead of stale conversation data.
+    const { current, readState } = await this.db.transaction(async (tx) => {
+      const current = await findAccessibleConversation(
+        tx,
+        userId,
+        conversation.id,
+      );
+      if (!current) throw workspaceNotFound();
+      const readState =
+        (await loadConversationReadStates(tx, userId, [current.id])).get(
+          current.id,
+        ) ?? emptyReadState();
+      return { current, readState };
+    }, SNAPSHOT);
     return {
-      id: conversation.id,
-      workspaceId: conversation.workspaceId,
-      lastChangeSeq: conversation.lastSeq,
-      lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
-      createdAt: conversation.createdAt.toISOString(),
+      id: current.id,
+      workspaceId: current.workspaceId,
+      lastChangeSeq: current.lastSeq,
+      ...readState,
+      lastMessageAt: current.lastMessageAt?.toISOString() ?? null,
+      createdAt: current.createdAt.toISOString(),
     };
   }
 
@@ -224,80 +280,261 @@ export class ConversationsService {
     userId: string,
     workspaceId: string,
   ): Promise<DirectMessage[]> {
-    const [membership] = await this.db
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, workspaceId),
-          eq(workspaceMembers.userId, userId),
-        ),
-      );
-    if (!membership) throw workspaceNotFound();
+    return this.db.transaction(async (tx) => {
+      const [membership] = await tx
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId),
+          ),
+        );
+      if (!membership) throw workspaceNotFound();
 
-    const rows = await this.db
-      .select({
-        id: conversations.id,
-        workspaceId: conversations.workspaceId,
-        lastSeq: conversations.lastSeq,
-        lastMessageAt: conversations.lastMessageAt,
-        createdAt: conversations.createdAt,
-        otherId: users.id,
-        otherName: users.name,
-        // Set when the other person is still a member of the workspace.
-        otherMembership: workspaceMembers.userId,
-      })
-      .from(conversationMembers)
-      .innerJoin(
-        conversations,
-        eq(conversations.id, conversationMembers.conversationId),
-      )
-      // The other one of the pair.
-      .innerJoin(
-        users,
-        or(
-          and(
-            eq(conversations.dmUserA, userId),
-            eq(users.id, conversations.dmUserB),
+      const rows = await tx
+        .select({
+          id: conversations.id,
+          workspaceId: conversations.workspaceId,
+          lastSeq: conversations.lastSeq,
+          lastMessageAt: conversations.lastMessageAt,
+          createdAt: conversations.createdAt,
+          otherId: users.id,
+          otherName: users.name,
+          // Set when the other person is still a member of the workspace.
+          otherMembership: workspaceMembers.userId,
+        })
+        .from(conversationMembers)
+        .innerJoin(
+          conversations,
+          eq(conversations.id, conversationMembers.conversationId),
+        )
+        // The other one of the pair.
+        .innerJoin(
+          users,
+          or(
+            and(
+              eq(conversations.dmUserA, userId),
+              eq(users.id, conversations.dmUserB),
+            ),
+            and(
+              eq(conversations.dmUserB, userId),
+              eq(users.id, conversations.dmUserA),
+            ),
           ),
+        )
+        .leftJoin(
+          workspaceMembers,
           and(
-            eq(conversations.dmUserB, userId),
-            eq(users.id, conversations.dmUserA),
+            eq(workspaceMembers.workspaceId, conversations.workspaceId),
+            eq(workspaceMembers.userId, users.id),
           ),
-        ),
-      )
-      .leftJoin(
-        workspaceMembers,
-        and(
-          eq(workspaceMembers.workspaceId, conversations.workspaceId),
-          eq(workspaceMembers.userId, users.id),
-        ),
-      )
-      .where(
-        and(
-          eq(conversationMembers.userId, userId),
-          eq(conversations.workspaceId, workspaceId),
-          eq(conversations.kind, 'dm'),
-        ),
-      )
-      .orderBy(
-        desc(
-          sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`,
-        ),
-        asc(conversations.id),
+        )
+        .where(
+          and(
+            eq(conversationMembers.userId, userId),
+            eq(conversations.workspaceId, workspaceId),
+            eq(conversations.kind, 'dm'),
+          ),
+        )
+        .orderBy(
+          desc(
+            sql`coalesce(${conversations.lastMessageAt}, ${conversations.createdAt})`,
+          ),
+          asc(conversations.id),
+        );
+      const readStates = await loadConversationReadStates(
+        tx,
+        userId,
+        rows.map((row) => row.id),
       );
-    return rows.map((row) => ({
-      id: row.id,
-      workspaceId: row.workspaceId,
-      otherUser: {
-        id: row.otherId,
-        name: row.otherName,
-        isMember: row.otherMembership !== null,
+      return rows.map((row) => ({
+        id: row.id,
+        workspaceId: row.workspaceId,
+        otherUser: {
+          id: row.otherId,
+          name: row.otherName,
+          isMember: row.otherMembership !== null,
+        },
+        lastChangeSeq: row.lastSeq,
+        ...(readStates.get(row.id) ?? emptyReadState()),
+        lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
+        createdAt: row.createdAt.toISOString(),
+      }));
+    }, SNAPSHOT);
+  }
+
+  /**
+   * Marks a conversation read up to `lastReadSeq` (KAN-150). Access is
+   * checked like reading the conversation (404 otherwise); the value is
+   * clamped to the conversation's current `lastSeq` and never decreases the
+   * current mark, so repeating the same or a smaller value is idempotent.
+   * Returns the resulting read state; after commit, when the mark actually
+   * grew, all the user's connections get `conversation:read_updated` in
+   * their `user:<userId>` room.
+   */
+  async markRead(
+    userId: string,
+    conversationId: string,
+    lastReadSeq: string,
+  ): Promise<ConversationReadState> {
+    const { updatedSeq, changed, fallback } = await this.db.transaction(
+      async (tx) => {
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+        );
+        if (!conversation) throw conversationNotFound();
+        const requested = BigInt(lastReadSeq);
+        const cappedSeq =
+          requested > BigInt(conversation.lastSeq)
+            ? conversation.lastSeq
+            : requested.toString();
+        // Lock the workspace membership shared, so removing the user from the
+        // workspace waits for this transaction; if the removal committed
+        // first, the mark is not written and the request answers 404 instead
+        // of saving a mark the user can no longer use (KAN-150).
+        const [workspaceMember] = await tx
+          .select({ userId: workspaceMembers.userId })
+          .from(workspaceMembers)
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, conversation.workspaceId),
+              eq(workspaceMembers.userId, userId),
+            ),
+          )
+          .for('share');
+        if (!workspaceMember) throw conversationNotFound();
+        const membership = and(
+          eq(conversationMembers.conversationId, conversationId),
+          eq(conversationMembers.userId, userId),
+        );
+        // Lock the membership row so concurrent markRead() calls of the same
+        // user are serialized and only the call that really moves the mark
+        // sends conversation:read_updated (KAN-150).
+        const [locked] = await tx
+          .select({ lastReadSeq: conversationMembers.lastReadSeq })
+          .from(conversationMembers)
+          .where(membership)
+          .for('update');
+        let previous: string | undefined;
+        let insertedSeq: string | undefined;
+        if (locked) {
+          previous = locked.lastReadSeq;
+        } else {
+          // Open channels follow project membership, not conversation_members:
+          // a legacy member may not have a row yet (the startup backfill adds
+          // it). Only such a member may get a new row here; for every other
+          // kind the missing row means access was lost. Its implicit read state
+          // is everything up to the current lastSeq, so persisting that mark
+          // does not make old history unread and is not a mark growth.
+          if (
+            conversation.kind !== 'channel' ||
+            conversation.isPrivate !== false ||
+            conversation.projectId === null
+          ) {
+            throw conversationNotFound();
+          }
+          // Lock the project membership row shared, so a concurrent removal
+          // from the project waits until this transaction commits and then
+          // removes the new row; if the removal committed first, the lock
+          // finds no row and the request answers 404 instead of restoring a
+          // stale membership (KAN-150).
+          const [projectMember] = await tx
+            .select({ userId: projectMembers.userId })
+            .from(projectMembers)
+            .where(
+              and(
+                eq(projectMembers.projectId, conversation.projectId),
+                eq(projectMembers.userId, userId),
+              ),
+            )
+            .for('share');
+          if (!projectMember) throw conversationNotFound();
+          const [inserted] = await tx
+            .insert(conversationMembers)
+            .values({
+              conversationId,
+              userId,
+              lastReadSeq: conversationLastReadSeqSubquery(conversationId),
+            })
+            .onConflictDoNothing({
+              target: [
+                conversationMembers.conversationId,
+                conversationMembers.userId,
+              ],
+            })
+            .returning({ lastReadSeq: conversationMembers.lastReadSeq });
+          if (inserted) {
+            insertedSeq = inserted.lastReadSeq;
+          } else {
+            // The startup backfill or another markRead() inserted the row
+            // between the lock and the insert: lock that row and apply the
+            // mark to it.
+            const [raced] = await tx
+              .select({ lastReadSeq: conversationMembers.lastReadSeq })
+              .from(conversationMembers)
+              .where(membership)
+              .for('update');
+            if (!raced) throw conversationNotFound();
+            previous = raced.lastReadSeq;
+          }
+        }
+        let updatedSeq: string;
+        let changed = false;
+        if (insertedSeq !== undefined) {
+          updatedSeq = insertedSeq;
+        } else {
+          if (previous === undefined) throw conversationNotFound();
+          const [updated] = await tx
+            .update(conversationMembers)
+            .set({
+              lastReadSeq: sql`GREATEST(${conversationMembers.lastReadSeq}, ${cappedSeq}::bigint)`,
+            })
+            .where(membership)
+            .returning({ lastReadSeq: conversationMembers.lastReadSeq });
+          if (!updated) throw conversationNotFound();
+          updatedSeq = updated.lastReadSeq;
+          changed = BigInt(updatedSeq) > BigInt(previous);
+        }
+        // The state inside the transaction is the fallback if the fresh read
+        // after the commit fails: the mark is already persisted, so the event
+        // must still be sent (KAN-150).
+        const fallback = (
+          await loadConversationReadStates(tx, userId, [conversationId])
+        ).get(conversationId);
+        return { updatedSeq, changed, fallback };
       },
-      lastChangeSeq: row.lastSeq,
-      lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    );
+    // Read the state after the commit: a message that arrived while the mark
+    // was being written is reflected in the answer and the event. The query
+    // itself checks access in the same snapshot, so a user removed meanwhile
+    // answers 404 instead of getting counters. If the fresh read fails, the
+    // persisted mark is not lost: the state read inside the transaction is
+    // used so the event is still delivered (KAN-150).
+    let readState = fallback;
+    let freshChecked = false;
+    try {
+      const fresh = await loadConversationReadStates(this.db, userId, [
+        conversationId,
+      ]);
+      readState = fresh.get(conversationId);
+      freshChecked = true;
+    } catch (err) {
+      this.logger.warn(
+        `Could not refresh read state of conversation ${conversationId} after commit: ${describeDatabaseError(err)}; using the state saved with the mark`,
+      );
+    }
+    if (freshChecked && readState === undefined) throw conversationNotFound();
+    const state: ConversationReadState = {
+      conversationId,
+      ...(readState ?? { ...emptyReadState(), lastReadSeq: updatedSeq }),
+    };
+    if (changed && readState !== undefined) {
+      this.rooms.emitConversationReadUpdated(userId, state);
+    }
+    return state;
   }
 
   /**

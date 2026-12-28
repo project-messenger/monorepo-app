@@ -2,7 +2,7 @@ import { HttpException } from '@nestjs/common';
 import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
-import { conversations } from './conversations.table.js';
+import { conversations, messageReactions } from './conversations.table.js';
 import { MessagesService, SYNC_PAGE_SIZE } from './messages.service.js';
 
 // The database is fake (test/fake-database.ts): the lock, the snapshot and the
@@ -56,6 +56,8 @@ describe('MessagesService', () => {
       lastReplyAt?: string | null;
       replyParticipantIds?: string[];
     } = {},
+    mentions: { userId: string; name: string }[] = [],
+    reactions: { emoji: string; count: number; reactedByMe: boolean }[] = [],
   ) => ({
     id: r.id,
     conversationId: r.conversationId,
@@ -65,6 +67,8 @@ describe('MessagesService', () => {
     kind: r.kind,
     userId: r.userId,
     text: r.text,
+    mentions: r.kind === 'user' && r.deletedAt === null ? mentions : [],
+    reactions: r.kind === 'user' && r.deletedAt === null ? reactions : [],
     savedFrom:
       r.savedFromConversationId !== null && r.savedFromMessageId !== null
         ? {
@@ -81,12 +85,26 @@ describe('MessagesService', () => {
     createdAt: r.createdAt.toISOString(),
   });
 
-  const rooms = { emitUpdatedMessage: vi.fn() };
+  const rooms = {
+    emitUpdatedMessage: vi.fn(),
+    emitMessagePinned: vi.fn(),
+    emitMessageUnpinned: vi.fn(),
+    emitNotificationChanged: vi.fn(),
+  };
   let queries: FakeQuery[];
-  function service(answers: unknown[][]) {
-    const fake = fakeDatabase(answers);
+  function service(
+    answers: unknown[][],
+    reactions: { messageId: string; userId: string; emoji: string }[] = [],
+  ) {
+    const fake = fakeDatabase(
+      answers,
+      new Map([[messageReactions, reactions]]),
+    );
     queries = fake.queries;
     rooms.emitUpdatedMessage.mockClear();
+    rooms.emitMessagePinned.mockClear();
+    rooms.emitMessageUnpinned.mockClear();
+    rooms.emitNotificationChanged.mockClear();
     return new MessagesService(fake.db, rooms as never);
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
@@ -111,6 +129,33 @@ describe('MessagesService', () => {
         ok: true,
         message: asMessage(saved),
       });
+      expect(writes()).toEqual([]);
+    });
+
+    it('carries reactor ids on a retry with reactions for per-recipient message:new', async () => {
+      const saved = row('2', { clientId });
+      const messages = service(
+        [[conversation], [saved], [], []],
+        [
+          { messageId: saved.id, userId: other, emoji: '👍' },
+          { messageId: saved.id, userId: me, emoji: '👍' },
+        ],
+      );
+
+      const result = await messages.sendWithKind(me, payload);
+
+      expect(result).toMatchObject({
+        ok: true,
+        message: asMessage(
+          saved,
+          {},
+          [],
+          [{ emoji: '👍', count: 2, reactedByMe: true }],
+        ),
+      });
+      expect(result.ok && result.reactionUsersByEmoji).toEqual(
+        new Map([['👍', new Set([other, me])]]),
+      );
       expect(writes()).toEqual([]);
     });
 
@@ -255,9 +300,10 @@ describe('MessagesService', () => {
         message: asMessage(saved),
       });
       expect(writes()).toEqual([]);
-      // Only access and the clientId lookup: the parent in the retry was not
-      // checked (and did not need to exist).
-      expect(queries).toHaveLength(2);
+      // Only access, the clientId lookup and the reaction lookup of the
+      // returned message: the parent in the retry was not checked (and did
+      // not need to exist).
+      expect(queries).toHaveLength(3);
     });
 
     it('saves the source and the source text of a copy in the self chat', async () => {
@@ -270,6 +316,7 @@ describe('MessagesService', () => {
       const messages = service([
         [selfConversation],
         [{ id: '7', text: 'Original text' }],
+        [],
         [selfConversation],
         [],
         [{ lastSeq: '4', lastMessageAt: createdAt }],
@@ -438,7 +485,7 @@ describe('MessagesService', () => {
       }
 
       function racing(answers: unknown[][], err: Error) {
-        const fake = fakeDatabase(answers);
+        const fake = fakeDatabase(answers, new Map([[messageReactions, []]]));
         Object.assign(fake.db, { transaction: () => Promise.reject(err) });
         return new MessagesService(fake.db, rooms as never);
       }
@@ -629,6 +676,7 @@ describe('MessagesService', () => {
       const messages = service([
         [conversation],
         [current],
+        [],
         [{ lastSeq: '4' }],
         [updated()],
         [summary],
@@ -675,6 +723,7 @@ describe('MessagesService', () => {
       const messages = service([
         [selfConversation],
         [current],
+        [],
         [{ lastSeq: '4' }],
         [saved],
       ]);
@@ -765,6 +814,8 @@ describe('MessagesService', () => {
         [],
         [],
         [],
+        [],
+        [],
       ]);
 
       const message = await messages.remove(me, conversationId, current.id);
@@ -775,6 +826,8 @@ describe('MessagesService', () => {
         'update',
         'update',
         'update',
+        'delete',
+        'delete',
       ]);
       expect(writes()[1].args.set).toEqual({
         text: '',
@@ -811,6 +864,8 @@ describe('MessagesService', () => {
         [current],
         [{ lastSeq: '4' }],
         [saved],
+        [],
+        [],
         [],
         [],
       ]);
@@ -1243,6 +1298,1306 @@ describe('MessagesService', () => {
         hasMore: true,
         lastChangeSeq: '3',
       });
+    });
+  });
+
+  describe('mentions (KAN-154)', () => {
+    const sender = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const mentioned = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const another = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const outsider = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const groupConversation = {
+      id: conversationId,
+      workspaceId: 'ws-1',
+      kind: 'group',
+      dmUserA: null,
+      dmUserB: null,
+      lastSeq: '3',
+    };
+    const token = (id: string) => `<@${id}>`;
+    const authored = (seq: string, overrides: object = {}) =>
+      row(seq, { userId: sender, ...overrides });
+    const editedAt = new Date('2026-12-01T12:30:00Z');
+    const deletedAt = new Date('2026-12-01T12:40:00Z');
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('stores mentions, returns names and notifies other mentioned users after commit', async () => {
+      const text = `Hi ${token(mentioned)} and ${token(sender)} and ${token(mentioned)}`;
+      const saved = authored('4', { clientId, text });
+      const messages = service([
+        [groupConversation],
+        [],
+        [
+          { id: sender, name: 'Me' },
+          { id: mentioned, name: 'Bob' },
+        ],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+      ]);
+
+      expect(await messages.send(sender, { ...payload, text })).toEqual({
+        ok: true,
+        message: asMessage(saved, {}, [
+          { userId: mentioned, name: 'Bob' },
+          { userId: sender, name: 'Me' },
+        ]),
+      });
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: saved.id, conversationId, userId: mentioned },
+        { messageId: saved.id, conversationId, userId: sender },
+      ]);
+      expect(writes()[3].args.values).toEqual([
+        {
+          recipientId: mentioned,
+          type: 'mention',
+          conversationId,
+          messageId: saved.id,
+          actorId: sender,
+        },
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'created',
+          type: 'mention',
+          notificationId: 'notification-1',
+          conversationId,
+          messageId: saved.id,
+        },
+      );
+    });
+
+    it('stores a self mention without notification or event', async () => {
+      const text = `Hi ${token(sender)}`;
+      const saved = authored('4', { clientId, text });
+      const messages = service([
+        [groupConversation],
+        [],
+        [{ id: sender, name: 'Me' }],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+        [],
+      ]);
+
+      expect(await messages.send(sender, { ...payload, text })).toEqual({
+        ok: true,
+        message: asMessage(saved, {}, [{ userId: sender, name: 'Me' }]),
+      });
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an unknown id', `Hi ${token(outsider)}`, []],
+      [
+        'one inaccessible participant among accessible ones',
+        `Hi ${token(mentioned)} and ${token(outsider)}`,
+        [{ id: mentioned, name: 'Bob' }],
+      ],
+    ])(
+      'answers invalid_payload for %s without writing',
+      async (_, text, found) => {
+        const messages = service([[groupConversation], [], found]);
+
+        expect(await messages.send(sender, { ...payload, text })).toEqual({
+          ok: false,
+          error: 'invalid_payload',
+        });
+        expect(writes()).toEqual([]);
+        expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+      },
+    );
+
+    it('answers read_only before validating mentions in a read-only DM', async () => {
+      const messages = service([[conversation], [], []]);
+
+      expect(
+        await messages.send(sender, {
+          ...payload,
+          text: `Hi ${token(mentioned)}`,
+        }),
+      ).toEqual({ ok: false, error: 'read_only' });
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(3);
+    });
+
+    it('copies stored mentions of a saved source without re-checking access or notifying', async () => {
+      const sourceText = `Original ${token(mentioned)} ${token(outsider)}`;
+      const saved = authored('4', {
+        clientId,
+        text: sourceText,
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([
+        [selfConversation],
+        [{ id: '7', text: sourceText }],
+        [{ userId: mentioned, name: 'Bob' }],
+        [selfConversation],
+        [],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+        [],
+      ]);
+
+      expect(
+        await messages.send(sender, {
+          ...payload,
+          text: 'ignored',
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({
+        ok: true,
+        message: asMessage(saved, {}, [{ userId: mentioned, name: 'Bob' }]),
+      });
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: saved.id, conversationId, userId: mentioned },
+      ]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('saves a legacy source copy with no stored mentions and creates no mention rows', async () => {
+      const sourceText = `Original ${token(outsider)}`;
+      const saved = authored('4', {
+        clientId,
+        text: sourceText,
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([
+        [selfConversation],
+        [{ id: '7', text: sourceText }],
+        [],
+        [selfConversation],
+        [],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+      ]);
+
+      expect(
+        await messages.send(sender, {
+          ...payload,
+          text: 'ignored',
+          savedFrom: { conversationId: sourceConversationId, messageId: '7' },
+        }),
+      ).toEqual({
+        ok: true,
+        message: asMessage(saved),
+      });
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'insert']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('adds a new mention, creates its notification and emits created on edit', async () => {
+      const current = authored('2', { parentId: 'm-1', text: 'Hi' });
+      const text = `Hi ${token(mentioned)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text,
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [],
+        [{ id: mentioned, name: 'Bob' }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+      ]);
+
+      const message = await messages.edit(
+        sender,
+        conversationId,
+        current.id,
+        text,
+      );
+
+      expect(message).toEqual(
+        asMessage(edited, {}, [{ userId: mentioned, name: 'Bob' }]),
+      );
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: current.id, conversationId, userId: mentioned },
+      ]);
+      expect(writes()[3].args.values).toEqual([
+        {
+          recipientId: mentioned,
+          type: 'mention',
+          conversationId,
+          messageId: current.id,
+          actorId: sender,
+        },
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'created',
+          type: 'mention',
+          notificationId: 'notification-1',
+          conversationId,
+          messageId: current.id,
+        },
+      );
+    });
+
+    it('removes a gone mention, deletes its notification and emits removed on edit', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(mentioned)}`,
+      });
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: 'Edited',
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ userId: mentioned }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: mentioned, name: 'Bob' }],
+      ]);
+
+      const message = await messages.edit(
+        sender,
+        conversationId,
+        current.id,
+        'Edited',
+      );
+
+      expect(message).toEqual(asMessage(edited));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'delete',
+        'delete',
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'removed',
+          type: 'mention',
+          notificationId: 'notification-1',
+          conversationId,
+          messageId: current.id,
+        },
+      );
+    });
+
+    it('keeps an unchanged mention without extra writes or notifications on edit', async () => {
+      const text = `Hi ${token(mentioned)}`;
+      const current = authored('2', { parentId: 'm-1', text });
+      const newText = `Hello ${token(mentioned)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ userId: mentioned }],
+        [{ id: mentioned, name: 'Bob' }],
+        [{ lastSeq: '4' }],
+        [edited],
+      ]);
+
+      const message = await messages.edit(
+        sender,
+        conversationId,
+        current.id,
+        newText,
+      );
+
+      expect(message).toEqual(
+        asMessage(edited, {}, [{ userId: mentioned, name: 'Bob' }]),
+      );
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 validation_failed when an edit mentions an inaccessible user', async () => {
+      const current = authored('2', { parentId: 'm-1', text: 'Hi' });
+      const messages = service([[groupConversation], [current], [], []]);
+
+      const error = await errorOf(
+        messages.edit(
+          sender,
+          conversationId,
+          current.id,
+          `Hi ${token(outsider)}`,
+        ),
+      );
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(400);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'validation_failed',
+        errors: [{ path: 'text' }],
+      });
+      expect(writes()).toEqual([]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('clears mentions and their notifications on soft delete and emits removed', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(mentioned)}`,
+      });
+      const tombstone = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: '',
+        deletedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [tombstone],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: mentioned, name: 'Bob' }],
+      ]);
+
+      const message = await messages.remove(sender, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(tombstone));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'update',
+        'update',
+        'delete',
+        'delete',
+        'delete',
+        'delete',
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'removed',
+          type: 'mention',
+          notificationId: 'notification-1',
+          conversationId,
+          messageId: current.id,
+        },
+      );
+    });
+
+    it('creates stored rows on edit for a token that predates message_mentions', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(mentioned)}`,
+      });
+      const newText = `Hello ${token(mentioned)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [],
+        [{ id: mentioned, name: 'Bob' }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+      ]);
+
+      const message = await messages.edit(
+        sender,
+        conversationId,
+        current.id,
+        newText,
+      );
+
+      expect(message).toEqual(
+        asMessage(edited, {}, [{ userId: mentioned, name: 'Bob' }]),
+      );
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: current.id, conversationId, userId: mentioned },
+      ]);
+      expect(writes()[3].args.values).toEqual([
+        {
+          recipientId: mentioned,
+          type: 'mention',
+          conversationId,
+          messageId: current.id,
+          actorId: sender,
+        },
+      ]);
+    });
+
+    it('keeps copied mentions on a saved-copy edit after the source link is cleared', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(outsider)}`,
+      });
+      const newText = `Hello ${token(outsider)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [selfConversation],
+        [current],
+        [{ userId: outsider }],
+        [{ id: outsider, name: 'Outsider' }],
+        [{ lastSeq: '4' }],
+        [edited],
+      ]);
+
+      expect(
+        await messages.edit(sender, conversationId, current.id, newText),
+      ).toEqual(
+        asMessage(edited, {}, [{ userId: outsider, name: 'Outsider' }]),
+      );
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('rejects a new inaccessible mention on a saved-copy edit', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: 'Hi',
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const messages = service([[selfConversation], [current], [], []]);
+
+      const error = await errorOf(
+        messages.edit(
+          sender,
+          conversationId,
+          current.id,
+          `Hi ${token(outsider)}`,
+        ),
+      );
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(400);
+      expect(writes()).toEqual([]);
+    });
+
+    it('keeps a legacy saved-copy token as literal text on edit without creating a mention', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(outsider)}`,
+        savedFromConversationId: sourceConversationId,
+        savedFromMessageId: '7',
+      });
+      const newText = `Hello ${token(outsider)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [selfConversation],
+        [current],
+        [],
+        [],
+        [{ lastSeq: '4' }],
+        [edited],
+      ]);
+
+      expect(
+        await messages.edit(sender, conversationId, current.id, newText),
+      ).toEqual(asMessage(edited));
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('keeps an existing inaccessible legacy token as literal text outside self chat', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(outsider)}`,
+      });
+      const newText = `Hello ${token(outsider)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [],
+        [],
+        [{ lastSeq: '4' }],
+        [edited],
+      ]);
+
+      expect(
+        await messages.edit(sender, conversationId, current.id, newText),
+      ).toEqual(asMessage(edited));
+      expect(writes().map((query) => query.kind)).toEqual(['update', 'update']);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('resolves an existing accessible legacy token on edit in a self chat', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(sender)}`,
+      });
+      const newText = `Hello ${token(sender)}`;
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: newText,
+        editedAt,
+      });
+      const messages = service([
+        [selfConversation],
+        [current],
+        [],
+        [{ id: sender, name: 'Me' }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+      ]);
+
+      expect(
+        await messages.edit(sender, conversationId, current.id, newText),
+      ).toEqual(asMessage(edited, {}, [{ userId: sender, name: 'Me' }]));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: current.id, conversationId, userId: sender },
+      ]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('does not emit removed to a mention recipient who lost access on edit', async () => {
+      const current = authored('2', {
+        parentId: 'm-1',
+        text: `Hi ${token(mentioned)}`,
+      });
+      const edited = authored('2', {
+        parentId: 'm-1',
+        changeSeq: '4',
+        text: 'Edited',
+        editedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ userId: mentioned }],
+        [{ lastSeq: '4' }],
+        [edited],
+        [],
+        [{ id: 'notification-1', recipientId: mentioned }],
+        [],
+      ]);
+
+      await messages.edit(sender, conversationId, current.id, 'Edited');
+
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('loads current mention names in text order for history pages', async () => {
+      const root = authored('2', {
+        text: `Hi ${token(another)} ${token(mentioned)} ${token(another)}`,
+      });
+      const messages = service([
+        [groupConversation],
+        [root],
+        [
+          { messageId: root.id, userId: mentioned, name: 'Bob' },
+          { messageId: root.id, userId: another, name: 'Ann' },
+        ],
+        [],
+        [],
+      ]);
+
+      const page = await messages.findPage(sender, conversationId, {
+        limit: 50,
+      });
+
+      expect(page.messages).toEqual([
+        asMessage(root, {}, [
+          { userId: another, name: 'Ann' },
+          { userId: mentioned, name: 'Bob' },
+        ]),
+      ]);
+    });
+  });
+
+  describe('reactions (KAN-151)', () => {
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('adds a reaction, bumps changeSeq once and emits with reactor ids', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service(
+        [
+          [conversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+          [],
+          [],
+        ],
+        [{ messageId: current.id, userId: me, emoji: '👍' }],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message).toEqual(
+        asMessage(
+          updated,
+          {},
+          [],
+          [{ emoji: '👍', count: 1, reactedByMe: true }],
+        ),
+      );
+      expect(writes().map((query) => query.kind)).toEqual([
+        'insert',
+        'update',
+        'update',
+      ]);
+      expect(writes()[0].args.values).toEqual({
+        messageId: current.id,
+        conversationId,
+        userId: me,
+        emoji: '👍',
+      });
+      expect(writes()[1].args.set).toEqual({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+      });
+      expect(writes()[2].args.set).toEqual({ changeSeq: '4' });
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        undefined,
+        new Map([['👍', new Set([me])]]),
+      );
+    });
+
+    it('groups reactions in palette order and keeps viewer-specific reactedByMe', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service(
+        [
+          [conversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+          [],
+          [],
+        ],
+        [
+          { messageId: current.id, userId: other, emoji: '❤️' },
+          { messageId: current.id, userId: me, emoji: '👍' },
+          { messageId: current.id, userId: other, emoji: '👍' },
+        ],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message.reactions).toEqual([
+        { emoji: '👍', count: 2, reactedByMe: true },
+        { emoji: '❤️', count: 1, reactedByMe: false },
+      ]);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        undefined,
+        new Map([
+          ['❤️', new Set([other])],
+          ['👍', new Set([other, me])],
+        ]),
+      );
+    });
+
+    it('repeats an add idempotently without a new changeSeq', async () => {
+      const current = row('2', { changeSeq: '4' });
+      const messages = service(
+        [[conversation], [current], [], [], []],
+        [{ messageId: current.id, userId: me, emoji: '👍' }],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message).toEqual(
+        asMessage(
+          current,
+          {},
+          [],
+          [{ emoji: '👍', count: 1, reactedByMe: true }],
+        ),
+      );
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        undefined,
+        new Map([['👍', new Set([me])]]),
+      );
+    });
+
+    it('removes only the caller reaction and emits the updated aggregate', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service(
+        [
+          [conversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+          [],
+          [],
+        ],
+        [{ messageId: current.id, userId: other, emoji: '👍' }],
+      );
+
+      const message = await messages.removeReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message).toEqual(
+        asMessage(
+          updated,
+          {},
+          [],
+          [{ emoji: '👍', count: 1, reactedByMe: false }],
+        ),
+      );
+      expect(writes().map((query) => query.kind)).toEqual([
+        'delete',
+        'update',
+        'update',
+      ]);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        undefined,
+        new Map([['👍', new Set([other])]]),
+      );
+    });
+
+    it('repeats a remove idempotently without a new changeSeq', async () => {
+      const current = row('2', { changeSeq: '4' });
+      const messages = service([[conversation], [current], [], [], []]);
+
+      const message = await messages.removeReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message).toEqual(asMessage(current));
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      // No reactions are left: the plain room broadcast is enough.
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
+    });
+
+    it('removing the last reaction broadcasts without the personalized map', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [current],
+        [{ messageId: current.id }],
+        [{ lastSeq: '4' }],
+        [updated],
+        [],
+        [],
+      ]);
+
+      const message = await messages.removeReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message.reactions).toEqual([]);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
+    });
+
+    it('answers 404 for an inaccessible conversation or a missing message', async () => {
+      const noAccess = service([[]]);
+      expect(
+        await errorOf(noAccess.addReaction(me, conversationId, 'm-2', '👍')),
+      ).toMatchObject({ status: 404 });
+      expect(writes()).toEqual([]);
+
+      const missing = service([[conversation], []]);
+      expect(
+        await errorOf(missing.removeReaction(me, conversationId, 'm-2', '👍')),
+      ).toMatchObject({ status: 404 });
+      expect(writes()).toEqual([]);
+    });
+
+    it.each(['system', 'integration'] as const)(
+      'answers 409 for a live %s message without writing',
+      async (kind) => {
+        const messages = service([
+          [conversation],
+          [row('2', { kind, userId: null })],
+        ]);
+
+        const error = await errorOf(
+          messages.addReaction(me, conversationId, 'm-2', '👍'),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'message_not_reactable',
+        });
+        expect(writes()).toEqual([]);
+        expect(rooms.emitUpdatedMessage).not.toHaveBeenCalled();
+      },
+    );
+
+    it('answers 409 for a deleted message without writing', async () => {
+      const messages = service([
+        [conversation],
+        [row('2', { deletedAt: new Date(), text: '' })],
+      ]);
+
+      const error = await errorOf(
+        messages.removeReaction(me, conversationId, 'm-2', '👍'),
+      );
+
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'message_not_reactable',
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('also sends the event to the owner room in a self chat', async () => {
+      const current = row('2', { parentId: 'm-1' });
+      const updated = row('2', { parentId: 'm-1', changeSeq: '4' });
+      const messages = service(
+        [
+          [selfConversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+        ],
+        [{ messageId: current.id, userId: me, emoji: '✅' }],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '✅',
+      );
+
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
+        message,
+        me,
+        new Map([['✅', new Set([me])]]),
+      );
+    });
+  });
+
+  describe('pins (KAN-152)', () => {
+    const pinnedAt = new Date('2026-12-01T12:10:00.000Z');
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('pins a live user message, bumps changeSeq once and emits message:pinned', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [{ count: 0 }],
+        [{ pinnedBy: me, pinnedAt }],
+        [{ lastSeq: '4' }],
+        [updated],
+        [],
+        [],
+      ]);
+
+      const message = await messages.pin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(updated));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'insert',
+        'update',
+        'update',
+      ]);
+      expect(writes()[0].args.values).toEqual({
+        messageId: current.id,
+        conversationId,
+        pinnedBy: me,
+      });
+      expect(writes()[1].args.set).toEqual({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+      });
+      expect(writes()[2].args.set).toEqual({ changeSeq: '4' });
+      expect(rooms.emitMessagePinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+        pinnedBy: me,
+        pinnedAt: pinnedAt.toISOString(),
+      });
+      expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+    });
+
+    it('allows pinning a live integration message', async () => {
+      const current = row('2', { kind: 'integration', userId: null });
+      const updated = row('2', {
+        kind: 'integration',
+        userId: null,
+        changeSeq: '4',
+      });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [{ count: 0 }],
+        [{ pinnedBy: me, pinnedAt }],
+        [{ lastSeq: '4' }],
+        [updated],
+        [],
+        [],
+      ]);
+
+      const message = await messages.pin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(updated));
+      expect(rooms.emitMessagePinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+        pinnedBy: me,
+        pinnedAt: pinnedAt.toISOString(),
+      });
+    });
+
+    it('repeats an existing pin idempotently with the original pinner and time', async () => {
+      const current = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [{ pinnedBy: other, pinnedAt }],
+        [],
+        [],
+      ]);
+
+      const message = await messages.pin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(current));
+      expect(writes()).toEqual([]);
+      expect(rooms.emitMessagePinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+        pinnedBy: other,
+        pinnedAt: pinnedAt.toISOString(),
+      });
+    });
+
+    it('answers 409 message_pin_limit when the conversation already has 100 pins', async () => {
+      const current = row('2');
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [{ count: 100 }],
+      ]);
+
+      const error = await errorOf(messages.pin(me, conversationId, current.id));
+
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'message_pin_limit',
+      });
+      expect(writes()).toEqual([]);
+      expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+    });
+
+    it('rejects pins in a self chat with 409 pins_not_supported', async () => {
+      for (const call of ['findPinned', 'pin', 'unpin'] as const) {
+        const messages = service(
+          call === 'findPinned'
+            ? [[selfConversation]]
+            : [[selfConversation], [selfConversation]],
+        );
+        const error = await errorOf(
+          call === 'findPinned'
+            ? messages.findPinned(me, conversationId)
+            : messages[call](me, conversationId, 'm-2'),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'pins_not_supported',
+        });
+        expect(writes()).toEqual([]);
+      }
+      expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+      expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for an inaccessible conversation or a missing message', async () => {
+      const noAccess = service([[]]);
+      expect(
+        await errorOf(noAccess.pin(me, conversationId, 'm-2')),
+      ).toMatchObject({ status: 404 });
+
+      const missing = service([[conversation], [conversation], []]);
+      expect(
+        await errorOf(missing.unpin(me, conversationId, 'm-2')),
+      ).toMatchObject({ status: 404 });
+      expect(writes()).toEqual([]);
+    });
+
+    it.each(['pin', 'unpin'] as const)(
+      'answers 404 for %s when access is lost while waiting for the lock',
+      async (call) => {
+        const current = row('2');
+        const messages = service([[conversation], []]);
+
+        const error = await errorOf(
+          messages[call](me, conversationId, current.id),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(404);
+        expect(writes()).toEqual([]);
+        expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+        expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['system', 'integration'] as const)(
+      'refuses unpinning a %s message only when it is not pinnable',
+      async (kind) => {
+        const current = row('2', { kind, userId: null });
+        if (kind === 'integration') {
+          // Integration messages are pinnable; unpinning works normally.
+          const updated = row('2', { kind, userId: null, changeSeq: '4' });
+          const messages = service([
+            [conversation],
+            [conversation],
+            [current],
+            [{ messageId: current.id }],
+            [{ lastSeq: '4' }],
+            [updated],
+            [],
+            [],
+          ]);
+          await expect(
+            messages.unpin(me, conversationId, current.id),
+          ).resolves.toEqual(asMessage(updated));
+          expect(rooms.emitMessageUnpinned).toHaveBeenCalledWith({
+            conversationId,
+            messageId: current.id,
+          });
+          return;
+        }
+        const messages = service([[conversation], [conversation], [current]]);
+        const error = await errorOf(
+          messages.unpin(me, conversationId, current.id),
+        );
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'message_not_pinnable',
+        });
+        expect(writes()).toEqual([]);
+      },
+    );
+
+    it('refuses pinning and unpinning a deleted message', async () => {
+      const deleted = row('2', { deletedAt: new Date(), text: '' });
+      for (const call of ['pin', 'unpin'] as const) {
+        const messages = service([[conversation], [conversation], [deleted]]);
+        const error = await errorOf(
+          messages[call](me, conversationId, deleted.id),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'message_not_pinnable',
+        });
+        expect(writes()).toEqual([]);
+      }
+      expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+      expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+    });
+
+    it('removes a pin, bumps changeSeq once and emits message:unpinned', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [{ messageId: current.id }],
+        [{ lastSeq: '4' }],
+        [updated],
+        [],
+        [],
+      ]);
+
+      const message = await messages.unpin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(updated));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'delete',
+        'update',
+        'update',
+      ]);
+      expect(rooms.emitMessageUnpinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+      });
+      expect(rooms.emitUpdatedMessage).not.toHaveBeenCalled();
+    });
+
+    it('repeats an absent unpin idempotently without a new changeSeq', async () => {
+      const current = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [],
+        [],
+      ]);
+
+      const message = await messages.unpin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(current));
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(rooms.emitMessageUnpinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+      });
+    });
+
+    it('lists pinned messages with their pin metadata', async () => {
+      const current = row('2');
+      const messages = service([
+        [conversation],
+        [{ ...current, pinnedBy: other, pinnedAt }],
+        [],
+        [],
+      ]);
+
+      await expect(messages.findPinned(me, conversationId)).resolves.toEqual([
+        {
+          message: asMessage(current),
+          pinnedBy: other,
+          pinnedAt: pinnedAt.toISOString(),
+        },
+      ]);
+      expect(writes()).toEqual([]);
+    });
+
+    it('soft delete clears a pin and emits message:unpinned after message:updated', async () => {
+      const current = row('2');
+      const saved = row('2', {
+        changeSeq: '4',
+        text: '',
+        deletedAt: pinnedAt,
+      });
+      const messages = service([
+        [conversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [saved],
+        [],
+        [],
+        [],
+        [{ messageId: current.id }],
+        [],
+        [],
+      ]);
+
+      await messages.remove(me, conversationId, current.id);
+
+      expect(rooms.emitMessageUnpinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+      });
+      expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+      const updatedOrder = rooms.emitUpdatedMessage.mock.invocationCallOrder[0];
+      const unpinnedOrder =
+        rooms.emitMessageUnpinned.mock.invocationCallOrder[0];
+      expect(updatedOrder).toBeLessThan(unpinnedOrder);
     });
   });
 });

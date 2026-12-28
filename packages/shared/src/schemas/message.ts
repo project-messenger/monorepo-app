@@ -1,3 +1,4 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
 
 // Messages over WebSocket, ADR-0011 and ADR-0019 (KAN-96: direct messages).
@@ -51,6 +52,86 @@ export const MessageTextSchema = z
 // A UUID in lower case, as PostgreSQL returns it (see idSchema in apps/api).
 const IdSchema = z.uuid().toLowerCase();
 
+// A mention in user text is a literal `<@userId>` token, where `userId` is a
+// UUID. Mentions are read only from mdast `text` nodes: inline code, fenced
+// code blocks, HTML tags/attributes, link destinations and image alt text are
+// not `text` nodes, so tokens there are plain text (docs/message-formatting.md).
+const MENTION_UUID =
+  "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const MENTION_TOKEN_REGEX = new RegExp(`<@${MENTION_UUID}>`, "g");
+
+/** The CommonMark syntax tree both apps use for user message text. */
+export type MessageMarkdownTree = ReturnType<typeof fromMarkdown>;
+
+type MessageMarkdownNode =
+  | MessageMarkdownTree
+  | MessageMarkdownTree["children"][number];
+
+/**
+ * Parses user message text into the shared CommonMark syntax tree. The
+ * frontend renderer and mention extraction must use this parser so code
+ * spans, blocks, lists and other Markdown boundaries cannot diverge.
+ */
+export function parseMessageMarkdown(text: string): MessageMarkdownTree {
+  return fromMarkdown(text);
+}
+
+/**
+ * The mention token for a user: `<@userId>`, with the UUID in lower case.
+ * The one place that fixes the token format for clients and the server.
+ */
+export function mentionToken(userId: string): string {
+  return `<@${userId.toLowerCase()}>`;
+}
+
+function visitTextNodes(
+  node: MessageMarkdownNode,
+  visit: (value: string) => void,
+): void {
+  if (node.type === "text") {
+    visit(node.value);
+    return;
+  }
+  if ("children" in node) {
+    for (const child of node.children) visitTextNodes(child, visit);
+  }
+}
+
+/**
+ * Unique user ids mentioned in `text`, in order of first appearance and in
+ * lower case. Duplicate tokens of the same user collapse into one id. Only
+ * mdast `text` nodes are scanned: mentions are not recognized in inline code,
+ * fenced or indented code blocks, HTML tags/attributes, link destinations or
+ * image alt text. A token whose contents are not a UUID is ordinary text.
+ */
+export function extractMentionUserIds(text: string): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  visitTextNodes(parseMessageMarkdown(text), (value) => {
+    for (const match of value.matchAll(MENTION_TOKEN_REGEX)) {
+      const id = match[0].slice(2, -1).toLowerCase();
+      if (!seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+  });
+  return ids;
+}
+
+/**
+ * A user mentioned in a message, for rendering `<@userId>`: the id and the
+ * user's current display name. Only participants with access to the
+ * conversation can be mentioned.
+ */
+export const MessageMentionSchema = z
+  .object({
+    userId: IdSchema,
+    name: z.string(),
+  })
+  .meta({ id: "MessageMention" });
+export type MessageMention = z.infer<typeof MessageMentionSchema>;
+
 /** Messages have a positive bigint `id`, sent as a decimal string. */
 export const MessageIdSchema = z
   .string()
@@ -72,6 +153,41 @@ export const MessageIdSchema = z
  */
 export const MessageKindSchema = z.enum(["user", "system", "integration"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
+
+/**
+ * The fixed palette of message reactions (KAN-151, ADR-0028). Shared by the
+ * API and the frontend: the server accepts no emoji outside this list, and
+ * reactions in `Message.reactions` are ordered as here.
+ */
+export const MESSAGE_REACTION_EMOJIS = [
+  "👍",
+  "❤️",
+  "😂",
+  "🎉",
+  "👀",
+  "✅",
+] as const;
+
+export const MessageReactionEmojiSchema = z
+  .enum(MESSAGE_REACTION_EMOJIS)
+  .meta({ id: "MessageReactionEmoji" });
+export type MessageReactionEmoji = z.infer<
+  typeof MessageReactionEmojiSchema
+>;
+
+/**
+ * Reactions of one emoji on a message: how many users chose it and whether
+ * the current user is among them. Only emojis with a count above zero are
+ * present in `Message.reactions`, in palette order.
+ */
+export const MessageReactionSchema = z
+  .object({
+    emoji: MessageReactionEmojiSchema,
+    count: z.number().int().min(1),
+    reactedByMe: z.boolean(),
+  })
+  .meta({ id: "MessageReaction" });
+export type MessageReaction = z.infer<typeof MessageReactionSchema>;
 
 /**
  * The original message a saved copy came from (KAN-108). A reference only:
@@ -117,6 +233,20 @@ export const MessageSchema = z
      * never renders HTML.
      */
     text: z.string(),
+    /**
+     * Mentioned participants, unique by `userId`, with current display names
+     * (KAN-154). Self-mentions are included; system, integration and deleted
+     * messages have an empty list. Parse `<@userId>` tokens from `text`.
+     */
+    mentions: z.array(MessageMentionSchema),
+    /**
+     * Current reactions of a live user message aggregated by emoji, in the
+     * fixed palette order (KAN-151). `count` is the number of users and
+     * `reactedByMe` is true when the current user has this reaction. Empty
+     * for a message without reactions, and always `[]` for `system`,
+     * `integration` and deleted messages.
+     */
+    reactions: z.array(MessageReactionSchema),
     /** The source of a saved copy; `null` for an ordinary message. */
     savedFrom: SavedFromSchema.nullable(),
     /** When the message was last edited; `null` if it was never edited. */
@@ -151,15 +281,16 @@ export type Message = z.infer<typeof MessageSchema>;
  *
  * - `invalid_payload`: the payload failed its schema, the `clientId` was
  *   already used for a message in another conversation, `savedFrom` was sent
- *   to a conversation other than the user's own self chat, or `parentId` is
+ *   to a conversation other than the user's own self chat, `parentId` is
  *   not a root user or integration message of the same conversation (a reply
  *   to a reply, a system or deleted message, or a message of another
- *   conversation). A bug in the client; don't retry.
+ *   conversation), or a `<@userId>` mention names a nonexistent user or a
+ *   user without access to this conversation. A bug in the client; don't retry.
  * - `not_found`: no such conversation, or the user is not in it or no longer
  *   in its workspace; or `savedFrom` points to a source conversation or
  *   message the user cannot read. One answer for all.
  * - `read_only`: the other person has left the workspace; the conversation
- *   can be read, not written to.
+ *   can be read, not written to. Checked before mention validation.
  * - `unavailable`: the server failed (the database is down). Retry with the
  *   same `clientId`: it never makes a duplicate.
  */

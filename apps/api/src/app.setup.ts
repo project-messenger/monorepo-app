@@ -157,6 +157,7 @@ export async function connectWebSockets(app: INestApplication): Promise<void> {
     host: config.get('REDIS_HOST', { infer: true }),
     port: config.get('REDIS_PORT', { infer: true }),
     db: config.get('REDIS_DB', { infer: true }),
+    key: config.get('REDIS_SOCKET_IO_KEY', { infer: true }),
   });
   await adapter.connectToRedis();
   app.useWebSocketAdapter(adapter);

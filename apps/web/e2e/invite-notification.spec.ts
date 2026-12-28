@@ -26,7 +26,15 @@ async function mockInvitationSocket(page: Page) {
       ready.resolve({
         notify: (invitationId) =>
           socket.send(
-            `42${JSON.stringify(["notification:changed", { kind: "created", invitationId }])}`,
+            `42${JSON.stringify([
+              "notification:changed",
+              {
+                kind: "created",
+                type: "workspace_invitation",
+                notificationId: invitationId,
+                invitationId,
+              },
+            ])}`,
           ),
         close: () => socket.close({ code: 1001 }),
       });

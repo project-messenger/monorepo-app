@@ -11,6 +11,9 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    // Every test worker gets its own Socket.IO Redis key prefix (e2e-setup),
+    // so parallel suites in one Redis do not answer each other's fetchSockets().
+    setupFiles: ['./test/e2e-setup.ts'],
     // Environment variables win over the root .env, so a developer's local
     // .env can't change what the tests expect (CORS tests send this origin,
     // the mail test checks the sender). SMTP_HOST is the local Mailpit, so a

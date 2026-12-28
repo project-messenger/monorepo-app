@@ -53,6 +53,10 @@ export const ErrorResponse = zod.object({
       "message_not_author",
       "message_not_editable",
       "message_not_deletable",
+      "message_not_reactable",
+      "pins_not_supported",
+      "message_not_pinnable",
+      "message_pin_limit",
     ])
     .optional(),
 });

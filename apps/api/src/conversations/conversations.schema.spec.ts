@@ -1,5 +1,9 @@
 import {
+  MESSAGE_REACTION_EMOJIS,
+  MessagePinnedPayloadSchema,
+  MessageReactionSchema,
   MessageSchema,
+  MessageUnpinnedPayloadSchema,
   SendMessagePayloadSchema,
   SeqSchema,
   SyncMessagesPayloadSchema,
@@ -8,6 +12,8 @@ import {
   CreateGroupRequestSchema,
   EditMessageRequestSchema,
   MessageHistoryQuerySchema,
+  MessageReactionRequestSchema,
+  PinnedMessageSchema,
   UpdateGroupRequestSchema,
 } from './conversations.schema.js';
 
@@ -199,6 +205,180 @@ describe('EditMessageRequestSchema', () => {
   });
 });
 
+describe('MessageReactionRequestSchema', () => {
+  it.each(MESSAGE_REACTION_EMOJIS)('accepts palette emoji %s', (emoji) => {
+    expect(MessageReactionRequestSchema.parse({ emoji })).toEqual({ emoji });
+  });
+
+  it.each(['🔥', '👍🏽', 'like', '', 1])(
+    'refuses an emoji outside the fixed palette: %s',
+    (emoji) => {
+      expect(MessageReactionRequestSchema.safeParse({ emoji }).success).toBe(
+        false,
+      );
+    },
+  );
+
+  it('requires the emoji field', () => {
+    expect(MessageReactionRequestSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('MessageReactionSchema', () => {
+  it('accepts an aggregate with a positive count', () => {
+    expect(
+      MessageReactionSchema.parse({
+        emoji: MESSAGE_REACTION_EMOJIS[0],
+        count: 1,
+        reactedByMe: true,
+      }),
+    ).toEqual({
+      emoji: MESSAGE_REACTION_EMOJIS[0],
+      count: 1,
+      reactedByMe: true,
+    });
+  });
+
+  it.each([
+    ['zero count', 0],
+    ['fractional count', 1.5],
+    ['negative count', -1],
+  ])('refuses %s', (_, count) => {
+    expect(
+      MessageReactionSchema.safeParse({
+        emoji: MESSAGE_REACTION_EMOJIS[0],
+        count,
+        reactedByMe: false,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('refuses an emoji outside the fixed palette', () => {
+    expect(
+      MessageReactionSchema.safeParse({
+        emoji: '🔥',
+        count: 1,
+        reactedByMe: false,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('PinnedMessageSchema', () => {
+  const pinned = {
+    message: {
+      id: '1',
+      conversationId: conversationId.toLowerCase(),
+      seq: '1',
+      changeSeq: '1',
+      clientId,
+      kind: 'user',
+      userId: conversationId.toLowerCase(),
+      text: 'Hi',
+      mentions: [],
+      reactions: [],
+      savedFrom: null,
+      editedAt: null,
+      deletedAt: null,
+      parentId: null,
+      replyCount: 0,
+      lastReplyAt: null,
+      replyParticipantIds: [],
+      createdAt: '2026-12-01T12:00:00.000Z',
+    },
+    pinnedBy: conversationId.toLowerCase(),
+    pinnedAt: '2026-12-01T12:10:00.000Z',
+  };
+
+  it('accepts a message with the current pin metadata', () => {
+    expect(PinnedMessageSchema.parse(pinned)).toEqual(pinned);
+  });
+
+  it('requires the message, pinnedBy and pinnedAt', () => {
+    for (const field of ['message', 'pinnedBy', 'pinnedAt']) {
+      const copy: Record<string, unknown> = { ...pinned };
+      delete copy[field];
+      expect(PinnedMessageSchema.safeParse(copy).success, field).toBe(false);
+    }
+  });
+
+  it('refuses a non-UUID pinner and a non-ISO timestamp', () => {
+    expect(
+      PinnedMessageSchema.safeParse({ ...pinned, pinnedBy: 'ann' }).success,
+    ).toBe(false);
+    expect(
+      PinnedMessageSchema.safeParse({
+        ...pinned,
+        pinnedAt: '2026-12-01 12:10:00',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('MessagePinnedPayloadSchema', () => {
+  const payload = {
+    conversationId,
+    messageId: '42',
+    pinnedBy: conversationId,
+    pinnedAt: '2026-12-01T12:10:00.000Z',
+  };
+
+  it('normalizes UUIDs to lower case and keeps the message id string', () => {
+    expect(MessagePinnedPayloadSchema.parse(payload)).toEqual({
+      conversationId: conversationId.toLowerCase(),
+      messageId: '42',
+      pinnedBy: conversationId.toLowerCase(),
+      pinnedAt: '2026-12-01T12:10:00.000Z',
+    });
+  });
+
+  it('requires every field and validates ids and the timestamp', () => {
+    for (const field of [
+      'conversationId',
+      'messageId',
+      'pinnedBy',
+      'pinnedAt',
+    ]) {
+      const copy: Record<string, unknown> = { ...payload };
+      delete copy[field];
+      expect(MessagePinnedPayloadSchema.safeParse(copy).success, field).toBe(
+        false,
+      );
+    }
+    for (const messageId of ['0', '-1', 'm-42', 42]) {
+      expect(
+        MessagePinnedPayloadSchema.safeParse({ ...payload, messageId }).success,
+      ).toBe(false);
+    }
+    expect(
+      MessagePinnedPayloadSchema.safeParse({
+        ...payload,
+        pinnedBy: 'not-a-uuid',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('MessageUnpinnedPayloadSchema', () => {
+  it('normalizes the conversation UUID and refuses a bad message id', () => {
+    expect(
+      MessageUnpinnedPayloadSchema.parse({
+        conversationId,
+        messageId: '42',
+      }),
+    ).toEqual({
+      conversationId: conversationId.toLowerCase(),
+      messageId: '42',
+    });
+    expect(
+      MessageUnpinnedPayloadSchema.safeParse({
+        conversationId,
+        messageId: '0',
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe('MessageSchema', () => {
   const message = {
     id: '1',
@@ -209,6 +389,8 @@ describe('MessageSchema', () => {
     kind: 'user',
     userId: conversationId.toLowerCase(),
     text: 'Hi',
+    mentions: [],
+    reactions: [],
     savedFrom: null,
     editedAt: null,
     deletedAt: null,
@@ -225,6 +407,8 @@ describe('MessageSchema', () => {
       'editedAt',
       'deletedAt',
       'parentId',
+      'mentions',
+      'reactions',
       'replyCount',
       'lastReplyAt',
       'replyParticipantIds',

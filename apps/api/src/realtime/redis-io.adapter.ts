@@ -17,6 +17,8 @@ export interface RedisConnection {
   host: string;
   port: number;
   db: number;
+  /** Prefix of the Socket.IO pub/sub keys; instances of one app share it. */
+  key: string;
 }
 
 /**
@@ -54,7 +56,9 @@ export class RedisIoAdapter extends IoAdapter {
       );
     }
     logFailedPublishes(pubClient, this.redisLogger);
-    this.adapterConstructor = createAdapter(pubClient, subClient);
+    this.adapterConstructor = createAdapter(pubClient, subClient, {
+      key: this.redis.key,
+    });
   }
 
   override createIOServer(
