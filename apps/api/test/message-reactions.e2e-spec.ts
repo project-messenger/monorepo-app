@@ -807,6 +807,9 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       const message = await sent(senderTab, dmId, 'Original');
       await addReaction(ann, dmId, message.id, '❤️').expect(200);
       await addReaction(bob, dmId, message.id, '👍').expect(200);
+      // Wait for both reaction broadcasts before connecting new tabs, so
+      // they cannot receive a reaction event just before the edit.
+      await senderTab.waitFor('message:updated', 2);
 
       // Sockets connected after the reactions see only the edit and delete
       // events, with their own reactedByMe.

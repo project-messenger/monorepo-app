@@ -292,8 +292,9 @@ reaction rows in the delete transaction (the tombstone has `reactions: []`).
 
 After commit, `RealtimeRooms.emitUpdatedMessage()` sends `message:updated` to `chat:<conversationId>` (and
 `user:<ownerId>` for self chats). Because `reactedByMe` differs per recipient, when the message has reactions the
-service passes the reactor ids per emoji to `RealtimeRooms`, which uses `fetchSockets()` through the Redis adapter to
-find sockets of all instances and emits to each socket its own `Message` with `reactedByMe` matching
+service passes the reactor ids per emoji to `RealtimeRooms`, which first delivers to local sockets through the local
+adapter and then uses `fetchSockets()` through the Redis adapter to find sockets of all instances, skipping already
+delivered local socket ids and emitting to each socket its own `Message` with `reactedByMe` matching
 `socket.data.userId` (cached per user); without reactions it keeps the plain room broadcast. A repeated `message:send`
 with the same `clientId` returns the saved message through `retryAnswer()`, so its `message:new` on retry is
 personalized the same way when the message already has reactions (the sending socket is excluded and gets only the

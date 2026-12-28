@@ -13,6 +13,8 @@ import { Injectable, Logger, Module } from '@nestjs/common';
 import { chatRoom, projectRoom, userRoom } from './rooms.js';
 import type { AppServer } from './socket.types.js';
 
+type ListedSocket = Awaited<ReturnType<AppServer['fetchSockets']>>[number];
+
 /**
  * Moves the sockets of a user into rooms and out of them, on every backend
  * instance: services call it after a commit that changes who may see a
@@ -175,41 +177,91 @@ export class RealtimeRooms {
     >,
     excludeSocketId?: string,
   ): Promise<void> {
+    const delivered = new Set<string>();
+    // Local sockets do not need the Redis adapter: deliver to them first, so
+    // a slow or failed inter-server lookup neither holds them up nor drops
+    // their events. Then fetch again across instances; already delivered
+    // local sockets are skipped by id.
+    try {
+      const localTarget = server.local.in([...rooms]);
+      const localSockets = await (
+        excludeSocketId === undefined
+          ? localTarget
+          : localTarget.except(excludeSocketId)
+      ).fetchSockets();
+      this.emitPersonalizedTo(
+        event,
+        localSockets,
+        delivered,
+        message,
+        reactionUsersByEmoji,
+      );
+    } catch (err) {
+      this.logPersonalizedFailure(event, 'local', err);
+    }
     try {
       const target = server.in([...rooms]);
       const sockets = await (
         excludeSocketId === undefined ? target : target.except(excludeSocketId)
       ).fetchSockets();
-      const byViewer = new Map<string, Message>();
-      for (const socket of sockets) {
-        const viewerId = socket.data.userId;
-        let personalized = byViewer.get(viewerId);
-        if (personalized === undefined) {
-          personalized = {
-            ...message,
-            reactions: message.reactions.map((reaction) => ({
-              ...reaction,
-              reactedByMe:
-                reactionUsersByEmoji.get(reaction.emoji)?.has(viewerId) ??
-                false,
-            })),
-          };
-          byViewer.set(viewerId, personalized);
-        }
-        if (event === 'message:new') {
-          socket.emit('message:new', personalized);
-        } else {
-          socket.emit('message:updated', personalized);
-        }
-      }
-    } catch (err) {
-      // The mutation is already committed; a failed delivery is recovered by
-      // `message:sync` on reconnect, so never turn it into an unhandled
-      // rejection or fail the HTTP response.
-      this.logger.warn(
-        `${event} delivery failed: ${err instanceof Error ? err.name : 'unknown'}`,
+      this.emitPersonalizedTo(
+        event,
+        sockets,
+        delivered,
+        message,
+        reactionUsersByEmoji,
       );
+    } catch (err) {
+      this.logPersonalizedFailure(event, 'remote', err);
     }
+  }
+
+  private emitPersonalizedTo(
+    event: 'message:new' | 'message:updated',
+    sockets: readonly ListedSocket[],
+    delivered: Set<string>,
+    message: Message,
+    reactionUsersByEmoji: ReadonlyMap<
+      MessageReactionEmoji,
+      ReadonlySet<string>
+    >,
+  ): void {
+    const byViewer = new Map<string, Message>();
+    for (const socket of sockets) {
+      if (delivered.has(socket.id)) continue;
+      delivered.add(socket.id);
+      const viewerId = socket.data.userId;
+      let personalized = byViewer.get(viewerId);
+      if (personalized === undefined) {
+        personalized = {
+          ...message,
+          reactions: message.reactions.map((reaction) => ({
+            ...reaction,
+            reactedByMe:
+              reactionUsersByEmoji.get(reaction.emoji)?.has(viewerId) ?? false,
+          })),
+        };
+        byViewer.set(viewerId, personalized);
+      }
+      if (event === 'message:new') {
+        socket.emit('message:new', personalized);
+      } else {
+        socket.emit('message:updated', personalized);
+      }
+    }
+  }
+
+  private logPersonalizedFailure(
+    event: 'message:new' | 'message:updated',
+    scope: 'local' | 'remote',
+    err: unknown,
+  ): void {
+    // The mutation is already committed; a failed delivery is recovered by
+    // `message:sync` on reconnect, so never turn it into an unhandled
+    // rejection or fail the HTTP response.
+    this.logger.warn(
+      `${event} ${scope} delivery failed: ${err instanceof Error ? err.name : 'unknown'}`,
+    );
   }
 
   /** Board and task events of a project go to `project:<projectId>`. */
