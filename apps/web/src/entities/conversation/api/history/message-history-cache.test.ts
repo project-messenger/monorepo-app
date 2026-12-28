@@ -502,6 +502,10 @@ describe("updateMessageHistory", () => {
         isMember: true,
       },
       lastChangeSeq: "10",
+      lastReadSeq: "0",
+      unreadCount: 0,
+      mentionCount: 0,
+      firstUnreadSeq: null,
       lastMessageAt: null,
       createdAt: "2026-12-19T09:00:00.000Z",
     };
