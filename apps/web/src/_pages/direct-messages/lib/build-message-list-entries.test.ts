@@ -209,4 +209,43 @@ describe("buildMessageListEntries", () => {
       },
     });
   });
+
+  it.each([
+    { replyCount: 0, canOpenThread: false },
+    { replyCount: 1, canOpenThread: true },
+  ])(
+    "обрабатывает ветку удалённого сообщения с $replyCount ответами",
+    ({ replyCount, canOpenThread }) => {
+      const root: Message = {
+        ...createMessage("1", otherUser.id, today),
+        text: "",
+        deletedAt: today.toISOString(),
+        changeSeq: "2",
+        replyCount,
+      };
+
+      const entries = buildMessageListEntries(
+        [
+          {
+            messages: [root],
+            hasMore: false,
+            lastChangeSeq: "2",
+          },
+        ],
+        currentUser,
+        otherUser,
+        today,
+        {
+          onOpenThread: () => undefined,
+        },
+      );
+
+      expect(entries.find((entry) => entry.id === root.id)).toMatchObject({
+        type: "message",
+        item: {
+          onOpenThread: canOpenThread ? expect.any(Function) : undefined,
+        },
+      });
+    },
+  );
 });

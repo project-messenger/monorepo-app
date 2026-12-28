@@ -49,7 +49,8 @@ function ThreadConversation(props: ThreadConversationProps) {
 
   const hasAccessError = isConversationAccessError(historyQuery.error);
 
-  const canWrite = otherUser.isMember && !hasAccessError;
+  const canWrite =
+    otherUser.isMember && !hasAccessError && threadRoot.deletedAt === null;
 
   const composer = useDirectMessageComposer(
     currentUser.id,

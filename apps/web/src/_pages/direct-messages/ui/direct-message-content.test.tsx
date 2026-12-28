@@ -560,4 +560,65 @@ describe("DirectMessageContent", () => {
 
     expect(within(thread).queryByRole("textbox")).not.toBeInTheDocument();
   });
+
+  it("сохраняет историю удалённой ветки, запрещая новые ответы", async () => {
+    mockApi();
+
+    useDirectMessageDraftStore.getState().setUser(currentUser.id);
+
+    const root = {
+      ...createPage(conversationId, "").messages[0],
+      id: "101",
+      changeSeq: "3",
+      deletedAt: "2026-12-18T11:00:00.000Z",
+      replyCount: 1,
+    };
+
+    const reply = {
+      ...createPage(conversationId, "Существующий ответ").messages[0],
+      id: "102",
+      seq: "2",
+      changeSeq: "2",
+      parentId: root.id,
+    };
+
+    server.use(
+      http.get(`${API_URL}/api/conversations/${conversationId}/messages`, () =>
+        HttpResponse.json({
+          messages: [root],
+          hasMore: false,
+          lastChangeSeq: "3",
+        }),
+      ),
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/101/replies`,
+        () =>
+          HttpResponse.json({
+            messages: [reply],
+            hasMore: false,
+            lastChangeSeq: "3",
+          }),
+      ),
+    );
+
+    const user = userEvent.setup();
+
+    renderContent();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Открыть ветку" }),
+    );
+
+    const thread = screen.getByRole("region", {
+      name: "Ветка обсуждения",
+    });
+
+    expect(await within(thread).findByText("Существующий ответ")).toBeVisible();
+
+    expect(
+      within(thread).getByRole("textbox", { name: "Ответить в ветке…" }),
+    ).toBeDisabled();
+
+    expect(screen.getByRole("textbox", { name: "Сообщение…" })).toBeEnabled();
+  });
 });

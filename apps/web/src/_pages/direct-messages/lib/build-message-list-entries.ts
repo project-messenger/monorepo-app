@@ -72,7 +72,8 @@ function buildMessageListEntries(
       !isThread &&
       !!currentUser &&
       (message.kind === "user" || message.kind === "integration") &&
-      (otherUser.isMember || message.replyCount > 0);
+      ((otherUser.isMember && message.deletedAt === null) ||
+        message.replyCount > 0);
 
     entries.push({
       type: "message",
