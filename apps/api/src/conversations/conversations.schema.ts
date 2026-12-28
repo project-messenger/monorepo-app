@@ -165,6 +165,19 @@ export type Group = z.infer<typeof GroupSchema>;
 // the same schema); re-meta here would register a second schema with that id.
 export const MessageSchema = SocketMessageSchema;
 
+/**
+ * A pinned message of a conversation (KAN-152): the current `Message` and
+ * who pinned it when. The list is ordered by `pinnedAt` newest first.
+ */
+export const PinnedMessageSchema = z
+  .object({
+    message: MessageSchema,
+    pinnedBy: z.uuid(),
+    pinnedAt: z.iso.datetime(),
+  })
+  .meta({ id: 'PinnedMessage' });
+export type PinnedMessage = z.infer<typeof PinnedMessageSchema>;
+
 export const OpenDirectMessageRequestSchema = z
   .object({
     // A member of the workspace, not the current user.

@@ -252,9 +252,10 @@ same `MessageTextSchema` rules as sending (trimmed 1–4000 characters including
 `deleted_at` set, `text = ''`, the same `seq` and a new `changeSeq`; tombstone rows are returned by history, replies
 and `message:sync` and never expose the old text. Deleting also clears `savedFrom` on saved copies in the same
 transaction (the existing trigger bumps their `changeSeq` and counter) and clears `tasks.sourceConversationId` /
-`sourceMessageId`; deleted messages are excluded from saved-copy sources, task sources, new replies, and later
-reaction/pin/unread/notification features must exclude and clear them as well (mention rows and mention
-notifications are already handled as described below; extension points are noted in `MessagesService.edit`/`remove`).
+`sourceMessageId`; deleted messages are excluded from saved-copy sources, task sources, new replies, reactions and
+pins (reaction and pin rows are cleared in the delete transaction); mention rows and mention notifications are
+handled as described below, and unread counters and other later features must exclude and clear deleted messages as
+well (extension points are noted in `MessagesService.edit`/`remove`).
 Repeating a delete by the author returns the same tombstone without a counter
 bump and re-emits `message:updated` with the same state (like a repeated send, so a retry can recover a missed
 broadcast; clients ignore an equal `changeSeq`). After commit, `RealtimeRooms.emitUpdatedMessage()` broadcasts
@@ -299,6 +300,40 @@ delivered local socket ids and emitting to each socket its own `Message` with `r
 with the same `clientId` returns the saved message through `retryAnswer()`, so its `message:new` on retry is
 personalized the same way when the message already has reactions (the sending socket is excluded and gets only the
 ack). `message:sync` and HTTP responses compute `reactedByMe` for the calling user.
+
+## Pinned messages (KAN-152)
+
+Pins (`MessagesService.findPinned`/`pin`/`unpin`, [ADR-0029](../../../docs/adr/0029-message-pins.md)) are stored in
+`message_pins`: primary key `(conversation_id, message_id)`, `pinned_by → users(id) ON DELETE CASCADE`, composite FK
+`(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, `pinned_at` defaulting to
+`clock_timestamp()`, index `(conversation_id, pinned_at, message_id)` for the list and an index on `pinned_by` for the
+cascade. Pins are available in open and closed channels, DMs and groups; a self chat answers `409 pins_not_supported`
+for all three endpoints. Any participant with current access may pin or unpin, not only the author, including in a
+read-only DM. Access is checked under the conversation row lock (`FOR UPDATE`, `withDeadlockRetry()`) like reactions:
+a missing conversation, an outsider, a non-member of a closed channel or a foreign conversation gets 404; a missing
+message in the conversation also 404; only a live `user` or `integration` message can be pinned or unpinned, otherwise
+409 `message_not_pinnable` (system and deleted messages are refused).
+
+`GET /api/conversations/:id/pins` returns `PinnedMessage[]` (`{ message, pinnedBy, pinnedAt }`), newest pin first
+(`pinned_at DESC, message_id DESC`), joining the current `messages` rows and filtering `deleted_at IS NULL` and
+`kind IN ('user', 'integration')`; every returned `Message` has the current thread summary, mentions and reactions.
+`PUT` and `DELETE /api/conversations/:id/messages/:messageId/pin` return the current `Message`; `MESSAGE_PIN_LIMIT`
+(`@app/shared`) is 100 live pins per conversation, and a new pin over the limit answers `409 message_pin_limit`.
+A real pin inserts the row with the caller's id and `clock_timestamp()`; a real unpin deletes it (only by
+`(conversation_id, message_id)`). An actual change increments `conversations.last_seq` and writes the next `changeSeq`
+to the message in the same transaction, so `message:sync` returns the changed message even though `Message` carries no
+pin fields. Repeating an existing pin keeps the original `pinnedBy`, `pinnedAt` and `changeSeq` and does not check the
+limit; removing an absent pin also leaves `changeSeq` alone. Both idempotent repeats return the current message and
+re-emit their event.
+
+Soft-deleting a message deletes its pin in the same transaction as the tombstone, and after commit `message:unpinned`
+is emitted after `message:updated` only when a pin existed; repeating the delete emits no second unpin event.
+Physical deletion of the message, conversation or pinner removes pins through the foreign-key cascades. After commit
+`RealtimeRooms.emitMessagePinned()` sends `message:pinned` (`{ conversationId, messageId, pinnedBy, pinnedAt }`) and
+`emitMessageUnpinned()` sends `message:unpinned` (`{ conversationId, messageId }`) to `chat:<conversationId>` (all
+tabs and instances via the Redis adapter; no `user:<ownerId>` room because self chats are refused). Clients use the
+events as a signal to refetch `GET /api/conversations/:id/pins` over HTTP, also on opening the conversation and after
+reconnecting.
 
 ## Mentions and mention notifications (KAN-154)
 

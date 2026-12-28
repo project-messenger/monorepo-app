@@ -98,6 +98,7 @@ export * from "./moveTaskRequest.zod.ts";
 export * from "./notification.zod.ts";
 export * from "./notificationRead.zod.ts";
 export * from "./openDirectMessageRequest.zod.ts";
+export * from "./pinnedMessage.zod.ts";
 export * from "./project.zod.ts";
 export * from "./projectMember.zod.ts";
 export * from "./projectMembersControllerAddBody.zod.ts";
