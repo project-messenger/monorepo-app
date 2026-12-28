@@ -15,8 +15,10 @@ import { ROUTES } from "@/shared/config";
 
 import { AUTH_TOAST_OPTIONS } from "../config/auth";
 import { passwordResetCopy } from "../config/password-reset";
-import { clearSession } from "./handle-expired-session";
-import { storeSessionUser } from "./store-session-user";
+import {
+  getSessionVersion,
+  setSessionNeedsVerification,
+} from "./session-version";
 import { newPasswordResolver } from "./schemas";
 import type { NewPasswordData, NewPasswordFormValues } from "./schemas";
 import {
@@ -72,11 +74,11 @@ export function useNewPasswordForm(token: string) {
 
     submitInFlight.current = true;
     const requestId = ++requestGeneration.current;
-    const previousSessionUser = queryClient.getQueryData<User | null>(
-      sessionQueryKey,
-    );
     setIsHandlingSubmit(true);
     const submitValidatedForm = validateForm(async (data) => {
+      // Capture the authenticated session at the moment the server operation
+      // starts. A later login must supersede this reset's reconciliation.
+      const sessionVersionAtSubmit = getSessionVersion(queryClient);
       clearErrors("password");
 
       try {
@@ -85,13 +87,13 @@ export function useNewPasswordForm(token: string) {
         });
         const sessionResult = await reconcileSessionAfterReset(
           queryClient,
-          previousSessionUser,
+          sessionVersionAtSubmit,
         );
         if (requestId !== requestGeneration.current) return;
+        if (sessionResult === "superseded") return;
 
         if (sessionResult === "unknown") {
-          // Guard блокирует protected-контент при ошибке /me; сохраняем
-          // сессию, приватный кэш и черновики для повторной проверки.
+          // Guard blocks protected content after an uncertain `/me` result.
           setCompletionState("session-check-failed");
           return;
         }
@@ -106,10 +108,19 @@ export function useNewPasswordForm(token: string) {
         );
         router.replace(ROUTES.LOGIN);
       } catch (caught) {
+        if (getSessionVersion(queryClient) !== sessionVersionAtSubmit) return;
         if (isUncertainResetResult(caught)) {
-          await reconcileSessionAfterReset(queryClient, previousSessionUser);
+          const sessionResult = await reconcileSessionAfterReset(
+            queryClient,
+            sessionVersionAtSubmit,
+          );
           if (requestId !== requestGeneration.current) return;
-          setCompletionState("request-unknown");
+          if (sessionResult === "superseded") return;
+          setCompletionState(
+            sessionResult === "unknown"
+              ? "session-check-failed"
+              : "request-unknown",
+          );
           return;
         }
         if (requestId !== requestGeneration.current) return;
@@ -168,23 +179,29 @@ export function useNewPasswordForm(token: string) {
 
 async function reconcileSessionAfterReset(
   queryClient: ReturnType<typeof useQueryClient>,
-  previousSessionUser: User | null | undefined,
-): Promise<"active" | "ended" | "unknown"> {
+  expectedSessionVersion: number,
+): Promise<"active" | "ended" | "unknown" | "superseded"> {
+  if (getSessionVersion(queryClient) !== expectedSessionVersion) {
+    return "superseded";
+  }
   await queryClient.cancelQueries({ queryKey: sessionQueryKey });
+  if (getSessionVersion(queryClient) !== expectedSessionVersion) {
+    return "superseded";
+  }
   await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
 
   const sessionState = queryClient.getQueryState(sessionQueryKey);
   const sessionUser = queryClient.getQueryData<User | null>(sessionQueryKey);
-  if (sessionState?.error != null || sessionUser === undefined)
+
+  if (sessionState?.error != null || sessionUser === undefined) {
+    setSessionNeedsVerification(queryClient, true);
     return "unknown";
-  if (sessionUser === null) {
-    await clearSession(queryClient);
-    return "ended";
   }
-  if (previousSessionUser?.id !== sessionUser.id) {
-    await storeSessionUser(queryClient, sessionUser);
-  }
-  return "active";
+
+  // AuthProvider owns account-owner transitions and cleanup. The reset form
+  // only classifies the fresh `/me` result; it must not race the provider by
+  // independently starting a second clear/store operation.
+  return sessionUser === null ? "ended" : "active";
 }
 
 function isUncertainResetResult(error: unknown): boolean {

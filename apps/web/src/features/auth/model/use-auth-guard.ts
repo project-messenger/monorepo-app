@@ -39,7 +39,11 @@ export type AuthGuardState =
 export function useAuthGuard(
   mode: AuthGuardMode,
   session: ReturnType<typeof useSession>,
-  options: { allowAuthenticatedOnPaths?: readonly string[] } = {},
+  options: {
+    allowAuthenticatedOnPaths?: readonly string[];
+    sessionNeedsVerification?: boolean;
+    sessionOwnerTransitioning?: boolean;
+  } = {},
 ): AuthGuardState {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -51,17 +55,30 @@ export function useAuthGuard(
   const isAuthenticatedRouteAllowed =
     mode === "guest" &&
     options.allowAuthenticatedOnPaths?.includes(normalizedPathname) === true;
+  const isSessionOwnerTransitioning =
+    options.sessionOwnerTransitioning === true;
+  const isSessionVerificationRequired =
+    options.sessionNeedsVerification === true;
   const isSessionErrorBlocking =
-    session.error != null && (mode === "protected" || session.data == null);
+    session.error != null &&
+    session.data == null &&
+    !(mode === "guest" && isSessionVerificationRequired);
+  const isGuardBlocked =
+    isSessionOwnerTransitioning ||
+    (mode === "protected" && isSessionVerificationRequired);
 
   useEffect(() => {
     if (isAuthenticatedRouteAllowed) {
       redirectedRef.current = false;
       return;
     }
-    if (session.isPending || isSessionErrorBlocking) {
+    if (session.isPending || isGuardBlocked || isSessionErrorBlocking) {
       return;
     }
+    // После неопределённого reset пользователь должен иметь возможность
+    // вручную войти или повторить восстановление, даже если в кэше остался
+    // прежний пользователь. Защищённые маршруты при этом остаются закрыты.
+    if (mode === "guest" && isSessionVerificationRequired) return;
     if (mode === "protected") {
       // После восстановления сессии разрешаем переход при следующем выходе.
       if (session.data != null) {
@@ -130,12 +147,23 @@ export function useAuthGuard(
     queryClient,
     isAuthenticatedRouteAllowed,
     isSessionErrorBlocking,
+    isGuardBlocked,
+    isSessionVerificationRequired,
   ]);
 
   if (isAuthenticatedRouteAllowed) return { kind: "allowed" };
   if (session.isPending) return { kind: "pending" };
+  if (isSessionOwnerTransitioning) return { kind: "pending" };
+  if (mode === "protected" && isSessionVerificationRequired) {
+    return session.isFetching
+      ? { kind: "pending" }
+      : { kind: "error", retry: () => void session.refetch() };
+  }
   if (isSessionErrorBlocking) {
     return { kind: "error", retry: () => void session.refetch() };
+  }
+  if (mode === "guest" && isSessionVerificationRequired) {
+    return { kind: "allowed" };
   }
   if (mode === "protected" && session.data == null) {
     return { kind: "pending" };

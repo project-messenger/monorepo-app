@@ -19,6 +19,7 @@ import { CreateWorkspaceForm } from "./create-workspace-form";
 
 const invitationsUrl = `${API_URL}/api/invitations`;
 const createWorkspaceUrl = `${API_URL}/api/workspaces`;
+const meUrl = `${API_URL}/api/auth/me`;
 const workspaceResponse = {
   id: "83b48883-c76f-4378-b753-4bcde55be25d",
   name: "Orbital",
@@ -79,7 +80,7 @@ function renderForm(
 
 async function fillWorkspaceName(name = "Orbital") {
   const user = userEvent.setup();
-  await user.type(screen.getByLabelText("Название пространства"), name);
+  await user.type(await screen.findByLabelText("Название пространства"), name);
   return user;
 }
 
@@ -298,6 +299,31 @@ describe("CreateWorkspaceForm", () => {
       );
     });
     expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("сохраняет введённое название при фоновой ошибке проверки сессии", async () => {
+    const queryClient = renderForm(() => HttpResponse.json([]), {
+      withGuard: true,
+    });
+    await fillWorkspaceName("Черновик пространства");
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: sessionQueryKey });
+    });
+
+    expect(
+      screen.getByRole("textbox", { name: "Название пространства" }),
+    ).toHaveValue("Черновик пространства");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("показывает общее сообщение при ошибке API", async () => {

@@ -11,7 +11,11 @@ export {
   markLogoutRedirect,
 } from "./model/logout-redirect";
 export { rateLimitedErrorMessage } from "./model/auth-api-errors";
-export { bumpSessionVersion, getSessionVersion } from "./model/session-version";
+export {
+  getCachedSessionOwnerId,
+  getSessionVersion,
+  supersedePendingSessionClear,
+} from "./model/session-version";
 export { storeSessionUser } from "./model/store-session-user";
 export {
   PROJECT_CREATE_ALLOWED_ROLES,

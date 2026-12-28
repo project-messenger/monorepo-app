@@ -50,7 +50,7 @@ describe("AuthGuard — повторные переходы при смене с
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("Защищённый контент")).toBeInTheDocument();
+    expect(await screen.findByText("Защищённый контент")).toBeInTheDocument();
 
     await act(async () => {
       await clearSession(queryClient, { explicitLogout: true });
@@ -98,7 +98,7 @@ describe("AuthGuard — повторные переходы при смене с
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("Форма входа")).toBeInTheDocument();
+    expect(await screen.findByText("Форма входа")).toBeInTheDocument();
 
     await act(async () => {
       await storeSessionUser(queryClient, user);

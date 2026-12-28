@@ -27,7 +27,11 @@ function AuthGuardContent(props: AuthGuardProps) {
     allowAuthenticatedOnPaths,
   } = props;
   const session = useAuth();
-  const state = useAuthGuard(mode, session, { allowAuthenticatedOnPaths });
+  const state = useAuthGuard(mode, session, {
+    allowAuthenticatedOnPaths,
+    sessionNeedsVerification: session.sessionNeedsVerification,
+    sessionOwnerTransitioning: session.sessionOwnerTransitioning,
+  });
 
   // В auth/create-слотах высоту и центровку уже даёт слот лейаута,
   // min-h-svh там переполняет вьюпорт.

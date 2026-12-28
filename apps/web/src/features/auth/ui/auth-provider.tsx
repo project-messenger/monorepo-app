@@ -1,11 +1,36 @@
 "use client";
 
-import { createContext, useContext, useEffect, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
-import { useSession } from "@/shared/api";
-import { useDirectMessageDraftStore } from "@/entities/conversation";
+import { sessionQueryKey, useSession } from "@/shared/api";
 
-type AuthContextValue = ReturnType<typeof useSession>;
+import { clearSession } from "../model/handle-expired-session";
+import { storeSessionUser } from "../model/store-session-user";
+import {
+  getSessionOwnerId,
+  hasPendingSessionOperation,
+  sessionNeedsVerification,
+  setSessionNeedsVerification,
+  setSessionOwnerId,
+  useSessionCoordinatorRevision,
+} from "../model/session-version";
+import {
+  ensureDirectMessageDraftStoreHydrated,
+  setDirectMessageDraftOwner,
+} from "../model/session-drafts";
+
+type AuthContextValue = ReturnType<typeof useSession> & {
+  sessionNeedsVerification: boolean;
+  sessionOwnerTransitioning: boolean;
+};
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -19,38 +44,94 @@ type AuthProviderProps = { children: ReactNode };
  */
 function AuthProvider(props: AuthProviderProps) {
   const { children } = props;
+  const queryClient = useQueryClient();
   const session = useSession();
+  useSessionCoordinatorRevision(queryClient);
+  const sessionUser = session.data;
+  const sessionError = session.error;
   const userId =
-    session.data === undefined ? undefined : (session.data?.id ?? null);
+    sessionUser === undefined ? undefined : (sessionUser?.id ?? null);
+  const ownerId = getSessionOwnerId(queryClient);
+  const needsVerification = sessionNeedsVerification(queryClient);
+  const sessionOwnerTransitioning = userId !== undefined && ownerId !== userId;
+  const isSessionOperationPending = hasPendingSessionOperation(queryClient);
+  const ownerSyncGeneration = useRef(0);
+  const [ownerSyncRetry, setOwnerSyncRetry] = useState(0);
 
   useEffect(() => {
     if (userId === undefined) {
       return;
     }
 
-    let isCurrent = true;
+    const generation = ++ownerSyncGeneration.current;
+    const isCurrent = () =>
+      ownerSyncGeneration.current === generation &&
+      (queryClient.getQueryData<typeof sessionUser>(sessionQueryKey)?.id ??
+        null) === userId;
 
-    async function initializeDrafts(ownerId: string | null) {
-      const store = useDirectMessageDraftStore;
-
-      if (!store.getState().isInitialized && !store.persist?.hasHydrated()) {
-        await store.persist?.rehydrate();
+    if (ownerId === userId) {
+      if (needsVerification && sessionError == null) {
+        setSessionNeedsVerification(queryClient, false);
       }
-
-      if (isCurrent) {
-        store.getState().setUser(ownerId);
-      }
+      return;
     }
 
-    void initializeDrafts(userId);
+    if (ownerId === undefined) {
+      void ensureDirectMessageDraftStoreHydrated().then(() => {
+        if (!isCurrent()) return;
+        setDirectMessageDraftOwner(userId);
+        setSessionOwnerId(queryClient, userId);
+        if (sessionError == null) {
+          setSessionNeedsVerification(queryClient, false);
+        }
+      });
+      return () => {
+        if (ownerSyncGeneration.current === generation) {
+          ownerSyncGeneration.current += 1;
+        }
+      };
+    }
+
+    let transition: Promise<boolean>;
+    if (sessionUser === null) {
+      transition = clearSession(queryClient, { isCurrent });
+    } else if (sessionUser === undefined) {
+      transition = Promise.resolve(false);
+    } else {
+      transition = storeSessionUser(queryClient, sessionUser, { isCurrent });
+    }
+    void transition.then((applied) => {
+      if (!applied && ownerSyncGeneration.current === generation) {
+        setOwnerSyncRetry((retry) => retry + 1);
+      }
+    });
 
     return () => {
-      isCurrent = false;
+      if (ownerSyncGeneration.current === generation) {
+        ownerSyncGeneration.current += 1;
+      }
     };
-  }, [userId]);
+  }, [
+    queryClient,
+    userId,
+    sessionUser,
+    sessionError,
+    ownerId,
+    needsVerification,
+    ownerSyncRetry,
+  ]);
 
   return (
-    <AuthContext.Provider value={session}>{children}</AuthContext.Provider>
+    <AuthContext.Provider
+      value={{
+        ...session,
+        sessionNeedsVerification: needsVerification,
+        sessionOwnerTransitioning:
+          sessionOwnerTransitioning || isSessionOperationPending,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
   );
 }
 

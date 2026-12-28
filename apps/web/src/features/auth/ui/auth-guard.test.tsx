@@ -1,5 +1,9 @@
 import { StrictMode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
@@ -8,6 +12,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthGuard } from "./auth-guard";
 import { AuthProvider } from "./auth-provider";
 import { markLogoutRedirect } from "../model/logout-redirect";
+import {
+  getSessionOwnerId,
+  setSessionNeedsVerification,
+  setSessionOwnerId,
+} from "../model/session-version";
 import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL, ROUTES } from "@/shared/config";
@@ -19,6 +28,11 @@ const user = {
   id: "6f1c1c3e-0000-4000-8000-000000000000",
   email: "you@company.ru",
   name: "Иван",
+};
+const otherUser = {
+  id: "6f1c1c3e-0000-4000-8000-000000000099",
+  email: "anna@company.ru",
+  name: "Анна",
 };
 
 const replace = vi.fn();
@@ -46,6 +60,7 @@ function setup(
   });
   if (options?.session) {
     queryClient.setQueryData(sessionQueryKey, options.session);
+    setSessionOwnerId(queryClient, options.session.id);
   }
 
   const tree = (
@@ -455,6 +470,106 @@ describe("AuthGuard", () => {
     expect(screen.getByText("контент")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(replace).not.toHaveBeenCalledWith("/login?returnTo=%2Foverview");
+  });
+
+  it("после неопределённой сессии очищает кэш владельца A до показа страницы владельцу B", async () => {
+    let currentUser = user;
+    server.use(http.get(meUrl, () => HttpResponse.json(currentUser)));
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Infinity },
+      },
+    });
+    queryClient.setQueryData(sessionQueryKey, user);
+    queryClient.setQueryData(["private-projects"], ["anna-private-project"]);
+    let releasePrivateCancellation!: () => void;
+    let markPrivateCancellationStarted!: () => void;
+    const privateCancellationGate = new Promise<void>((resolve) => {
+      releasePrivateCancellation = resolve;
+    });
+    const privateCancellationStarted = new Promise<void>((resolve) => {
+      markPrivateCancellationStarted = resolve;
+    });
+    const cancelQueries = queryClient.cancelQueries.bind(queryClient);
+    let deferPrivateCancellation = true;
+    vi.spyOn(queryClient, "cancelQueries").mockImplementation(
+      async (filters) => {
+        if (deferPrivateCancellation && filters?.predicate) {
+          deferPrivateCancellation = false;
+          markPrivateCancellationStarted();
+          await privateCancellationGate;
+        }
+        return cancelQueries(filters);
+      },
+    );
+
+    function PrivateCacheProbe() {
+      const client = useQueryClient();
+      return (
+        <p>
+          {client.getQueryData<string[]>(["private-projects"])?.join(", ") ??
+            "private cache cleared"}
+        </p>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AuthGuard mode="protected">
+            <PrivateCacheProbe />
+          </AuthGuard>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(getSessionOwnerId(queryClient)).toBe(user.id));
+    expect(screen.getByText("anna-private-project")).toBeInTheDocument();
+
+    server.use(
+      http.get(meUrl, () =>
+        HttpResponse.json(
+          { statusCode: 500, message: "Internal server error" },
+          { status: 500 },
+        ),
+      ),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: sessionQueryKey });
+    });
+    act(() => setSessionNeedsVerification(queryClient, true));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Не удалось проверить сессию. Попробуйте ещё раз.",
+    );
+    expect(queryClient.getQueryData(["private-projects"])).toEqual([
+      "anna-private-project",
+    ]);
+
+    currentUser = otherUser;
+    server.use(http.get(meUrl, () => HttpResponse.json(currentUser)));
+    let refetchPromise!: Promise<void>;
+    act(() => {
+      refetchPromise = queryClient.refetchQueries({
+        queryKey: sessionQueryKey,
+      });
+    });
+    await privateCancellationStarted;
+    expect(screen.queryByText("anna-private-project")).not.toBeInTheDocument();
+    expect(queryClient.getQueryData(["private-projects"])).toEqual([
+      "anna-private-project",
+    ]);
+    releasePrivateCancellation();
+    await act(async () => {
+      await refetchPromise;
+    });
+
+    await waitFor(() => {
+      expect(queryClient.getQueryData(sessionQueryKey)).toEqual(otherUser);
+      expect(getSessionOwnerId(queryClient)).toBe(otherUser.id);
+      expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+      expect(screen.getByText("private cache cleared")).toBeInTheDocument();
+    });
   });
 
   it("guest при ошибке сессии показывает ошибку и не переходит", async () => {

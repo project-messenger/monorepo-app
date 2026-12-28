@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
+import { useDirectMessageDraftStore } from "@/entities/conversation";
 import { sessionQueryKey, type User } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
@@ -92,43 +93,86 @@ describe("handleExpiredSession", () => {
     expect(loginRedirectTarget(queryClient, "/overview")).toBe(ROUTES.LOGIN);
   });
 
-  it("clearSession очищает только черновики формы создания проекта и не трогает чужие ключи", async () => {
+  it("не очищает новый owner cache, если пользователь сменился во время ожидания", async () => {
+    const queryClient = new QueryClient();
+    const previousUser = {
+      id: "previous-user",
+      email: "previous@example.com",
+      name: "Previous",
+    };
+    const currentUser = {
+      id: "current-user",
+      email: "current@example.com",
+      name: "Current",
+    };
+    const privateProjects = ["current-project"];
+    queryClient.setQueryData(sessionQueryKey, previousUser);
+    queryClient.setQueryData(["private-projects"], privateProjects);
+
+    let releaseCancellation!: () => void;
+    let cancellationStarted!: () => void;
+    const cancellationGate = new Promise<void>((resolve) => {
+      releaseCancellation = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      cancellationStarted = resolve;
+    });
+    const cancelQueries = queryClient.cancelQueries.bind(queryClient);
+    let deferSessionCancellation = true;
+    vi.spyOn(queryClient, "cancelQueries").mockImplementation(
+      async (filters) => {
+        if (
+          deferSessionCancellation &&
+          filters?.queryKey?.[0] === sessionQueryKey[0]
+        ) {
+          deferSessionCancellation = false;
+          cancellationStarted();
+          await cancellationGate;
+        }
+        return cancelQueries(filters);
+      },
+    );
+
+    const clearing = clearSession(queryClient);
+    await started;
+    queryClient.setQueryData(sessionQueryKey, currentUser);
+    releaseCancellation();
+
+    expect(await clearing).toBe(false);
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(currentUser);
+    expect(queryClient.getQueryData(["private-projects"])).toEqual(
+      privateProjects,
+    );
+  });
+
+  it("clearSession очищает личные черновики и черновики формы проекта, сохраняя чужие ключи", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(sessionQueryKey, { id: "1", name: "Test" });
     const draftKey = "create-project-draft:ws:user";
-    const directMessageDraftsValue = JSON.stringify({
-      state: { drafts: { c1: "hi" } },
-      version: 0,
-    });
+    useDirectMessageDraftStore.getState().setUser("direct-message-owner");
+    useDirectMessageDraftStore
+      .getState()
+      .setDraft("direct-message-owner", "conversation-1", "черновик");
     window.sessionStorage.setItem(draftKey, JSON.stringify({ name: "draft" }));
-    window.sessionStorage.setItem(
-      "direct-message-drafts",
-      directMessageDraftsValue,
-    );
     window.sessionStorage.setItem("unrelated-key", "keep-me");
 
     await clearSession(queryClient);
 
     expect(window.sessionStorage.getItem(draftKey)).toBeNull();
-    expect(window.sessionStorage.getItem("direct-message-drafts")).toBe(
-      directMessageDraftsValue,
-    );
+    expect(useDirectMessageDraftStore.getState()).toMatchObject({
+      userId: null,
+      drafts: {},
+      pendingMessages: {},
+      sendStates: {},
+    });
     expect(window.sessionStorage.getItem("unrelated-key")).toBe("keep-me");
   });
 
-  it("storeSessionUser очищает только черновики формы создания проекта при новом входе и не трогает чужие ключи", async () => {
+  it("storeSessionUser очищает приватные черновики при новом входе и не трогает чужие ключи", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(sessionQueryKey, { id: "old", name: "Old" });
     const draftKey = "create-project-draft:ws:old-user";
-    const directMessageDraftsValue = JSON.stringify({
-      state: { drafts: { c1: "hi" } },
-      version: 0,
-    });
     window.sessionStorage.setItem(draftKey, JSON.stringify({ name: "draft" }));
-    window.sessionStorage.setItem(
-      "direct-message-drafts",
-      directMessageDraftsValue,
-    );
     window.sessionStorage.setItem("unrelated-key", "keep-me");
 
     await storeSessionUser(queryClient, {
@@ -138,9 +182,12 @@ describe("handleExpiredSession", () => {
     });
 
     expect(window.sessionStorage.getItem(draftKey)).toBeNull();
-    expect(window.sessionStorage.getItem("direct-message-drafts")).toBe(
-      directMessageDraftsValue,
-    );
+    expect(useDirectMessageDraftStore.getState()).toMatchObject({
+      userId: "new",
+      drafts: {},
+      pendingMessages: {},
+      sendStates: {},
+    });
     expect(window.sessionStorage.getItem("unrelated-key")).toBe("keep-me");
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual({
       id: "new",

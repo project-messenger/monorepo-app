@@ -11,6 +11,7 @@ import {
   AuthGuard,
   AuthProvider,
   rateLimitedErrorMessage,
+  storeSessionUser,
 } from "@/features/auth";
 import { sessionQueryKey } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
@@ -399,6 +400,7 @@ describe("NewPasswordForm", () => {
     };
     const privateProjects = ["project-1", "project-2"];
     const sessionCheck = vi.fn();
+    let sessionCheckFails = true;
     server.use(
       http.post(
         resetPasswordUrl,
@@ -406,6 +408,7 @@ describe("NewPasswordForm", () => {
       ),
       http.get(meUrl, () => {
         sessionCheck();
+        if (!sessionCheckFails) return HttpResponse.json(sessionUser);
         return HttpResponse.json(
           { message: "Internal error" },
           { status: 500 },
@@ -455,6 +458,15 @@ describe("NewPasswordForm", () => {
       "Не удалось проверить сессию. Попробуйте ещё раз.",
     );
     expect(routerReplace).not.toHaveBeenCalled();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sessionUser);
+    expect(queryClient.getQueryData(["private-projects"])).toEqual(
+      privateProjects,
+    );
+
+    sessionCheckFails = false;
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+
+    expect(await screen.findByText("project-1, project-2")).toBeInTheDocument();
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(sessionUser);
     expect(queryClient.getQueryData(["private-projects"])).toEqual(
       privateProjects,
@@ -623,6 +635,12 @@ describe("NewPasswordForm", () => {
         email: "after@example.com",
         name: "After Login",
       };
+      const newConversationId = "new-user-conversation";
+      const newUserPendingPayload: SendMessagePayload = {
+        conversationId: newConversationId,
+        clientId: "new-user-client-message",
+        text: "Черновик пользователя B",
+      };
       server.use(
         http.post(resetPasswordUrl, async () => {
           requestStarted();
@@ -676,16 +694,19 @@ describe("NewPasswordForm", () => {
       await vi.waitFor(() => expect(requestStarted).toHaveBeenCalledOnce());
 
       rerender(tree("hidden"));
-      // Simulate signing in as another user while the old reset request is
-      // still pending. A late success must reconcile this session and clear
-      // the previous user's private data without redirecting the new session.
-      queryClient.setQueryData(sessionQueryKey, newSession);
+      // Simulate a completed login while the old reset request is pending.
+      // The late reset result must not recheck or clear the newer session.
+      await storeSessionUser(queryClient, newSession);
+      useDirectMessageDraftStore
+        .getState()
+        .setDraft(newSession.id, newConversationId, "Черновик пользователя B");
+      useDirectMessageDraftStore
+        .getState()
+        .startSend(newSession.id, newUserPendingPayload);
+      queryClient.setQueryData(["private-projects"], ["new-user-project"]);
       releaseRequest();
       await responseSent;
       await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
-      if (responseType === "success") {
-        await vi.waitFor(() => expect(sessionRequestCount).toBe(2));
-      }
       rerender(tree("visible"));
       await vi.waitFor(() =>
         expect(screen.getByLabelText("Новый пароль")).toHaveValue(""),
@@ -694,15 +715,25 @@ describe("NewPasswordForm", () => {
       expect(routerReplace).not.toHaveBeenCalled();
       expect(toastSuccess).not.toHaveBeenCalled();
       expect(toastError).not.toHaveBeenCalled();
+      expect(useDirectMessageDraftStore.getState()).toMatchObject({
+        userId: newSession.id,
+        drafts: { [newConversationId]: "Черновик пользователя B" },
+        pendingMessages: {
+          [newConversationId]: { payload: newUserPendingPayload },
+        },
+        sendStates: { [newConversationId]: { status: "sending" } },
+      });
       if (responseType === "success") {
-        expect(sessionRequestCount).toBe(2);
+        expect(sessionRequestCount).toBe(1);
         expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSession);
-        expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+        expect(queryClient.getQueryData(["private-projects"])).toEqual([
+          "new-user-project",
+        ]);
       } else {
         expect(sessionRequestCount).toBe(1);
         expect(queryClient.getQueryData(sessionQueryKey)).toEqual(newSession);
         expect(queryClient.getQueryData(["private-projects"])).toEqual([
-          "private-project",
+          "new-user-project",
         ]);
       }
     },

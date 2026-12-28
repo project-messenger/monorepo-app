@@ -16,7 +16,7 @@ export function useAuthSuccess() {
   const queryClient = useQueryClient();
 
   async function finish(user: User) {
-    await storeSessionUser(queryClient, user);
+    return storeSessionUser(queryClient, user);
   }
 
   return { finish };

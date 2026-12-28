@@ -7,10 +7,11 @@ import {
   type User,
 } from "@/shared/api";
 import {
-  bumpSessionVersion,
   clearSession,
+  getCachedSessionOwnerId,
   getSessionVersion,
   storeSessionUser,
+  supersedePendingSessionClear,
 } from "@/features/auth";
 
 type SessionRecoveryResult =
@@ -56,16 +57,27 @@ async function recoverSession(
   }
 
   if (user?.id === userId) {
-    // Успешная проверка также делает более раннюю очистку устаревшей.
-    bumpSessionVersion(queryClient);
+    // Same-user recovery cancels a stale clear/store without invalidating
+    // mutations that belong to this still-current authenticated session.
+    supersedePendingSessionClear(queryClient);
     return "valid";
   }
   if (user) {
-    return (await storeSessionUser(queryClient, user))
+    return (await storeSessionUser(queryClient, user, {
+      expectedSessionVersion: startingSessionVersion,
+      isCurrent: () =>
+        !signal.aborted && getCachedSessionOwnerId(queryClient) === userId,
+    }))
       ? "changed"
       : "cancelled";
   }
-  return (await clearSession(queryClient)) ? "expired" : "cancelled";
+  return (await clearSession(queryClient, {
+    expectedSessionVersion: startingSessionVersion,
+    isCurrent: () =>
+      !signal.aborted && getCachedSessionOwnerId(queryClient) === userId,
+  }))
+    ? "expired"
+    : "cancelled";
 }
 
 export { recoverSession };
