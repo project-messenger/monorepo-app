@@ -21,6 +21,7 @@ import {
 import {
   githubSettingsErrorMessage,
   isGithubSettingsOutdatedError,
+  isGithubSettingsQueryKey,
 } from "./github-settings";
 
 function useApplyGithubConnection(workspaceId: string, projectId: string) {
@@ -130,26 +131,30 @@ function useGithubDisconnect(workspaceId: string, projectId: string) {
   return { disconnect, isPending: mutation.isPending };
 }
 
-function useGithubUnlinkAccount(workspaceId: string, projectId: string) {
+function useGithubUnlinkAccount() {
   const queryClient = useQueryClient();
-  const queryKey = getGithubControllerFindSettingsQueryKey(
-    workspaceId,
-    projectId,
-  );
+  // Привязка общая для пользователя, поэтому обновляем настройки GitHub
+  // во всех закэшированных проектах, а не только в текущем.
+  const isGithubSettingsQuery = (query: { queryKey: ReadonlyArray<unknown> }) =>
+    isGithubSettingsQueryKey(query.queryKey);
   const mutation = useGithubAuthLinkControllerUnlink({
     mutation: {
       onSuccess: () => {
         // Сначала фиксируем результат в кэше: даже если последующий GET
         // настроек упадёт, экран сразу покажет аккаунт отвязанным.
-        queryClient.setQueryData<GithubSettings>(queryKey, (settings) =>
-          settings === undefined
-            ? settings
-            : {
-                ...settings,
-                viewer: { ...settings.viewer, githubLogin: null },
-              },
+        queryClient.setQueriesData<GithubSettings>(
+          { predicate: isGithubSettingsQuery },
+          (settings) =>
+            settings === undefined
+              ? settings
+              : {
+                  ...settings,
+                  viewer: { ...settings.viewer, githubLogin: null },
+                },
         );
-        void queryClient.invalidateQueries({ queryKey });
+        void queryClient.invalidateQueries({
+          predicate: isGithubSettingsQuery,
+        });
       },
     },
   });

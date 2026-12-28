@@ -604,6 +604,42 @@ describe('GitHub sign-in (e2e, PostgreSQL, GitHub mocked)', () => {
     ]);
   });
 
+  it('relinks the same GitHub account for the current user and updates its login', async () => {
+    const current = await createSessionUser('relink-same');
+    const githubId = uniqueGithubId();
+    await db.insert(userGithubAccounts).values({
+      userId: current.id,
+      githubId: String(githubId),
+      login: 'old-login',
+    });
+    mockGithub({
+      profile: {
+        id: githubId,
+        login: 'new-login',
+        name: 'New Login',
+      },
+    });
+    const started = await startLink(current.cookie, '/settings/github');
+
+    const response = await http()
+      .get('/api/auth/github/link/callback')
+      .query({ code: CODE, state: started.state })
+      .set('Cookie', `${current.cookie}; ${started.stateCookiePair}`)
+      .expect(302);
+
+    expect(response.headers.location).toBe(
+      `${FRONTEND}/settings/github?github=connected`,
+    );
+    const rows = await db
+      .select({
+        githubId: userGithubAccounts.githubId,
+        login: userGithubAccounts.login,
+      })
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, current.id));
+    expect(rows).toEqual([{ githubId: String(githubId), login: 'new-login' }]);
+  });
+
   it('first sign-in creates a verified passwordless user and starts a session', async () => {
     const email = newEmail('new');
     const githubId = uniqueGithubId();

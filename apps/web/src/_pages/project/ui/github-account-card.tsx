@@ -46,10 +46,7 @@ function GithubAccountCard(props: GithubAccountCardProps) {
     result,
   } = props;
   const [isUnlinkOpen, setUnlinkOpen] = useState(false);
-  const { unlink, isPending: isUnlinking } = useGithubUnlinkAccount(
-    workspaceId,
-    projectId,
-  );
+  const { unlink, isPending: isUnlinking } = useGithubUnlinkAccount();
   const resultAlert = githubAccountResultForViewer(result, viewer);
   const linkHref = buildGithubAccountLinkUrl(
     githubAccountReturnToPath(workspaceId, projectId, initialInstallationId),

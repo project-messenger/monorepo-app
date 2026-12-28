@@ -1,3 +1,5 @@
+import { DrizzleQueryError } from 'drizzle-orm';
+import { DatabaseError } from 'pg';
 import { fakeDatabase } from '../../test/fake-database.js';
 import { GithubAccountsService } from './github-accounts.service.js';
 
@@ -15,6 +17,31 @@ const identity = {
   name: 'Ann',
   email: 'ann@example.com',
 };
+
+function uniqueViolation(constraint: string) {
+  const cause = new DatabaseError('duplicate key value', 0, 'error');
+  cause.code = '23505';
+  cause.constraint = constraint;
+  return new DrizzleQueryError('insert ...', [], cause);
+}
+
+function rejectingInsert(error: Error) {
+  const chain: object = new Proxy(
+    {},
+    {
+      get(_target, method) {
+        if (method === 'then') {
+          return (
+            _resolve: (value: unknown) => void,
+            reject: (reason: unknown) => void,
+          ) => reject(error);
+        }
+        return () => chain;
+      },
+    },
+  );
+  return chain;
+}
 
 describe('GithubAccountsService', () => {
   it('signs in an already linked GitHub account by github_id', async () => {
@@ -123,7 +150,10 @@ describe('GithubAccountsService', () => {
   });
 
   it('updates the encrypted tokens when a linked user signs in again', async () => {
-    const { db, queries } = fakeDatabase([[{ id: 'user-1' }], []]);
+    const { db, queries } = fakeDatabase([
+      [{ id: 'user-1' }],
+      [{ userId: 'user-1' }],
+    ]);
     const service = new GithubAccountsService(db);
 
     await expect(
@@ -135,6 +165,29 @@ describe('GithubAccountsService', () => {
       login: 'ann',
       ...tokenColumns,
     });
+  });
+
+  it('relinks the account when the stored row changed between the read and the update', async () => {
+    const { db, queries } = fakeDatabase([
+      [{ id: 'user-1' }],
+      [],
+      [{ id: 'user-1' }],
+      [],
+      [{ userId: 'user-1' }],
+    ]);
+    const service = new GithubAccountsService(db);
+
+    await expect(
+      service.findOrCreateLinked(identity, tokenColumns),
+    ).resolves.toEqual({ id: 'user-1' });
+
+    expect(queries.map((query) => query.kind)).toEqual([
+      'select',
+      'update',
+      'insert',
+      'delete',
+      'insert',
+    ]);
   });
 
   it('stores encrypted tokens when linking a new GitHub account', async () => {
@@ -156,7 +209,10 @@ describe('GithubAccountsService', () => {
   });
 
   it('links a GitHub account to an existing user and updates its tokens', async () => {
-    const { db, queries } = fakeDatabase([[{ githubId: '123456789' }], []]);
+    const { db, queries } = fakeDatabase([
+      [{ githubId: '123456789' }],
+      [{ userId: 'user-1' }],
+    ]);
     const service = new GithubAccountsService(db);
 
     await service.linkToUser(
@@ -169,6 +225,106 @@ describe('GithubAccountsService', () => {
     expect(queries[1].args.set).toMatchObject({
       login: 'ann-renamed',
       ...tokenColumns,
+    });
+  });
+
+  it('updates tokens when the same pair appeared between the two reads', async () => {
+    const { db, queries } = fakeDatabase([
+      [],
+      [{ userId: 'user-1' }],
+      [{ userId: 'user-1' }],
+    ]);
+    const service = new GithubAccountsService(db);
+
+    await service.linkToUser('user-1', identity, tokenColumns);
+
+    expect(queries.map((query) => query.kind)).toEqual([
+      'select',
+      'select',
+      'update',
+    ]);
+  });
+
+  it('fails when the user link changes before its tokens are updated', async () => {
+    const { db } = fakeDatabase([[{ githubId: '123456789' }], []]);
+    const service = new GithubAccountsService(db);
+
+    await expect(
+      service.linkToUser('user-1', identity, tokenColumns),
+    ).rejects.toMatchObject({
+      name: 'GithubAccountLinkError',
+      reason: 'link_failed',
+    });
+  });
+
+  it('treats a unique violation from the same pair as already linked', async () => {
+    const fake = fakeDatabase([
+      [],
+      [],
+      [{ userId: 'user-1', githubId: '123456789' }],
+      [{ userId: 'user-1' }],
+    ]);
+    Object.assign(fake.db, {
+      insert: () =>
+        rejectingInsert(uniqueViolation('user_github_accounts_user_id_unique')),
+    });
+    const service = new GithubAccountsService(fake.db);
+
+    await service.linkToUser('user-1', identity, tokenColumns);
+
+    expect(fake.queries.map((query) => query.kind)).toEqual([
+      'select',
+      'select',
+      'select',
+      'update',
+    ]);
+    expect(fake.queries[3].args.set).toMatchObject({
+      login: 'ann',
+      ...tokenColumns,
+    });
+  });
+
+  it('reports the conflict reason when a unique violation comes from a real conflict', async () => {
+    const another = fakeDatabase([
+      [],
+      [],
+      [{ userId: 'user-1', githubId: '999' }],
+    ]);
+    Object.assign(another.db, {
+      insert: () =>
+        rejectingInsert(uniqueViolation('user_github_accounts_user_id_unique')),
+    });
+    await expect(
+      new GithubAccountsService(another.db).linkToUser(
+        'user-1',
+        identity,
+        tokenColumns,
+      ),
+    ).rejects.toMatchObject({
+      name: 'GithubAccountLinkError',
+      reason: 'another_account_linked',
+    });
+
+    const elsewhere = fakeDatabase([
+      [],
+      [],
+      [{ userId: 'other-user', githubId: '123456789' }],
+    ]);
+    Object.assign(elsewhere.db, {
+      insert: () =>
+        rejectingInsert(
+          uniqueViolation('user_github_accounts_github_id_unique'),
+        ),
+    });
+    await expect(
+      new GithubAccountsService(elsewhere.db).linkToUser(
+        'user-1',
+        identity,
+        tokenColumns,
+      ),
+    ).rejects.toMatchObject({
+      name: 'GithubAccountLinkError',
+      reason: 'account_linked_elsewhere',
     });
   });
 

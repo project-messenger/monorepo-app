@@ -131,6 +131,19 @@ export function buildGithubAccountLinkUrl(returnTo: string): string {
   return url.toString();
 }
 
+const GITHUB_SETTINGS_PATH =
+  /^\/api\/workspaces\/[^/]+\/projects\/[^/]+\/github$/;
+
+export function isGithubSettingsQueryKey(
+  queryKey: ReadonlyArray<unknown>,
+): boolean {
+  return (
+    queryKey.length === 1 &&
+    typeof queryKey[0] === "string" &&
+    GITHUB_SETTINGS_PATH.test(queryKey[0])
+  );
+}
+
 function errorCodeOf(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) return undefined;
   const body = error.body;

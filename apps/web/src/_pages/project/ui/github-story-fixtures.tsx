@@ -280,6 +280,13 @@ export function createGithubStoryApiHandlers(
       currentSettings = { ...currentSettings, connection: null };
       return new HttpResponse(null, { status: 204 });
     }),
+    http.delete(`${API_URL}/api/auth/github/link`, () => {
+      currentSettings = {
+        ...currentSettings,
+        viewer: { ...currentSettings.viewer, githubLogin: null },
+      };
+      return new HttpResponse(null, { status: 204 });
+    }),
   ];
 }
 
