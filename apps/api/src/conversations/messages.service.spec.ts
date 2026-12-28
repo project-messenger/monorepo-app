@@ -87,6 +87,8 @@ describe('MessagesService', () => {
 
   const rooms = {
     emitUpdatedMessage: vi.fn(),
+    emitMessagePinned: vi.fn(),
+    emitMessageUnpinned: vi.fn(),
     emitNotificationChanged: vi.fn(),
   };
   let queries: FakeQuery[];
@@ -100,6 +102,8 @@ describe('MessagesService', () => {
     );
     queries = fake.queries;
     rooms.emitUpdatedMessage.mockClear();
+    rooms.emitMessagePinned.mockClear();
+    rooms.emitMessageUnpinned.mockClear();
     rooms.emitNotificationChanged.mockClear();
     return new MessagesService(fake.db, rooms as never);
   }
@@ -811,6 +815,7 @@ describe('MessagesService', () => {
         [],
         [],
         [],
+        [],
       ]);
 
       const message = await messages.remove(me, conversationId, current.id);
@@ -821,6 +826,7 @@ describe('MessagesService', () => {
         'update',
         'update',
         'update',
+        'delete',
         'delete',
       ]);
       expect(writes()[1].args.set).toEqual({
@@ -858,6 +864,7 @@ describe('MessagesService', () => {
         [current],
         [{ lastSeq: '4' }],
         [saved],
+        [],
         [],
         [],
         [],
@@ -1683,6 +1690,7 @@ describe('MessagesService', () => {
         [],
         [],
         [],
+        [],
         [{ id: 'notification-1', recipientId: mentioned }],
         [{ id: mentioned, name: 'Bob' }],
       ]);
@@ -1695,6 +1703,7 @@ describe('MessagesService', () => {
         'update',
         'update',
         'update',
+        'delete',
         'delete',
         'delete',
         'delete',
@@ -2256,6 +2265,339 @@ describe('MessagesService', () => {
         me,
         new Map([['✅', new Set([me])]]),
       );
+    });
+  });
+
+  describe('pins (KAN-152)', () => {
+    const pinnedAt = new Date('2026-12-01T12:10:00.000Z');
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('pins a live user message, bumps changeSeq once and emits message:pinned', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [{ count: 0 }],
+        [{ pinnedBy: me, pinnedAt }],
+        [{ lastSeq: '4' }],
+        [updated],
+        [],
+        [],
+      ]);
+
+      const message = await messages.pin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(updated));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'insert',
+        'update',
+        'update',
+      ]);
+      expect(writes()[0].args.values).toEqual({
+        messageId: current.id,
+        conversationId,
+        pinnedBy: me,
+      });
+      expect(writes()[1].args.set).toEqual({
+        lastSeq: sql`${conversations.lastSeq} + 1`,
+      });
+      expect(writes()[2].args.set).toEqual({ changeSeq: '4' });
+      expect(rooms.emitMessagePinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+        pinnedBy: me,
+        pinnedAt: pinnedAt.toISOString(),
+      });
+      expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+    });
+
+    it('allows pinning a live integration message', async () => {
+      const current = row('2', { kind: 'integration', userId: null });
+      const updated = row('2', {
+        kind: 'integration',
+        userId: null,
+        changeSeq: '4',
+      });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [{ count: 0 }],
+        [{ pinnedBy: me, pinnedAt }],
+        [{ lastSeq: '4' }],
+        [updated],
+        [],
+        [],
+      ]);
+
+      const message = await messages.pin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(updated));
+      expect(rooms.emitMessagePinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+        pinnedBy: me,
+        pinnedAt: pinnedAt.toISOString(),
+      });
+    });
+
+    it('repeats an existing pin idempotently with the original pinner and time', async () => {
+      const current = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [{ pinnedBy: other, pinnedAt }],
+        [],
+        [],
+      ]);
+
+      const message = await messages.pin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(current));
+      expect(writes()).toEqual([]);
+      expect(rooms.emitMessagePinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+        pinnedBy: other,
+        pinnedAt: pinnedAt.toISOString(),
+      });
+    });
+
+    it('answers 409 message_pin_limit when the conversation already has 100 pins', async () => {
+      const current = row('2');
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [{ count: 100 }],
+      ]);
+
+      const error = await errorOf(messages.pin(me, conversationId, current.id));
+
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        errorCode: 'message_pin_limit',
+      });
+      expect(writes()).toEqual([]);
+      expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+    });
+
+    it('rejects pins in a self chat with 409 pins_not_supported', async () => {
+      for (const call of ['findPinned', 'pin', 'unpin'] as const) {
+        const messages = service(
+          call === 'findPinned'
+            ? [[selfConversation]]
+            : [[selfConversation], [selfConversation]],
+        );
+        const error = await errorOf(
+          call === 'findPinned'
+            ? messages.findPinned(me, conversationId)
+            : messages[call](me, conversationId, 'm-2'),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'pins_not_supported',
+        });
+        expect(writes()).toEqual([]);
+      }
+      expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+      expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for an inaccessible conversation or a missing message', async () => {
+      const noAccess = service([[]]);
+      expect(
+        await errorOf(noAccess.pin(me, conversationId, 'm-2')),
+      ).toMatchObject({ status: 404 });
+
+      const missing = service([[conversation], [conversation], []]);
+      expect(
+        await errorOf(missing.unpin(me, conversationId, 'm-2')),
+      ).toMatchObject({ status: 404 });
+      expect(writes()).toEqual([]);
+    });
+
+    it.each(['pin', 'unpin'] as const)(
+      'answers 404 for %s when access is lost while waiting for the lock',
+      async (call) => {
+        const current = row('2');
+        const messages = service([[conversation], []]);
+
+        const error = await errorOf(
+          messages[call](me, conversationId, current.id),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(404);
+        expect(writes()).toEqual([]);
+        expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+        expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['system', 'integration'] as const)(
+      'refuses unpinning a %s message only when it is not pinnable',
+      async (kind) => {
+        const current = row('2', { kind, userId: null });
+        if (kind === 'integration') {
+          // Integration messages are pinnable; unpinning works normally.
+          const updated = row('2', { kind, userId: null, changeSeq: '4' });
+          const messages = service([
+            [conversation],
+            [conversation],
+            [current],
+            [{ messageId: current.id }],
+            [{ lastSeq: '4' }],
+            [updated],
+            [],
+            [],
+          ]);
+          await expect(
+            messages.unpin(me, conversationId, current.id),
+          ).resolves.toEqual(asMessage(updated));
+          expect(rooms.emitMessageUnpinned).toHaveBeenCalledWith({
+            conversationId,
+            messageId: current.id,
+          });
+          return;
+        }
+        const messages = service([[conversation], [conversation], [current]]);
+        const error = await errorOf(
+          messages.unpin(me, conversationId, current.id),
+        );
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'message_not_pinnable',
+        });
+        expect(writes()).toEqual([]);
+      },
+    );
+
+    it('refuses pinning and unpinning a deleted message', async () => {
+      const deleted = row('2', { deletedAt: new Date(), text: '' });
+      for (const call of ['pin', 'unpin'] as const) {
+        const messages = service([[conversation], [conversation], [deleted]]);
+        const error = await errorOf(
+          messages[call](me, conversationId, deleted.id),
+        );
+
+        expect((error as HttpException).getStatus()).toBe(409);
+        expect((error as HttpException).getResponse()).toMatchObject({
+          errorCode: 'message_not_pinnable',
+        });
+        expect(writes()).toEqual([]);
+      }
+      expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+      expect(rooms.emitMessageUnpinned).not.toHaveBeenCalled();
+    });
+
+    it('removes a pin, bumps changeSeq once and emits message:unpinned', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [{ messageId: current.id }],
+        [{ lastSeq: '4' }],
+        [updated],
+        [],
+        [],
+      ]);
+
+      const message = await messages.unpin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(updated));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'delete',
+        'update',
+        'update',
+      ]);
+      expect(rooms.emitMessageUnpinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+      });
+      expect(rooms.emitUpdatedMessage).not.toHaveBeenCalled();
+    });
+
+    it('repeats an absent unpin idempotently without a new changeSeq', async () => {
+      const current = row('2', { changeSeq: '4' });
+      const messages = service([
+        [conversation],
+        [conversation],
+        [current],
+        [],
+        [],
+        [],
+      ]);
+
+      const message = await messages.unpin(me, conversationId, current.id);
+
+      expect(message).toEqual(asMessage(current));
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(rooms.emitMessageUnpinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+      });
+    });
+
+    it('lists pinned messages with their pin metadata', async () => {
+      const current = row('2');
+      const messages = service([
+        [conversation],
+        [{ ...current, pinnedBy: other, pinnedAt }],
+        [],
+        [],
+      ]);
+
+      await expect(messages.findPinned(me, conversationId)).resolves.toEqual([
+        {
+          message: asMessage(current),
+          pinnedBy: other,
+          pinnedAt: pinnedAt.toISOString(),
+        },
+      ]);
+      expect(writes()).toEqual([]);
+    });
+
+    it('soft delete clears a pin and emits message:unpinned after message:updated', async () => {
+      const current = row('2');
+      const saved = row('2', {
+        changeSeq: '4',
+        text: '',
+        deletedAt: pinnedAt,
+      });
+      const messages = service([
+        [conversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [saved],
+        [],
+        [],
+        [],
+        [{ messageId: current.id }],
+        [],
+        [],
+      ]);
+
+      await messages.remove(me, conversationId, current.id);
+
+      expect(rooms.emitMessageUnpinned).toHaveBeenCalledWith({
+        conversationId,
+        messageId: current.id,
+      });
+      expect(rooms.emitMessagePinned).not.toHaveBeenCalled();
+      const updatedOrder = rooms.emitUpdatedMessage.mock.invocationCallOrder[0];
+      const unpinnedOrder =
+        rooms.emitMessageUnpinned.mock.invocationCallOrder[0];
+      expect(updatedOrder).toBeLessThan(unpinnedOrder);
     });
   });
 });

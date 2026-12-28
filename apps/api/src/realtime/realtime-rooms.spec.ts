@@ -71,6 +71,29 @@ describe('RealtimeRooms', () => {
     expect(all.emit).toHaveBeenCalledWith('message:new', message);
   });
 
+  it('broadcasts message:pinned and message:unpinned to the conversation room', () => {
+    const { server, all } = fakeServer();
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+    const pinned = {
+      conversationId: 'c-1',
+      messageId: 'm-1',
+      pinnedBy: 'u-1',
+      pinnedAt: '2026-12-01T12:10:00.000Z',
+    };
+
+    rooms.emitMessagePinned(pinned);
+    rooms.emitMessageUnpinned({ conversationId: 'c-1', messageId: 'm-1' });
+
+    expect(server.to).toHaveBeenNthCalledWith(1, 'chat:c-1');
+    expect(server.to).toHaveBeenNthCalledWith(2, 'chat:c-1');
+    expect(all.emit).toHaveBeenNthCalledWith(1, 'message:pinned', pinned);
+    expect(all.emit).toHaveBeenNthCalledWith(2, 'message:unpinned', {
+      conversationId: 'c-1',
+      messageId: 'm-1',
+    });
+  });
+
   it('broadcasts a PR update signal without details to the project room', () => {
     const { server, all } = fakeServer();
     const rooms = new RealtimeRooms();
@@ -291,6 +314,13 @@ describe('RealtimeRooms', () => {
       rooms.join(['u-1'], ['chat:c-1']);
       rooms.leave('u-1', ['chat:c-1']);
       rooms.emitNewMessage('c-1', { id: 'm-1' } as never);
+      rooms.emitMessagePinned({
+        conversationId: 'c-1',
+        messageId: 'm-1',
+        pinnedBy: 'u-1',
+        pinnedAt: '2026-12-01T12:10:00.000Z',
+      });
+      rooms.emitMessageUnpinned({ conversationId: 'c-1', messageId: 'm-1' });
     }).not.toThrow();
   });
 });

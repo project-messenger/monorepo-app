@@ -4,6 +4,8 @@ import type {
   GithubPullRequestsUpdatedPayload,
   Message,
   MessageReactionEmoji,
+  MessagePinnedPayload,
+  MessageUnpinnedPayload,
   NotificationChanged,
   TaskCard,
   TaskDeletedPayload,
@@ -59,6 +61,27 @@ export class RealtimeRooms {
   /** Sends a notification change to all the recipient's connections. */
   emitNotificationChanged(userId: string, change: NotificationChanged): void {
     this.server?.to(userRoom(userId)).emit('notification:changed', change);
+  }
+
+  /**
+   * Sends `message:pinned` to every socket in the conversation room, here and
+   * on other instances (KAN-152). Clients refetch the pinned list over HTTP.
+   */
+  emitMessagePinned(payload: MessagePinnedPayload): void {
+    this.server
+      ?.to(chatRoom(payload.conversationId))
+      .emit('message:pinned', payload);
+  }
+
+  /**
+   * Sends `message:unpinned` to every socket in the conversation room, here
+   * and on other instances (KAN-152), including when soft deletion removed
+   * the pin.
+   */
+  emitMessageUnpinned(payload: MessageUnpinnedPayload): void {
+    this.server
+      ?.to(chatRoom(payload.conversationId))
+      .emit('message:unpinned', payload);
   }
 
   /**
