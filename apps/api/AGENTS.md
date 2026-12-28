@@ -95,7 +95,8 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
 - Tables: `src/<domain>/<domain>.table.ts`, explicit snake_case names; re-export each file from
   `src/database/schema.ts`, otherwise drizzle-kit doesn't see it.
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
-  `drizzle-kit push`. After merging main — `db:check`.
+  `drizzle-kit push`. Exception: a hand-written data backfill that does not change the schema, with a comment in
+  `migration.sql` explaining why; `db:check` still passes. After merging main — `db:check`.
 - Constraint violations — only `isUniqueViolation(err, constraint)` and `isForeignKeyViolation(err, constraint)` (`src/database/constraint-violation.ts`).
 - Deadlocks (`40P01`) — retry a transaction that can lock rows across workspaces or messages with
   `withDeadlockRetry()` (`src/database/deadlock-retry.ts`): a deadlock rolls the whole transaction back, so the

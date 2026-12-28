@@ -350,16 +350,22 @@ row with `last_seq`), reads treat them as having read everything up to the conve
 history is not unread. `markRead` persists that implicit mark in a new row with the conversation's current `last_seq`
 (not the requested value) and emits no event because the mark did not grow; later marks update the row normally.
 `markRead` locks the member's row (`FOR UPDATE`) so concurrent requests of the same user are serialized and only the
-request that actually moves the mark emits. After commit the read state is computed again from the database, so a
-message that arrived meanwhile is reflected; only when the mark actually grew,
+request that actually moves the mark emits. Creating a missing open-channel row locks the user's workspace and
+project membership rows shared, so a concurrent removal waits for the commit and then deletes the new row (or the
+lock finds no row and the request answers 404). After commit the read state is computed again from the database, so a
+message that arrived meanwhile is reflected; if that fresh read fails, the state read inside the transaction is used
+as a fallback so the event is still sent. The state query itself includes `accessibilityFilter()`, so a user who lost
+access before the fresh read answers 404 and gets no event. Only when the mark actually grew,
 `RealtimeRooms.emitConversationReadUpdated()` sends `conversation:read_updated` with the same
-`ConversationReadState` payload to the user's `user:<userId>` room on every instance, so all their tabs sync; other
-participants receive nothing. A repeated or smaller mark emits no event. Direct-message, group and channel list and
-card reads run in a read-only `REPEATABLE READ` snapshot, so `lastReadSeq` and the counters match the returned
-`lastChangeSeq`. Clients compare `lastReadSeq` with `BigInt` and refresh the conversation list after reconnect. The
-contract lives in `@app/shared` (`ConversationReadStateSchema`, `ServerToClientEvents['conversation:read_updated']`,
-regenerated in `docs/websocket.md`). Counters are read-only derived data; marking read never changes
-`conversations.last_seq` or `change_seq`, and edits/deletes of messages update the counters on the next read.
+`ConversationReadState` payload to the user's `user:<userId>` room on every instance, so all their tabs know to
+refresh; other participants receive nothing. A repeated or smaller mark emits no event. The event is a signal to
+refetch the conversation over HTTP, not a sole state replacement: delivery order across instances is not guaranteed,
+and `lastReadSeq` does not distinguish two counter snapshots with the same mark. Direct-message, group and channel
+list, card and open reads run in a read-only `REPEATABLE READ` snapshot, so `lastReadSeq` and the counters match the
+returned `lastChangeSeq`. The contract lives in `@app/shared` (`ConversationReadStateSchema`,
+`ServerToClientEvents['conversation:read_updated']`, regenerated in `docs/websocket.md`). Counters are read-only
+derived data; marking read never changes `conversations.last_seq` or `change_seq`, and edits/deletes of messages
+update the counters on the next read.
 
 ## Rate limiting
 

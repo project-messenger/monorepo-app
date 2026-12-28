@@ -110,6 +110,7 @@ describe('ConversationsService', () => {
         [],
         stillIn,
         stillIn,
+        [conversation],
         [
           {
             conversationId: 'c-1',
@@ -160,6 +161,7 @@ describe('ConversationsService', () => {
         [existing],
         stillIn,
         stillIn,
+        [existing],
         [],
       ]);
 
@@ -194,6 +196,7 @@ describe('ConversationsService', () => {
         [conversation],
         stillIn,
         stillIn,
+        [conversation],
         [],
       ]);
 
@@ -211,6 +214,7 @@ describe('ConversationsService', () => {
         stillIn,
         [{ userId: me }],
         [{ userId: me }],
+        [conversation],
         [],
       ]);
 
@@ -230,6 +234,7 @@ describe('ConversationsService', () => {
         [conversation],
         [{ userId: me }],
         [{ userId: me }],
+        [conversation],
         [],
       ]);
 
@@ -239,6 +244,21 @@ describe('ConversationsService', () => {
       expect(rooms.join).toHaveBeenCalledWith([me], ['chat:c-1']);
       expect(rooms.leave).toHaveBeenCalledOnce();
       expect(rooms.leave).toHaveBeenCalledWith(other, ['chat:c-1']);
+    });
+
+    it('answers 404 when the caller was removed during the room checks', async () => {
+      const conversations = service([
+        people,
+        [],
+        [conversation],
+        stillIn,
+        stillIn,
+        [],
+      ]);
+
+      expect(
+        await statusOf(conversations.openDirectMessage(me, workspaceId, other)),
+      ).toBe(404);
     });
 
     it('moves no sockets when the transaction fails', async () => {
@@ -270,6 +290,7 @@ describe('ConversationsService', () => {
         [],
         [{ userId: me }],
         [{ userId: me }],
+        [selfConversation],
         [
           {
             conversationId: 's-1',
@@ -314,6 +335,7 @@ describe('ConversationsService', () => {
         [existing],
         [{ userId: me }],
         [{ userId: me }],
+        [existing],
         [],
       ]);
 
@@ -355,7 +377,7 @@ describe('ConversationsService', () => {
       expect(rooms.join).not.toHaveBeenCalled();
     });
 
-    it('keeps the owner out when they were removed meanwhile', async () => {
+    it('keeps the owner out and answers 404 when they were removed meanwhile', async () => {
       const conversations = service([
         [{ userId: me }],
         [selfConversation],
@@ -365,8 +387,9 @@ describe('ConversationsService', () => {
         [],
       ]);
 
-      await conversations.openSelfChat(me, workspaceId);
-
+      expect(await statusOf(conversations.openSelfChat(me, workspaceId))).toBe(
+        404,
+      );
       expect(rooms.leave).toHaveBeenCalledWith(me, ['chat:s-1']);
       expect(rooms.join).not.toHaveBeenCalled();
     });
@@ -379,6 +402,7 @@ describe('ConversationsService', () => {
         [],
         [{ userId: me }],
         [{ userId: me }],
+        [selfConversation],
         [],
       ]);
 
@@ -485,6 +509,7 @@ describe('ConversationsService', () => {
         [{ lastReadSeq: '2' }],
         [{ lastReadSeq: '7' }],
         [stateRow],
+        [stateRow],
       ]);
 
       const state = await conversations.markRead(me, 'c-1', '99');
@@ -512,6 +537,7 @@ describe('ConversationsService', () => {
         [accessibleDm],
         [{ lastReadSeq: '2' }],
         [{ lastReadSeq: '2' }],
+        [stateRow],
         [stateRow],
       ]);
 
@@ -542,7 +568,10 @@ describe('ConversationsService', () => {
       const conversations = service([
         [openChannel],
         [],
+        [{ userId: me }],
+        [{ userId: me }],
         [{ lastReadSeq: '9' }],
+        [stateRow],
         [stateRow],
       ]);
 
@@ -574,9 +603,12 @@ describe('ConversationsService', () => {
       const conversations = service([
         [openChannel],
         [],
+        [{ userId: me }],
+        [{ userId: me }],
         [],
         [{ lastReadSeq: '2' }],
         [{ lastReadSeq: '7' }],
+        [stateRow],
         [stateRow],
       ]);
 
@@ -588,6 +620,87 @@ describe('ConversationsService', () => {
         me,
         stateRow,
       );
+    });
+
+    it('answers 404 when workspace membership is gone before creating a legacy row', async () => {
+      const openChannel = {
+        ...accessibleDm,
+        kind: 'channel',
+        projectId: 'pr-1',
+        name: 'General',
+        isPrivate: false,
+        dmUserA: null,
+        dmUserB: null,
+        memberLastReadSeq: null,
+      };
+      const conversations = service([[openChannel], [], []]);
+
+      expect(await statusOf(conversations.markRead(me, 'c-1', '7'))).toBe(404);
+      expect(writes()).toEqual([]);
+      expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 when project membership is gone before creating a legacy row', async () => {
+      const openChannel = {
+        ...accessibleDm,
+        kind: 'channel',
+        projectId: 'pr-1',
+        name: 'General',
+        isPrivate: false,
+        dmUserA: null,
+        dmUserB: null,
+        memberLastReadSeq: null,
+      };
+      const conversations = service([[openChannel], [], [{ userId: me }], []]);
+
+      expect(await statusOf(conversations.markRead(me, 'c-1', '7'))).toBe(404);
+      expect(writes()).toEqual([]);
+      expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
+    });
+
+    it('emits the in-transaction state when the fresh post-commit read fails', async () => {
+      const stateRow = {
+        conversationId: 'c-1',
+        lastReadSeq: '7',
+        unreadCount: 2,
+        mentionCount: 1,
+        firstUnreadSeq: '8',
+      };
+      // No answer for the fresh read after commit: it rejects and is caught.
+      const conversations = service([
+        [accessibleDm],
+        [{ lastReadSeq: '2' }],
+        [{ lastReadSeq: '7' }],
+        [stateRow],
+      ]);
+
+      const state = await conversations.markRead(me, 'c-1', '99');
+
+      expect(state).toEqual(stateRow);
+      expect(rooms.emitConversationReadUpdated).toHaveBeenCalledWith(
+        me,
+        stateRow,
+      );
+    });
+
+    it('answers 404 without counters or an event when access is lost before the fresh read', async () => {
+      const stateRow = {
+        conversationId: 'c-1',
+        lastReadSeq: '7',
+        unreadCount: 2,
+        mentionCount: 1,
+        firstUnreadSeq: '8',
+      };
+      const conversations = service([
+        [accessibleDm],
+        [{ lastReadSeq: '2' }],
+        [{ lastReadSeq: '7' }],
+        [stateRow],
+        [],
+      ]);
+
+      expect(await statusOf(conversations.markRead(me, 'c-1', '99'))).toBe(404);
+      expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
     });
   });
 

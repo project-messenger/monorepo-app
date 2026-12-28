@@ -13,7 +13,8 @@ import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
 import { MessagesService } from './../src/conversations/messages.service.js';
 import { conversationMembers } from './../src/conversations/conversations.table.js';
-import type { Database } from './../src/database/database.js';
+import type { Database, Transaction } from './../src/database/database.js';
+import { projectMembers } from './../src/projects/projects.table.js';
 import { users } from './../src/users/users.table.js';
 import {
   workspaceMembers,
@@ -210,6 +211,117 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
 
   function settle(ms = 250) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function ignoreFailure(request: Promise<unknown> | undefined) {
+    if (request) await request.catch(() => undefined);
+  }
+
+  /**
+   * Waits until `count` backends are blocked (directly or through other
+   * waiting backends) by the transaction of `pid`.
+   */
+  async function waitForBlockedBy(pid: number, count = 1): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const rows = (await db.execute(
+        sql`
+          select pid, pg_blocking_pids(pid) as blockers
+          from pg_stat_activity
+          where datname = current_database()
+            and pid <> pg_backend_pid()
+            and cardinality(pg_blocking_pids(pid)) > 0
+        `,
+        'objects',
+      )) as { pid: number; blockers: number[] }[];
+      const blocked = new Set<number>([pid]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const row of rows) {
+          if (
+            !blocked.has(row.pid) &&
+            row.blockers.some((blocker) => blocked.has(blocker))
+          ) {
+            blocked.add(row.pid);
+            grew = true;
+          }
+        }
+      }
+      if (blocked.size - 1 >= count) return;
+      await settle(20);
+    }
+    throw new Error(
+      `Fewer than ${count} backends wait for the transaction ${pid}`,
+    );
+  }
+
+  /**
+   * Holds the workspace row and the user's membership row in one transaction
+   * until `release()`, to make a read mark and a membership removal overlap
+   * in a chosen order. Like the removal services, the workspace row is locked
+   * first.
+   */
+  async function lockMembership(
+    workspaceId: string,
+    userId: string,
+    strength: 'update' | 'share',
+    prepare?: (tx: Transaction) => Promise<void>,
+  ) {
+    let locked!: (pid: number) => void;
+    let allowCommit!: () => void;
+    const ready = new Promise<number>((resolve) => {
+      locked = resolve;
+    });
+    const mayCommit = new Promise<void>((resolve) => {
+      allowCommit = resolve;
+    });
+    const transaction = db.transaction(async (tx) => {
+      const rows = (await tx.execute(
+        sql`select pg_backend_pid() as pid`,
+        'objects',
+      )) as { pid: number }[];
+      await tx
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .for('update');
+      await tx
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId),
+          ),
+        )
+        .for(strength);
+      await prepare?.(tx);
+      locked(rows[0].pid);
+      await mayCommit;
+    });
+    const pid = await ready;
+    let released = false;
+    return {
+      pid,
+      async release() {
+        if (released) return;
+        released = true;
+        allowCommit();
+        await transaction;
+      },
+    };
+  }
+
+  async function channelMemberRows(conversationId: string, userId: string) {
+    return db
+      .select({ lastReadSeq: conversationMembers.lastReadSeq })
+      .from(conversationMembers)
+      .where(
+        and(
+          eq(conversationMembers.conversationId, conversationId),
+          eq(conversationMembers.userId, userId),
+        ),
+      );
   }
 
   async function openDm(
@@ -994,6 +1106,89 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
       expect(await annTab.waitFor('conversation:read_updated')).toEqual(
         marked.body,
       );
+    });
+
+    it('answers 404 instead of restoring a legacy row when project removal commits first', async () => {
+      const { projectId, defaultChannelId } =
+        await createProjectWithDefaultChannel([
+          { userId: ann.id, role: 'developer' },
+        ]);
+      // Simulate the old API membership: project member, no channel row.
+      await db
+        .delete(conversationMembers)
+        .where(
+          and(
+            eq(conversationMembers.conversationId, defaultChannelId),
+            eq(conversationMembers.userId, ann.id),
+          ),
+        );
+      // A removal transaction already holds the locks and has deleted the
+      // project membership, but has not committed yet.
+      const blocker = await lockMembership(
+        workspaceId,
+        ann.id,
+        'update',
+        async (tx) => {
+          await tx
+            .delete(projectMembers)
+            .where(
+              and(
+                eq(projectMembers.projectId, projectId),
+                eq(projectMembers.userId, ann.id),
+              ),
+            );
+        },
+      );
+      let request: Promise<number> | undefined;
+      try {
+        request = markRead(ann, defaultChannelId, '1').then(
+          (response) => response.status,
+        );
+        await waitForBlockedBy(blocker.pid);
+        await blocker.release();
+        expect(await request).toBe(404);
+        expect(await channelMemberRows(defaultChannelId, ann.id)).toEqual([]);
+      } finally {
+        await blocker.release();
+        await ignoreFailure(request);
+      }
+    });
+
+    it('lets a legacy mark commit before removal and then removes the new row', async () => {
+      const { projectId, defaultChannelId } =
+        await createProjectWithDefaultChannel([
+          { userId: ann.id, role: 'developer' },
+        ]);
+      await db
+        .delete(conversationMembers)
+        .where(
+          and(
+            eq(conversationMembers.conversationId, defaultChannelId),
+            eq(conversationMembers.userId, ann.id),
+          ),
+        );
+      // Hold the locks a removal starts with, so the read mark runs while
+      // the removal is delayed instead of removing the row before the mark.
+      const holder = await lockMembership(workspaceId, ann.id, 'share');
+      let removal: Promise<{ status: number }> | undefined;
+      try {
+        await markRead(ann, defaultChannelId, '1').expect(200);
+        expect(await channelMemberRows(defaultChannelId, ann.id)).toEqual([
+          { lastReadSeq: '0' },
+        ]);
+        removal = http(owner)
+          .delete(
+            `/api/workspaces/${workspaceId}/projects/${projectId}/members/${ann.id}`,
+          )
+          .then((response) => response);
+        await waitForBlockedBy(holder.pid);
+        await holder.release();
+        expect((await removal).status).toBe(204);
+        expect(await channelMemberRows(defaultChannelId, ann.id)).toEqual([]);
+      } finally {
+        await holder.release();
+        await ignoreFailure(removal);
+      }
     });
 
     it('gives a Project Admin who only sees a closed channel card empty counters', async () => {

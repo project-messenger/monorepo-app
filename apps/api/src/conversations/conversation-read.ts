@@ -1,6 +1,8 @@
-import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
 import { projectMembers } from '../projects/projects.table.js';
+import { workspaceMembers } from '../workspaces/workspaces.table.js';
+import { accessibilityFilter } from './conversation-access.js';
 import {
   conversationMembers,
   conversations,
@@ -34,14 +36,16 @@ export function emptyReadState(): ConversationReadStateFields {
 
 /**
  * Read states of several conversations for one user in a single query: one
- * query for the whole list (no N+1). A member of an open channel without a
- * conversation_members row (the old API added them after the migration; the
- * startup backfill fills the row in) is treated like a new member: everything
- * up to the conversation's current last_seq is read, so old history is not
- * unread and markRead() later persists that mark. Conversations the user has
- * no membership row for otherwise (a closed channel card seen by its Project
- * Admin, or anything inaccessible) are absent from the answer (see
- * emptyReadState()).
+ * query for the whole list (no N+1). The query itself contains
+ * accessibilityFilter(), so counters are returned only while the user still
+ * has access to the conversation in the same snapshot (KAN-150, ADR-0019).
+ * A member of an open channel without a conversation_members row (the old
+ * API added them after the migration; the startup backfill fills the row in)
+ * is treated like a new member: everything up to the conversation's current
+ * last_seq is read, so old history is not unread and markRead() later
+ * persists that mark. Conversations without access (a closed channel card
+ * seen by its Project Admin, or after leaving the workspace) are absent from
+ * the answer (see emptyReadState()).
  *
  * The aggregates count only live root user/integration messages newer than
  * the member's mark; a mention row joins at most once per message because
@@ -65,6 +69,13 @@ export async function loadConversationReadStates(
       firstUnreadSeq: sql<string | null>`min(${messages.seq})`,
     })
     .from(conversations)
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.workspaceId, conversations.workspaceId),
+        eq(workspaceMembers.userId, userId),
+      ),
+    )
     .leftJoin(
       conversationMembers,
       and(
@@ -99,19 +110,7 @@ export async function loadConversationReadStates(
         eq(messageMentions.userId, conversationMembers.userId),
       ),
     )
-    .where(
-      and(
-        inArray(conversations.id, ids),
-        or(
-          isNotNull(conversationMembers.userId),
-          and(
-            eq(conversations.kind, 'channel'),
-            eq(conversations.isPrivate, false),
-            isNotNull(projectMembers.userId),
-          ),
-        ),
-      ),
-    )
+    .where(and(inArray(conversations.id, ids), accessibilityFilter(userId)))
     .groupBy(
       conversations.id,
       conversationMembers.lastReadSeq,
