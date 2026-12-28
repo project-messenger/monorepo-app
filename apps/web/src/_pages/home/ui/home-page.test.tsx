@@ -55,7 +55,9 @@ describe("HomePage", () => {
       );
 
       const user = userEvent.setup();
-      await user.click(screen.getByRole("button", { name: "Пространства" }));
+      await user.click(
+        await screen.findByRole("button", { name: "Пространства" }),
+      );
       if (workspaces.length > 0) {
         expect(
           await screen.findByRole("menuitem", { name: "Studio" }),
