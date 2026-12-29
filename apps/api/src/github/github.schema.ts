@@ -153,7 +153,12 @@ export const GithubViewerSchema = z
       .string()
       .nullable()
       .describe(
-        'GitHub login linked to the current user, or `null` when none is linked.',
+        'GitHub login linked to the current user when stored GitHub tokens are usable, or `null` when no account is linked or the authorization expired or was revoked.',
+      ),
+    githubLinked: z
+      .boolean()
+      .describe(
+        'Whether the current user has a GitHub account link, even when stored tokens are invalid or cleared. The UI still offers unlinking such an account.',
       ),
     hasPassword: z
       .boolean()

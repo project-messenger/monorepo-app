@@ -25,7 +25,11 @@ const baseProps = {
 };
 
 function renderCard(
-  viewer: { githubLogin: string | null; hasPassword: boolean },
+  viewer: {
+    githubLogin: string | null;
+    githubLinked: boolean;
+    hasPassword: boolean;
+  },
   result?: string,
 ) {
   const queryClient = new QueryClient({
@@ -48,7 +52,10 @@ describe("GithubAccountCard", () => {
   });
 
   it("не показывает успех подключения без текущей привязки аккаунта", () => {
-    renderCard({ githubLogin: null, hasPassword: true }, "connected");
+    renderCard(
+      { githubLogin: null, githubLinked: false, hasPassword: true },
+      "connected",
+    );
 
     expect(
       screen.queryByText("GitHub-аккаунт подключён."),
@@ -62,7 +69,10 @@ describe("GithubAccountCard", () => {
   });
 
   it("показывает успех OAuth и кнопку отключения при текущей привязке аккаунта", () => {
-    renderCard({ githubLogin: "octocat", hasPassword: true }, "connected");
+    renderCard(
+      { githubLogin: "octocat", githubLinked: true, hasPassword: true },
+      "connected",
+    );
 
     expect(screen.getByText("GitHub-аккаунт подключён.")).toBeInTheDocument();
     expect(screen.getByText("Подключён аккаунт @octocat")).toBeInTheDocument();
@@ -71,8 +81,31 @@ describe("GithubAccountCard", () => {
     ).toBeInTheDocument();
   });
 
+  it("показывает отвязку и повторное подключение, если токены GitHub недействительны", () => {
+    renderCard({
+      githubLogin: null,
+      githubLinked: true,
+      hasPassword: true,
+    });
+
+    expect(
+      screen.getByText(
+        "GitHub-аккаунт привязан, но доступ к GitHub истёк или отозван. Подключите GitHub заново или отвяжите аккаунт.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Подключить GitHub заново" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Отключить GitHub-аккаунт" }),
+    ).toBeInTheDocument();
+  });
+
   it("показывает ошибку OAuth независимо от текущей привязки", () => {
-    renderCard({ githubLogin: null, hasPassword: true }, "access_denied");
+    renderCard(
+      { githubLogin: null, githubLinked: false, hasPassword: true },
+      "access_denied",
+    );
 
     expect(
       screen.getByText("Подключение GitHub отменено: доступ не предоставлен."),
@@ -88,7 +121,11 @@ describe("GithubAccountCard", () => {
       }),
     );
     const user = userEvent.setup();
-    renderCard({ githubLogin: "octocat", hasPassword: false });
+    renderCard({
+      githubLogin: "octocat",
+      githubLinked: true,
+      hasPassword: false,
+    });
 
     await user.click(
       screen.getByRole("button", { name: "Отключить GitHub-аккаунт" }),
@@ -123,7 +160,11 @@ describe("GithubAccountCard", () => {
       }),
     );
     const user = userEvent.setup();
-    renderCard({ githubLogin: "octocat", hasPassword: true });
+    renderCard({
+      githubLogin: "octocat",
+      githubLinked: true,
+      hasPassword: true,
+    });
 
     await user.click(
       screen.getByRole("button", { name: "Отключить GitHub-аккаунт" }),
@@ -156,7 +197,11 @@ describe("GithubAccountCard", () => {
       ),
     );
     const user = userEvent.setup();
-    renderCard({ githubLogin: "octocat", hasPassword: true });
+    renderCard({
+      githubLogin: "octocat",
+      githubLinked: true,
+      hasPassword: true,
+    });
 
     await user.click(
       screen.getByRole("button", { name: "Отключить GitHub-аккаунт" }),
@@ -170,5 +215,47 @@ describe("GithubAccountCard", () => {
     );
     expect(screen.getByText("Отключить GitHub-аккаунт?")).toBeInTheDocument();
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("скрывает устаревшую ошибку привязки и убирает github из URL после отвязки", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/ws/projects/pr/github?github=another_account_linked&installationId=123",
+    );
+    server.use(
+      http.delete(
+        `${API_URL}/api/auth/github/link`,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderCard(
+      { githubLogin: "octocat", githubLinked: true, hasPassword: true },
+      "another_account_linked",
+    );
+
+    expect(
+      screen.getByText(
+        "К вашему профилю уже привязан другой GitHub-аккаунт. Сначала отвяжите его, затем подключите новый.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Отключить GitHub-аккаунт" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Отключить" }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/К вашему профилю уже привязан другой/),
+      ).not.toBeInTheDocument(),
+    );
+    expect(window.location.pathname).toBe("/ws/projects/pr/github");
+    expect(
+      new URLSearchParams(window.location.search).get("github"),
+    ).toBeNull();
+    expect(
+      new URLSearchParams(window.location.search).get("installationId"),
+    ).toBe("123");
   });
 });

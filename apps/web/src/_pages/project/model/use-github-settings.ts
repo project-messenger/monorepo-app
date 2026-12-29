@@ -149,7 +149,11 @@ function useGithubUnlinkAccount() {
               ? settings
               : {
                   ...settings,
-                  viewer: { ...settings.viewer, githubLogin: null },
+                  viewer: {
+                    ...settings.viewer,
+                    githubLogin: null,
+                    githubLinked: false,
+                  },
                 },
         );
         void queryClient.invalidateQueries({

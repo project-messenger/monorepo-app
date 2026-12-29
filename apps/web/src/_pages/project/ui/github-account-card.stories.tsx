@@ -26,11 +26,19 @@ function GithubAccountCardPreview(props: GithubAccountCardProps) {
 
 const connectedViewer: GithubViewer = {
   githubLogin: "octocat",
+  githubLinked: true,
+  hasPassword: true,
+};
+
+const linkedWithoutAccessViewer: GithubViewer = {
+  githubLogin: null,
+  githubLinked: true,
   hasPassword: true,
 };
 
 const noAccountViewer: GithubViewer = {
   githubLogin: null,
+  githubLinked: false,
   hasPassword: true,
 };
 
@@ -86,8 +94,20 @@ export const Connected: Story = {
   loaders: [accountLoader(connectedViewer)],
 };
 export const ConnectedWithoutPassword: Story = {
-  args: { viewer: { githubLogin: "octocat", hasPassword: false } },
-  loaders: [accountLoader({ githubLogin: "octocat", hasPassword: false })],
+  args: {
+    viewer: { githubLogin: "octocat", githubLinked: true, hasPassword: false },
+  },
+  loaders: [
+    accountLoader({
+      githubLogin: "octocat",
+      githubLinked: true,
+      hasPassword: false,
+    }),
+  ],
+};
+export const LinkedWithoutAccess: Story = {
+  args: { viewer: linkedWithoutAccessViewer },
+  loaders: [accountLoader(linkedWithoutAccessViewer)],
 };
 export const LinkRequired: Story = {
   args: { viewer: noAccountViewer },

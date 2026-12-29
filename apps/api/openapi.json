@@ -6985,7 +6985,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Project GitHub settings for a Project Admin. `configured` is false when the server lacks the GitHub App settings (`installUrl` is then `null`). `viewer.githubLogin` is the current user’s linked GitHub login or `null`. `connection` is `null` until a repository is connected.",
+            "description": "Project GitHub settings for a Project Admin. `configured` is false when the server lacks the GitHub App settings (`installUrl` is then `null`). `viewer.githubLogin` is the current user’s linked GitHub login when stored tokens are usable, otherwise `null`; `viewer.githubLinked` stays `true` while the link exists even if tokens are invalid or cleared. `connection` is `null` until a repository is connected.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10491,8 +10491,12 @@
         "properties": {
           "githubLogin": {
             "nullable": true,
-            "description": "GitHub login linked to the current user, or `null` when none is linked.",
+            "description": "GitHub login linked to the current user when stored GitHub tokens are usable, or `null` when no account is linked or the authorization expired or was revoked.",
             "type": "string"
+          },
+          "githubLinked": {
+            "type": "boolean",
+            "description": "Whether the current user has a GitHub account link, even when stored tokens are invalid or cleared. The UI still offers unlinking such an account."
           },
           "hasPassword": {
             "type": "boolean",
@@ -10501,6 +10505,7 @@
         },
         "required": [
           "githubLogin",
+          "githubLinked",
           "hasPassword"
         ],
         "additionalProperties": false

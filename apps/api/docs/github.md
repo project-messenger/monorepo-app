@@ -50,7 +50,9 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   failures stay `github=oauth_failed`; the sign-in flow keeps `error=oauth_failed`).
   `DELETE /api/auth/github/link` (KAN-156) removes only the current user's `user_github_accounts` row and its tokens,
   is idempotent (`204`), keeps the session and does not touch `github_connections` or webhooks. Tokens are deleted
-  locally and not revoked in GitHub; passwordless users may unlink too.
+  locally and not revoked in GitHub; passwordless users may unlink too. In project settings `viewer.githubLinked`
+  reports whether a link row exists even after its tokens expired or were cleared, while `viewer.githubLogin` stays
+  `null` without usable tokens; the UI offers unlinking in both cases.
 - `GithubAppClient` signs the app RS256 JWT and obtains one-hour installation tokens only server-side, scoped to
   `repository_ids: [repositoryId]`; installation tokens are never stored.
 - `GithubIntegrationConfig` gates integration on all required env vars (see [API README](../README.md#переменные-окружения)):

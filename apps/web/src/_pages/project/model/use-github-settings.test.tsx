@@ -28,7 +28,7 @@ function settings(installUrl: string): GithubSettings {
   return {
     configured: true,
     installUrl,
-    viewer: { githubLogin: "octocat", hasPassword: true },
+    viewer: { githubLogin: "octocat", githubLinked: true, hasPassword: true },
     connection: null,
   };
 }
@@ -74,11 +74,11 @@ describe("useGithubUnlinkAccount", () => {
 
     expect(queryClient.getQueryData(currentKey)).toMatchObject({
       installUrl: "https://example.test/a",
-      viewer: { githubLogin: null, hasPassword: true },
+      viewer: { githubLogin: null, githubLinked: false, hasPassword: true },
     });
     expect(queryClient.getQueryData(otherKey)).toMatchObject({
       installUrl: "https://example.test/b",
-      viewer: { githubLogin: null, hasPassword: true },
+      viewer: { githubLogin: null, githubLinked: false, hasPassword: true },
     });
     expect(toastSuccess).toHaveBeenCalledWith("GitHub-аккаунт отключён");
   });

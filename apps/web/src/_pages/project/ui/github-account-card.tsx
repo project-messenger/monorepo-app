@@ -24,6 +24,7 @@ import {
   GITHUB_SETTINGS_TEXTS,
   githubAccountResultForViewer,
   githubAccountReturnToPath,
+  githubSettingsUrlWithoutResult,
 } from "../model/github-settings";
 import { useGithubUnlinkAccount } from "../model/use-github-settings";
 
@@ -46,34 +47,63 @@ function GithubAccountCard(props: GithubAccountCardProps) {
     result,
   } = props;
   const [isUnlinkOpen, setUnlinkOpen] = useState(false);
+  const [isResultDismissed, setResultDismissed] = useState(false);
   const { unlink, isPending: isUnlinking } = useGithubUnlinkAccount();
-  const resultAlert = githubAccountResultForViewer(result, viewer);
+  const resultAlert = isResultDismissed
+    ? null
+    : githubAccountResultForViewer(result, viewer);
   const linkHref = buildGithubAccountLinkUrl(
     githubAccountReturnToPath(workspaceId, projectId, initialInstallationId),
   );
 
   async function confirmUnlink() {
     const ok = await unlink();
-    if (ok) setUnlinkOpen(false);
+    if (!ok) return;
+    setUnlinkOpen(false);
+    setResultDismissed(true);
+    const { pathname, search, hash } = window.location;
+    if (new URLSearchParams(search).has("github")) {
+      window.history.replaceState(
+        null,
+        "",
+        githubSettingsUrlWithoutResult(pathname, search, hash),
+      );
+    }
   }
 
   let content: ReactNode;
-  if (viewer.githubLogin) {
+  if (viewer.githubLinked) {
     content = (
       <div className="flex flex-col items-start gap-3">
-        <div className="flex items-center gap-2">
-          <GitBranch aria-hidden className="size-4 text-muted-foreground" />
-          <Typography as="p" variant="body">
-            {GITHUB_SETTINGS_TEXTS.accountConnected(viewer.githubLogin)}
+        {viewer.githubLogin ? (
+          <div className="flex items-center gap-2">
+            <GitBranch aria-hidden className="size-4 text-muted-foreground" />
+            <Typography as="p" variant="body">
+              {GITHUB_SETTINGS_TEXTS.accountConnected(viewer.githubLogin)}
+            </Typography>
+          </div>
+        ) : (
+          <Typography as="p" variant="body" className="text-muted-foreground">
+            {GITHUB_SETTINGS_TEXTS.accountLinkedWithoutAccess}
           </Typography>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {!viewer.githubLogin && canLink && (
+            <a
+              href={linkHref}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              {GITHUB_SETTINGS_TEXTS.reconnectAccountLabel}
+            </a>
+          )}
+          <Button
+            variant="destructive"
+            type="button"
+            onClick={() => setUnlinkOpen(true)}
+          >
+            {GITHUB_SETTINGS_TEXTS.unlinkAccountLabel}
+          </Button>
         </div>
-        <Button
-          variant="destructive"
-          type="button"
-          onClick={() => setUnlinkOpen(true)}
-        >
-          {GITHUB_SETTINGS_TEXTS.unlinkAccountLabel}
-        </Button>
       </div>
     );
   } else if (canLink) {

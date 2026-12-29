@@ -53,7 +53,11 @@ function GithubConnectionEditorPreview(
         <GithubAccountCard
           workspaceId={workspaceId}
           projectId={projectId}
-          viewer={{ githubLogin: "octocat", hasPassword: true }}
+          viewer={{
+            githubLogin: "octocat",
+            githubLinked: true,
+            hasPassword: true,
+          }}
           canLink
         />
       }

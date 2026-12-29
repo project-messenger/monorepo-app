@@ -197,7 +197,11 @@ describe('GithubConnectionsService', () => {
       {
         configured: true,
         installUrl: 'https://github.com/apps/messenger-test/installations/new',
-        viewer: { githubLogin: 'octocat', hasPassword: true },
+        viewer: {
+          githubLogin: 'octocat',
+          githubLinked: true,
+          hasPassword: true,
+        },
         connection: {
           id: 'connection-1',
           version: 1,
@@ -222,7 +226,7 @@ describe('GithubConnectionsService', () => {
     );
   });
 
-  it('does not report a GitHub login after tokens are cleared', async () => {
+  it('reports the link without a login after tokens are cleared', async () => {
     const { service } = setup([
       [PROJECT_ROW],
       [{ passwordHash: null }],
@@ -240,7 +244,7 @@ describe('GithubConnectionsService', () => {
     await expect(
       service.findSettings(ME, WORKSPACE, PROJECT),
     ).resolves.toMatchObject({
-      viewer: { githubLogin: null, hasPassword: false },
+      viewer: { githubLogin: null, githubLinked: true, hasPassword: false },
     });
   });
 
@@ -256,7 +260,11 @@ describe('GithubConnectionsService', () => {
       {
         configured: false,
         installUrl: null,
-        viewer: { githubLogin: null, hasPassword: false },
+        viewer: {
+          githubLogin: null,
+          githubLinked: false,
+          hasPassword: false,
+        },
         connection: null,
       },
     );

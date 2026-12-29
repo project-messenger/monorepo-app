@@ -538,7 +538,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(settings.body).toEqual({
       configured: true,
       installUrl: 'https://github.com/apps/messenger-test/installations/new',
-      viewer: { githubLogin: 'octocat', hasPassword: true },
+      viewer: { githubLogin: 'octocat', githubLinked: true, hasPassword: true },
       connection: null,
     });
     const installations = await signedIn()
@@ -582,7 +582,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(me.body.id).toBe(adminId);
     const settings = await signedIn().get(project.github).expect(200);
     expect(settings.body).toMatchObject({
-      viewer: { githubLogin: null, hasPassword: true },
+      viewer: { githubLogin: null, githubLinked: false, hasPassword: true },
       connection: { id: created.body.id },
     });
     const installations = await signedIn()
@@ -828,6 +828,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     const settings = await signedIn().get(project.github).expect(200);
     expect(settings.body.viewer).toEqual({
       githubLogin: null,
+      githubLinked: true,
       hasPassword: true,
     });
   });
@@ -2382,6 +2383,18 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
         .expect(200);
       expect(after.body.viewer).toEqual({
         githubLogin: null,
+        githubLinked: true,
+        hasPassword: true,
+      });
+      await signedIn(revocationUser.cookie)
+        .delete('/api/auth/github/link')
+        .expect(204);
+      const unlinked = await signedIn(revocationUser.cookie)
+        .get(project.github)
+        .expect(200);
+      expect(unlinked.body.viewer).toEqual({
+        githubLogin: null,
+        githubLinked: false,
         hasPassword: true,
       });
     });

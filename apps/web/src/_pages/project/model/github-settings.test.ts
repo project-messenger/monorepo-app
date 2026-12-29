@@ -12,6 +12,7 @@ import {
   githubAccountReturnToPath,
   githubResultVariant,
   githubSettingsErrorMessage,
+  githubSettingsUrlWithoutResult,
   isGithubAuthorizationRequiredError,
   isGithubConnectionConflictError,
   isGithubConnectionNotFoundError,
@@ -151,24 +152,50 @@ describe("github account link", () => {
     expect(
       githubAccountResultForViewer("connected", {
         githubLogin: null,
+        githubLinked: false,
+        hasPassword: true,
+      }),
+    ).toBeNull();
+    expect(
+      githubAccountResultForViewer("connected", {
+        githubLogin: null,
+        githubLinked: true,
         hasPassword: true,
       }),
     ).toBeNull();
     expect(
       githubAccountResultForViewer("connected", {
         githubLogin: "octocat",
+        githubLinked: true,
         hasPassword: true,
       }),
     ).toEqual({ text: "GitHub-аккаунт подключён.", variant: "success" });
     expect(
       githubAccountResultForViewer("access_denied", {
         githubLogin: null,
+        githubLinked: false,
         hasPassword: true,
       }),
     ).toEqual({
       text: "Подключение GitHub отменено: доступ не предоставлен.",
       variant: "destructive",
     });
+  });
+
+  it("убирает результат OAuth из адреса настроек, сохраняя остальные параметры", () => {
+    expect(
+      githubSettingsUrlWithoutResult(
+        "/ws/projects/pr/github",
+        "?github=another_account_linked",
+      ),
+    ).toBe("/ws/projects/pr/github");
+    expect(
+      githubSettingsUrlWithoutResult(
+        "/ws/projects/pr/github",
+        "?github=another_account_linked&installationId=123",
+        "#settings",
+      ),
+    ).toBe("/ws/projects/pr/github?installationId=123#settings");
   });
 
   it("показывает понятные ошибки конфликта привязки GitHub", () => {

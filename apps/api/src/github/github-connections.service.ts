@@ -211,6 +211,7 @@ export class GithubConnectionsService {
       .from(userGithubAccounts)
       .where(eq(userGithubAccounts.userId, userId))
       .limit(1);
+    const githubLinked = account !== undefined;
     const githubLogin =
       account &&
       account.accessTokenEncrypted !== null &&
@@ -227,7 +228,11 @@ export class GithubConnectionsService {
     return {
       configured: this.integration.isConfigured(),
       installUrl: this.integration.installUrl(),
-      viewer: { githubLogin, hasPassword: user?.passwordHash != null },
+      viewer: {
+        githubLogin,
+        githubLinked,
+        hasPassword: user?.passwordHash != null,
+      },
       connection: connection ? toConnection(connection) : null,
     };
   }

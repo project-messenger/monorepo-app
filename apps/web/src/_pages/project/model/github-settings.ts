@@ -21,6 +21,8 @@ export const GITHUB_SETTINGS_TEXTS = {
     "GitHub App пока не настроен на сервере. Обратитесь к администратору пространства.",
   accountTitle: "GitHub-аккаунт",
   accountConnected: (login: string) => `Подключён аккаунт @${login}`,
+  accountLinkedWithoutAccess:
+    "GitHub-аккаунт привязан, но доступ к GitHub истёк или отозван. Подключите GitHub заново или отвяжите аккаунт.",
   accountMissing:
     "Подключите GitHub-аккаунт, чтобы выбирать репозитории и видеть детали приватных PR.",
   accountUnavailable:
@@ -129,6 +131,18 @@ export function buildGithubAccountLinkUrl(returnTo: string): string {
   const url = new URL(`${API_URL}/api/auth/github/link`);
   url.searchParams.set("returnTo", returnTo);
   return url.toString();
+}
+
+/** Убирает устаревший результат OAuth из адреса настроек после отвязки. */
+export function githubSettingsUrlWithoutResult(
+  pathname: string,
+  search: string,
+  hash = "",
+): string {
+  const params = new URLSearchParams(search);
+  params.delete("github");
+  const query = params.toString();
+  return `${pathname}${query ? `?${query}` : ""}${hash}`;
 }
 
 const GITHUB_SETTINGS_PATH =
