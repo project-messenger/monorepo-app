@@ -327,7 +327,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The current user’s reaction was added to a live user message (KAN-151). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.',
+      'The current user’s reaction was added to a live user message (KAN-151, KAN-170). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. `reactions` lists each emoji’s `userIds` ordered by reaction creation time then user id; all sockets in the conversation room get the same `message:updated` after commit.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -366,7 +366,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The current user’s own reaction was removed from a live user message (KAN-151). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.',
+      'The current user’s own reaction was removed from a live user message (KAN-151, KAN-170). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. `reactions` lists each emoji’s `userIds` ordered by reaction creation time then user id; all sockets in the conversation room get the same `message:updated` after commit.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

@@ -290,9 +290,9 @@ marked read after losing access) and returns only `{ id, readAt }`; the root id 
 read.
 
 When `message:new` or `message:updated` carries a root with thread subscribers, `RealtimeRooms` personalizes
-`threadSubscribed`/`threadUnreadCount` per socket (together with `reactedByMe` when reactions exist) using the
-subscribers' states loaded in the transaction; a retried `message:send` also passes those states. Without reactions and
-subscribers the plain room broadcast stays.
+`threadSubscribed`/`threadUnreadCount` per socket using the subscribers' states loaded in the transaction; a retried
+`message:send` also passes those states. Without subscribers the plain room broadcast stays. Reactions carry the same
+`userIds` for every recipient and never trigger per-socket delivery.
 
 ## Typing indicator in threads (KAN-142, KAN-157)
 
@@ -336,18 +336,24 @@ broadcast; clients ignore an equal `changeSeq`). After commit, `RealtimeRooms.em
 `message:updated` with the whole current `Message` to `chat:<conversationId>` (and `user:<ownerId>` for self chats),
 so other instances and the author's other tabs receive it; it is not emitted for a refused mutation.
 
-## Message reactions (KAN-151)
+## Message reactions (KAN-151, KAN-170)
 
-Reactions (`MessagesService.addReaction`/`removeReaction`, [ADR-0028](../../../docs/adr/0028-message-reactions.md)) use
-a fixed palette from `@app/shared`: `MESSAGE_REACTION_EMOJIS` (`👍`, `❤️`, `😂`, `🎉`, `👀`, `✅`), mirrored by the
-PostgreSQL enum `message_reaction_emoji`. `message_reactions` stores one row per `(message_id, user_id, emoji)` as
+Reactions (`MessagesService.addReaction`/`removeReaction`,
+[ADR-0028](../../../docs/adr/0028-message-reactions.md), [ADR-0034](../../../docs/adr/0034-message-reaction-user-ids.md))
+use a fixed palette from `@app/shared`: `MESSAGE_REACTION_EMOJIS` (`👍`, `❤️`, `😂`, `🎉`, `👀`, `✅`), mirrored by
+the PostgreSQL enum `message_reaction_emoji`. `message_reactions` stores one row per `(message_id, user_id, emoji)` as
 its primary key, with `conversation_id` kept equal to the message's conversation by the composite FK
 `(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, `user_id → users(id) ON DELETE
-CASCADE`, index `(user_id, conversation_id)`, and `created_at`. `Message.reactions` is a required array of `{ emoji, count, reactedByMe }` without
-repeated emojis, in palette order and only with `count > 0`; `count` is the number of users, `reactedByMe` says
-whether the viewer has this reaction. It is loaded in one batched query per page (`loadReactionRows()`), together
-with history, replies, `message:sync`, send/retry, edit and reaction responses; it is `[]` for `system`,
-`integration` and deleted messages.
+CASCADE`, index `(user_id, conversation_id)`, and `created_at`. `Message.reactions` is a required array of
+`{ emoji, userIds }` without repeated emojis, in palette order and only for emojis with at least one user. Each
+`userIds` list contains unique user ids in deterministic order: by reaction creation time (`created_at`), then by
+`user_id`; it is identical for every viewer, and the client derives the count (`userIds.length`) and whether the
+current user reacted by looking for their id. It is loaded in one batched query per page (`loadReactionRows()`,
+ordered by `created_at` then `user_id`), together with history, replies, `message:sync`, send/retry, edit and
+reaction responses; it is `[]` for `system`, `integration` and deleted messages.
+Leaving a workspace or soft-deleting an account keeps the user row and reaction rows, so the id stays in `userIds`;
+the frontend resolves the name from users it knows or shows a placeholder for an unknown id. Hard deletion of a user
+row cascades and removes their reactions. The palette is fixed in code and `@app/shared`.
 
 The HTTP API adds and removes a reaction with `PUT /api/conversations/:id/messages/:messageId/reactions` and
 `DELETE /api/conversations/:id/messages/:messageId/reactions`, both taking `{ emoji }` and returning the updated
@@ -366,14 +372,13 @@ returned and `message:updated` is emitted again. Editing a message preserves its
 reaction rows in the delete transaction (the tombstone has `reactions: []`).
 
 After commit, `RealtimeRooms.emitUpdatedMessage()` sends `message:updated` to `chat:<conversationId>` (and
-`user:<ownerId>` for self chats). Because `reactedByMe` differs per recipient, when the message has reactions the
-service passes the reactor ids per emoji to `RealtimeRooms`, which first delivers to local sockets through the local
-adapter and then uses `fetchSockets()` through the Redis adapter to find sockets of all instances, skipping already
-delivered local socket ids and emitting to each socket its own `Message` with `reactedByMe` matching
-`socket.data.userId` (cached per user); without reactions it keeps the plain room broadcast. A repeated `message:send`
-with the same `clientId` returns the saved message through `retryAnswer()`, so its `message:new` on retry is
-personalized the same way when the message already has reactions (the sending socket is excluded and gets only the
-ack). `message:sync` and HTTP responses compute `reactedByMe` for the calling user.
+`user:<ownerId>` for self chats). The message, including `reactions` with `userIds`, is the same for every recipient,
+so reactions never trigger per-socket delivery: it is a plain room broadcast like an edit without subscribers (a
+root with thread subscribers still personalizes only `threadSubscribed`/`threadUnreadCount` per socket via
+`fetchSockets()`, KAN-158). A repeated `message:send` with the same `clientId` returns the saved message through
+`retryAnswer()`, and its `message:new` on retry is broadcast with the same reaction `userIds` for everyone (the
+sending socket is excluded and gets only the ack). `message:sync` and HTTP responses return the same `userIds`
+regardless of the caller.
 
 ## Pinned messages (KAN-152)
 

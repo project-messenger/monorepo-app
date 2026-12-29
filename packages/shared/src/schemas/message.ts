@@ -176,15 +176,21 @@ export type MessageReactionEmoji = z.infer<
 >;
 
 /**
- * Reactions of one emoji on a message: how many users chose it and whether
- * the current user is among them. Only emojis with a count above zero are
- * present in `Message.reactions`, in palette order.
+ * Reactions of one emoji on a message: who chose it, in a deterministic
+ * order — by the reaction's creation time, then by user id. Only emojis with
+ * at least one user are present in `Message.reactions`, in palette order.
+ * The client computes the count as `userIds.length` and whether the current
+ * user reacted by looking for their id in `userIds` (KAN-170, ADR-0034).
  */
 export const MessageReactionSchema = z
   .object({
     emoji: MessageReactionEmojiSchema,
-    count: z.number().int().min(1),
-    reactedByMe: z.boolean(),
+    userIds: z
+      .array(IdSchema)
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "Must not repeat a user",
+      }),
   })
   .meta({ id: "MessageReaction" });
 export type MessageReaction = z.infer<typeof MessageReactionSchema>;
@@ -240,11 +246,13 @@ export const MessageSchema = z
      */
     mentions: z.array(MessageMentionSchema),
     /**
-     * Current reactions of a live user message aggregated by emoji, in the
-     * fixed palette order (KAN-151). `count` is the number of users and
-     * `reactedByMe` is true when the current user has this reaction. Empty
-     * for a message without reactions, and always `[]` for `system`,
-     * `integration` and deleted messages.
+     * Current reactions of a live user message grouped by emoji, in the
+     * fixed palette order (KAN-151, KAN-170). Each reaction lists the ids of
+     * users who chose it, ordered by reaction creation time then user id.
+     * The list is identical for every viewer; the client derives the count
+     * and whether the current user reacted. Empty for a message without
+     * reactions, and always `[]` for `system`, `integration` and deleted
+     * messages.
      */
     reactions: z.array(MessageReactionSchema),
     /** The source of a saved copy; `null` for an ordinary message. */
