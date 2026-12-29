@@ -15,8 +15,47 @@ describe('ApplicationLogger', () => {
     logger.error(new Error('Config validation error: METRICS_PORT: private'));
     const lines = output.mock.calls.map(([line]) => String(line)).join('');
     expect(lines).toContain('SQLSTATE 23505');
-    expect(lines).toContain('METRICS_PORT');
+    expect(JSON.parse(String(output.mock.calls[1]?.[0])).message).toBe(
+      'Config validation error: METRICS_PORT',
+    );
     expect(lines).not.toMatch(/SELECT|private/);
+  });
+
+  it('matches only declared keys at the start of each configuration issue', () => {
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    new ApplicationLogger().error(
+      new Error(
+        'Config validation error: POSTGRES_PORT: private\nSMTP_PORT: private PORT: value\nUNKNOWN: private',
+      ),
+    );
+    expect(JSON.parse(String(output.mock.calls[0]?.[0])).message).toBe(
+      'Config validation error: POSTGRES_PORT, SMTP_PORT',
+    );
+  });
+
+  it.each([
+    [
+      'Deferring channel backfill of 4 workspace(s): the 5 s startup budget is exhausted',
+      'Deferring channel backfill',
+    ],
+    [
+      'Project private-id has no open default channel: the name is taken by a closed channel',
+      'Project has no open default channel: the name is taken by a closed channel',
+    ],
+    [
+      'Could not put the sockets of a returning member into the conversation rooms: private',
+      'Could not put the sockets of a returning member into the conversation rooms',
+    ],
+    [
+      'Could not take the sockets of a removed member out of the conversation rooms: private',
+      'Could not take the sockets of a removed member out of the conversation rooms',
+    ],
+  ])('keeps the static conversation diagnostic: %s', (message, expected) => {
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    new ApplicationLogger().warn(message);
+    const line = String(output.mock.calls[0]?.[0]);
+    expect(JSON.parse(line).message).toBe(expected);
+    expect(line).not.toContain('private');
   });
 
   it.each([

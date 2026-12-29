@@ -38,6 +38,9 @@ const diagnostics = [
   'Could not re-check',
   'Could not reconcile',
   'Could not backfill',
+  'Deferring channel backfill',
+  'Could not put the sockets of a returning member into the conversation rooms',
+  'Could not take the sockets of a removed member out of the conversation rooms',
   'Could not refresh read state',
   'message:send failed',
   'message:sync failed',
@@ -50,6 +53,12 @@ const diagnostics = [
 ];
 
 function describeFailure(message: unknown): string {
+  if (
+    typeof message === 'string' &&
+    /^Project \S+ has no open default channel:/.test(message)
+  ) {
+    return 'Project has no open default channel: the name is taken by a closed channel';
+  }
   if (message instanceof DrizzleQueryError) {
     const cause: unknown = message.cause;
     if (
@@ -69,8 +78,12 @@ function describeFailure(message: unknown): string {
     message instanceof Error &&
     message.message.startsWith('Config validation error:')
   ) {
+    const issues = message.message
+      .slice('Config validation error:'.length)
+      .trimStart()
+      .split('\n');
     const keys = Object.keys(envSchema.shape).filter((key) =>
-      message.message.includes(key + ':'),
+      issues.some((issue) => issue.startsWith(key + ':')),
     );
     return 'Config validation error: ' + keys.join(', ');
   }
