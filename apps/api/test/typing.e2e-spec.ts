@@ -596,6 +596,14 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
         and(eq(messages.conversationId, group.id), eq(messages.kind, 'system')),
       );
     if (!system) throw new Error('Expected a system message in the group');
+    const [dmBefore] = await db
+      .select({ lastSeq: conversations.lastSeq })
+      .from(conversations)
+      .where(eq(conversations.id, dm.id));
+    const dmRowsBefore = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.conversationId, dm.id));
 
     // Typing in a thread carries the root id, not null like the main feed.
     emitTyping(annTab, dm.id, true, root.id);
@@ -705,7 +713,18 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
     expect(annTab.received('exception')).toEqual([]);
     expect(ownerTab.received('exception')).toEqual([]);
 
-    // Ephemeral: no rows or counters changed by typing events.
+    // Ephemeral: no rows or counters changed by typing events, in the DM
+    // with thread typing or in the group.
+    const [dmAfter] = await db
+      .select({ lastSeq: conversations.lastSeq })
+      .from(conversations)
+      .where(eq(conversations.id, dm.id));
+    expect(dmAfter?.lastSeq).toBe(dmBefore?.lastSeq);
+    const dmRowsAfter = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.conversationId, dm.id));
+    expect(dmRowsAfter).toHaveLength(dmRowsBefore.length);
     const [conversation] = await db
       .select({ lastSeq: conversations.lastSeq })
       .from(conversations)

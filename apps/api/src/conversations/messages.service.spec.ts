@@ -923,7 +923,7 @@ describe('MessagesService', () => {
       expect(queries).toHaveLength(3);
     });
 
-    it('rejects typing in a thread whose root is missing, foreign, deleted, system or a reply', async () => {
+    it('rejects typing when the thread root query finds no row', async () => {
       const messages = service([[conversation], [{ userId: other }], []]);
 
       expect(await messages.checkTypingAccess(me, conversationId, 'm-2')).toBe(
