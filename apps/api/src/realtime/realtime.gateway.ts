@@ -175,14 +175,15 @@ export class RealtimeGateway
     // subscription was lost or a delayed leave arrived. Only the conversation
     // room is used for other kinds: a socket removed from the room meanwhile
     // must not get the event through its user room. The kind comes from the
-    // save itself, so delivery never waits for another database read.
-    const rooms = [chatRoom(result.message.conversationId)];
-    if (result.conversationKind === 'self') {
-      rooms.push(userRoom(socket.data.userId));
-    }
-    // Socket.IO sends to the union of the rooms, so a socket in both gets
-    // one copy.
-    socket.to(rooms).emit('message:new', result.message);
+    // save itself, so delivery never waits for another database read. The
+    // sending socket is excluded: it gets the message in the ack. RealtimeRooms
+    // also personalizes a retried message with reactions per recipient.
+    this.rooms.emitNewMessage(result.message.conversationId, result.message, {
+      selfUserId:
+        result.conversationKind === 'self' ? socket.data.userId : undefined,
+      excludeSocketId: socket.id,
+      reactionUsersByEmoji: result.reactionUsersByEmoji,
+    });
     return { ok: true, message: result.message };
   }
 

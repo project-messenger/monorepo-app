@@ -155,6 +155,41 @@ export const MessageKindSchema = z.enum(["user", "system", "integration"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /**
+ * The fixed palette of message reactions (KAN-151, ADR-0028). Shared by the
+ * API and the frontend: the server accepts no emoji outside this list, and
+ * reactions in `Message.reactions` are ordered as here.
+ */
+export const MESSAGE_REACTION_EMOJIS = [
+  "👍",
+  "❤️",
+  "😂",
+  "🎉",
+  "👀",
+  "✅",
+] as const;
+
+export const MessageReactionEmojiSchema = z
+  .enum(MESSAGE_REACTION_EMOJIS)
+  .meta({ id: "MessageReactionEmoji" });
+export type MessageReactionEmoji = z.infer<
+  typeof MessageReactionEmojiSchema
+>;
+
+/**
+ * Reactions of one emoji on a message: how many users chose it and whether
+ * the current user is among them. Only emojis with a count above zero are
+ * present in `Message.reactions`, in palette order.
+ */
+export const MessageReactionSchema = z
+  .object({
+    emoji: MessageReactionEmojiSchema,
+    count: z.number().int().min(1),
+    reactedByMe: z.boolean(),
+  })
+  .meta({ id: "MessageReaction" });
+export type MessageReaction = z.infer<typeof MessageReactionSchema>;
+
+/**
  * The original message a saved copy came from (KAN-108). A reference only:
  * it grants no access to the source; the saved text stays readable when the
  * source is no longer accessible.
@@ -204,6 +239,14 @@ export const MessageSchema = z
      * messages have an empty list. Parse `<@userId>` tokens from `text`.
      */
     mentions: z.array(MessageMentionSchema),
+    /**
+     * Current reactions of a live user message aggregated by emoji, in the
+     * fixed palette order (KAN-151). `count` is the number of users and
+     * `reactedByMe` is true when the current user has this reaction. Empty
+     * for a message without reactions, and always `[]` for `system`,
+     * `integration` and deleted messages.
+     */
+    reactions: z.array(MessageReactionSchema),
     /** The source of a saved copy; `null` for an ordinary message. */
     savedFrom: SavedFromSchema.nullable(),
     /** When the message was last edited; `null` if it was never edited. */

@@ -50,6 +50,7 @@ function message(overrides: Partial<Message> = {}): Message {
     userId: null,
     text: 'text',
     mentions: [],
+    reactions: [],
     savedFrom: null,
     editedAt: null,
     deletedAt: null,

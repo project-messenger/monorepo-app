@@ -9,6 +9,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import {
@@ -42,6 +43,7 @@ import {
   MarkConversationReadRequestSchema,
   MessageHistoryQuerySchema,
   MessagePageSchema,
+  MessageReactionRequestSchema,
   MessageSchema,
   OpenDirectMessageRequestSchema,
   SelfChatSchema,
@@ -51,6 +53,7 @@ import {
   type MarkConversationReadRequest,
   type MessageHistoryQuery,
   type MessagePage,
+  type MessageReactionRequest,
   type OpenDirectMessageRequest,
   type SelfChat,
 } from './conversations.schema.js';
@@ -280,6 +283,84 @@ export class ConversationsController {
     @Param('messageId', { schema: MessageIdSchema }) messageId: string,
   ): Promise<Message> {
     return this.messages.remove(user.id, id, messageId);
+  }
+
+  @Put('conversations/:id/messages/:messageId/reactions')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: MessageSchema,
+    description:
+      'The current user’s reaction was added to a live user message (KAN-151). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: \`emoji\` is not one of the fixed palette values (\`validation_failed\`, path \`emoji\`).`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation or the current user may not read it (including a closed channel the user is not in, or a foreign conversation); or no such message in it. One answer for all.',
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The message is system, integration or deleted: only a live user message can have reactions (`errorCode: message_not_reactable`).',
+  })
+  addMessageReaction(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+    @Body({ schema: MessageReactionRequestSchema })
+    body: MessageReactionRequest,
+  ): Promise<Message> {
+    return this.messages.addReaction(user.id, id, messageId, body.emoji);
+  }
+
+  @Delete('conversations/:id/messages/:messageId/reactions')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: MessageSchema,
+    description:
+      'The current user’s own reaction was removed from a live user message (KAN-151). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_REQUEST} ${BAD_ID} Also: \`emoji\` is not one of the fixed palette values (\`validation_failed\`, path \`emoji\`).`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation or the current user may not read it (including a closed channel the user is not in, or a foreign conversation); or no such message in it. One answer for all.',
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The message is system, integration or deleted: only a live user message can have reactions (`errorCode: message_not_reactable`).',
+  })
+  removeMessageReaction(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+    @Body({ schema: MessageReactionRequestSchema })
+    body: MessageReactionRequest,
+  ): Promise<Message> {
+    return this.messages.removeReaction(user.id, id, messageId, body.emoji);
   }
 
   @Get('conversations/:id/messages/:messageId/replies')

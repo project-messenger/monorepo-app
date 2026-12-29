@@ -39,6 +39,7 @@ const message: Message = {
   kind: "user",
   userId: USER_ID,
   mentions: [],
+  reactions: [],
   savedFrom: null,
   editedAt: null,
   deletedAt: null,

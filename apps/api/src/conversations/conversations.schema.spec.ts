@@ -1,4 +1,6 @@
 import {
+  MESSAGE_REACTION_EMOJIS,
+  MessageReactionSchema,
   MessageSchema,
   SendMessagePayloadSchema,
   SeqSchema,
@@ -8,6 +10,7 @@ import {
   CreateGroupRequestSchema,
   EditMessageRequestSchema,
   MessageHistoryQuerySchema,
+  MessageReactionRequestSchema,
   UpdateGroupRequestSchema,
 } from './conversations.schema.js';
 
@@ -199,6 +202,65 @@ describe('EditMessageRequestSchema', () => {
   });
 });
 
+describe('MessageReactionRequestSchema', () => {
+  it.each(MESSAGE_REACTION_EMOJIS)('accepts palette emoji %s', (emoji) => {
+    expect(MessageReactionRequestSchema.parse({ emoji })).toEqual({ emoji });
+  });
+
+  it.each(['🔥', '👍🏽', 'like', '', 1])(
+    'refuses an emoji outside the fixed palette: %s',
+    (emoji) => {
+      expect(MessageReactionRequestSchema.safeParse({ emoji }).success).toBe(
+        false,
+      );
+    },
+  );
+
+  it('requires the emoji field', () => {
+    expect(MessageReactionRequestSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('MessageReactionSchema', () => {
+  it('accepts an aggregate with a positive count', () => {
+    expect(
+      MessageReactionSchema.parse({
+        emoji: MESSAGE_REACTION_EMOJIS[0],
+        count: 1,
+        reactedByMe: true,
+      }),
+    ).toEqual({
+      emoji: MESSAGE_REACTION_EMOJIS[0],
+      count: 1,
+      reactedByMe: true,
+    });
+  });
+
+  it.each([
+    ['zero count', 0],
+    ['fractional count', 1.5],
+    ['negative count', -1],
+  ])('refuses %s', (_, count) => {
+    expect(
+      MessageReactionSchema.safeParse({
+        emoji: MESSAGE_REACTION_EMOJIS[0],
+        count,
+        reactedByMe: false,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('refuses an emoji outside the fixed palette', () => {
+    expect(
+      MessageReactionSchema.safeParse({
+        emoji: '🔥',
+        count: 1,
+        reactedByMe: false,
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe('MessageSchema', () => {
   const message = {
     id: '1',
@@ -210,6 +272,7 @@ describe('MessageSchema', () => {
     userId: conversationId.toLowerCase(),
     text: 'Hi',
     mentions: [],
+    reactions: [],
     savedFrom: null,
     editedAt: null,
     deletedAt: null,
@@ -227,6 +290,7 @@ describe('MessageSchema', () => {
       'deletedAt',
       'parentId',
       'mentions',
+      'reactions',
       'replyCount',
       'lastReplyAt',
       'replyParticipantIds',

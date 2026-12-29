@@ -1,5 +1,6 @@
 import {
   ConversationReadStateSchema as SocketConversationReadStateSchema,
+  MessageReactionEmojiSchema,
   MessageSchema as SocketMessageSchema,
   MessageTextSchema,
   SeqSchema,
@@ -265,6 +266,19 @@ export const EditMessageRequestSchema = z
   })
   .meta({ id: 'EditMessageRequest' });
 export type EditMessageRequest = z.infer<typeof EditMessageRequestSchema>;
+
+/**
+ * A reaction to add or remove (KAN-151). The emoji is one of the fixed
+ * palette values from `@app/shared`; anything else fails validation.
+ */
+export const MessageReactionRequestSchema = z
+  .object({
+    emoji: MessageReactionEmojiSchema,
+  })
+  .meta({ id: 'MessageReactionRequest' });
+export type MessageReactionRequest = z.infer<
+  typeof MessageReactionRequestSchema
+>;
 
 /** The largest page of history. */
 export const MESSAGE_PAGE_MAX = 100;

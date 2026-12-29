@@ -42,19 +42,28 @@ describe('RealtimeGateway', () => {
   function fakeServer() {
     const disconnectSockets = vi.fn();
     const disconnectLocalSockets = vi.fn();
+    const broadcast = {
+      disconnectSockets,
+      emit: vi.fn(),
+      except: vi.fn(),
+      fetchSockets: vi.fn(() => Promise.resolve([])),
+    };
+    broadcast.except.mockImplementation(() => broadcast);
     const fake = {
       middleware: undefined as
         ((socket: AppSocket, next: (err?: Error) => void) => void) | undefined,
       use: vi.fn((fn: typeof fake.middleware) => {
         fake.middleware = fn;
       }),
-      in: vi.fn(() => ({ disconnectSockets })),
+      in: vi.fn(() => broadcast),
+      to: vi.fn(() => broadcast),
       /** This instance only, without Redis. */
       local: {
         in: vi.fn(() => ({ disconnectSockets: disconnectLocalSockets })),
       },
       disconnectSockets,
       disconnectLocalSockets,
+      broadcast,
     };
     return fake;
   }
@@ -510,11 +519,15 @@ describe('RealtimeGateway', () => {
       expect(ack).toEqual({ ok: true, message });
       expect(sendWithKind).toHaveBeenCalledWith('user-1', payload);
       expect(sendWithKind).toHaveBeenCalledTimes(1);
-      expect(socket.to).toHaveBeenCalledWith([
+      expect(server.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
         'user:user-1',
       ]);
-      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith(
+        'message:new',
+        message,
+      );
     });
 
     it('sends a reply in the same conversation room with its parentId', async () => {
@@ -534,10 +547,11 @@ describe('RealtimeGateway', () => {
 
       expect(ack).toEqual({ ok: true, message: reply });
       expect(sendWithKind).toHaveBeenCalledWith('user-1', replyPayload);
-      expect(socket.to).toHaveBeenCalledWith([
+      expect(server.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
       ]);
-      expect(socket.emit).toHaveBeenCalledWith('message:new', reply);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith('message:new', reply);
     });
 
     it('sends a message of another conversation kind only to the conversation room', async () => {
@@ -554,10 +568,14 @@ describe('RealtimeGateway', () => {
       );
 
       expect(ack).toEqual({ ok: true, message });
-      expect(socket.to).toHaveBeenCalledWith([
+      expect(server.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
       ]);
-      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith(
+        'message:new',
+        message,
+      );
     });
 
     it('uses the conversation room alone when the kind could not be read', async () => {
@@ -574,10 +592,47 @@ describe('RealtimeGateway', () => {
       );
 
       expect(ack).toEqual({ ok: true, message });
-      expect(socket.to).toHaveBeenCalledWith([
+      expect(server.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
       ]);
-      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith(
+        'message:new',
+        message,
+      );
+    });
+
+    it('passes retry reactions to RealtimeRooms for per-recipient message:new', async () => {
+      const socket = await connected();
+      const reactionUsersByEmoji = new Map([['👍', new Set(['user-2'])]]);
+      const retried = {
+        ...message,
+        reactions: [{ emoji: '👍', count: 1, reactedByMe: false }],
+      };
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message: retried,
+        conversationKind: 'dm',
+        reactionUsersByEmoji,
+      });
+      const emitNewMessage = vi.spyOn(rooms, 'emitNewMessage');
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: true, message: retried });
+      expect(emitNewMessage).toHaveBeenCalledWith(
+        retried.conversationId,
+        retried,
+        {
+          selfUserId: undefined,
+          excludeSocketId: socket.id,
+          reactionUsersByEmoji,
+        },
+      );
+      expect(server.to).not.toHaveBeenCalled();
     });
 
     it('refuses a payload that does not match the schema', async () => {
