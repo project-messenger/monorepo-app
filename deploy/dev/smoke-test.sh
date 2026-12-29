@@ -149,7 +149,7 @@ query='(count(up == 1) == 6) / 6
   and on() pg_stat_statements_seconds_total and on() pg_locks_count and on() redis_memory_used_bytes
   and on() messenger_container_restarts_total{service="api"} and on() node_cpu_seconds_total
   and on() (node_network_receive_bytes_total{device="test0"} == 123)
-  unless on() pg_stat_statements_seconds_total{query!=""}'
+  unless on() pg_stat_statements_query_id{query!=""}'
 for attempt in {1..35}; do
   snapshot=$(date +%s)
   if metrics "$query" "$snapshot"; then break; fi

@@ -19,6 +19,19 @@ describe('ApplicationLogger', () => {
     expect(lines).not.toMatch(/SELECT|private/);
   });
 
+  it.each([
+    'message:new local delivery failed',
+    'message:new remote delivery failed',
+    'message:updated local delivery failed',
+    'message:updated remote delivery failed',
+  ])('keeps only the delivery diagnostic: %s', (diagnostic) => {
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    new ApplicationLogger().warn(`${diagnostic}: private`, 'RealtimeRooms');
+    const line = String(output.mock.calls[0]?.[0]);
+    expect(JSON.parse(line).message).toBe(diagnostic);
+    expect(line).not.toContain('private');
+  });
+
   it('keeps concurrent operations apart and never prints untrusted error details', async () => {
     const logger = new ApplicationLogger();
     const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);

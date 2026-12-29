@@ -43,6 +43,10 @@ const diagnostics = [
   'Could not refresh read state',
   'message:send failed',
   'message:sync failed',
+  'message:new local delivery failed',
+  'message:new remote delivery failed',
+  'message:updated local delivery failed',
+  'message:updated remote delivery failed',
   'typing:set failed',
   'Nest application successfully started',
 ];
