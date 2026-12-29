@@ -1,6 +1,7 @@
 /** Run only against the temporary smoke stack. Emit promtool fixtures on stdout. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { dashboards as expectedDashboards } from './dashboards.mts';
 
 const [, , scratch, port, requestId] = process.argv;
 function grafana(path: string, ...args: string[]) {
@@ -13,10 +14,10 @@ function grafana(path: string, ...args: string[]) {
 
 let apiErrorPercentage: string | undefined;
 const dashboards = new Map<string, Set<number>>();
-for (const name of ['overview', 'application', 'resources', 'databases', 'diagnostics']) {
-  const uid = 'messenger-dev-' + name;
+for (const [name, { uid, panels }] of Object.entries(expectedDashboards)) {
   const { dashboard, meta } = grafana('dashboards/uid/' + uid);
   assert.equal(meta.provisioned, true);
+  assert.equal(dashboard.panels.length, panels.length, uid);
   const ids = new Set<number>();
   dashboards.set(uid, ids);
   for (const panel of dashboard.panels) {

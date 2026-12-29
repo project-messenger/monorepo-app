@@ -117,7 +117,7 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
 ```
 
 [Bootstrap](./dev/bootstrap.sh) создаёт окружение с паролем PostgreSQL, секрет Grafana и htpasswd Mailpit,
-применяет миграции, запускает стек и проверяет API/почту/Socket.IO.
+применяет миграции, собирает дашборды Grafana, запускает стек и проверяет API/почту/Socket.IO.
 Публичный ключ deploy — необязательный второй аргумент; готовый htpasswd — необязательный третий.
 Без готового htpasswd логин Mailpit — `dev`, пароль хранится в `/etc/messenger-dev/mail-access`.
 Пароль Grafana — в `/etc/messenger-dev/grafana-admin-password`, логин — `admin`.
@@ -158,7 +158,7 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
 по `run_number`; образ получает SHA-тег и фиксируется по digest с проверкой revision label.
 Существующие SHA-теги не пересобираются; не удаляйте нужные для отката образы.
 
-Порядок доставки: `flock` → проверка SHA/образа/файлов → PostgreSQL/Redis → миграции → Compose →
+Порядок доставки: `flock` → проверка SHA/образа/файлов → PostgreSQL/Redis → миграции → сборка дашбордов → Compose →
 `nginx -t`/reload → внешний HTTPS `/api/ready` и совпадение образа API. Watermark запрещает старые версии даже после
 ошибки миграции. Неудачный health не запускает автоматический откат. Только транспортные ошибки SSH
 (код 255) повторяются до пяти раз; отказ удалённой команды или записи локального результата завершает workflow
@@ -167,7 +167,7 @@ sudo bash deploy/dev/bootstrap.sh messenger-api:COMMIT_SHA /home/admin/slack-dev
 Если публикация образа не удалась, повторите запуск workflow вручную с main.
 Если SHA и digest совпадают с последним успешным деплоем, команда проверяет состояние всех постоянных
 сервисов Compose, внешний readiness и фактический образ API.
-При успехе миграции, Compose up и reload Nginx пропускаются (`UNCHANGED_SHA`);
+При успехе миграции, сборка дашбордов, Compose up и reload Nginx пропускаются (`UNCHANGED_SHA`);
 при отказе выполняется обычное применение для восстановления стенда.
 Мигратор ограничивает ожидание блокировки SQL десятью секундами, каждый SQL-запрос — 120 секундами
 (серверные `lock_timeout` и `statement_timeout`, только для его соединений). Отказ завершает контейнер
@@ -513,15 +513,21 @@ Prometheus опрашивает `http://api:9091/metrics` (переменная 
 ### Дашборды и предупреждения Grafana
 
 Перед первой доставкой сохраните резервную копию `grafana_data` с БД Grafana при остановленной записи.
-Проверьте, что UID из [дашбордов](./dev/monitoring/dashboards/) и [правил](./dev/monitoring/alerting/rules.yml)
+Проверьте, что UID из [дашбордов](./dev/dashboards.mts) и [правил](./dev/monitoring/alerting/rules.yml)
 не заняты ручными объектами. В Alerting → Contact points проверьте наличие встроенного получателя
 `empty` без интеграций (в API `/grafana/api/alertmanager/grafana/config/api/v1/alerts` это
 `{"name":"empty"}` в `alertmanager_config.receivers`). При несовпадении приостановите обновление.
 Grafana проверяет получателя при запуске. Все шесть правил используют его напрямую, общая политика
 не меняется. SMTP и Mailpit для мониторинга не нужны.
 
-[Провайдер](./dev/monitoring/dashboards.yml) загружает пять JSON из Git в папку **Messenger · Dev**.
-Файлы монтируются только для чтения. Проверка изменений дашбордов идёт каждые 30 секунд.
+После успешных миграций контейнер `migrate` собирает пять JSON из [описаний панелей](./dev/dashboards.mts)
+в том `grafana_dashboards`. При откате дашборды собираются из выбранной версии. Grafana читает этот том
+в режиме только для чтения. [Провайдер](./dev/monitoring/dashboards.yml) проверяет файлы каждые 30 секунд
+и загружает их в папку **Messenger · Dev**. Ручные дашборды остаются в `grafana_data`.
+
+Для локального просмотра JSON из корня репозитория выполните `node deploy/dev/dashboards.mts /tmp/messenger-dashboards`
+с Node.js 24. Изменения вносите в TypeScript. Сгенерированные файлы в Git не добавляйте.
+
 Правила загружаются при старте Grafana. После доставки проверьте старые ручные дашборды, вход
 участника организации через GitHub и отказ постороннему. Сверьте пять новых UID, доступ Viewer
 к панелям и журналу, переход по Request ID, привязки правил и отсутствие ошибок вычисления.

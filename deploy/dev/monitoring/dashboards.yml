@@ -7,4 +7,4 @@ providers:
     allowUiUpdates: false
     updateIntervalSeconds: 30
     options:
-      path: /etc/grafana/messenger
+      path: /etc/grafana/messenger/dashboards

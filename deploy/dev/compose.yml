@@ -118,9 +118,12 @@ services:
     image: "${API_IMAGE:?required}"
     profiles: [tools]
     environment: *api-environment
-    command: [node, /app/migrate.mjs]
+    command: [sh, -ec, "node /app/migrate.mjs && node /app/dashboards.mts /home/node/dashboards"]
     volumes:
       - ./migrate.mjs:/app/migrate.mjs:ro
+      - ./dashboards.mts:/app/dashboards.mts:ro
+      # Docker initializes the volume with the image's unprivileged node user as owner.
+      - grafana_dashboards:/home/node
       - ../../apps/api/migrations:/app/migrations:ro
     networks: [backend]
     logging: *service-logging
@@ -258,7 +261,7 @@ services:
     volumes:
       - grafana_data:/var/lib/grafana
       - ./monitoring/dashboards.yml:/etc/grafana/provisioning/dashboards/messenger.yml:ro
-      - ./monitoring/dashboards:/etc/grafana/messenger:ro
+      - grafana_dashboards:/etc/grafana/messenger:ro
       - ./monitoring/alerting:/etc/grafana/provisioning/alerting:ro
       - ./monitoring/datasources.yml:/etc/grafana/provisioning/datasources/loki.yml:ro
       - type: bind
@@ -330,3 +333,4 @@ volumes:
   loki_data:
   alloy_data:
   grafana_data:
+  grafana_dashboards:
