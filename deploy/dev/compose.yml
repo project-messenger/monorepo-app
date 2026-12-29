@@ -76,6 +76,7 @@ services:
         required: false
     environment: &api-environment
       PORT: 3001
+      METRICS_PORT: 9091
       CORS_ORIGIN: ${CORS_ORIGIN:?Set CORS_ORIGIN}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
@@ -92,7 +93,7 @@ services:
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_SECURE: ${SMTP_SECURE:-false}
       MAIL_FROM: ${MAIL_FROM:-Messenger <noreply@messenger.test>}
-    networks: [backend, edge]
+    networks: [backend, edge, monitoring]
     depends_on:
       postgres:
         condition: service_healthy

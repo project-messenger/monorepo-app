@@ -426,7 +426,7 @@ systemctl list-timers snap.certbot.renew.timer
 окончания текущего деплоя. Зафиксируйте SHA и digest для отката, сохраните резервные копии БД и данных
 Grafana (включая OAuth и ручные дашборды). Проверьте `free -h`, `df -h /`, `docker stats --no-stream`,
 `docker info --format '{{.Driver}} {{.DockerRootDir}}'`. Ожидается корень Docker `/var/lib/docker`.
-Новые контейнеры ограничены суммарно 896 МиБ RAM. Prometheus собирает данные раз в 30 с,
+Новые контейнеры ограничены суммарно 896 МиБ RAM. Prometheus опрашивает API каждые 15 с, остальные цели каждые 30 с,
 удаляет старые блоки по достижении 7 дней или 1 ГБ. Для WAL, активного блока и уплотнения нужен запас.
 
 Только на VDS применяется [host.yml](./dev/monitoring/host.yml). Node Exporter видит файловую систему
@@ -465,7 +465,7 @@ systemctl start messenger-metrics.service
 ```
 
 После подготовки снимите паузу в согласованное окно и проверьте штатную доставку, /api/ready, OAuth,
-старые панели и логи. В Grafana → Explore → Prometheus проверьте пять целей up=1,
+старые панели и логи. В Grafana → Explore → Prometheus проверьте шесть целей up=1,
 pg_up=redis_up=1 и pg_exporter_last_scrape_error=0, метрики CPU, диска, сети и памяти по сервисам.
 Проверьте `node_filesystem_avail_bytes{mountpoint="/"}`, `node_memory_SwapFree_bytes`,
 `container_fs_reads_bytes_total`, `container_network_receive_bytes_total`, `pg_stat_activity_count`,
@@ -493,6 +493,22 @@ pg_up=redis_up=1 и pg_exporter_last_scrape_error=0, метрики CPU, дис�
 
 При пересоздании контейнера его счётчик начинается заново с новым идентификатором.
 Статистика SQL агрегирована по ID. В Grafana нет текста запроса и значений параметров.
+
+### Метрики приложения
+
+В [Compose](./dev/compose.yml) API подключён к внутренней сети `monitoring`.
+Prometheus опрашивает `http://api:9091/metrics` (переменная `METRICS_PORT`). При смене порта
+обновите также [цель api](./dev/monitoring/prometheus.yml). Не публикуйте порт на хосте.
+В Grafana → Explore → Prometheus проверьте `up{job="api"} == 1`, затем
+`http_requests_total{route="/api/health"}` и `websocket_connections_active`.
+После отправки сообщения появятся серии `websocket_events_total{event="message:send"}`.
+Счётчики сбрасываются при перезапуске процесса. Для частоты используйте `rate`, например
+`sum by (method, route) (rate(http_requests_total{status_class="5xx"}[5m]))`.
+
+В access log Nginx первое поле — сгенерированный `$request_id`. Во всех location API
+перезаписывайте входящий `X-Request-ID`, поскольку API доверяет прокси. Сравните идентификатор
+в заголовках ответа и JSON-логах API. В Loki ищите его по тексту среди сервисов `nginx` и `api`.
+Не добавляйте `requestId` в индексируемые метки.
 
 ## Логи и внешние уведомления
 

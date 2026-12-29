@@ -86,8 +86,15 @@ health() {
 }
 test "$(health)" = '{"status":"ok"}'
 headers=$(curl --fail --silent --show-error --cacert "$scratch/tls/fullchain.pem" \
-  -H 'Origin: http://localhost:3000' -D - -o /dev/null \
+  -H 'Origin: http://localhost:3000' -H 'X-Request-ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' -D - -o /dev/null \
   "https://localhost:$https_port/api/health")
+request_id=$(printf '%s\n' "$headers" | awk 'tolower($1) == "x-request-id:" {print $2}' | tr -d '\r')
+[[ "$request_id" =~ ^[0-9a-f]{32}$ && "$request_id" != aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ]]
+[[ "$(stack logs nginx)" == *"$request_id GET /api/health 200"* ]]
+[[ "$(stack logs api)" == *"\"requestId\":\"$request_id\""* ]]
+test "$(curl --silent --show-error --cacert "$scratch/tls/fullchain.pem" -o /dev/null -w '%{http_code}' \
+  "https://localhost:$https_port/metrics")" = 404
+echo 'PASS: Nginx and API share a generated request ID, metrics are internal'
 # HTTP header names are case-insensitive; require the exact allowed origin.
 printf '%s\n' "$headers" | grep -Eiq '^access-control-allow-origin: http://localhost:3000[[:space:]]*$'
 headers=$(curl --silent --show-error -D - -o /dev/null "http://localhost:$http_port/api/health")
@@ -136,7 +143,9 @@ metrics() {
       const response=JSON.parse(raw);
       if(response.status!=="success" || response.data.result[0]?.value[1]!=="1") process.exit(1)'
 }
-query='(count(up == 1) == 5) / 5 and on() (pg_up == 1) and on() (redis_up == 1)
+query='(count(up == 1) == 6) / 6
+  and on() http_requests_total{job="api",route="/api/health",status_class="2xx"}
+  and on() websocket_connections_active{job="api"} and on() (pg_up == 1) and on() (redis_up == 1)
   and on() pg_stat_statements_seconds_total and on() pg_locks_count and on() redis_memory_used_bytes
   and on() messenger_container_restarts_total{service="api"} and on() node_cpu_seconds_total
   and on() (node_network_receive_bytes_total{device="test0"} == 123)

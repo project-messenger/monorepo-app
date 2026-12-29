@@ -5,7 +5,10 @@ import {
   type SendMessageAck,
   type SyncMessagesAck,
 } from '@app/shared';
-import { Logger, type OnModuleDestroy } from '@nestjs/common';
+import { MetricsService } from '../monitoring/metrics.service.js';
+import { operations } from '../monitoring/request-context.js';
+import { WebSocketMetricsInterceptor } from '../monitoring/websocket-monitoring.js';
+import { UseInterceptors, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { WsAuthenticator } from '@nestjs/authentication';
 import {
   ConnectedSocket,
@@ -54,6 +57,7 @@ export const RETRY_CHECK_MS = 60_000;
 // Only the `websocket` transport: long-polling needs sticky sessions with
 // several instances (https://socket.io/docs/v4/using-multiple-nodes/), so the
 // client connects with `transports: ['websocket']` (ADR-0018).
+@UseInterceptors(WebSocketMetricsInterceptor)
 @WebSocketGateway({ transports: ['websocket'] })
 export class RealtimeGateway
   implements
@@ -87,6 +91,7 @@ export class RealtimeGateway
     private readonly conversations: ConversationsService,
     private readonly channels: ChannelsService,
     private readonly messages: MessagesService,
+    private readonly metrics: MetricsService,
   ) {}
 
   afterInit(server: AppServer): void {
@@ -101,6 +106,7 @@ export class RealtimeGateway
           socket.data = result.data;
           next();
         } else {
+          this.metrics.handshakeErrors.inc({ reason: result.error });
           next(new Error(result.error));
         }
       });
@@ -124,6 +130,8 @@ export class RealtimeGateway
   }
 
   async handleConnection(socket: AppSocket): Promise<void> {
+    this.metrics.connections.inc();
+    this.metrics.sockets.inc();
     // Set before the first `await`: events may come right after this call.
     const ready = this.joinRooms(socket);
     this.ready.set(socket.id, ready);
@@ -142,6 +150,8 @@ export class RealtimeGateway
     this.clearTimer(socket.id);
     this.clearProjectRoomTimer(socket.id);
     this.ready.delete(socket.id);
+    this.metrics.disconnections.inc();
+    this.metrics.sockets.dec();
   }
 
   /**
@@ -222,7 +232,12 @@ export class RealtimeGateway
   ): Promise<void> {
     await this.ready.get(socket.id);
     const payload = TypingSetPayloadSchema.safeParse(body);
-    if (!payload.success) return;
+    // No ack: record the outcome in the current event's context.
+    const operation = operations.getStore();
+    if (!payload.success) {
+      if (operation) operation.result = 'rejected';
+      return;
+    }
     const parentId = payload.data.parentId ?? null;
     let allowed: boolean;
     try {
@@ -232,10 +247,14 @@ export class RealtimeGateway
         parentId,
       );
     } catch (err) {
+      if (operation) operation.result = 'error';
       this.logger.warn(`typing:set failed: ${describeDatabaseError(err)}`);
       return;
     }
-    if (!allowed) return;
+    if (!allowed) {
+      if (operation) operation.result = 'rejected';
+      return;
+    }
     socket.to(chatRoom(payload.data.conversationId)).emit('typing:changed', {
       conversationId: payload.data.conversationId,
       userId: socket.data.userId,
