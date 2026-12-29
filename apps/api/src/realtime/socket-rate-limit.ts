@@ -55,8 +55,17 @@ export class TokenBucket {
     }
     return {
       allowed: false,
-      retryAfterMs: this.options.refillIntervalMs - this.creditMs,
+      retryAfterMs:
+        Math.max(0, this.updatedAt - now) +
+        this.options.refillIntervalMs -
+        this.creditMs,
     };
+  }
+
+  /** Whether all `capacity` tokens are already available at `now`. */
+  isFull(now = Date.now()): boolean {
+    const maxCreditMs = this.options.capacity * this.options.refillIntervalMs;
+    return this.creditMs + Math.max(0, now - this.updatedAt) >= maxCreditMs;
   }
 }
 
@@ -75,6 +84,7 @@ export const TYPING_RATE_LIMIT: TokenBucketOptions = {
 /**
  * Upper bound on conversation buckets kept for one socket. A client can send
  * any UUID as `conversationId`, so without a cap it could grow the map until
- * disconnect. Events for new conversations beyond the cap are dropped.
+ * disconnect. Fully refilled buckets are evicted to make room; events for new
+ * conversations beyond the cap are dropped.
  */
 export const MAX_TYPING_BUCKETS_PER_SOCKET = 100;

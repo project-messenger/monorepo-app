@@ -321,7 +321,14 @@ export class RealtimeGateway
     let bucket = buckets.get(conversationId);
     if (!bucket) {
       if (buckets.size >= MAX_TYPING_BUCKETS_PER_SOCKET) {
-        return null;
+        for (const [id, candidate] of buckets) {
+          if (candidate.isFull(now)) {
+            buckets.delete(id);
+          }
+        }
+        if (buckets.size >= MAX_TYPING_BUCKETS_PER_SOCKET) {
+          return null;
+        }
       }
       bucket = new TokenBucket(TYPING_RATE_LIMIT, now);
       buckets.set(conversationId, bucket);

@@ -577,12 +577,13 @@ buckets. Both checks run after schema validation, so an invalid payload spends n
 
 - **`message:send`:** per socket, shared by all conversations: capacity 10, then 1 token per 1000 ms. Checked before
   `MessagesService.sendWithKind`; over the limit the gateway answers `{ ok: false, error: 'rate_limited', retryAfterMs }`
-  without saving or broadcasting. `retryAfterMs` is a positive whole number of milliseconds until the next token.
+  without saving or broadcasting. `retryAfterMs` is a positive whole number of milliseconds until the next token,
+  including any wait if the system clock moved backwards.
   `SendMessageAck` gains `SendMessageError` (`MessageError` codes + `rate_limited`) and the optional `retryAfterMs`
   field (required by the schema only for `rate_limited`); `message:sync` keeps `MessageError`. Repeating the same
   `clientId` after `retryAfterMs` goes through the usual idempotency and returns the saved message or saves once.
 - **`typing:set`:** per socket and conversation (main feed and threads share one bucket), capacity 2, then 1 token
   per 2000 ms. Checked before `MessagesService.checkTypingAccess`; over the limit the event is dropped silently (no
   ack, no `typing:changed`, no database query). A socket keeps at most `MAX_TYPING_BUCKETS_PER_SOCKET` (100)
-  conversation buckets: events for a new conversation beyond the cap are dropped silently, while existing buckets
-  keep their limits.
+  conversation buckets: at the cap, buckets whose credit has fully refilled are evicted first; if all buckets are
+  still active, events for a new conversation are dropped silently, while existing buckets keep their limits.

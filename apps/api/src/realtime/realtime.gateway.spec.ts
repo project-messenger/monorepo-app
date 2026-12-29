@@ -805,7 +805,7 @@ describe('RealtimeGateway', () => {
       expect(sendWithKind).toHaveBeenCalledTimes(11);
     });
 
-    it('starts a fresh message limit after reconnect and drops it on destroy', async () => {
+    it('drops the message limit when the socket disconnects', async () => {
       const socket = await connected();
       sendWithKind.mockResolvedValue({
         ok: true,
@@ -824,6 +824,30 @@ describe('RealtimeGateway', () => {
       });
 
       gateway.handleDisconnect(socket as unknown as AppSocket);
+
+      expect(
+        await gateway.sendMessage(socket as unknown as AppSocket, payload),
+      ).toEqual({ ok: true, message });
+    });
+
+    it('drops message limits when the module is destroyed', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      for (let i = 0; i < 10; i += 1) {
+        await gateway.sendMessage(socket as unknown as AppSocket, payload);
+      }
+      expect(
+        await gateway.sendMessage(socket as unknown as AppSocket, payload),
+      ).toEqual({
+        ok: false,
+        error: 'rate_limited',
+        retryAfterMs: 1_000,
+      });
+
       gateway.onModuleDestroy();
 
       expect(
@@ -1022,6 +1046,49 @@ describe('RealtimeGateway', () => {
       expect(checkTypingAccess).toHaveBeenCalledTimes(
         MAX_TYPING_BUCKETS_PER_SOCKET + 1,
       );
+    });
+
+    it('evicts fully refilled typing buckets to admit new conversations', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const conversationId = (index: number) =>
+        `6f1c1c3e-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, Map<string, unknown>>;
+      };
+
+      for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
+        await gateway.setTyping(socket as unknown as AppSocket, {
+          ...payload,
+          conversationId: conversationId(i),
+        });
+      }
+
+      // Active buckets still have tokens to refill: the cap keeps blocking.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET,
+      );
+
+      // Once the old buckets are full again, they can be dropped for a new one.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 1,
+      );
+      expect(limits.typingLimits.get(socket.id)?.size).toBe(1);
+      expect(
+        limits.typingLimits
+          .get(socket.id)
+          ?.has(conversationId(MAX_TYPING_BUCKETS_PER_SOCKET)),
+      ).toBe(true);
     });
 
     it('does not create typing buckets when the socket disconnects while waiting for readiness', async () => {

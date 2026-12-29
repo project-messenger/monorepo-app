@@ -64,15 +64,29 @@ describe('TokenBucket', () => {
     expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 1 });
   });
 
-  it('ignores a clock that moved backwards', () => {
+  it('ignores a clock that moved backwards and includes the catch-up wait in retryAfterMs', () => {
     const bucket = new TokenBucket(
       { capacity: 1, refillIntervalMs: 1_000 },
       1_000,
     );
     expect(bucket.take(1_000)).toEqual({ allowed: true });
-    expect(bucket.take(900)).toEqual({ allowed: false, retryAfterMs: 1_000 });
+    // 100 ms until the stored timestamp plus 1000 ms for the next token.
+    expect(bucket.take(900)).toEqual({ allowed: false, retryAfterMs: 1_100 });
     expect(bucket.take(1_999)).toEqual({ allowed: false, retryAfterMs: 1 });
     expect(bucket.take(2_000)).toEqual({ allowed: true });
+  });
+
+  it('reports whether all tokens are available at the given time', () => {
+    const bucket = new TokenBucket(
+      { capacity: 2, refillIntervalMs: 1_000 },
+      10_000,
+    );
+    expect(bucket.isFull(10_000)).toBe(true);
+    bucket.take(10_000);
+    expect(bucket.isFull(10_000)).toBe(false);
+    expect(bucket.isFull(9_000)).toBe(false);
+    expect(bucket.isFull(10_999)).toBe(false);
+    expect(bucket.isFull(11_000)).toBe(true);
   });
 
   it('defines the agreed limits for message:send and typing:set', () => {
