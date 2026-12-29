@@ -64,6 +64,31 @@ describe('TokenBucket', () => {
     expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 1 });
   });
 
+  it('truncates fractional monotonic time to whole milliseconds', () => {
+    const nowSpy = vi.spyOn(performance, 'now');
+    nowSpy.mockReturnValue(1_000.75);
+    const bucket = new TokenBucket({ capacity: 1, refillIntervalMs: 1_000 });
+    expect(bucket.take()).toEqual({ allowed: true });
+
+    nowSpy.mockReturnValue(1_200.25);
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 800 });
+    nowSpy.mockRestore();
+  });
+
+  it('uses monotonic time by default so a system clock rollback does not change the wait', () => {
+    const bucket = new TokenBucket({ capacity: 1, refillIntervalMs: 1_000 });
+    expect(bucket.take()).toEqual({ allowed: true });
+
+    vi.setSystemTime(new Date('2026-12-29T11:59:59Z'));
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 1_000 });
+
+    vi.setSystemTime(new Date('2026-12-29T12:00:10Z'));
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 1_000 });
+
+    vi.advanceTimersByTime(1_000);
+    expect(bucket.take()).toEqual({ allowed: true });
+  });
+
   it('ignores a clock that moved backwards and includes the catch-up wait in retryAfterMs', () => {
     const bucket = new TokenBucket(
       { capacity: 1, refillIntervalMs: 1_000 },

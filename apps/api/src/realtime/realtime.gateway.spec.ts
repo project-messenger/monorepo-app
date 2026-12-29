@@ -1091,6 +1091,75 @@ describe('RealtimeGateway', () => {
       ).toBe(true);
     });
 
+    it('keeps evicted typing limits on monotonic time after a system clock rollback', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const conversationId = (index: number) =>
+        `6f1c1c3e-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, Map<string, unknown>>;
+      };
+
+      for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
+        await gateway.setTyping(socket as unknown as AppSocket, {
+          ...payload,
+          conversationId: conversationId(i),
+        });
+      }
+      await vi.advanceTimersByTimeAsync(2_000);
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 1,
+      );
+      expect(limits.typingLimits.get(socket.id)?.size).toBe(1);
+
+      // The map now holds only the new conversation. Roll the system clock
+      // back before recreating an evicted conversation: it gets its normal
+      // two-event burst, but no credit from the clock change.
+      vi.setSystemTime(now);
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 3,
+      );
+
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 3,
+      );
+
+      // Jumping the wall clock forward does not refill the monotonic bucket.
+      vi.setSystemTime(new Date(now.getTime() + 10_000));
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 3,
+      );
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 4,
+      );
+    });
+
     it('does not create typing buckets when the socket disconnects while waiting for readiness', async () => {
       getSession.mockResolvedValue(sessionEndingIn(HOUR));
       let answer!: (ids: string[]) => void;

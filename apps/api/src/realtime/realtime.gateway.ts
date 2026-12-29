@@ -39,6 +39,7 @@ import {
   MESSAGE_SEND_RATE_LIMIT,
   TYPING_RATE_LIMIT,
   TokenBucket,
+  monotonicNowMs,
   type TokenBucketResult,
 } from './socket-rate-limit.js';
 import type { AppServer, AppSocket } from './socket.types.js';
@@ -299,7 +300,7 @@ export class RealtimeGateway
   }
 
   private takeMessageLimit(socketId: string): TokenBucketResult {
-    const now = Date.now();
+    const now = monotonicNowMs();
     let bucket = this.messageLimits.get(socketId);
     if (!bucket) {
       bucket = new TokenBucket(MESSAGE_SEND_RATE_LIMIT, now);
@@ -312,7 +313,7 @@ export class RealtimeGateway
     socketId: string,
     conversationId: string,
   ): TokenBucketResult | null {
-    const now = Date.now();
+    const now = monotonicNowMs();
     let buckets = this.typingLimits.get(socketId);
     if (!buckets) {
       buckets = new Map();

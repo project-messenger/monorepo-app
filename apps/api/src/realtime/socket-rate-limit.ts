@@ -6,7 +6,8 @@
  *
  * Credit is kept in whole milliseconds (one token costs `refillIntervalMs`
  * of credit) so integer time differences do not lose or gain a millisecond
- * to floating-point rounding.
+ * to floating-point rounding. Time is monotonic (`performance.now()` by
+ * default), so system clock adjustments do not add credit or change the wait.
  */
 export interface TokenBucketOptions {
   readonly capacity: number;
@@ -16,6 +17,11 @@ export interface TokenBucketOptions {
 export type TokenBucketResult =
   { allowed: true } | { allowed: false; retryAfterMs: number };
 
+/** Monotonic time in whole milliseconds; `performance.now()` can be fractional. */
+export function monotonicNowMs(): number {
+  return Math.floor(performance.now());
+}
+
 export class TokenBucket {
   /** Credit left, in milliseconds; one token costs `refillIntervalMs`. */
   private creditMs: number;
@@ -23,7 +29,7 @@ export class TokenBucket {
 
   constructor(
     private readonly options: TokenBucketOptions,
-    now = Date.now(),
+    now = monotonicNowMs(),
   ) {
     if (!Number.isInteger(options.capacity) || options.capacity < 1) {
       throw new Error('Token bucket capacity must be a positive integer');
@@ -40,7 +46,7 @@ export class TokenBucket {
     this.updatedAt = now;
   }
 
-  take(now = Date.now()): TokenBucketResult {
+  take(now = monotonicNowMs()): TokenBucketResult {
     if (now > this.updatedAt) {
       const maxCreditMs = this.options.capacity * this.options.refillIntervalMs;
       this.creditMs = Math.min(
@@ -63,7 +69,7 @@ export class TokenBucket {
   }
 
   /** Whether all `capacity` tokens are already available at `now`. */
-  isFull(now = Date.now()): boolean {
+  isFull(now = monotonicNowMs()): boolean {
     const maxCreditMs = this.options.capacity * this.options.refillIntervalMs;
     return this.creditMs + Math.max(0, now - this.updatedAt) >= maxCreditMs;
   }
