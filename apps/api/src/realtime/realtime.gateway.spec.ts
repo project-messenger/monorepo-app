@@ -1,3 +1,4 @@
+import { MetricsService } from '../monitoring/metrics.service.js';
 import type { MockInstance } from 'vitest';
 import { Logger } from '@nestjs/common';
 import type { WsAuthenticator } from '@nestjs/authentication';
@@ -122,6 +123,7 @@ describe('RealtimeGateway', () => {
       { accessibleIds } as unknown as ConversationsService,
       { leaveChannelRooms } as unknown as ChannelsService,
       { sendWithKind, sync, checkTypingAccess } as unknown as MessagesService,
+      new MetricsService(),
     );
     server = fakeServer();
     gateway.afterInit(server as unknown as AppServer);
