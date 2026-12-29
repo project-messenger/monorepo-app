@@ -257,6 +257,9 @@ services:
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./monitoring/dashboards.yml:/etc/grafana/provisioning/dashboards/messenger.yml:ro
+      - ./monitoring/dashboards:/etc/grafana/messenger:ro
+      - ./monitoring/alerting:/etc/grafana/provisioning/alerting:ro
       - ./monitoring/datasources.yml:/etc/grafana/provisioning/datasources/loki.yml:ro
       - type: bind
         source: ${GRAFANA_ADMIN_PASSWORD_FILE:-/etc/messenger-dev/grafana-admin-password}

@@ -158,6 +158,15 @@ done
 metrics "$query" "$snapshot"
 echo 'PASS: Grafana queries Prometheus, all exporters, host snapshot and SQL statistics without query text'
 
+grafana() {
+  curl --fail --silent --show-error --config "$scratch/grafana-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
+    "https://localhost:$https_port/grafana/api/$1" "${@:2}"
+}
+grafana dashboards/db -H 'Content-Type: application/json' \
+  -d '{"dashboard":{"uid":"manual-probe","title":"Manual probe","panels":[]}}' >/dev/null
+node deploy/dev/dashboard-smoke.mts "$scratch" "$https_port" "$request_id" | stack exec -T prometheus promtool test rules /dev/stdin
+echo 'PASS: dashboard queries, request correlation, panel links, local-only alert thresholds and low traffic'
+
 for dependency in postgres redis; do
   stack stop "$dependency"
   test "$(curl --silent --show-error --max-time 5 --cacert "$scratch/tls/fullchain.pem" \
@@ -278,6 +287,12 @@ test "$(health)" = '{"status":"ok"}'
 bash deploy/dev/monitoring-smoke.sh "$scratch/tls/fullchain.pem" \
   "https://localhost:$https_port" "$scratch/grafana-curl.conf" "$monitor_probe" search-only
 metrics "$query" "$snapshot"
+grafana dashboards/uid/manual-probe | node -e '
+  const result = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (result.meta.provisioned || result.dashboard.title !== "Manual probe") process.exit(1)'
+grafana 'search?tag=messenger-dev' | node -e '
+  if (JSON.parse(require("fs").readFileSync(0, "utf8")).length !== 5) process.exit(1)'
+echo 'PASS: manual dashboard and five provisioned dashboards survive restart'
 echo 'PASS: Prometheus retains the pre-restart snapshot'
 echo 'PASS: Grafana credentials and collected Loki logs survive down/up'
 test "$(curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \

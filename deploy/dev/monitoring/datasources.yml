@@ -9,6 +9,11 @@ datasources:
     editable: false
     jsonData:
       maxLines: 1000
+      derivedFields:
+        - name: requestId
+          matcherRegex: '(?:^|"requestId":"|requestId=)([0-9a-f]{32})'
+          url: '/grafana/d/messenger-dev-diagnostics/requests?from=$${__from}&to=$${__to}&var-requestId=$${__value.raw}'
+          urlDisplayLabel: Связанные записи
   - name: Prometheus
     uid: prometheus
     type: prometheus

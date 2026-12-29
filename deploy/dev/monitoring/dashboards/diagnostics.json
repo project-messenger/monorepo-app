@@ -1,0 +1,455 @@
+{
+  "uid": "messenger-dev-diagnostics",
+  "title": "Запросы и диагностика",
+  "tags": [
+    "messenger-dev"
+  ],
+  "schemaVersion": 41,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "",
+  "links": [
+    {
+      "type": "link",
+      "title": "Обзор стенда",
+      "url": "/grafana/d/messenger-dev-overview/overview",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "VDS и контейнеры",
+      "url": "/grafana/d/messenger-dev-resources/resources",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "API и WebSocket",
+      "url": "/grafana/d/messenger-dev-application/application",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "PostgreSQL и Redis",
+      "url": "/grafana/d/messenger-dev-databases/databases",
+      "keepTime": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "requestId",
+        "label": "Request ID",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "service",
+        "label": "Сервис в журнале",
+        "type": "query",
+        "query": "label_values({environment=\"dev\"}, service)",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "uid": "loki",
+          "type": "loki"
+        },
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*"
+      },
+      {
+        "name": "module",
+        "label": "Модуль",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "operation",
+        "label": "Операция",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "level",
+        "label": "Уровень",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "method",
+        "label": "Метод",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "route",
+        "label": "Маршрут",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "search",
+        "label": "Текст в журнале",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Связанные записи · укажите Request ID",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 8
+      },
+      "description": "Вставьте X-Request-ID или откройте ссылку из строки журнала. Остальные фильтры здесь не применяются.",
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\",service=~\"nginx|api\"} |= \"$requestId\" | regexp `(?P<rid>[0-9a-f]{32})` | rid!=\"\" | rid=\"$requestId\"",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 2,
+      "title": "API · предупреждения и ошибки",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | level=~\"warn|error|fatal\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`.*${method:regex}.*` | route=~`.*${route:regex}.*` | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 3,
+      "title": "API · запросы по разделам",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (section) (count_over_time({environment=\"dev\", service=\"nginx\"} |~ `^[^ ]+ [A-Z]+ /api/[^ ]+ [1-5][0-9]{2} ` !~ ` /api/(ready|health|docs|docs-json|docs-yaml)(/| )` | regexp ` /api/(?P<section>auth|workspaces|conversations|github|invitations|notifications)(/| )` | section!=\"\" [$__auto]))",
+          "legendFormat": "/api/{{section}}",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "API · ответы по HTTP-кодам",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (code) (count_over_time({environment=\"dev\", service=\"nginx\"} |~ `^[^ ]+ [A-Z]+ /api/[^ ]+ [1-5][0-9]{2} ` !~ ` /api/(ready|health|docs|docs-json|docs-yaml)(/| )` | regexp `^[^ ]+ [A-Z]+ [^ ]+ (?P<code>[1-5][0-9]{2}) ` | code!=\"\" [$__auto]))",
+          "legendFormat": "HTTP {{code}}",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "API · ответы 4xx и 5xx",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\", service=\"nginx\"} |~ `^[^ ]+ [A-Z]+ /api/[^ ]+ [1-5][0-9]{2} ` !~ ` /api/(ready|health|docs|docs-json|docs-yaml)(/| )` | pattern `<requestId> <method> <path> <code> <_> <elapsed>` | __error__=\"\" | code=~\"[45][0-9]{2}\" | line_format `[nginx] HTTP {{.code}}  {{.method}} {{.path}}  ·  {{.elapsed}} с  requestId={{.requestId}}`",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 6,
+      "title": "API · все запросы приложения",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\", service=\"nginx\"} |~ `^[^ ]+ [A-Z]+ /api/[^ ]+ [1-5][0-9]{2} ` !~ ` /api/(ready|health|docs|docs-json|docs-yaml)(/| )` | pattern `<requestId> <method> <path> <code> <_> <elapsed>` | __error__=\"\" | line_format `[nginx] HTTP {{.code}}  {{.method}} {{.path}}  ·  {{.elapsed}} с  requestId={{.requestId}}`",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 7,
+      "title": "API · операции HTTP",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 8
+      },
+      "description": "Фильтры модуля, операции, уровня, метода и маршрута применяются к записям API.",
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`.*${method:regex}.*` | route=~`.*${route:regex}.*` | method!=\"\" | route!~\"/api/(ready|health)/?\" | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 8,
+      "title": "Socket.IO · обработка событий",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`.*${method:regex}.*` | route=~`.*${route:regex}.*` | result=~\"ok|rejected|error\" | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 9,
+      "title": "Socket.IO · HTTP-запросы подключения и опроса",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\", service=\"nginx\"} |~ `^[^ ]+ [A-Z]+ /socket[.]io/? [1-5][0-9]{2} ` | pattern `<requestId> <method> <path> <code> <_> <elapsed>` | __error__=\"\" | line_format `[nginx] HTTP {{.code}}  {{.method}} {{.path}}  ·  {{.elapsed}} с  requestId={{.requestId}}`",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 10,
+      "title": "Проверки стенда · только неуспешные ответы 4xx и 5xx",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\", service=\"nginx\"} |~ ` /api/(ready|health)/? [45][0-9]{2} ` | pattern `<requestId> <method> <path> <code> <_> <elapsed>` | __error__=\"\" | line_format `[nginx] HTTP {{.code}}  {{.method}} {{.path}}  ·  {{.elapsed}} с  requestId={{.requestId}}`",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 11,
+      "title": "Журнал сервисов · фильтры «Сервис» и «Текст»",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "uid": "loki",
+        "type": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"dev\",service=~\"$service\",service!=\"\"} |= \"$search\" !~ ` /api/(ready|health)/? 2.. |\"route\":\"/api/(ready|health)/?\",\"status\":2..` !~ ` /grafana/[^ ]* 2.. ` | line_format `[{{.service}}] {{ __line__ }}`",
+          "queryType": "range",
+          "maxLines": 150
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}
