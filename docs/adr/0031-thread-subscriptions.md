@@ -3,7 +3,9 @@
 - **Статус:** принято
 - **Дата:** 2026-12-29
 - **Область:** api, web, shared
-- **Подготовил:** ИИ-агент по запросу пользователя
+- **Подготовил:** ИИ-агент по запросу пользователя; решения принял пользователь 2026-12-29 (включая
+  предложенные агентом по итогам ревью: `thread_reply` и `thread:state_updated` для интеграционных ответов GitHub с
+  `actor_id`/`author: null`, отдельные partial unique index для `mention` и `thread_reply`)
 - **Задача:** [KAN-158](https://project-group-11.atlassian.net/browse/KAN-158), поведение фронтенда — [KAN-159](https://project-group-11.atlassian.net/browse/KAN-159)
 
 ## Контекст
