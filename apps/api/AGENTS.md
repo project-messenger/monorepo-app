@@ -88,7 +88,7 @@ Read the relevant backend behavior before changing one of these areas:
 
 ## Monitoring
 
-HTTP and incoming RealtimeGateway events are measured automatically (ADR-0031). Keep route templates,
+HTTP and incoming RealtimeGateway events are measured automatically (ADR-0032). Keep route templates,
 registered event names and bounded outcomes as labels. Never use raw URLs, payloads or IDs as labels.
 Use Nest Logger with a class context. Keep diagnostics static and safe even with a test logger.
 See [API diagnostics](./README.md#диагностика-api) for events without acknowledgements.

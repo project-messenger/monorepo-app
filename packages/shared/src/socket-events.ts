@@ -19,6 +19,7 @@ import type {
   TaskDeletedPayload,
   TaskMoveResult,
 } from './schemas/task.ts';
+import type { ThreadStateUpdatedPayload } from './schemas/thread.ts';
 import type {
   TypingChangedPayload,
   TypingSetPayload,
@@ -127,6 +128,12 @@ export interface ServerToClientEvents {
    * participants.
    */
   'conversation:read_updated': (state: ConversationReadState) => void;
+  /**
+   * The current user's state of a thread changed (KAN-158): subscribed,
+   * unsubscribed, marked read, or its `unreadCount` changed because of a new
+   * or deleted reply. Sent only to the user's `user:<userId>` room.
+   */
+  'thread:state_updated': (payload: ThreadStateUpdatedPayload) => void;
   'notification:changed': (change: NotificationChanged) => void;
   /** A task was created in the project (KAN-121). */
   'task:created': (task: TaskCard) => void;

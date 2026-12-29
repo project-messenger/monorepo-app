@@ -464,7 +464,7 @@ describe('Message edit and delete (e2e, PostgreSQL, Redis)', () => {
       });
       await remove(ann, groupId, system!.id).expect(409);
 
-      const integration = await db.transaction((tx) =>
+      const { message: integration } = await db.transaction((tx) =>
         first.app
           .get(MessagesService)
           .addIntegrationMessage(tx, dm.id, 'PR opened'),

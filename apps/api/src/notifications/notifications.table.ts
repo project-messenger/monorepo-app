@@ -17,17 +17,23 @@ import { workspaceInvitations } from '../workspaces/workspaces.table.js';
 export const notificationType = pgEnum('notification_type', [
   'workspace_invitation',
   'mention',
+  'thread_reply',
 ]);
 
 /**
- * Notifications of a user (KAN-79, KAN-154). Each type has its own columns,
- * all present and non-null exactly for its type (the CHECK below):
+ * Notifications of a user (KAN-79, KAN-154, KAN-158). Each type has its own
+ * columns, all present and non-null exactly for its type (the CHECK below):
  * - `workspace_invitation`: `invitation_id`; deleted with the invitation or
  *   workspace by the foreign key cascade.
  * - `mention`: `conversation_id`, `message_id`, `actor_id`; deleted with the
  *   message or conversation by the foreign key cascade and explicitly when a
  *   mention is removed by an edit or a soft delete. One notification per
  *   recipient and message (`notifications_mention_unique`).
+ * - `thread_reply`: `conversation_id`, `message_id` (the reply), `actor_id`
+ *   (its author, `NULL` for a GitHub integration reply, which has no author);
+ *   created for subscribers of the root when a reply is sent, deleted with the
+ *   message or explicitly on soft delete. One notification per recipient and
+ *   reply (`notifications_thread_reply_unique`).
  */
 export const notifications = pgTable(
   'notifications',
@@ -68,9 +74,14 @@ export const notifications = pgTable(
           AND ${t.invitationId} IS NULL
           AND ${t.conversationId} IS NOT NULL
           AND ${t.messageId} IS NOT NULL
-          AND ${t.actorId} IS NOT NULL)`,
+          AND ${t.actorId} IS NOT NULL)
+        OR (${t.type} = 'thread_reply'
+          AND ${t.invitationId} IS NULL
+          AND ${t.conversationId} IS NOT NULL
+          AND ${t.messageId} IS NOT NULL)`,
     ),
-    // A mention notification points at a message of its conversation.
+    // A mention or thread_reply notification points at a message of its
+    // conversation.
     foreignKey({
       name: 'notifications_conversation_message_fk',
       columns: [t.conversationId, t.messageId],
@@ -81,6 +92,9 @@ export const notifications = pgTable(
     uniqueIndex('notifications_mention_unique')
       .on(t.recipientId, t.messageId)
       .where(sql`${t.type} = 'mention'`),
+    uniqueIndex('notifications_thread_reply_unique')
+      .on(t.recipientId, t.messageId)
+      .where(sql`${t.type} = 'thread_reply'`),
     // Removing a mention or soft-deleting a message finds its notifications.
     index('notifications_message_id_idx').on(t.messageId),
   ],

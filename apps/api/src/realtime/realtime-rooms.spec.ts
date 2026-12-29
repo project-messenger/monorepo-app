@@ -307,6 +307,145 @@ describe('RealtimeRooms', () => {
     });
   });
 
+  it('sends thread:state_updated only to the subscriber user room', () => {
+    const { server, all } = fakeServer();
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+    const payload = {
+      conversationId: 'c-1',
+      rootMessageId: 'm-1',
+      subscribed: true,
+      lastReadSeq: '4',
+      unreadCount: 2,
+    };
+
+    rooms.emitThreadStateUpdated('u-1', payload);
+
+    expect(server.to).toHaveBeenCalledWith('user:u-1');
+    expect(all.emit).toHaveBeenCalledWith('thread:state_updated', payload);
+  });
+
+  it('personalizes thread fields per socket when a root has subscribers', async () => {
+    const sockets = [
+      fakeSocket('s-1', 'u-1'),
+      fakeSocket('s-2', 'u-2'),
+      fakeSocket('s-3', 'u-3'),
+    ];
+    const local = {
+      except: vi.fn(),
+      fetchSockets: vi.fn(() => Promise.resolve(sockets)),
+    };
+    local.except.mockImplementation(() => local);
+    const all = {
+      socketsJoin: vi.fn(),
+      socketsLeave: vi.fn(),
+      emit: vi.fn(),
+      except: vi.fn(),
+      fetchSockets: vi.fn(() => Promise.resolve(sockets)),
+    };
+    all.except.mockImplementation(() => all);
+    const server = {
+      in: vi.fn(() => all),
+      local: { in: vi.fn(() => local) },
+      to: vi.fn(),
+    };
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+    const message = {
+      id: 'm-1',
+      conversationId: 'c-1',
+      reactions: [],
+      threadSubscribed: false,
+      threadUnreadCount: 0,
+    };
+    const threadStatesByUser = new Map([
+      ['u-1', { subscribed: true, lastReadSeq: '4', unreadCount: 2 }],
+      ['u-3', { subscribed: true, lastReadSeq: '4', unreadCount: 0 }],
+    ]);
+
+    rooms.emitUpdatedMessage(
+      message as never,
+      undefined,
+      undefined,
+      threadStatesByUser,
+    );
+
+    await vi.waitFor(() => expect(all.fetchSockets).toHaveBeenCalled());
+    expect(server.local.in).toHaveBeenCalledWith(['chat:c-1']);
+    expect(server.in).toHaveBeenCalledWith(['chat:c-1']);
+    expect(all.emit).not.toHaveBeenCalled();
+    expect(sockets[0].emit).toHaveBeenCalledExactlyOnceWith('message:updated', {
+      ...message,
+      threadSubscribed: true,
+      threadUnreadCount: 2,
+    });
+    expect(sockets[1].emit).toHaveBeenCalledExactlyOnceWith('message:updated', {
+      ...message,
+      threadSubscribed: false,
+      threadUnreadCount: 0,
+    });
+    expect(sockets[2].emit).toHaveBeenCalledExactlyOnceWith('message:updated', {
+      ...message,
+      threadSubscribed: true,
+      threadUnreadCount: 0,
+    });
+  });
+
+  it('personalizes thread fields on message:new without the sending socket', async () => {
+    const localSocket = fakeSocket('s-2', 'u-2');
+    const remoteSocket = fakeSocket('s-3', 'u-1');
+    const local = {
+      except: vi.fn(),
+      fetchSockets: vi.fn(() => Promise.resolve([localSocket])),
+    };
+    local.except.mockImplementation(() => local);
+    const all = {
+      socketsJoin: vi.fn(),
+      socketsLeave: vi.fn(),
+      emit: vi.fn(),
+      except: vi.fn(),
+      fetchSockets: vi.fn(() => Promise.resolve([localSocket, remoteSocket])),
+    };
+    all.except.mockImplementation(() => all);
+    const server = {
+      in: vi.fn(() => all),
+      local: { in: vi.fn(() => local) },
+      to: vi.fn(),
+    };
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+    const message = {
+      id: 'm-1',
+      conversationId: 'c-1',
+      reactions: [],
+      threadSubscribed: false,
+      threadUnreadCount: 0,
+    };
+    const threadStatesByUser = new Map([
+      ['u-1', { subscribed: true, lastReadSeq: '4', unreadCount: 1 }],
+    ]);
+
+    rooms.emitNewMessage('c-1', message as never, {
+      excludeSocketId: 's-sender',
+      threadStatesByUser,
+    });
+
+    await vi.waitFor(() => expect(all.fetchSockets).toHaveBeenCalled());
+    expect(local.except).toHaveBeenCalledWith('s-sender');
+    expect(all.except).toHaveBeenCalledWith('s-sender');
+    expect(all.emit).not.toHaveBeenCalled();
+    expect(localSocket.emit).toHaveBeenCalledExactlyOnceWith('message:new', {
+      ...message,
+      threadSubscribed: false,
+      threadUnreadCount: 0,
+    });
+    expect(remoteSocket.emit).toHaveBeenCalledExactlyOnceWith('message:new', {
+      ...message,
+      threadSubscribed: true,
+      threadUnreadCount: 1,
+    });
+  });
+
   it('does nothing before the server starts', () => {
     const rooms = new RealtimeRooms();
 

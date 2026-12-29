@@ -66,6 +66,8 @@ const incomingMessage: Message = {
   replyCount: 0,
   lastReplyAt: null,
   replyParticipantIds: [],
+  threadSubscribed: false,
+  threadUnreadCount: 0,
   createdAt: "2026-12-19T10:00:00.000Z",
 };
 

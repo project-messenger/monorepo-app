@@ -65,6 +65,7 @@ interface NotificationChangedBody {
   notificationId: string;
   conversationId?: string;
   messageId?: string;
+  rootMessageId?: string | null;
   invitationId?: string;
 }
 
@@ -74,6 +75,7 @@ interface NotificationBody {
   data: {
     conversationId?: string;
     messageId?: string;
+    rootMessageId?: string | null;
     author?: { id: string; name: string };
   };
   createdAt: string;
@@ -327,6 +329,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         notificationId: expect.any(String),
         conversationId: groupId,
         messageId: message.id,
+        rootMessageId: null,
       });
       expect(bobCreated).toEqual({
         kind: 'created',
@@ -334,6 +337,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         notificationId: expect.any(String),
         conversationId: groupId,
         messageId: message.id,
+        rootMessageId: null,
       });
       expect(annCreated.notificationId).not.toBe(bobCreated.notificationId);
       await settle();
@@ -350,6 +354,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
           data: {
             conversationId: groupId,
             messageId: message.id,
+            rootMessageId: null,
             author: { id: owner.id, name: 'Olga Owner' },
           },
           createdAt: expect.any(String),
@@ -466,6 +471,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         notificationId: expect.any(String),
         conversationId: groupId,
         messageId: message.id,
+        rootMessageId: null,
       });
       await settle();
       expect(bobTab.received('notification:changed')).toEqual([]);
@@ -492,6 +498,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         notificationId: expect.any(String),
         conversationId: groupId,
         messageId: message.id,
+        rootMessageId: null,
       });
       await settle();
       expect(annTab.received('notification:changed')).toHaveLength(1);
@@ -514,6 +521,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         notificationId: annCreated.notificationId,
         conversationId: groupId,
         messageId: message.id,
+        rootMessageId: null,
       });
       await notifications(ann).expect(200, []);
       expect((await notifications(bob).expect(200)).body).toEqual([
@@ -549,6 +557,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         notificationId: bobCreated.notificationId,
         conversationId: groupId,
         messageId: message.id,
+        rootMessageId: null,
       });
       await notifications(bob).expect(200, []);
       expect((await history(owner, groupId).expect(200)).body).toMatchObject({
@@ -768,6 +777,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         notificationId: expect.any(String),
         conversationId: dmId,
         messageId: firstAck.id,
+        rootMessageId: null,
       });
       await settle();
       expect(annTab.received('notification:changed')).toHaveLength(1);
@@ -819,6 +829,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
           notificationId: notification.id,
           conversationId: dmId,
           messageId: message.id,
+          rootMessageId: null,
         });
       }
       await settle();
@@ -856,6 +867,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
         notificationId: expect.any(String),
         conversationId: channelId,
         messageId: message.id,
+        rootMessageId: null,
       });
       expect((await notifications(ann).expect(200)).body).toHaveLength(1);
 
@@ -889,6 +901,7 @@ describe('Message mentions and mention notifications (e2e, PostgreSQL, Redis)', 
           data: {
             conversationId: channelId,
             messageId: message.id,
+            rootMessageId: null,
             author: { id: owner.id, name: 'Olga Owner' },
           },
         }),

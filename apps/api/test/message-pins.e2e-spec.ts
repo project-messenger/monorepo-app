@@ -626,7 +626,7 @@ describe('Pinned messages (e2e, PostgreSQL, Redis)', () => {
       const dmId = await openDm(ann, bob);
       const annTab = await socketOf(ann);
       const message = await sent(annTab, dmId, 'Hello');
-      const integration = await db.transaction((tx) =>
+      const { message: integration } = await db.transaction((tx) =>
         first.app
           .get(MessagesService)
           .addIntegrationMessage(tx, dmId, 'PR opened'),

@@ -39,7 +39,7 @@ export class NotificationsController {
   @ApiOkResponse({
     standardSchema: z.array(NotificationSchema),
     description:
-      'The current user’s notifications, newest first: workspace invitations and mentions. A mention notification carries `conversationId`, `messageId` and the author `{ id, name }`, but grants no access: it is listed only while the user may still read that conversation (losing access to a closed channel or workspace hides it).',
+      'The current user’s notifications, newest first: workspace invitations, mentions and replies in subscribed threads. A `mention` carries `conversationId`, `messageId`, `rootMessageId` (`null` for a main-feed message) and the author `{ id, name }`; a `thread_reply` carries the same with a non-null `rootMessageId` of the thread, and its `author` is `null` for a GitHub integration reply. Notifications grant no access: they are listed only while the user may still read that conversation (losing access to a closed channel or workspace hides it).',
   })
   findMine(@CurrentUser() user: PublicUser): Promise<Notification[]> {
     return this.notifications.findMine(user.id);
@@ -50,7 +50,7 @@ export class NotificationsController {
   @ApiOkResponse({
     standardSchema: NotificationReadSchema,
     description:
-      'Marks an owned invitation or mention notification as read and returns its first read time; all the recipient’s connections get `notification:changed` (`kind: read`) with the notification type and navigation ids.',
+      'Marks an owned invitation, mention or thread_reply notification as read and returns its first read time; all the recipient’s connections get `notification:changed` (`kind: read`) with the notification type and navigation ids (including `rootMessageId`).',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

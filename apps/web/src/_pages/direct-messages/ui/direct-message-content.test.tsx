@@ -75,6 +75,8 @@ function createPage(id: string, text: string): MessagePage {
         replyCount: 0,
         lastReplyAt: null,
         replyParticipantIds: [],
+        threadSubscribed: false,
+        threadUnreadCount: 0,
         createdAt: "2026-12-18T10:00:00.000Z",
       },
     ],

@@ -421,7 +421,7 @@ systemctl list-timers snap.certbot.renew.timer
 
 ## Метрики инфраструктуры (KAN-161)
 
-[ADR-0031](../docs/adr/0031-shared-dev-metrics.md). Следующие шаги предназначены для согласованного окна
+[ADR-0032](../docs/adr/0032-shared-dev-metrics.md). Следующие шаги предназначены для согласованного окна
 на VDS. До merge приостановите автоматическую доставку через `/etc/messenger-dev/deploy-paused`, дождитесь
 окончания текущего деплоя. Зафиксируйте SHA и digest для отката, сохраните резервные копии БД и данных
 Grafana (включая OAuth и ручные дашборды). Проверьте `free -h`, `df -h /`, `docker stats --no-stream`,
@@ -582,7 +582,7 @@ Notification policy: `namespace=synthetic_monitoring`, `environment=dev`; в с�
 
 Решения по стенду описаны в ADR [0021](../docs/adr/0021-shared-dev-access-and-mail.md),
 [0022](../docs/adr/0022-shared-dev-deployment.md), [0023](../docs/adr/0023-shared-dev-monitoring.md),
-[0024](../docs/adr/0024-shared-dev-environment.md) и [0031](../docs/adr/0031-shared-dev-metrics.md).
+[0024](../docs/adr/0024-shared-dev-environment.md) и [0032](../docs/adr/0032-shared-dev-metrics.md).
 
 ## Локальные проверки перед изменением инфраструктуры
 
