@@ -1,3 +1,4 @@
+import { MonitoringModule } from '../monitoring/monitoring.module.js';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
 import { ConversationsModule } from '../conversations/conversations.module.js';
@@ -13,6 +14,7 @@ import { RealtimeGateway } from './realtime.gateway.js';
  */
 @Module({
   imports: [
+    MonitoringModule,
     AuthModule,
     ConversationsModule,
     RealtimeRoomsModule,

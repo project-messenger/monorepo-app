@@ -306,7 +306,7 @@ silently ignored, like no access. `typing:changed` is broadcast to `chat:<conver
 `null` for the main feed or the root id for a thread — and there is no separate thread room (ADR-0011, ADR-0030);
 clients filter by `parentId`. The sender's own socket does not receive it, the sender's other tabs do with the
 sender's `userId`. The server throttles `typing:set` per socket and conversation (2 in a burst, then 1 per 2 s,
-excess events silently dropped before the access check — see [WebSocket event throttling](#websocket-event-throttling-kan-172));
+excess events silently dropped before the global guard and access check — see [WebSocket event throttling](#websocket-event-throttling-kan-172));
 the local indicator timeout still lives on the frontend.
 
 ## Message edits and soft deletes
@@ -568,23 +568,30 @@ holds the counters for every API instance.
 ## WebSocket event throttling (KAN-172)
 
 `RealtimeGateway` throttles two client events with an in-memory token bucket per socket on each API instance
-([ADR-0032](../../../docs/adr/0032-socket-rate-limit.md); the bucket is `src/realtime/socket-rate-limit.ts`, lazy
+([ADR-0033](../../../docs/adr/0033-socket-rate-limit.md); the bucket is `src/realtime/socket-rate-limit.ts`, lazy
 refill in whole milliseconds by monotonic `performance.now()`, no timers or Redis; system clock changes do not
 affect the limits). The state is not shared between instances and is cleared on
 `socket.disconnect` (a reconnect or another tab starts with a full bucket; separate sockets of one user count
-separately). Both handlers check `socket.connected` and whether the gateway is shutting down after waiting for chat
+separately). The limit is checked in per-socket Socket.IO middleware installed in `handleConnection` before Nest
+binds the event handlers, so an over-limit event is refused before the global `AuthenticationGuard` reads the
+session and user and before any conversation query. Allowed events still go through that guard and handler as
+before; an invalid payload spends no tokens and goes to the handler, which answers `invalid_payload` or ignores it as
+before. Both handlers check `socket.connected` and whether the gateway is shutting down after waiting for chat
 readiness, so a socket that disconnected while its rooms were being joined returns `unavailable` (`message:send`) or
-stops (`typing:set`) without creating buckets. Both checks run after schema validation, so an invalid payload spends
-no tokens.
+stops (`typing:set`) without creating buckets; the middleware also refuses events while the gateway is shutting
+down. Events refused by the middleware are still counted in `websocket_events_total` (`rejected`, or `error` for
+`unavailable`).
 
 - **`message:send`:** per socket, shared by all conversations: capacity 10, then 1 token per 1000 ms. Checked before
-  `MessagesService.sendWithKind`; over the limit the gateway answers `{ ok: false, error: 'rate_limited', retryAfterMs }`
+  the global guard, `MessagesService.sendWithKind` and any database read; over the limit the gateway answers
+  `{ ok: false, error: 'rate_limited', retryAfterMs }`
   without saving or broadcasting. `retryAfterMs` is a positive whole number of milliseconds until the next token.
   `SendMessageAck` gains `SendMessageError` (`MessageError` codes + `rate_limited`) and the optional `retryAfterMs`
   field (required by the schema only for `rate_limited`); `message:sync` keeps `MessageError`. Repeating the same
   `clientId` after `retryAfterMs` goes through the usual idempotency and returns the saved message or saves once.
 - **`typing:set`:** per socket and conversation (main feed and threads share one bucket), capacity 2, then 1 token
-  per 2000 ms. Checked before `MessagesService.checkTypingAccess`; over the limit the event is dropped silently (no
-  ack, no `typing:changed`, no database query). A socket keeps at most `MAX_TYPING_BUCKETS_PER_SOCKET` (100)
+  per 2000 ms. Checked before the global guard and `MessagesService.checkTypingAccess`; over the limit the event is
+  dropped silently (no ack, no `typing:changed`, no database query). A socket keeps at most
+  `MAX_TYPING_BUCKETS_PER_SOCKET` (100)
   conversation buckets: at the cap, buckets whose credit has fully refilled are evicted first; if all buckets are
   still active, events for a new conversation are dropped silently, while existing buckets keep their limits.

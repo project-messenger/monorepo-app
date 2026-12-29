@@ -1,3 +1,4 @@
+import { MetricsService } from '../monitoring/metrics.service.js';
 import type { MockInstance } from 'vitest';
 import { Logger } from '@nestjs/common';
 import type { WsAuthenticator } from '@nestjs/authentication';
@@ -37,8 +38,14 @@ describe('RealtimeGateway', () => {
   let attach: MockInstance<RealtimeRooms['attach']>;
   let endings: SessionEndings;
   let gateway: RealtimeGateway;
+  let metrics: MetricsService;
   let server: ReturnType<typeof fakeServer>;
   let warn: ReturnType<typeof vi.spyOn<Logger, 'warn'>>;
+
+  type FakeMiddleware = (
+    event: [string, ...unknown[]],
+    next: (err?: Error) => void,
+  ) => void;
 
   function fakeServer() {
     const disconnectSockets = vi.fn();
@@ -81,11 +88,45 @@ describe('RealtimeGateway', () => {
       disconnect: vi.fn(() => {
         socket.connected = false;
       }),
+      use: vi.fn((_fn: FakeMiddleware) => undefined),
       /** `socket.to(room).emit()`: everyone in the room except this socket. */
       to: vi.fn(() => ({ emit })),
       emit,
     };
     return socket;
+  }
+
+  function runMiddleware(
+    socket: ReturnType<typeof fakeSocket>,
+    event: [string, ...unknown[]],
+  ) {
+    const middleware = socket.use.mock.calls[0]?.[0];
+    if (!middleware) throw new Error('No socket middleware installed');
+    const next = vi.fn<(err?: Error) => void>();
+    middleware(event, next);
+    return next;
+  }
+
+  async function deliverMessage(
+    socket: ReturnType<typeof fakeSocket>,
+    payload: unknown,
+  ) {
+    const ack = vi.fn<(answer: unknown) => void>();
+    const next = runMiddleware(socket, ['message:send', payload, ack]);
+    if (next.mock.calls.length > 0) {
+      return gateway.sendMessage(socket as unknown as AppSocket, payload);
+    }
+    return ack.mock.calls[0]?.[0];
+  }
+
+  async function deliverTyping(
+    socket: ReturnType<typeof fakeSocket>,
+    payload: unknown,
+  ): Promise<void> {
+    const next = runMiddleware(socket, ['typing:set', payload]);
+    if (next.mock.calls.length > 0) {
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+    }
   }
 
   /** A session that runs out (idle timeout) `ms` from now. */
@@ -110,6 +151,7 @@ describe('RealtimeGateway', () => {
     leaveChannelRooms.mockResolvedValue(undefined);
     endings = new SessionEndings();
     rooms = new RealtimeRooms();
+    metrics = new MetricsService();
     attach = vi.spyOn(rooms, 'attach');
     gateway = new RealtimeGateway(
       { authenticateConnection } as unknown as WsAuthenticator,
@@ -123,6 +165,7 @@ describe('RealtimeGateway', () => {
       { accessibleIds } as unknown as ConversationsService,
       { leaveChannelRooms } as unknown as ChannelsService,
       { sendWithKind, sync, checkTypingAccess } as unknown as MessagesService,
+      metrics,
     );
     server = fakeServer();
     gateway.afterInit(server as unknown as AppServer);
@@ -774,7 +817,7 @@ describe('RealtimeGateway', () => {
       expect(limits.messageLimits.size).toBe(0);
     });
 
-    it('limits message:send to a burst of 10 per socket, then one per second', async () => {
+    it('limits message:send to a burst of 10 per socket, then one per second in the event middleware', async () => {
       const socket = await connected();
       sendWithKind.mockResolvedValue({
         ok: true,
@@ -783,25 +826,28 @@ describe('RealtimeGateway', () => {
       });
 
       for (let i = 0; i < 10; i += 1) {
-        expect(
-          await gateway.sendMessage(socket as unknown as AppSocket, payload),
-        ).toEqual({ ok: true, message });
+        expect(await deliverMessage(socket, payload)).toEqual({
+          ok: true,
+          message,
+        });
       }
       expect(sendWithKind).toHaveBeenCalledTimes(10);
 
-      expect(
-        await gateway.sendMessage(socket as unknown as AppSocket, payload),
-      ).toEqual({
+      expect(await deliverMessage(socket, payload)).toEqual({
         ok: false,
         error: 'rate_limited',
         retryAfterMs: 1_000,
       });
       expect(sendWithKind).toHaveBeenCalledTimes(10);
+      expect(await metrics.registry.metrics()).toContain(
+        'websocket_events_total{event="message:send",result="rejected"} 1',
+      );
 
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(
-        await gateway.sendMessage(socket as unknown as AppSocket, payload),
-      ).toEqual({ ok: true, message });
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: true,
+        message,
+      });
       expect(sendWithKind).toHaveBeenCalledTimes(11);
     });
 
@@ -814,7 +860,7 @@ describe('RealtimeGateway', () => {
       });
       for (let i = 0; i < 11; i += 1) {
         expect(
-          await gateway.sendMessage(socket as unknown as AppSocket, {
+          await deliverMessage(socket, {
             ...payload,
             text: '   ',
           }),
@@ -823,10 +869,10 @@ describe('RealtimeGateway', () => {
       expect(sendWithKind).not.toHaveBeenCalled();
 
       for (let i = 0; i < 10; i += 1) {
-        await gateway.sendMessage(socket as unknown as AppSocket, payload);
+        await deliverMessage(socket, payload);
       }
       expect(
-        await gateway.sendMessage(socket as unknown as AppSocket, {
+        await deliverMessage(socket, {
           ...payload,
           text: '   ',
         }),
@@ -834,9 +880,12 @@ describe('RealtimeGateway', () => {
 
       const other = fakeSocket();
       other.id = 'socket-2';
-      expect(
-        await gateway.sendMessage(other as unknown as AppSocket, payload),
-      ).toEqual({ ok: true, message });
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      await gateway.handleConnection(other as unknown as AppSocket);
+      expect(await deliverMessage(other, payload)).toEqual({
+        ok: true,
+        message,
+      });
       expect(sendWithKind).toHaveBeenCalledTimes(11);
     });
 
@@ -848,21 +897,24 @@ describe('RealtimeGateway', () => {
         conversationKind: 'dm',
       });
       for (let i = 0; i < 10; i += 1) {
-        await gateway.sendMessage(socket as unknown as AppSocket, payload);
+        await deliverMessage(socket, payload);
       }
-      expect(
-        await gateway.sendMessage(socket as unknown as AppSocket, payload),
-      ).toEqual({
+      expect(await deliverMessage(socket, payload)).toEqual({
         ok: false,
         error: 'rate_limited',
         retryAfterMs: 1_000,
       });
 
       gateway.handleDisconnect(socket as unknown as AppSocket);
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+      };
+      expect(limits.messageLimits.size).toBe(0);
 
-      expect(
-        await gateway.sendMessage(socket as unknown as AppSocket, payload),
-      ).toEqual({ ok: true, message });
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: true,
+        message,
+      });
     });
 
     it('clears message limits and refuses sends when the module is destroyed', async () => {
@@ -873,11 +925,9 @@ describe('RealtimeGateway', () => {
         conversationKind: 'dm',
       });
       for (let i = 0; i < 10; i += 1) {
-        await gateway.sendMessage(socket as unknown as AppSocket, payload);
+        await deliverMessage(socket, payload);
       }
-      expect(
-        await gateway.sendMessage(socket as unknown as AppSocket, payload),
-      ).toEqual({
+      expect(await deliverMessage(socket, payload)).toEqual({
         ok: false,
         error: 'rate_limited',
         retryAfterMs: 1_000,
@@ -889,6 +939,10 @@ describe('RealtimeGateway', () => {
       };
       expect(limits.messageLimits.size).toBe(0);
 
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: false,
+        error: 'unavailable',
+      });
       expect(
         await gateway.sendMessage(socket as unknown as AppSocket, payload),
       ).toEqual({ ok: false, error: 'unavailable' });
@@ -1052,7 +1106,7 @@ describe('RealtimeGateway', () => {
         `6f1c1c3e-0000-4000-8000-${String(index).padStart(12, '0')}`;
 
       for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
-        await gateway.setTyping(socket as unknown as AppSocket, {
+        await deliverTyping(socket, {
           ...payload,
           conversationId: conversationId(i),
         });
@@ -1061,7 +1115,7 @@ describe('RealtimeGateway', () => {
         MAX_TYPING_BUCKETS_PER_SOCKET,
       );
 
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
       });
@@ -1076,11 +1130,11 @@ describe('RealtimeGateway', () => {
       );
 
       // Existing conversations keep their own limits.
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(0),
       });
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(0),
       });
@@ -1099,7 +1153,7 @@ describe('RealtimeGateway', () => {
       };
 
       for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
-        await gateway.setTyping(socket as unknown as AppSocket, {
+        await deliverTyping(socket, {
           ...payload,
           conversationId: conversationId(i),
         });
@@ -1107,7 +1161,7 @@ describe('RealtimeGateway', () => {
 
       // Active buckets still have tokens to refill: the cap keeps blocking.
       await vi.advanceTimersByTimeAsync(1_000);
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
       });
@@ -1117,7 +1171,7 @@ describe('RealtimeGateway', () => {
 
       // Once the old buckets are full again, they can be dropped for a new one.
       await vi.advanceTimersByTimeAsync(1_000);
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
       });
@@ -1142,13 +1196,13 @@ describe('RealtimeGateway', () => {
       };
 
       for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
-        await gateway.setTyping(socket as unknown as AppSocket, {
+        await deliverTyping(socket, {
           ...payload,
           conversationId: conversationId(i),
         });
       }
       await vi.advanceTimersByTimeAsync(2_000);
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
       });
@@ -1161,11 +1215,11 @@ describe('RealtimeGateway', () => {
       // back before recreating an evicted conversation: it gets its normal
       // two-event burst, but no credit from the clock change.
       vi.setSystemTime(now);
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(0),
       });
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(0),
       });
@@ -1173,7 +1227,7 @@ describe('RealtimeGateway', () => {
         MAX_TYPING_BUCKETS_PER_SOCKET + 3,
       );
 
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(0),
       });
@@ -1183,7 +1237,7 @@ describe('RealtimeGateway', () => {
 
       // Jumping the wall clock forward does not refill the monotonic bucket.
       vi.setSystemTime(new Date(now.getTime() + 10_000));
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(0),
       });
@@ -1192,7 +1246,7 @@ describe('RealtimeGateway', () => {
       );
 
       await vi.advanceTimersByTimeAsync(2_000);
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, {
         ...payload,
         conversationId: conversationId(0),
       });
@@ -1215,10 +1269,7 @@ describe('RealtimeGateway', () => {
         socket as unknown as AppSocket,
       );
 
-      const setting = gateway.setTyping(
-        socket as unknown as AppSocket,
-        payload,
-      );
+      const setting = deliverTyping(socket, payload);
       await vi.advanceTimersByTimeAsync(0);
       socket.connected = false;
       gateway.handleDisconnect(socket as unknown as AppSocket);
@@ -1247,10 +1298,7 @@ describe('RealtimeGateway', () => {
         socket as unknown as AppSocket,
       );
 
-      const setting = gateway.setTyping(
-        socket as unknown as AppSocket,
-        payload,
-      );
+      const setting = deliverTyping(socket, payload);
       await vi.advanceTimersByTimeAsync(0);
       gateway.onModuleDestroy();
       answer([payload.conversationId]);
@@ -1267,7 +1315,7 @@ describe('RealtimeGateway', () => {
     it('clears typing limits and stops handling typing:set when the module is destroyed', async () => {
       const socket = await connected();
       checkTypingAccess.mockResolvedValue(true);
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await deliverTyping(socket, payload);
       const limits = gateway as unknown as {
         typingLimits: Map<string, Map<string, unknown>>;
       };
@@ -1275,27 +1323,35 @@ describe('RealtimeGateway', () => {
 
       gateway.onModuleDestroy();
       expect(limits.typingLimits.size).toBe(0);
+      const next = runMiddleware(socket, ['typing:set', payload]);
+      expect(next).not.toHaveBeenCalled();
 
       await gateway.setTyping(socket as unknown as AppSocket, payload);
       expect(checkTypingAccess).toHaveBeenCalledTimes(1);
       expect(socket.to).toHaveBeenCalledTimes(1);
       expect(limits.typingLimits.size).toBe(0);
+      expect(await metrics.registry.metrics()).toContain(
+        'websocket_events_total{event="typing:set",result="rejected"} 1',
+      );
     });
 
     it('silently drops typing:set beyond a burst of 2 per socket and conversation', async () => {
       const socket = await connected();
       checkTypingAccess.mockResolvedValue(true);
 
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
 
       expect(checkTypingAccess).toHaveBeenCalledTimes(2);
       expect(socket.to).toHaveBeenCalledTimes(2);
       expect(socket.emit).toHaveBeenCalledTimes(2);
+      expect(await metrics.registry.metrics()).toContain(
+        'websocket_events_total{event="typing:set",result="rejected"} 1',
+      );
 
       await vi.advanceTimersByTimeAsync(2_000);
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await deliverTyping(socket, payload);
 
       expect(checkTypingAccess).toHaveBeenCalledTimes(3);
       expect(socket.to).toHaveBeenCalledTimes(3);
@@ -1307,10 +1363,10 @@ describe('RealtimeGateway', () => {
       checkTypingAccess.mockResolvedValue(true);
       const otherConversation = '3c1d0a4f-7b63-4b9f-8a54-3d2c1a9e8e22';
 
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
-      await gateway.setTyping(socket as unknown as AppSocket, {
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, {
         ...payload,
         conversationId: otherConversation,
       });
@@ -1318,7 +1374,9 @@ describe('RealtimeGateway', () => {
 
       const other = fakeSocket();
       other.id = 'socket-2';
-      await gateway.setTyping(other as unknown as AppSocket, payload);
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      await gateway.handleConnection(other as unknown as AppSocket);
+      await deliverTyping(other, payload);
       expect(checkTypingAccess).toHaveBeenCalledTimes(4);
     });
 
@@ -1327,14 +1385,14 @@ describe('RealtimeGateway', () => {
       checkTypingAccess.mockResolvedValue(true);
 
       for (let i = 0; i < 5; i += 1) {
-        await gateway.setTyping(socket as unknown as AppSocket, {
+        await deliverTyping(socket, {
           ...payload,
           isTyping: 'yes',
         });
       }
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
-      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
 
       expect(checkTypingAccess).toHaveBeenCalledTimes(2);
       expect(socket.to).toHaveBeenCalledTimes(2);

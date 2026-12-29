@@ -13,6 +13,7 @@ import { sessions } from './../src/auth/sessions.table.js';
 import { messages } from './../src/conversations/conversations.table.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
+import { UsersService } from './../src/users/users.service.js';
 import {
   workspaceMembers,
   workspaces,
@@ -424,15 +425,32 @@ describe('Direct messages (e2e, PostgreSQL, Redis)', () => {
       );
     });
 
-    it('allows a burst of 10 messages per socket, then answers rate_limited without saving', async () => {
+    it('allows a burst of 10 messages per socket, then answers rate_limited without saving or reading the database', async () => {
       const dm = await openDm(ann, bob);
       const socket = await socketOf(ann);
+      const validateSession = vi.spyOn(
+        first.app.get(SessionService),
+        'validate',
+      );
+      const findUser = vi.spyOn(first.app.get(UsersService), 'findById');
+      const monotonicNow = vi.spyOn(performance, 'now').mockReturnValue(10_000);
       const acks: unknown[] = [];
 
-      for (let i = 0; i < 11; i += 1) {
-        acks.push(await send(socket, dm.id, `Message ${i}`));
+      try {
+        for (let i = 0; i < 10; i += 1) {
+          acks.push(await send(socket, dm.id, `Message ${i}`));
+        }
+        // The allowed events go through the global guard. Freeze the bucket
+        // time so a slow CI run cannot refill a token during the burst.
+        validateSession.mockClear();
+        findUser.mockClear();
+        acks.push(await send(socket, dm.id, 'Message 10'));
+      } finally {
+        monotonicNow.mockRestore();
       }
 
+      expect(validateSession).not.toHaveBeenCalled();
+      expect(findUser).not.toHaveBeenCalled();
       expect(acks.slice(0, 10)).toEqual(
         Array.from({ length: 10 }, (_, i) =>
           expect.objectContaining({

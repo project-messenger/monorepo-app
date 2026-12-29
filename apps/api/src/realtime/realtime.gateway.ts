@@ -5,7 +5,10 @@ import {
   type SendMessageAck,
   type SyncMessagesAck,
 } from '@app/shared';
-import { Logger, type OnModuleDestroy } from '@nestjs/common';
+import { MetricsService } from '../monitoring/metrics.service.js';
+import { operations } from '../monitoring/request-context.js';
+import { WebSocketMetricsInterceptor } from '../monitoring/websocket-monitoring.js';
+import { UseInterceptors, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { WsAuthenticator } from '@nestjs/authentication';
 import {
   ConnectedSocket,
@@ -62,6 +65,7 @@ export const RETRY_CHECK_MS = 60_000;
 // Only the `websocket` transport: long-polling needs sticky sessions with
 // several instances (https://socket.io/docs/v4/using-multiple-nodes/), so the
 // client connects with `transports: ['websocket']` (ADR-0018).
+@UseInterceptors(WebSocketMetricsInterceptor)
 @WebSocketGateway({ transports: ['websocket'] })
 export class RealtimeGateway
   implements
@@ -99,6 +103,7 @@ export class RealtimeGateway
     private readonly conversations: ConversationsService,
     private readonly channels: ChannelsService,
     private readonly messages: MessagesService,
+    private readonly metrics: MetricsService,
   ) {}
 
   afterInit(server: AppServer): void {
@@ -113,6 +118,7 @@ export class RealtimeGateway
           socket.data = result.data;
           next();
         } else {
+          this.metrics.handshakeErrors.inc({ reason: result.error });
           next(new Error(result.error));
         }
       });
@@ -136,6 +142,12 @@ export class RealtimeGateway
   }
 
   async handleConnection(socket: AppSocket): Promise<void> {
+    this.metrics.connections.inc();
+    this.metrics.sockets.inc();
+    // Before the first `await` and before Nest binds the event handlers:
+    // an over-limit event must be refused before the global guard reads the
+    // session and user from the database.
+    this.installRateLimitMiddleware(socket);
     // Set before the first `await`: events may come right after this call.
     const ready = this.joinRooms(socket);
     this.ready.set(socket.id, ready);
@@ -156,6 +168,8 @@ export class RealtimeGateway
     this.ready.delete(socket.id);
     this.messageLimits.delete(socket.id);
     this.typingLimits.delete(socket.id);
+    this.metrics.disconnections.inc();
+    this.metrics.sockets.dec();
   }
 
   /**
@@ -166,10 +180,10 @@ export class RealtimeGateway
    * time, in order (`IO_ADAPTER_OPTIONS` in redis-io.adapter.ts).
    *
    * Each socket has an in-memory token bucket (10 in a burst, then 1/sec,
-   * KAN-172); the check runs after payload validation and before the
-   * database, so a refused send saves and broadcasts nothing. A retry with
-   * the same `clientId` after `retryAfterMs` goes through the same
-   * idempotency as any other retry.
+   * KAN-172), enforced by the per-socket middleware before Nest's global
+   * guard and this handler. A refused send reads no database rows and saves
+   * and broadcasts nothing. A retry with the same `clientId` after
+   * `retryAfterMs` goes through the same idempotency as any other retry.
    */
   @SubscribeMessage('message:send')
   async sendMessage(
@@ -182,14 +196,6 @@ export class RealtimeGateway
     }
     const payload = SendMessagePayloadSchema.safeParse(body);
     if (!payload.success) return { ok: false, error: 'invalid_payload' };
-    const limit = this.takeMessageLimit(socket.id);
-    if (!limit.allowed) {
-      return {
-        ok: false,
-        error: 'rate_limited',
-        retryAfterMs: limit.retryAfterMs,
-      };
-    }
     let result: SendMessageResult;
     try {
       result = await this.messages.sendWithKind(
@@ -249,7 +255,8 @@ export class RealtimeGateway
    * clients filter the event by the thread they show.
    *
    * Throttled per socket and conversation (2 in a burst, then 1 per 2 sec,
-   * KAN-172) before the access check: excess events are dropped silently.
+   * KAN-172) by the per-socket middleware before the global guard and access
+   * check: excess events are dropped silently without database reads.
    */
   @SubscribeMessage('typing:set')
   async setTyping(
@@ -259,10 +266,10 @@ export class RealtimeGateway
     await this.ready.get(socket.id);
     if (!socket.connected || this.destroyed) return;
     const payload = TypingSetPayloadSchema.safeParse(body);
-    if (!payload.success) return;
-    if (
-      !this.takeTypingLimit(socket.id, payload.data.conversationId)?.allowed
-    ) {
+    // No ack: record the outcome in the current event's context.
+    const operation = operations.getStore();
+    if (!payload.success) {
+      if (operation) operation.result = 'rejected';
       return;
     }
     const parentId = payload.data.parentId ?? null;
@@ -274,10 +281,14 @@ export class RealtimeGateway
         parentId,
       );
     } catch (err) {
+      if (operation) operation.result = 'error';
       this.logger.warn(`typing:set failed: ${describeDatabaseError(err)}`);
       return;
     }
-    if (!allowed) return;
+    if (!allowed) {
+      if (operation) operation.result = 'rejected';
+      return;
+    }
     socket.to(chatRoom(payload.data.conversationId)).emit('typing:changed', {
       conversationId: payload.data.conversationId,
       userId: socket.data.userId,
@@ -299,6 +310,69 @@ export class RealtimeGateway
     this.projectRoomTimers.clear();
     this.messageLimits.clear();
     this.typingLimits.clear();
+  }
+
+  /**
+   * Socket.IO runs per-socket middleware before Nest's global guard and
+   * handler; there is no earlier hook in Nest itself for WebSocket events.
+   * Only valid payloads spend tokens, and allowed events still go through
+   * the global guard (session and user are read in the database per event).
+   * Refused events are not passed to Nest and are counted here because the
+   * handler interceptor will not see them.
+   */
+  private installRateLimitMiddleware(socket: AppSocket): void {
+    socket.use((event, next) => {
+      const [eventName, ...args] = event;
+      if (eventName !== 'message:send' && eventName !== 'typing:set') {
+        next();
+        return;
+      }
+      const last = args.at(-1);
+      const ack =
+        typeof last === 'function'
+          ? (last as (response: unknown) => void)
+          : undefined;
+      const payloadArgs = ack ? args.slice(0, -1) : args;
+      const body = payloadArgs.length === 1 ? payloadArgs[0] : payloadArgs;
+
+      if (eventName === 'message:send') {
+        if (!SendMessagePayloadSchema.safeParse(body).success) {
+          next();
+          return;
+        }
+        if (this.destroyed) {
+          this.metrics.events.inc({ event: eventName, result: 'error' });
+          ack?.({ ok: false, error: 'unavailable' });
+          return;
+        }
+        const limit = this.takeMessageLimit(socket.id);
+        if (!limit.allowed) {
+          this.metrics.events.inc({ event: eventName, result: 'rejected' });
+          ack?.({
+            ok: false,
+            error: 'rate_limited',
+            retryAfterMs: limit.retryAfterMs,
+          });
+          return;
+        }
+        next();
+        return;
+      }
+
+      const payload = TypingSetPayloadSchema.safeParse(body);
+      if (!payload.success) {
+        next();
+        return;
+      }
+      if (
+        this.destroyed ||
+        !this.takeTypingLimit(socket.id, payload.data.conversationId)?.allowed
+      ) {
+        this.metrics.events.inc({ event: eventName, result: 'rejected' });
+        return;
+      }
+      next();
+    });
   }
 
   private takeMessageLimit(socketId: string): TokenBucketResult {

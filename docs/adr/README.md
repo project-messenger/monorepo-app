@@ -43,7 +43,8 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0029](./0029-message-pins.md)                            | Закреплённые сообщения: отдельная таблица, HTTP-список и события pin/unpin        | api, web, shared | принято |
 | [0030](./0030-thread-typing.md)                           | Индикатор «печатает» в ветках: `parentId` в событиях без отдельной комнаты       | api, web, shared | принято |
 | [0031](./0031-thread-subscriptions.md)                    | Подписка на ветки, уведомления об ответах и непрочитанные в ветках               | api, web, shared | принято |
-| [0032](./0032-socket-rate-limit.md)                       | Тротлинг WebSocket-событий: in-memory token bucket на сокет                      | api, web, shared | принято |
+| [0032](./0032-shared-dev-metrics.md) | Метрики и диагностика общего dev-стенда | dev-стенд, API | принято |
+| [0033](./0033-socket-rate-limit.md)                       | Тротлинг WebSocket-событий: in-memory token bucket на сокет                      | api, web, shared | принято |
 
 ## Когда писать ADR
 
