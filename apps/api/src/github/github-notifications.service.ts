@@ -1,7 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull } from 'drizzle-orm';
-import { MESSAGE_TEXT_MAX_LENGTH, type Message } from '@app/shared';
-import { MessagesService } from '../conversations/messages.service.js';
+import { MESSAGE_TEXT_MAX_LENGTH } from '@app/shared';
+import {
+  MessagesService,
+  type IntegrationMessageResult,
+} from '../conversations/messages.service.js';
 import type { Transaction } from '../database/database.js';
 import type { GithubPullRequestRow } from './github-pull-requests.store.js';
 import {
@@ -64,7 +67,9 @@ function eventLabel(event: 'closed' | 'reopened' | 'review_requested'): string {
  * PR thread for review requests, CI results and other PR events. The text of
  * a private repository is safe (no title, author, link, checks or repository
  * name; linked task keys may be named). Messages are written in the caller's
- * webhook transaction and broadcast after commit.
+ * webhook transaction and broadcast after commit. Replies also carry the
+ * `thread_reply` notifications and `thread:state_updated` events produced in
+ * that transaction (KAN-158).
  */
 @Injectable()
 export class GithubNotificationsService {
@@ -77,12 +82,12 @@ export class GithubNotificationsService {
     project: ProjectContext,
     connection: NotificationContext,
     pr: GithubPullRequestRow,
-  ): Promise<Message[]> {
+  ): Promise<IntegrationMessageResult[]> {
     if (pr.openedProcessedAt !== null) return [];
     const keys = await this.linkedTaskKeys(tx, project, pr.id);
     const text = this.rootText(connection, project, pr, keys, 'opened');
     const existingRoot = await this.findRoot(tx, pr.id, connection.channelId);
-    let messages: Message[];
+    let messages: IntegrationMessageResult[];
     if (existingRoot !== undefined) {
       // Another event (e.g. a final CI result) may have created the thread
       // root before a delayed `opened` delivery. Keep one thread per PR and
@@ -104,7 +109,7 @@ export class GithubNotificationsService {
       await tx.insert(githubPullRequestMessages).values({
         pullRequestId: pr.id,
         conversationId: connection.channelId,
-        rootMessageId: root.id,
+        rootMessageId: root.message.id,
       });
       messages = [root];
     }
@@ -120,7 +125,7 @@ export class GithubNotificationsService {
     project: ProjectContext,
     connection: NotificationContext,
     pr: GithubPullRequestRow,
-  ): Promise<Message[]> {
+  ): Promise<IntegrationMessageResult[]> {
     const keys = await this.linkedTaskKeys(tx, project, pr.id);
     const text = this.rootText(connection, project, pr, keys, 'merged');
     const root = await this.addIntegrationMessage(
@@ -135,7 +140,7 @@ export class GithubNotificationsService {
       await tx.insert(githubPullRequestMessages).values({
         pullRequestId: pr.id,
         conversationId: connection.channelId,
-        rootMessageId: root.id,
+        rootMessageId: root.message.id,
       });
     }
     return [root];
@@ -147,7 +152,7 @@ export class GithubNotificationsService {
     connection: NotificationContext,
     pr: GithubPullRequestRow,
     event: 'closed' | 'reopened' | 'review_requested',
-  ): Promise<Message[]> {
+  ): Promise<IntegrationMessageResult[]> {
     const keys = await this.linkedTaskKeys(tx, project, pr.id);
     const { rootMessageId, messages: rootMessages } =
       await this.ensureThreadRoot(
@@ -179,7 +184,7 @@ export class GithubNotificationsService {
     project: ProjectContext,
     connection: NotificationContext,
     pr: GithubPullRequestRow,
-  ): Promise<Message[]> {
+  ): Promise<IntegrationMessageResult[]> {
     if (pr.checksState === null || pr.checksState === 'pending') return [];
     const [notified] = await tx
       .insert(githubPullRequestCheckNotifications)
@@ -252,7 +257,7 @@ export class GithubNotificationsService {
     conversationId: string,
     pullRequestId: string,
     rootText: string,
-  ): Promise<{ rootMessageId: string; messages: Message[] }> {
+  ): Promise<{ rootMessageId: string; messages: IntegrationMessageResult[] }> {
     const existing = await this.findRoot(tx, pullRequestId, conversationId);
     if (existing !== undefined) {
       return { rootMessageId: existing, messages: [] };
@@ -261,9 +266,9 @@ export class GithubNotificationsService {
     await tx.insert(githubPullRequestMessages).values({
       pullRequestId,
       conversationId,
-      rootMessageId: root.id,
+      rootMessageId: root.message.id,
     });
-    return { rootMessageId: root.id, messages: [root] };
+    return { rootMessageId: root.message.id, messages: [root] };
   }
 
   private addIntegrationMessage(
@@ -271,7 +276,7 @@ export class GithubNotificationsService {
     conversationId: string,
     text: string,
     parentId?: string,
-  ): Promise<Message> {
+  ): Promise<IntegrationMessageResult> {
     return this.messages.addIntegrationMessage(
       tx,
       conversationId,

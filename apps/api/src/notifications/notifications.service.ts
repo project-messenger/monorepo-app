@@ -1,10 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { accessibilityFilter } from '../conversations/conversation-access.js';
 import {
   conversationMembers,
   conversations,
+  messages,
 } from '../conversations/conversations.table.js';
 import type { Database } from '../database/database.js';
 import { projectMembers } from '../projects/projects.table.js';
@@ -20,12 +21,13 @@ import { notifications } from './notifications.table.js';
 
 interface NotificationRow {
   id: string;
-  type: 'workspace_invitation' | 'mention';
+  type: 'workspace_invitation' | 'mention' | 'thread_reply';
   invitationId: string | null;
   workspaceId: string | null;
   workspaceName: string | null;
   conversationId: string | null;
   messageId: string | null;
+  rootMessageId: string | null;
   authorId: string | null;
   authorName: string | null;
   createdAt: Date;
@@ -49,6 +51,7 @@ export class NotificationsService {
         workspaceName: workspaces.name,
         conversationId: notifications.conversationId,
         messageId: notifications.messageId,
+        rootMessageId: messages.parentId,
         authorId: users.id,
         authorName: users.name,
         createdAt: notifications.createdAt,
@@ -64,6 +67,13 @@ export class NotificationsService {
       .leftJoin(
         conversations,
         eq(conversations.id, notifications.conversationId),
+      )
+      .leftJoin(
+        messages,
+        and(
+          eq(messages.conversationId, notifications.conversationId),
+          eq(messages.id, notifications.messageId),
+        ),
       )
       .leftJoin(
         workspaceMembers,
@@ -91,11 +101,11 @@ export class NotificationsService {
           eq(notifications.recipientId, userId),
           or(
             eq(notifications.type, 'workspace_invitation'),
-            // A mention notification is listed only while its recipient may
-            // still read the conversation: losing access to a closed channel
-            // or the workspace hides it (KAN-154).
+            // A mention or thread_reply notification is listed only while
+            // its recipient may still read the conversation: losing access to
+            // a closed channel or the workspace hides it (KAN-154, KAN-158).
             and(
-              eq(notifications.type, 'mention'),
+              inArray(notifications.type, ['mention', 'thread_reply']),
               accessibilityFilter(notifications.recipientId),
             ),
           ),
@@ -121,6 +131,9 @@ export class NotificationsService {
         invitationId: notifications.invitationId,
         conversationId: notifications.conversationId,
         messageId: notifications.messageId,
+        rootMessageId: sql<
+          string | null
+        >`(select ${messages.parentId} from ${messages} where ${messages.id} = ${notifications.messageId} and ${messages.conversationId} = ${notifications.conversationId})`,
         readAt: notifications.readAt,
       });
     if (updated?.readAt) {
@@ -134,12 +147,26 @@ export class NotificationsService {
           });
         }
       } else if (updated.conversationId && updated.messageId) {
-        this.realtime.emitNotificationChanged(userId, {
-          ...change,
-          type: 'mention',
-          conversationId: updated.conversationId,
-          messageId: updated.messageId,
-        });
+        if (updated.type === 'mention') {
+          this.realtime.emitNotificationChanged(userId, {
+            ...change,
+            type: 'mention',
+            conversationId: updated.conversationId,
+            messageId: updated.messageId,
+            rootMessageId: updated.rootMessageId ?? null,
+          });
+        } else if (
+          updated.type === 'thread_reply' &&
+          updated.rootMessageId !== null
+        ) {
+          this.realtime.emitNotificationChanged(userId, {
+            ...change,
+            type: 'thread_reply',
+            conversationId: updated.conversationId,
+            messageId: updated.messageId,
+            rootMessageId: updated.rootMessageId,
+          });
+        }
       }
       return { id, readAt: updated.readAt.toISOString() };
     }
@@ -176,21 +203,38 @@ function toNotification(row: NotificationRow): Notification {
       },
     };
   }
-  if (
-    row.conversationId === null ||
-    row.messageId === null ||
-    row.authorId === null ||
-    row.authorName === null
-  ) {
-    throw new Error('Invalid mention notification row');
+  if (row.conversationId === null || row.messageId === null) {
+    throw new Error(`Invalid ${row.type} notification row`);
+  }
+  if (row.type === 'mention') {
+    if (row.authorId === null || row.authorName === null) {
+      throw new Error('Invalid mention notification row');
+    }
+    return {
+      ...base,
+      type: 'mention',
+      data: {
+        conversationId: row.conversationId,
+        messageId: row.messageId,
+        rootMessageId: row.rootMessageId,
+        author: { id: row.authorId, name: row.authorName },
+      },
+    };
+  }
+  if (row.rootMessageId === null) {
+    throw new Error('Invalid thread_reply notification row');
   }
   return {
     ...base,
-    type: 'mention',
+    type: 'thread_reply',
     data: {
       conversationId: row.conversationId,
       messageId: row.messageId,
-      author: { id: row.authorId, name: row.authorName },
+      rootMessageId: row.rootMessageId,
+      author:
+        row.authorId !== null && row.authorName !== null
+          ? { id: row.authorId, name: row.authorName }
+          : null,
     },
   };
 }

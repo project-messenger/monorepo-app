@@ -177,12 +177,14 @@ export class RealtimeGateway
     // must not get the event through its user room. The kind comes from the
     // save itself, so delivery never waits for another database read. The
     // sending socket is excluded: it gets the message in the ack. RealtimeRooms
-    // also personalizes a retried message with reactions per recipient.
+    // also personalizes a retried message with reactions and thread state per
+    // recipient.
     this.rooms.emitNewMessage(result.message.conversationId, result.message, {
       selfUserId:
         result.conversationKind === 'self' ? socket.data.userId : undefined,
       excludeSocketId: socket.id,
       reactionUsersByEmoji: result.reactionUsersByEmoji,
+      threadStatesByUser: result.threadStatesByUser,
     });
     return { ok: true, message: result.message };
   }

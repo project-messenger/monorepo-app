@@ -4,5 +4,6 @@ export * from './schemas/message.ts';
 export * from './schemas/notification.ts';
 export * from './schemas/pin.ts';
 export * from './schemas/task.ts';
+export * from './schemas/thread.ts';
 export * from './schemas/typing.ts';
 export * from './socket-events.ts';

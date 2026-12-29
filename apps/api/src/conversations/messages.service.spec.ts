@@ -2,7 +2,11 @@ import { HttpException } from '@nestjs/common';
 import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { DatabaseError } from 'pg';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
-import { conversations, messageReactions } from './conversations.table.js';
+import {
+  conversations,
+  messageReactions,
+  threadSubscriptions,
+} from './conversations.table.js';
 import { MessagesService, SYNC_PAGE_SIZE } from './messages.service.js';
 
 // The database is fake (test/fake-database.ts): the lock, the snapshot and the
@@ -58,6 +62,7 @@ describe('MessagesService', () => {
     } = {},
     mentions: { userId: string; name: string }[] = [],
     reactions: { emoji: string; count: number; reactedByMe: boolean }[] = [],
+    thread: { subscribed?: boolean; unreadCount?: number } = {},
   ) => ({
     id: r.id,
     conversationId: r.conversationId,
@@ -82,6 +87,8 @@ describe('MessagesService', () => {
     replyCount: summary.replyCount ?? 0,
     lastReplyAt: summary.lastReplyAt ?? null,
     replyParticipantIds: summary.replyParticipantIds ?? [],
+    threadSubscribed: thread.subscribed ?? false,
+    threadUnreadCount: thread.unreadCount ?? 0,
     createdAt: r.createdAt.toISOString(),
   });
 
@@ -90,21 +97,28 @@ describe('MessagesService', () => {
     emitMessagePinned: vi.fn(),
     emitMessageUnpinned: vi.fn(),
     emitNotificationChanged: vi.fn(),
+    emitThreadStateUpdated: vi.fn(),
   };
   let queries: FakeQuery[];
   function service(
     answers: unknown[][],
     reactions: { messageId: string; userId: string; emoji: string }[] = [],
+    threadStates: unknown[][] = [],
   ) {
+    let threadCursor = 0;
     const fake = fakeDatabase(
       answers,
-      new Map([[messageReactions, reactions]]),
+      new Map<unknown, unknown[] | (() => unknown[])>([
+        [messageReactions, reactions],
+        [threadSubscriptions, () => threadStates[threadCursor++] ?? []],
+      ]),
     );
     queries = fake.queries;
     rooms.emitUpdatedMessage.mockClear();
     rooms.emitMessagePinned.mockClear();
     rooms.emitMessageUnpinned.mockClear();
     rooms.emitNotificationChanged.mockClear();
+    rooms.emitThreadStateUpdated.mockClear();
     return new MessagesService(fake.db, rooms as never);
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
@@ -485,7 +499,13 @@ describe('MessagesService', () => {
       }
 
       function racing(answers: unknown[][], err: Error) {
-        const fake = fakeDatabase(answers, new Map([[messageReactions, []]]));
+        const fake = fakeDatabase(
+          answers,
+          new Map<unknown, unknown[] | (() => unknown[])>([
+            [messageReactions, []],
+            [threadSubscriptions, []],
+          ]),
+        );
         Object.assign(fake.db, { transaction: () => Promise.reject(err) });
         return new MessagesService(fake.db, rooms as never);
       }
@@ -541,13 +561,13 @@ describe('MessagesService', () => {
       cause.code = '40P01';
       const deadlock = new DrizzleQueryError('insert …', [], cause);
       const saved = row('4', { clientId });
-      const fake = fakeDatabase([
-        [conversation],
-        [],
-        [{ userId: other }],
-        [{ lastSeq: '4' }],
-        [saved],
-      ]);
+      const fake = fakeDatabase(
+        [[conversation], [], [{ userId: other }], [{ lastSeq: '4' }], [saved]],
+        new Map<unknown, unknown[] | (() => unknown[])>([
+          [messageReactions, []],
+          [threadSubscriptions, []],
+        ]),
+      );
       const transaction = fake.db.transaction.bind(fake.db);
       let attempts = 0;
       Object.assign(fake.db, {
@@ -868,6 +888,8 @@ describe('MessagesService', () => {
         [],
         [],
         [],
+        [],
+        [],
       ]);
 
       const message = await messages.remove(me, conversationId, current.id);
@@ -1052,13 +1074,15 @@ describe('MessagesService', () => {
       ]);
       const messages = new MessagesService(fake.db, rooms as never);
 
-      const message = await messages.addIntegrationMessage(
+      const result = await messages.addIntegrationMessage(
         fake.db as never,
         conversationId,
         'PR открыт.',
       );
 
-      expect(message).toMatchObject({
+      expect(result.notificationChanges).toEqual([]);
+      expect(result.threadStateChanges).toEqual([]);
+      expect(result.message).toMatchObject({
         id: 'm-5',
         seq: '5',
         changeSeq: '5',
@@ -1096,20 +1120,25 @@ describe('MessagesService', () => {
             parentId: 'm-4',
           }),
         ],
+        [],
       ]);
       const messages = new MessagesService(fake.db, rooms as never);
 
-      const reply = await messages.addIntegrationMessage(
+      const result = await messages.addIntegrationMessage(
         fake.db as never,
         conversationId,
         'Проверки завершены.',
         'm-4',
       );
 
-      expect(reply).toMatchObject({
-        kind: 'integration',
-        userId: null,
-        parentId: 'm-4',
+      expect(result).toEqual({
+        message: expect.objectContaining({
+          kind: 'integration',
+          userId: null,
+          parentId: 'm-4',
+        }),
+        notificationChanges: [],
+        threadStateChanges: [],
       });
       const empty = fakeDatabase([[]]);
       const missing = new MessagesService(empty.db, rooms as never);
@@ -1124,6 +1153,97 @@ describe('MessagesService', () => {
       expect(empty.queries.filter((q) => q.kind !== 'select')).toEqual([]);
       expect(error).toBeInstanceOf(HttpException);
       expect((error as HttpException).getStatus()).toBe(404);
+    });
+
+    it('notifies subscribers of an integration reply with a null actor and updates their state', async () => {
+      const subscriber = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      const parent = row('4');
+      const reply = row('5', {
+        kind: 'integration',
+        userId: null,
+        clientId: '00000000-0000-4000-8000-000000000004',
+        text: 'Проверки завершены.',
+        parentId: parent.id,
+      });
+      const fake = fakeDatabase(
+        [
+          [{ id: parent.id }],
+          [{ lastSeq: '5', lastMessageAt: createdAt }],
+          [reply],
+          [{ id: subscriber }],
+          [{ id: 'notification-integration', recipientId: subscriber }],
+        ],
+        new Map<unknown, unknown[] | (() => unknown[])>([
+          [messageReactions, []],
+          [
+            threadSubscriptions,
+            [{ userId: subscriber, lastReadSeq: '4', unreadCount: 1 }],
+          ],
+        ]),
+      );
+      const messages = new MessagesService(fake.db, rooms as never);
+
+      const result = await messages.addIntegrationMessage(
+        fake.db,
+        conversationId,
+        'Проверки завершены.',
+        parent.id,
+      );
+      expect(result.message).toMatchObject({
+        id: reply.id,
+        kind: 'integration',
+        userId: null,
+        parentId: parent.id,
+      });
+      expect(result.notificationChanges).toEqual([
+        {
+          userId: subscriber,
+          change: {
+            kind: 'created',
+            type: 'thread_reply',
+            notificationId: 'notification-integration',
+            conversationId,
+            messageId: reply.id,
+            rootMessageId: parent.id,
+          },
+        },
+      ]);
+      expect(result.threadStateChanges).toEqual([
+        {
+          userId: subscriber,
+          payload: {
+            conversationId,
+            rootMessageId: parent.id,
+            subscribed: true,
+            lastReadSeq: '4',
+            unreadCount: 1,
+          },
+        },
+      ]);
+      const inserts = fake.queries
+        .filter((query) => query.kind === 'insert')
+        .map((query) => query.args.values);
+      expect(inserts).toHaveLength(2);
+      expect(inserts[0]).toMatchObject({
+        conversationId,
+        kind: 'integration',
+        userId: null,
+        clientId: expect.any(String),
+        seq: '5',
+        changeSeq: '5',
+        text: 'Проверки завершены.',
+        parentId: parent.id,
+        createdAt,
+      });
+      expect(inserts[1]).toEqual([
+        {
+          recipientId: subscriber,
+          type: 'thread_reply',
+          conversationId,
+          messageId: reply.id,
+          actorId: null,
+        },
+      ]);
     });
   });
 
@@ -1335,7 +1455,7 @@ describe('MessagesService', () => {
         [{ lastSeq: '4', lastMessageAt: createdAt }],
         [saved],
         [],
-        [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: 'notification-1', recipientId: mentioned, type: 'mention' }],
       ]);
 
       expect(await messages.send(sender, { ...payload, text })).toEqual({
@@ -1372,6 +1492,7 @@ describe('MessagesService', () => {
           notificationId: 'notification-1',
           conversationId,
           messageId: saved.id,
+          rootMessageId: null,
         },
       );
     });
@@ -1523,7 +1644,7 @@ describe('MessagesService', () => {
         [{ lastSeq: '4' }],
         [edited],
         [],
-        [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: 'notification-1', recipientId: mentioned, type: 'mention' }],
       ]);
 
       const message = await messages.edit(
@@ -1562,6 +1683,7 @@ describe('MessagesService', () => {
           notificationId: 'notification-1',
           conversationId,
           messageId: current.id,
+          rootMessageId: 'm-1',
         },
       );
     });
@@ -1584,7 +1706,7 @@ describe('MessagesService', () => {
         [{ lastSeq: '4' }],
         [edited],
         [],
-        [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: 'notification-1', recipientId: mentioned, type: 'mention' }],
         [{ id: mentioned, name: 'Bob' }],
       ]);
 
@@ -1610,6 +1732,7 @@ describe('MessagesService', () => {
           notificationId: 'notification-1',
           conversationId,
           messageId: current.id,
+          rootMessageId: 'm-1',
         },
       );
     });
@@ -1691,7 +1814,7 @@ describe('MessagesService', () => {
         [],
         [],
         [],
-        [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: 'notification-1', recipientId: mentioned, type: 'mention' }],
         [{ id: mentioned, name: 'Bob' }],
       ]);
 
@@ -1716,6 +1839,7 @@ describe('MessagesService', () => {
           notificationId: 'notification-1',
           conversationId,
           messageId: current.id,
+          rootMessageId: 'm-1',
         },
       );
     });
@@ -1740,7 +1864,7 @@ describe('MessagesService', () => {
         [{ lastSeq: '4' }],
         [edited],
         [],
-        [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: 'notification-1', recipientId: mentioned, type: 'mention' }],
       ]);
 
       const message = await messages.edit(
@@ -1938,7 +2062,7 @@ describe('MessagesService', () => {
         [{ lastSeq: '4' }],
         [edited],
         [],
-        [{ id: 'notification-1', recipientId: mentioned }],
+        [{ id: 'notification-1', recipientId: mentioned, type: 'mention' }],
         [],
       ]);
 
@@ -2598,6 +2722,319 @@ describe('MessagesService', () => {
       const unpinnedOrder =
         rooms.emitMessageUnpinned.mock.invocationCallOrder[0];
       expect(updatedOrder).toBeLessThan(unpinnedOrder);
+    });
+  });
+
+  describe('thread subscriptions (KAN-158)', () => {
+    const rootId = 'm-root';
+    const subscriber = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const blocked = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const groupConversation = {
+      id: conversationId,
+      workspaceId: 'ws-1',
+      kind: 'group',
+      dmUserA: null,
+      dmUserB: null,
+      lastSeq: '3',
+    };
+    const errorOf = (promise: Promise<unknown>) =>
+      promise.catch((err: unknown) => err);
+
+    it('subscribes from the current conversation seq and emits the state after commit', async () => {
+      const messages = service([[groupConversation], [{ id: rootId }], []]);
+
+      const state = await messages.subscribeThread(me, conversationId, rootId);
+
+      expect(state).toEqual({
+        subscribed: true,
+        lastReadSeq: '3',
+        unreadCount: 0,
+      });
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(writes()[0].args.values).toEqual({
+        conversationId,
+        rootMessageId: rootId,
+        userId: me,
+        lastReadSeq: '3',
+      });
+      expect(rooms.emitThreadStateUpdated).toHaveBeenCalledExactlyOnceWith(me, {
+        conversationId,
+        rootMessageId: rootId,
+        subscribed: true,
+        lastReadSeq: '3',
+        unreadCount: 0,
+      });
+    });
+
+    it('keeps the read mark of an existing subscription and reports unread replies', async () => {
+      const messages = service(
+        [[groupConversation], [{ id: rootId }], [{ count: 2 }]],
+        [],
+        [[{ lastReadSeq: '1' }]],
+      );
+
+      await expect(
+        messages.subscribeThread(me, conversationId, rootId),
+      ).resolves.toEqual({
+        subscribed: true,
+        lastReadSeq: '1',
+        unreadCount: 2,
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers 404 for a non-root message or without access and writes nothing', async () => {
+      const noAccess = service([[]]);
+      expect(
+        (
+          (await errorOf(
+            noAccess.subscribeThread(me, conversationId, rootId),
+          )) as HttpException
+        ).getStatus(),
+      ).toBe(404);
+
+      const notRoot = service([[groupConversation], []]);
+      expect(
+        (
+          (await errorOf(
+            notRoot.subscribeThread(me, conversationId, rootId),
+          )) as HttpException
+        ).getStatus(),
+      ).toBe(404);
+      expect(writes()).toEqual([]);
+      expect(rooms.emitThreadStateUpdated).not.toHaveBeenCalled();
+    });
+
+    it('unsubscribes idempotently and emits the reset state', async () => {
+      const messages = service([[groupConversation], [{ id: rootId }], []]);
+
+      const state = await messages.unsubscribeThread(
+        me,
+        conversationId,
+        rootId,
+      );
+
+      expect(state).toEqual({
+        subscribed: false,
+        lastReadSeq: null,
+        unreadCount: 0,
+      });
+      expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(rooms.emitThreadStateUpdated).toHaveBeenCalledExactlyOnceWith(me, {
+        conversationId,
+        rootMessageId: rootId,
+        subscribed: false,
+        lastReadSeq: null,
+        unreadCount: 0,
+      });
+    });
+
+    it('clamps mark-read to the conversation seq, never lowers the mark and reports unread', async () => {
+      const messages = service(
+        [[groupConversation], [{ id: rootId }], [], [{ count: 1 }]],
+        [],
+        [[{ lastReadSeq: '2' }]],
+      );
+
+      await expect(
+        messages.markThreadRead(me, conversationId, rootId, '99'),
+      ).resolves.toEqual({
+        subscribed: true,
+        lastReadSeq: '3',
+        unreadCount: 1,
+      });
+      expect(writes().map((query) => query.kind)).toEqual(['update']);
+      expect(writes()[0].args.set).toEqual({ lastReadSeq: '3' });
+    });
+
+    it('keeps a higher existing read mark when mark-read gets a smaller seq', async () => {
+      const messages = service(
+        [[groupConversation], [{ id: rootId }], [{ count: 0 }]],
+        [],
+        [[{ lastReadSeq: '3' }]],
+      );
+
+      await expect(
+        messages.markThreadRead(me, conversationId, rootId, '1'),
+      ).resolves.toEqual({
+        subscribed: true,
+        lastReadSeq: '3',
+        unreadCount: 0,
+      });
+      expect(writes()).toEqual([]);
+    });
+
+    it('answers not subscribed for mark-read without a subscription and creates none', async () => {
+      const messages = service([[groupConversation], [{ id: rootId }]]);
+
+      await expect(
+        messages.markThreadRead(me, conversationId, rootId, '2'),
+      ).resolves.toEqual({
+        subscribed: false,
+        lastReadSeq: null,
+        unreadCount: 0,
+      });
+      expect(writes()).toEqual([]);
+      expect(rooms.emitThreadStateUpdated).toHaveBeenCalledExactlyOnceWith(me, {
+        conversationId,
+        rootMessageId: rootId,
+        subscribed: false,
+        lastReadSeq: null,
+        unreadCount: 0,
+      });
+    });
+
+    it('fills viewer thread fields for root messages in history', async () => {
+      const root = row('2');
+      const messages = service(
+        [[conversation], [root], [], []],
+        [],
+        [[{ rootMessageId: root.id, lastReadSeq: '1', unreadCount: 2 }]],
+      );
+
+      await expect(
+        messages.findPage(me, conversationId, { limit: 50 }),
+      ).resolves.toEqual({
+        messages: [
+          asMessage(root, {}, [], [], { subscribed: true, unreadCount: 2 }),
+        ],
+        hasMore: false,
+        lastChangeSeq: '3',
+      });
+    });
+
+    it('notifies accessible subscribers except the author and mentioned ones, and updates their state', async () => {
+      const parent = row('1');
+      const reply = row('5', {
+        clientId,
+        parentId: parent.id,
+        text: 'Reply',
+      });
+      const messages = service(
+        [
+          [groupConversation],
+          [],
+          [{ id: parent.id }],
+          [{ lastSeq: '5', lastMessageAt: createdAt }],
+          [reply],
+          [{ id: subscriber }],
+          [{ id: 'notification-reply', recipientId: subscriber }],
+        ],
+        [],
+        [
+          [
+            { userId: subscriber, lastReadSeq: '1', unreadCount: 1 },
+            { userId: blocked, lastReadSeq: '1', unreadCount: 1 },
+            { userId: me, lastReadSeq: '1', unreadCount: 1 },
+          ],
+        ],
+      );
+
+      await expect(
+        messages.send(me, { ...payload, text: 'Reply', parentId: parent.id }),
+      ).resolves.toEqual({ ok: true, message: asMessage(reply) });
+
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        {
+          recipientId: subscriber,
+          type: 'thread_reply',
+          conversationId,
+          messageId: reply.id,
+          actorId: me,
+        },
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        subscriber,
+        {
+          kind: 'created',
+          type: 'thread_reply',
+          notificationId: 'notification-reply',
+          conversationId,
+          messageId: reply.id,
+          rootMessageId: parent.id,
+        },
+      );
+      expect(rooms.emitThreadStateUpdated).toHaveBeenCalledExactlyOnceWith(
+        subscriber,
+        {
+          conversationId,
+          rootMessageId: parent.id,
+          subscribed: true,
+          lastReadSeq: '1',
+          unreadCount: 1,
+        },
+      );
+    });
+
+    it('does not create a thread_reply duplicate for a mentioned subscriber, but keeps mention root and state', async () => {
+      const parent = row('1');
+      const token = `<@${subscriber}>`;
+      const reply = row('5', {
+        clientId,
+        parentId: parent.id,
+        text: `Hi ${token}`,
+      });
+      const messages = service(
+        [
+          [groupConversation],
+          [],
+          [{ id: parent.id }],
+          [{ id: subscriber, name: 'Bob' }],
+          [{ lastSeq: '5', lastMessageAt: createdAt }],
+          [reply],
+          [],
+          [{ id: 'notification-mention', recipientId: subscriber }],
+          [{ id: subscriber }],
+        ],
+        [],
+        [[{ userId: subscriber, lastReadSeq: '1', unreadCount: 1 }]],
+      );
+
+      await expect(
+        messages.send(me, {
+          ...payload,
+          text: `Hi ${token}`,
+          parentId: parent.id,
+        }),
+      ).resolves.toEqual({
+        ok: true,
+        message: asMessage(reply, {}, [{ userId: subscriber, name: 'Bob' }]),
+      });
+
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[2].args.values).toEqual([
+        { messageId: reply.id, conversationId, userId: subscriber },
+      ]);
+      expect(writes()[3].args.values).toEqual([
+        {
+          recipientId: subscriber,
+          type: 'mention',
+          conversationId,
+          messageId: reply.id,
+          actorId: me,
+        },
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        subscriber,
+        {
+          kind: 'created',
+          type: 'mention',
+          notificationId: 'notification-mention',
+          conversationId,
+          messageId: reply.id,
+          rootMessageId: parent.id,
+        },
+      );
     });
   });
 });

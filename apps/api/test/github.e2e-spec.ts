@@ -2565,6 +2565,99 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       ).toEqual([`PR по задаче ${task.key}: переоткрыт.`]);
     });
 
+    it('notifies thread subscribers about integration replies with a null author', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const channelMessages = `/api/conversations/${project.channelId}/messages`;
+      const realtimeRooms = app.get(RealtimeRooms);
+      const emitThreadStateUpdated = vi.spyOn(
+        realtimeRooms,
+        'emitThreadStateUpdated',
+      );
+      const emitNotificationChanged = vi.spyOn(
+        realtimeRooms,
+        'emitNotificationChanged',
+      );
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          updatedAt: '2026-12-22T11:00:01Z',
+        }),
+      ).expect(200);
+      const page = await signedIn().get(channelMessages).expect(200);
+      const root = page.body.messages[0] as {
+        id: string;
+        changeSeq: string;
+        threadSubscribed: boolean;
+        threadUnreadCount: number;
+      };
+      expect(root).toMatchObject({
+        threadSubscribed: false,
+        threadUnreadCount: 0,
+      });
+
+      const subscribed = await signedIn()
+        .put(`${channelMessages}/${root.id}/thread/subscription`)
+        .expect(200);
+      expect(subscribed.body).toEqual({
+        subscribed: true,
+        lastReadSeq: root.changeSeq,
+        unreadCount: 0,
+      });
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('review_requested', {
+          updatedAt: '2026-12-22T11:00:02Z',
+        }),
+      ).expect(200);
+
+      const list = (await signedIn().get('/api/notifications').expect(200))
+        .body as Array<{
+        id: string;
+        type: string;
+        data: {
+          conversationId: string;
+          messageId: string;
+          rootMessageId: string;
+          author: unknown;
+        };
+      }>;
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({
+        type: 'thread_reply',
+        data: {
+          conversationId: project.channelId,
+          messageId: expect.any(String),
+          rootMessageId: root.id,
+          author: null,
+        },
+      });
+      expect(emitNotificationChanged).toHaveBeenCalledWith(adminId, {
+        kind: 'created',
+        type: 'thread_reply',
+        notificationId: list[0]!.id,
+        conversationId: project.channelId,
+        messageId: list[0]!.data.messageId,
+        rootMessageId: root.id,
+      });
+      expect(emitThreadStateUpdated).toHaveBeenLastCalledWith(adminId, {
+        conversationId: project.channelId,
+        rootMessageId: root.id,
+        subscribed: true,
+        lastReadSeq: root.changeSeq,
+        unreadCount: 1,
+      });
+
+      const after = await signedIn().get(channelMessages).expect(200);
+      expect(after.body.messages[0]).toMatchObject({
+        id: root.id,
+        threadSubscribed: true,
+        threadUnreadCount: 1,
+      });
+    });
+
     it('syncs repository visibility from check payloads before posting CI text', async () => {
       const project = await createProject();
       await linkGithub(

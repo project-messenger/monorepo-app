@@ -10,6 +10,8 @@ import type {
   TaskCard,
   TaskDeletedPayload,
   TaskMoveResult,
+  ThreadState,
+  ThreadStateUpdatedPayload,
 } from '@app/shared';
 import { Injectable, Logger, Module } from '@nestjs/common';
 import { chatRoom, projectRoom, userRoom } from './rooms.js';
@@ -97,6 +99,18 @@ export class RealtimeRooms {
   }
 
   /**
+   * Sends the user's new state of a thread (KAN-158) only to their
+   * `user:<userId>` room: every tab and every instance, never to the other
+   * participants. There is no thread room (ADR-0011, ADR-0031).
+   */
+  emitThreadStateUpdated(
+    userId: string,
+    payload: ThreadStateUpdatedPayload,
+  ): void {
+    this.server?.to(userRoom(userId)).emit('thread:state_updated', payload);
+  }
+
+  /**
    * Takes every socket out of a room, here and on other instances. Used when
    * a project is deleted (KAN-121).
    */
@@ -112,8 +126,10 @@ export class RealtimeRooms {
    * to exclude, so their services call this with only the id and message
    * (KAN-106). A user send passes the sending socket id to exclude it (it got
    * the ack), the owner's id for a self chat, and — when a retry returns a
-   * message that already has reactions — the reactor ids per emoji, so each
-   * recipient gets its own `reactedByMe` (KAN-151).
+   * message that already has reactions or its root has thread subscribers —
+   * the reactor ids per emoji and the subscribers' thread states, so each
+   * recipient gets its own `reactedByMe`, `threadSubscribed` and
+   * `threadUnreadCount` (KAN-151, KAN-158).
    */
   emitNewMessage(
     conversationId: string,
@@ -125,19 +141,24 @@ export class RealtimeRooms {
         MessageReactionEmoji,
         ReadonlySet<string>
       >;
+      threadStatesByUser?: ReadonlyMap<string, ThreadState>;
     } = {},
   ): void {
     if (!this.server) return;
     const rooms = [chatRoom(conversationId)];
     if (options.selfUserId !== undefined)
       rooms.push(userRoom(options.selfUserId));
-    if (options.reactionUsersByEmoji !== undefined) {
+    const hasThreadStates =
+      options.threadStatesByUser !== undefined &&
+      options.threadStatesByUser.size > 0;
+    if (options.reactionUsersByEmoji !== undefined || hasThreadStates) {
       void this.emitPersonalizedMessage(
         this.server,
         'message:new',
         rooms,
         message,
         options.reactionUsersByEmoji,
+        options.threadStatesByUser,
         options.excludeSocketId,
       );
       return;
@@ -157,13 +178,15 @@ export class RealtimeRooms {
    * sends to the owner's user room, like `message:new`, in case its room
    * subscription was lost.
    *
-   * Reactions carry `reactedByMe`, which depends on the recipient, while the
-   * HTTP mutation and the DB hold only one viewer's view. When the message
-   * has reactions, services pass the reactor ids per emoji: every socket in
-   * the rooms gets the same `Message` with its own `reactedByMe` (KAN-151,
-   * ADR-0028). `fetchSockets()` finds sockets on every instance through the
-   * Redis adapter and returns their plain `data.userId`. Without reactions
-   * there is nothing personal, so the plain room broadcast stays.
+   * Reactions carry `reactedByMe`, which depends on the recipient, and a root
+   * carries viewer-dependent `threadSubscribed`/`threadUnreadCount`, while
+   * the HTTP mutation and the DB hold only one viewer's view. When the message
+   * has reactions or its root has thread subscribers, services pass the
+   * reactor ids per emoji and the subscribers' thread states: every socket in
+   * the rooms gets the same `Message` with its own fields (KAN-151, ADR-0028,
+   * KAN-158). `fetchSockets()` finds sockets on every instance through the
+   * Redis adapter and returns their plain `data.userId`. Without reactions or
+   * subscribers there is nothing personal, so the plain room broadcast stays.
    */
   emitUpdatedMessage(
     message: Message,
@@ -172,11 +195,14 @@ export class RealtimeRooms {
       MessageReactionEmoji,
       ReadonlySet<string>
     >,
+    threadStatesByUser?: ReadonlyMap<string, ThreadState>,
   ): void {
     if (!this.server) return;
     const rooms = [chatRoom(message.conversationId)];
     if (selfUserId !== undefined) rooms.push(userRoom(selfUserId));
-    if (reactionUsersByEmoji === undefined) {
+    const hasThreadStates =
+      threadStatesByUser !== undefined && threadStatesByUser.size > 0;
+    if (reactionUsersByEmoji === undefined && !hasThreadStates) {
       this.server.to(rooms).emit('message:updated', message);
       return;
     }
@@ -186,6 +212,7 @@ export class RealtimeRooms {
       rooms,
       message,
       reactionUsersByEmoji,
+      threadStatesByUser,
     );
   }
 
@@ -194,10 +221,9 @@ export class RealtimeRooms {
     event: 'message:new' | 'message:updated',
     rooms: readonly string[],
     message: Message,
-    reactionUsersByEmoji: ReadonlyMap<
-      MessageReactionEmoji,
-      ReadonlySet<string>
-    >,
+    reactionUsersByEmoji:
+      ReadonlyMap<MessageReactionEmoji, ReadonlySet<string>> | undefined,
+    threadStatesByUser: ReadonlyMap<string, ThreadState> | undefined,
     excludeSocketId?: string,
   ): Promise<void> {
     const delivered = new Set<string>();
@@ -218,6 +244,7 @@ export class RealtimeRooms {
         delivered,
         message,
         reactionUsersByEmoji,
+        threadStatesByUser,
       );
     } catch (err) {
       this.logPersonalizedFailure(event, 'local', err);
@@ -233,6 +260,7 @@ export class RealtimeRooms {
         delivered,
         message,
         reactionUsersByEmoji,
+        threadStatesByUser,
       );
     } catch (err) {
       this.logPersonalizedFailure(event, 'remote', err);
@@ -244,10 +272,9 @@ export class RealtimeRooms {
     sockets: readonly ListedSocket[],
     delivered: Set<string>,
     message: Message,
-    reactionUsersByEmoji: ReadonlyMap<
-      MessageReactionEmoji,
-      ReadonlySet<string>
-    >,
+    reactionUsersByEmoji:
+      ReadonlyMap<MessageReactionEmoji, ReadonlySet<string>> | undefined,
+    threadStatesByUser: ReadonlyMap<string, ThreadState> | undefined,
   ): void {
     const byViewer = new Map<string, Message>();
     for (const socket of sockets) {
@@ -256,13 +283,24 @@ export class RealtimeRooms {
       const viewerId = socket.data.userId;
       let personalized = byViewer.get(viewerId);
       if (personalized === undefined) {
+        const thread = threadStatesByUser?.get(viewerId);
         personalized = {
           ...message,
-          reactions: message.reactions.map((reaction) => ({
-            ...reaction,
-            reactedByMe:
-              reactionUsersByEmoji.get(reaction.emoji)?.has(viewerId) ?? false,
-          })),
+          reactions:
+            reactionUsersByEmoji === undefined
+              ? message.reactions
+              : message.reactions.map((reaction) => ({
+                  ...reaction,
+                  reactedByMe:
+                    reactionUsersByEmoji.get(reaction.emoji)?.has(viewerId) ??
+                    false,
+                })),
+          ...(threadStatesByUser === undefined
+            ? {}
+            : {
+                threadSubscribed: thread?.subscribed ?? false,
+                threadUnreadCount: thread?.unreadCount ?? 0,
+              }),
         };
         byViewer.set(viewerId, personalized);
       }

@@ -1,0 +1,395 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "8c7aea9a-a5fd-410c-a628-550cfe2d46ac",
+  "prevIds": [
+    "8de15c32-dbc6-47ed-8147-e64bc4833e22"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "notification_type"
+      ],
+      "writes": [
+        "s|enum|public.notification_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "thread_subscriptions"
+      ],
+      "writes": [
+        "s|tbl|public.thread_subscriptions",
+        "n|tbl|public.thread_subscriptions",
+        "e|tbl|public.thread_subscriptions",
+        "n|rel|public.thread_subscriptions",
+        "n|type|public.thread_subscriptions",
+        "n|rel|public.thread_subscriptions_pk"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "thread_subscriptions",
+        "thread_subscriptions_user_conversation_idx"
+      ],
+      "writes": [
+        "s|idx|public.thread_subscriptions_user_conversation_idx",
+        "n|idx|public.thread_subscriptions_user_conversation_idx",
+        "e|idx|public.thread_subscriptions_user_conversation_idx",
+        "n|rel|public.thread_subscriptions_user_conversation_idx"
+      ],
+      "reads": [
+        "n|tbl|public.thread_subscriptions",
+        "n|sch|public",
+        "n|col|public.thread_subscriptions.user_id",
+        "n|col|public.thread_subscriptions.conversation_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "notifications",
+        "notifications_thread_reply_unique"
+      ],
+      "writes": [
+        "s|idx|public.notifications_thread_reply_unique",
+        "n|idx|public.notifications_thread_reply_unique",
+        "e|idx|public.notifications_thread_reply_unique",
+        "n|rel|public.notifications_thread_reply_unique"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.recipient_id",
+        "n|col|public.notifications.message_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "thread_subscriptions"
+      ],
+      "writes": [
+        "s|fk|public.thread_subscriptions.thread_subscriptions_message_fk",
+        "n|fk|public.thread_subscriptions.thread_subscriptions_message_fk",
+        "e|fk|public.thread_subscriptions.thread_subscriptions_message_fk",
+        "n|con|public.thread_subscriptions.thread_subscriptions_message_fk"
+      ],
+      "reads": [
+        "n|tbl|public.thread_subscriptions",
+        "n|sch|public",
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.thread_subscriptions.conversation_id",
+        "n|col|public.thread_subscriptions.root_message_id",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id",
+        "e|uniqueness|public.messages.conversation_id.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "thread_subscriptions"
+      ],
+      "writes": [
+        "s|fk|public.thread_subscriptions.thread_subscriptions_user_id_fk",
+        "n|fk|public.thread_subscriptions.thread_subscriptions_user_id_fk",
+        "e|fk|public.thread_subscriptions.thread_subscriptions_user_id_fk",
+        "n|con|public.thread_subscriptions.thread_subscriptions_user_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.thread_subscriptions",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.thread_subscriptions.user_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notifications"
+      ],
+      "writes": [
+        "s|ck|public.notifications.notifications_type_fields"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.type",
+        "n|col|public.notifications.invitation_id",
+        "n|col|public.notifications.conversation_id",
+        "n|col|public.notifications.message_id",
+        "n|col|public.notifications.actor_id",
+        "e|col|public.notifications.type",
+        "e|col|public.notifications.invitation_id",
+        "e|col|public.notifications.conversation_id",
+        "e|col|public.notifications.message_id",
+        "e|col|public.notifications.actor_id"
+      ],
+      "sqlHash": "7c030bcb79bdcb25"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "thread_subscriptions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "conversation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "root_message_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "user_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "last_read_seq",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "subscribed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "thread_subscriptions_user_conversation_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "conversation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "notifications_thread_reply_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "recipient_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "message_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"type\" = 'thread_reply'",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "thread_subscriptions_message_fk",
+        "nameExplicit": true,
+        "columns": [
+          "conversation_id",
+          "root_message_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "messages",
+        "columnsTo": [
+          "conversation_id",
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "thread_subscriptions_user_id_fk",
+        "nameExplicit": true,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "thread_subscriptions_pk",
+        "columns": [
+          "root_message_id",
+          "user_id"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "thread_subscriptions",
+        "name": "thread_subscriptions_last_read_seq_non_negative",
+        "value": "\"last_read_seq\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"notification_type\"]",
+      "set": {
+        "values": [
+          "workspace_invitation",
+          "mention",
+          "thread_reply"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"notifications\",\"notifications_type_fields\"]",
+      "set": {
+        "value": "(\"type\" = 'workspace_invitation'\n          AND \"invitation_id\" IS NOT NULL\n          AND \"conversation_id\" IS NULL\n          AND \"message_id\" IS NULL\n          AND \"actor_id\" IS NULL)\n        OR (\"type\" = 'mention'\n          AND \"invitation_id\" IS NULL\n          AND \"conversation_id\" IS NOT NULL\n          AND \"message_id\" IS NOT NULL\n          AND \"actor_id\" IS NOT NULL)\n        OR (\"type\" = 'thread_reply'\n          AND \"invitation_id\" IS NULL\n          AND \"conversation_id\" IS NOT NULL\n          AND \"message_id\" IS NOT NULL)"
+      }
+    }
+  ]
+}
