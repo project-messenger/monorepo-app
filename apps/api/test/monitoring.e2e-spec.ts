@@ -78,6 +78,12 @@ describe('API monitoring', () => {
       expect(lines.join('')).not.toMatch(/secret|user@example.org/);
       const related = lines.filter((line) => line.includes(id));
       expect(related).toHaveLength(2);
+      for (const line of related) {
+        expect(JSON.parse(line)).toMatchObject({
+          method: 'GET',
+          route: '/api/health',
+        });
+      }
       expect(related.join('')).toContain('"level":"error"');
       expect(related.join('')).toContain(
         '"module":"HealthController","operation":"check"',

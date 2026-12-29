@@ -151,8 +151,8 @@ groups:
               instant: true
               range: false
               expr: >-
-                100 * (sum(increase(http_requests_total{job="api",route!~"/api/(ready|health)/?",status_class="5xx"}[15m])) >= 3)
-                 / (sum(increase(http_requests_total{job="api",route!~"/api/(ready|health)/?",status_class=~"[1-5]xx"}[15m])) >= 20)
+                100 * (sum(increase(http_application_responses_total{job="api",result="5xx"}[15m])) >= 3)
+                 / (sum(increase(http_application_responses_total{job="api"}[15m])) >= 20)
           - refId: B
             datasourceUid: __expr__
             model:

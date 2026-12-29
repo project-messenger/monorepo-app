@@ -8,8 +8,6 @@ export class OperationLog {
   constructor(
     readonly fields: {
       durationMs: number;
-      method?: string;
-      route?: string;
       status?: number;
       result?: string;
     },
@@ -112,6 +110,8 @@ export class ApplicationLogger implements LoggerService {
       module,
       operation: context?.operation ?? 'system',
       requestId: context?.requestId,
+      method: context?.method,
+      route: context?.route,
       ...(message instanceof OperationLog
         ? message.fields
         : { message: diagnostic ?? describeFailure(message) }),

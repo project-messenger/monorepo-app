@@ -98,22 +98,36 @@
       {
         "name": "method",
         "label": "Метод",
-        "type": "textbox",
-        "query": "",
+        "type": "query",
+        "query": "label_values(http_requests_total, method)",
         "current": {
-          "text": "",
-          "value": ""
-        }
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "uid": "prometheus",
+          "type": "prometheus"
+        },
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*"
       },
       {
         "name": "route",
         "label": "Маршрут",
-        "type": "textbox",
-        "query": "",
+        "type": "query",
+        "query": "label_values(http_requests_total, route)",
         "current": {
-          "text": "",
-          "value": ""
-        }
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "uid": "prometheus",
+          "type": "prometheus"
+        },
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*"
       },
       {
         "name": "search",
@@ -175,7 +189,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | level=~\"warn|error|fatal\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`.*${method:regex}.*` | route=~`.*${route:regex}.*` | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
+          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | level=~\"warn|error|fatal\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`^${method:regex}$` | route=~`^${route:regex}$` | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
           "queryType": "range",
           "maxLines": 150
         }
@@ -323,7 +337,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`.*${method:regex}.*` | route=~`.*${route:regex}.*` | method!=\"\" | route!~\"/api/(ready|health)/?\" | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
+          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`^${method:regex}$` | route=~`^${route:regex}$` | method!=\"\" | durationMs!=\"\" | route!~\"/api/(ready|health)/?\" | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
           "queryType": "range",
           "maxLines": 150
         }
@@ -352,7 +366,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`.*${method:regex}.*` | route=~`.*${route:regex}.*` | result=~\"ok|rejected|error\" | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
+          "expr": "{environment=\"dev\",service=\"api\"} | json | __error__=\"\" | module=~`.*${module:regex}.*` | operation=~`.*${operation:regex}.*` | level=~`.*${level:regex}.*` | method=~`^${method:regex}$` | route=~`^${route:regex}$` | result=~\"ok|rejected|error\" | line_format `[api] {{.module}} · {{.operation}}  {{.level}} {{.message}} {{.method}} {{.route}} {{.status}} {{.result}} {{if .durationMs}}{{.durationMs}} ms{{end}} requestId={{.requestId}}`",
           "queryType": "range",
           "maxLines": 150
         }

@@ -29,6 +29,10 @@ export function monitorHttp(
       requestId: requestId(trustProxy ? req.get('X-Request-ID') : undefined),
       module: 'HTTP',
       operation: 'request',
+      method,
+      get route() {
+        return routeOf(req);
+      },
       setRoute(path) {
         metrics.active.dec({ method, route });
         route = path;
@@ -46,12 +50,15 @@ export function monitorHttp(
       const status = res.writableFinished ? res.statusCode : undefined;
       const status_class = status ? Math.floor(status / 100) + 'xx' : 'aborted';
       metrics.requests.inc({ method, route, status_class });
+      if (status && !/^\/api\/(ready|health)\/?$/.test(route)) {
+        metrics.responses.inc({
+          result: status_class === '5xx' ? '5xx' : 'other',
+        });
+      }
       metrics.duration.observe({ method, route }, durationMs / 1000);
       operations.run(context, () =>
         Logger.log(
           new OperationLog({
-            method,
-            route,
             status,
             durationMs: Math.round(durationMs),
             result: status_class,

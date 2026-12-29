@@ -5,6 +5,8 @@ export interface Operation {
   requestId: string;
   module: string;
   operation: string;
+  method?: string;
+  route?: string;
   result?: 'rejected' | 'error';
   setRoute?: (route: string) => void;
 }

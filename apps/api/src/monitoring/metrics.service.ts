@@ -13,6 +13,12 @@ export class MetricsService {
     labelNames: ['method', 'route', 'status_class'] as const,
     registers: this.registers,
   });
+  readonly responses = new Counter({
+    name: 'http_application_responses_total',
+    help: 'Completed HTTP responses excluding health and readiness probes',
+    labelNames: ['result'] as const,
+    registers: this.registers,
+  });
   readonly active = new Gauge({
     name: 'http_requests_active',
     help: 'HTTP requests in progress',
@@ -60,4 +66,10 @@ export class MetricsService {
     buckets,
     registers: this.registers,
   });
+
+  constructor() {
+    // Give Prometheus a baseline before the first burst, even on a new route.
+    this.responses.inc({ result: '5xx' }, 0);
+    this.responses.inc({ result: 'other' }, 0);
+  }
 }

@@ -22,14 +22,21 @@ for (const name of ['overview', 'application', 'resources', 'databases', 'diagno
     assert(!ids.has(panel.id));
     ids.add(panel.id);
     for (const target of panel.targets ?? []) {
-      const query = String(target.expr)
+      const query = (route = '.*') => String(target.expr)
         .replaceAll('$__range', '1h').replaceAll('$__auto', '5m')
         .replaceAll('$requestId', requestId).replace(/\$(service|method|route|event)\b/g, '.*')
-        .replace(/\$\{(module|operation|level|method|route):regex\}|\$search/g, '');
+        .replaceAll('${route:regex}', route).replaceAll('${method:regex}', '.*')
+        .replace(/\$\{(module|operation|level):regex\}|\$search/g, '');
       const loki = panel.datasource.uid === 'loki';
       const endpoint = loki ? 'loki/loki/api/v1/query_range' : 'prometheus/api/v1/query';
-      const response = grafana('datasources/proxy/uid/' + endpoint, '--get', '--data-urlencode', 'query=' + query);
+      const run = (route?: string) => grafana('datasources/proxy/uid/' + endpoint, '--get', '--data-urlencode', 'query=' + query(route));
+      const response = run();
       assert.equal(response.status, 'success', panel.title);
+      if (name === 'diagnostics' && panel.id === 7) {
+        const routes = (result: { stream: { route: string } }[]) => new Set(result.map(r => r.stream.route));
+        assert(routes(response.data.result).has('/api/workspaces/:id'));
+        assert.deepEqual(routes(run('/api/workspaces').data.result), new Set(['/api/workspaces']));
+      }
       if (target.expr.includes('$requestId')) {
         const services = response.data.result.map((r: { stream: { service: string } }) => r.stream.service);
         assert(services.includes('api') && services.includes('nginx'), 'Missing correlated logs');
@@ -71,7 +78,8 @@ function scenario(failure: boolean, requests: string) {
       series('messenger_host_snapshot_timestamp_seconds', '0+60x15'),
       series('pg_up', failure ? '0+0x15' : '1+0x15'),
       series('redis_up', '1+0x15'),
-      series('http_requests_total{' + http + ',status_class="5xx"}', requests),
+      series('http_application_responses_total{job="api",result="5xx"}', failure ? '0+0x14 3' : requests),
+      series('http_application_responses_total{job="api",result="other"}', failure ? '0+0x14 17' : '0+0x15'),
       series('http_requests_total{job="api",route="/api/ready",status_class="2xx"}', '0+100x15'),
       series('http_request_duration_seconds_count{' + http + '}', requests),
       ...['2.5', '+Inf'].map(le => series('http_request_duration_seconds_bucket{' + http + ',le="' + le + '"}', requests)),
@@ -85,5 +93,5 @@ console.log(JSON.stringify({ tests: [
   scenario(false, '0+0x15'), // Only readiness probes.
   scenario(false, '0+0x14 1'), // A single slow 5xx.
   scenario(false, '0+1x15'), // Below both traffic thresholds.
-  scenario(true, '0+3x15'),
+  scenario(true, '0+3x15'), // First three 5xx in a single scrape interval among 20 responses.
 ] }));

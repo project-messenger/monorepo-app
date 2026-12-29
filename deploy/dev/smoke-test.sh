@@ -85,6 +85,10 @@ health() {
     "https://localhost:$https_port/api/health"
 }
 test "$(health)" = '{"status":"ok"}'
+for path in workspaces workspaces/smoke; do
+  test "$(curl --silent --show-error --cacert "$scratch/tls/fullchain.pem" -o /dev/null -w '%{http_code}' \
+    "https://localhost:$https_port/api/$path")" = 401
+done
 headers=$(curl --fail --silent --show-error --cacert "$scratch/tls/fullchain.pem" \
   -H 'Origin: http://localhost:3000' -H 'X-Request-ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' -D - -o /dev/null \
   "https://localhost:$https_port/api/health")
