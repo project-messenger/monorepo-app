@@ -132,7 +132,7 @@ export const githubStoryConnection: GithubConnection = {
 export const githubStorySettings: GithubSettings = {
   configured: true,
   installUrl: "https://github.com/apps/messenger-test/installations/new",
-  viewer: { githubLogin: "octocat" },
+  viewer: { githubLogin: "octocat", githubLinked: true, hasPassword: true },
   connection: githubStoryConnection,
 };
 
@@ -278,6 +278,17 @@ export function createGithubStoryApiHandlers(
         return githubStoryConflictResponse();
       }
       currentSettings = { ...currentSettings, connection: null };
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.delete(`${API_URL}/api/auth/github/link`, () => {
+      currentSettings = {
+        ...currentSettings,
+        viewer: {
+          ...currentSettings.viewer,
+          githubLogin: null,
+          githubLinked: false,
+        },
+      };
       return new HttpResponse(null, { status: 204 });
     }),
   ];

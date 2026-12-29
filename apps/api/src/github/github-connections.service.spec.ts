@@ -164,6 +164,7 @@ describe('GithubConnectionsService', () => {
     const updatedAt = new Date('2026-12-22T11:00:00.000Z');
     const { service } = setup([
       [PROJECT_ROW],
+      [{ passwordHash: 'hash' }],
       [
         {
           login: 'octocat',
@@ -196,7 +197,11 @@ describe('GithubConnectionsService', () => {
       {
         configured: true,
         installUrl: 'https://github.com/apps/messenger-test/installations/new',
-        viewer: { githubLogin: 'octocat' },
+        viewer: {
+          githubLogin: 'octocat',
+          githubLinked: true,
+          hasPassword: true,
+        },
         connection: {
           id: 'connection-1',
           version: 1,
@@ -221,9 +226,10 @@ describe('GithubConnectionsService', () => {
     );
   });
 
-  it('does not report a GitHub login after tokens are cleared', async () => {
+  it('reports the link without a login after tokens are cleared', async () => {
     const { service } = setup([
       [PROJECT_ROW],
+      [{ passwordHash: null }],
       [
         {
           login: 'octocat',
@@ -237,19 +243,28 @@ describe('GithubConnectionsService', () => {
 
     await expect(
       service.findSettings(ME, WORKSPACE, PROJECT),
-    ).resolves.toMatchObject({ viewer: { githubLogin: null } });
+    ).resolves.toMatchObject({
+      viewer: { githubLogin: null, githubLinked: true, hasPassword: false },
+    });
   });
 
   it('returns configured false and no connection when settings are absent', async () => {
-    const { service } = setup([[PROJECT_ROW], [], []], {
-      configured: false,
-    });
+    const { service } = setup(
+      [[PROJECT_ROW], [{ passwordHash: null }], [], []],
+      {
+        configured: false,
+      },
+    );
 
     await expect(service.findSettings(ME, WORKSPACE, PROJECT)).resolves.toEqual(
       {
         configured: false,
         installUrl: null,
-        viewer: { githubLogin: null },
+        viewer: {
+          githubLogin: null,
+          githubLinked: false,
+          hasPassword: false,
+        },
         connection: null,
       },
     );

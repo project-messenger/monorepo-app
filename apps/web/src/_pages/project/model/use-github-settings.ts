@@ -12,6 +12,7 @@ import type {
 } from "@/shared/api";
 import {
   getGithubControllerFindSettingsQueryKey,
+  useGithubAuthLinkControllerUnlink,
   useGithubControllerCreateConnection,
   useGithubControllerRemoveConnection,
   useGithubControllerUpdateConnection,
@@ -20,6 +21,7 @@ import {
 import {
   githubSettingsErrorMessage,
   isGithubSettingsOutdatedError,
+  isGithubSettingsQueryKey,
 } from "./github-settings";
 
 function useApplyGithubConnection(workspaceId: string, projectId: string) {
@@ -129,4 +131,55 @@ function useGithubDisconnect(workspaceId: string, projectId: string) {
   return { disconnect, isPending: mutation.isPending };
 }
 
-export { useGithubConnect, useGithubUpdate, useGithubDisconnect };
+function useGithubUnlinkAccount() {
+  const queryClient = useQueryClient();
+  // Привязка общая для пользователя, поэтому обновляем настройки GitHub
+  // во всех закэшированных проектах, а не только в текущем.
+  const isGithubSettingsQuery = (query: { queryKey: ReadonlyArray<unknown> }) =>
+    isGithubSettingsQueryKey(query.queryKey);
+  const mutation = useGithubAuthLinkControllerUnlink({
+    mutation: {
+      onSuccess: () => {
+        // Сначала фиксируем результат в кэше: даже если последующий GET
+        // настроек упадёт, экран сразу покажет аккаунт отвязанным.
+        queryClient.setQueriesData<GithubSettings>(
+          { predicate: isGithubSettingsQuery },
+          (settings) =>
+            settings === undefined
+              ? settings
+              : {
+                  ...settings,
+                  viewer: {
+                    ...settings.viewer,
+                    githubLogin: null,
+                    githubLinked: false,
+                  },
+                },
+        );
+        void queryClient.invalidateQueries({
+          predicate: isGithubSettingsQuery,
+        });
+      },
+    },
+  });
+
+  const unlink = async () => {
+    try {
+      await mutation.mutateAsync();
+      toast.success("GitHub-аккаунт отключён");
+      return true;
+    } catch (error) {
+      toast.error(githubSettingsErrorMessage(error));
+      return false;
+    }
+  };
+
+  return { unlink, isPending: mutation.isPending };
+}
+
+export {
+  useGithubConnect,
+  useGithubUpdate,
+  useGithubDisconnect,
+  useGithubUnlinkAccount,
+};

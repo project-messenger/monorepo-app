@@ -129,7 +129,7 @@ function settings(overrides: Record<string, unknown> = {}) {
   return {
     configured: true,
     installUrl: "https://github.com/apps/messenger-test/installations/new",
-    viewer: { githubLogin: "octocat" },
+    viewer: { githubLogin: "octocat", githubLinked: true, hasPassword: true },
     connection: null,
     ...overrides,
   };
@@ -204,7 +204,11 @@ describe("ProjectPage GitHub settings", () => {
             settings({
               configured: false,
               installUrl: null,
-              viewer: { githubLogin: null },
+              viewer: {
+                githubLogin: null,
+                githubLinked: false,
+                hasPassword: true,
+              },
             }),
           ),
       ),
@@ -232,7 +236,16 @@ describe("ProjectPage GitHub settings", () => {
       ),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
-        () => HttpResponse.json(settings({ viewer: { githubLogin: null } })),
+        () =>
+          HttpResponse.json(
+            settings({
+              viewer: {
+                githubLogin: null,
+                githubLinked: false,
+                hasPassword: true,
+              },
+            }),
+          ),
       ),
       http.get(installationsPath(), () => {
         installationRequests += 1;
@@ -251,6 +264,46 @@ describe("ProjectPage GitHub settings", () => {
     );
     expect(
       screen.getByText(GITHUB_SETTINGS_TEXTS.installationsAccountRequired),
+    ).toBeInTheDocument();
+    expect(installationRequests).toBe(0);
+  });
+
+  it("показывает отвязку, если привязка есть, но токены GitHub недействительны", async () => {
+    let installationRequests = 0;
+    server.use(
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}`,
+        () => HttpResponse.json(project),
+      ),
+      http.get(
+        `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
+        () =>
+          HttpResponse.json(
+            settings({
+              viewer: {
+                githubLogin: null,
+                githubLinked: true,
+                hasPassword: true,
+              },
+            }),
+          ),
+      ),
+      http.get(installationsPath(), () => {
+        installationRequests += 1;
+        return HttpResponse.json(installations);
+      }),
+    );
+
+    renderProject();
+
+    expect(
+      await screen.findByText(GITHUB_SETTINGS_TEXTS.accountLinkedWithoutAccess),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Подключить GitHub заново" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Отключить GitHub-аккаунт" }),
     ).toBeInTheDocument();
     expect(installationRequests).toBe(0);
   });
@@ -753,7 +806,16 @@ describe("ProjectPage GitHub settings", () => {
       ),
       http.get(
         `${API_URL}/api/workspaces/${workspaceId}/projects/${projectId}/github`,
-        () => HttpResponse.json(settings({ viewer: { githubLogin: null } })),
+        () =>
+          HttpResponse.json(
+            settings({
+              viewer: {
+                githubLogin: null,
+                githubLinked: false,
+                hasPassword: true,
+              },
+            }),
+          ),
       ),
       http.get(installationsPath(), () => HttpResponse.json(installations)),
     );
