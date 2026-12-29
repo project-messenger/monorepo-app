@@ -35,6 +35,7 @@ import { RealtimeRooms } from './realtime-rooms.js';
 import { chatRoom, projectRoom, sessionRoom, userRoom } from './rooms.js';
 import { authenticateHandshake } from './socket-auth.js';
 import {
+  MAX_TYPING_BUCKETS_PER_SOCKET,
   MESSAGE_SEND_RATE_LIMIT,
   TYPING_RATE_LIMIT,
   TokenBucket,
@@ -175,6 +176,7 @@ export class RealtimeGateway
     @MessageBody() body: unknown,
   ): Promise<SendMessageAck> {
     await this.ready.get(socket.id);
+    if (!socket.connected) return { ok: false, error: 'unavailable' };
     const payload = SendMessagePayloadSchema.safeParse(body);
     if (!payload.success) return { ok: false, error: 'invalid_payload' };
     const limit = this.takeMessageLimit(socket.id);
@@ -252,9 +254,12 @@ export class RealtimeGateway
     @MessageBody() body: unknown,
   ): Promise<void> {
     await this.ready.get(socket.id);
+    if (!socket.connected) return;
     const payload = TypingSetPayloadSchema.safeParse(body);
     if (!payload.success) return;
-    if (!this.takeTypingLimit(socket.id, payload.data.conversationId).allowed) {
+    if (
+      !this.takeTypingLimit(socket.id, payload.data.conversationId)?.allowed
+    ) {
       return;
     }
     const parentId = payload.data.parentId ?? null;
@@ -306,7 +311,7 @@ export class RealtimeGateway
   private takeTypingLimit(
     socketId: string,
     conversationId: string,
-  ): TokenBucketResult {
+  ): TokenBucketResult | null {
     const now = Date.now();
     let buckets = this.typingLimits.get(socketId);
     if (!buckets) {
@@ -315,6 +320,9 @@ export class RealtimeGateway
     }
     let bucket = buckets.get(conversationId);
     if (!bucket) {
+      if (buckets.size >= MAX_TYPING_BUCKETS_PER_SOCKET) {
+        return null;
+      }
       bucket = new TokenBucket(TYPING_RATE_LIMIT, now);
       buckets.set(conversationId, bucket);
     }

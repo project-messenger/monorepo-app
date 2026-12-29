@@ -71,3 +71,10 @@ export const TYPING_RATE_LIMIT: TokenBucketOptions = {
   capacity: 2,
   refillIntervalMs: 2_000,
 };
+
+/**
+ * Upper bound on conversation buckets kept for one socket. A client can send
+ * any UUID as `conversationId`, so without a cap it could grow the map until
+ * disconnect. Events for new conversations beyond the cap are dropped.
+ */
+export const MAX_TYPING_BUCKETS_PER_SOCKET = 100;

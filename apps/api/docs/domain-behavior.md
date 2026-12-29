@@ -571,7 +571,9 @@ holds the counters for every API instance.
 ([ADR-0032](../../../docs/adr/0032-socket-rate-limit.md); the bucket is `src/realtime/socket-rate-limit.ts`, lazy
 refill in whole milliseconds, no timers or Redis). The state is not shared between instances and is cleared on
 `socket.disconnect` (a reconnect or another tab starts with a full bucket; separate sockets of one user count
-separately). Both checks run after schema validation, so an invalid payload spends no tokens.
+separately). Both handlers check `socket.connected` after waiting for chat readiness, so a socket that disconnected
+while its rooms were being joined returns `unavailable` (`message:send`) or stops (`typing:set`) without creating
+buckets. Both checks run after schema validation, so an invalid payload spends no tokens.
 
 - **`message:send`:** per socket, shared by all conversations: capacity 10, then 1 token per 1000 ms. Checked before
   `MessagesService.sendWithKind`; over the limit the gateway answers `{ ok: false, error: 'rate_limited', retryAfterMs }`
@@ -581,4 +583,6 @@ separately). Both checks run after schema validation, so an invalid payload spen
   `clientId` after `retryAfterMs` goes through the usual idempotency and returns the saved message or saves once.
 - **`typing:set`:** per socket and conversation (main feed and threads share one bucket), capacity 2, then 1 token
   per 2000 ms. Checked before `MessagesService.checkTypingAccess`; over the limit the event is dropped silently (no
-  ack, no `typing:changed`, no database query).
+  ack, no `typing:changed`, no database query). A socket keeps at most `MAX_TYPING_BUCKETS_PER_SOCKET` (100)
+  conversation buckets: events for a new conversation beyond the cap are dropped silently, while existing buckets
+  keep their limits.

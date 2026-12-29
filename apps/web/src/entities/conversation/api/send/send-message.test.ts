@@ -198,7 +198,7 @@ describe("sendMessage", () => {
     });
 
     expect(await sendMessage(queryClient, payload)).toEqual({
-      status: "failed",
+      status: "retry",
       reason: "rate_limited",
     });
   });

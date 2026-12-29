@@ -56,7 +56,7 @@ describe("getDirectMessageQueryError", () => {
 describe("getMessageSendError", () => {
   it("объясняет превышение лимита отправки", () => {
     expect(
-      getMessageSendError({ status: "failed", reason: "rate_limited" }, false),
+      getMessageSendError({ status: "retry", reason: "rate_limited" }, false),
     ).toBe("Слишком частые сообщения, попробуйте позже");
   });
 });

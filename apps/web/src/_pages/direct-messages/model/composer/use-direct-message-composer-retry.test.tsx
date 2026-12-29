@@ -175,6 +175,43 @@ describe("useDirectMessageComposer — повторная отправка", () 
     expect(store.getState().pendingMessages).toEqual({});
   });
 
+  it("сохраняет pending-payload при rate_limited и повторяет с прежним clientId", async () => {
+    sendMessageMock
+      .mockResolvedValueOnce({
+        status: "retry",
+        reason: "rate_limited",
+      })
+      .mockResolvedValueOnce(sentResult);
+
+    const { result } = renderComposer();
+
+    await act(async () => {
+      await result.current.handleSend();
+    });
+
+    expect(result.current.pendingMessage?.payload).toEqual(payload);
+    expect(result.current.sendState).toEqual({
+      status: "retry",
+      reason: "rate_limited",
+    });
+    expect(result.current.canRetry).toBe(true);
+
+    act(() => {
+      result.current.handleDraftChange("Новый черновик");
+    });
+
+    await act(async () => {
+      await result.current.handleRetry();
+    });
+
+    expect(sendMessageMock).toHaveBeenNthCalledWith(1, queryClient, payload);
+    expect(sendMessageMock).toHaveBeenNthCalledWith(2, queryClient, payload);
+    expect(crypto.randomUUID).toHaveBeenCalledTimes(1);
+    expect(result.current.draft).toBe("Новый черновик");
+    expect(result.current.canSend).toBe(true);
+    expect(result.current.canRetry).toBe(false);
+  });
+
   it("отказывается от повтора без соединения и сохраняет новый черновик", () => {
     preparePendingMessage();
 

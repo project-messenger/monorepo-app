@@ -15,6 +15,7 @@ import {
   RealtimeGateway,
   RETRY_CHECK_MS,
 } from './realtime.gateway.js';
+import { MAX_TYPING_BUCKETS_PER_SOCKET } from './socket-rate-limit.js';
 import type { AppServer, AppSocket } from './socket.types.js';
 
 // socket.io, the package and the database are fakes: a real handshake,
@@ -702,6 +703,42 @@ describe('RealtimeGateway', () => {
       expect(await sending).toEqual({ ok: true, message });
     });
 
+    it('answers unavailable when the socket disconnects while waiting for readiness', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const sending = gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      socket.connected = false;
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      answer([payload.conversationId]);
+      await connecting;
+
+      expect(await sending).toEqual({ ok: false, error: 'unavailable' });
+      expect(sendWithKind).not.toHaveBeenCalled();
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+      };
+      expect(limits.messageLimits.size).toBe(0);
+    });
+
     it('limits message:send to a burst of 10 per socket, then one per second', async () => {
       const socket = await connected();
       sendWithKind.mockResolvedValue({
@@ -941,6 +978,82 @@ describe('RealtimeGateway', () => {
       await connecting;
       await setting;
       expect(checkTypingAccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('caps typing buckets per socket and drops new conversations beyond it', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const conversationId = (index: number) =>
+        `6f1c1c3e-0000-4000-8000-${String(index).padStart(12, '0')}`;
+
+      for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
+        await gateway.setTyping(socket as unknown as AppSocket, {
+          ...payload,
+          conversationId: conversationId(i),
+        });
+      }
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET,
+      );
+
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET,
+      );
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, Map<string, unknown>>;
+      };
+      expect(limits.typingLimits.get(socket.id)?.size).toBe(
+        MAX_TYPING_BUCKETS_PER_SOCKET,
+      );
+
+      // Existing conversations keep their own limits.
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 1,
+      );
+    });
+
+    it('does not create typing buckets when the socket disconnects while waiting for readiness', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      checkTypingAccess.mockResolvedValue(true);
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const setting = gateway.setTyping(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      socket.connected = false;
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      answer([payload.conversationId]);
+      await connecting;
+      await setting;
+
+      expect(checkTypingAccess).not.toHaveBeenCalled();
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, unknown>;
+      };
+      expect(limits.typingLimits.size).toBe(0);
     });
 
     it('silently drops typing:set beyond a burst of 2 per socket and conversation', async () => {
