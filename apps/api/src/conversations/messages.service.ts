@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   extractMentionUserIds,
+  MESSAGE_PIN_LIMIT,
   MESSAGE_REACTION_EMOJIS,
   type Message,
   type MessageError,
@@ -45,10 +46,12 @@ import type {
   ConversationKind,
   MessageHistoryQuery,
   MessagePage,
+  PinnedMessage,
 } from './conversations.schema.js';
 import {
   conversations,
   messageMentions,
+  messagePins,
   messageReactions,
   messages,
 } from './conversations.table.js';
@@ -526,9 +529,10 @@ export class MessagesService {
    * `savedFrom` links (the existing trigger gives each copy a new `changeSeq`
    * and its conversation a new counter number) and task sources in the same
    * transaction, as are reactions (KAN-151), mentions and their notification
-   * rows (KAN-154), emitting `notification:changed` with `removed` after
-   * commit; pins, unread counters and other message-linked data added later
-   * must be cleared here too.
+   * rows (KAN-154), pins (KAN-152, emitting `message:unpinned` after
+   * `message:updated`), emitting `notification:changed` with `removed` after
+   * commit; unread counters and other message-linked data added later must be
+   * cleared here too.
    */
   async remove(
     userId: string,
@@ -559,6 +563,7 @@ export class MessagesService {
             message: await this.withThreadSummary(tx, current, userId, []),
             reactionRows: [] as ReactionRow[],
             conversationKind: conversation.kind,
+            unpinned: false,
           };
         }
         const hadMentions = extractMentionUserIds(current.text).length > 0;
@@ -605,6 +610,15 @@ export class MessagesService {
         await tx
           .delete(messageReactions)
           .where(eq(messageReactions.messageId, messageId));
+        const removedPins = await tx
+          .delete(messagePins)
+          .where(
+            and(
+              eq(messagePins.conversationId, conversationId),
+              eq(messagePins.messageId, messageId),
+            ),
+          )
+          .returning({ messageId: messagePins.messageId });
         if (hadMentions) {
           await tx
             .delete(messageMentions)
@@ -651,6 +665,7 @@ export class MessagesService {
           message: await this.withThreadSummary(tx, row, userId, []),
           reactionRows: [] as ReactionRow[],
           conversationKind: conversation.kind,
+          unpinned: removedPins.length > 0,
         };
       }),
     );
@@ -660,8 +675,260 @@ export class MessagesService {
       result.message,
       result.reactionRows,
     );
+    if (result.unpinned) {
+      this.rooms.emitMessageUnpinned({ conversationId, messageId });
+    }
     this.emitNotificationChanges(notificationChanges);
     return result.message;
+  }
+
+  /**
+   * The pinned messages of a conversation (KAN-152, ADR-0029), newest pin
+   * first. Only live user and integration messages are returned; an
+   * inaccessible conversation answers 404, a self chat `409 pins_not_supported`.
+   */
+  async findPinned(
+    userId: string,
+    conversationId: string,
+  ): Promise<PinnedMessage[]> {
+    return this.db.transaction(async (tx) => {
+      const conversation = await findAccessibleConversation(
+        tx,
+        userId,
+        conversationId,
+      );
+      if (!conversation) throw conversationNotFound();
+      if (conversation.kind === 'self') throw pinsNotSupported();
+      const rows = await tx
+        .select({
+          ...messageColumns,
+          pinnedBy: messagePins.pinnedBy,
+          pinnedAt: messagePins.pinnedAt,
+        })
+        .from(messagePins)
+        .innerJoin(
+          messages,
+          and(
+            eq(messages.conversationId, messagePins.conversationId),
+            eq(messages.id, messagePins.messageId),
+          ),
+        )
+        .where(
+          and(
+            eq(messagePins.conversationId, conversationId),
+            isNull(messages.deletedAt),
+            inArray(messages.kind, ['user', 'integration']),
+          ),
+        )
+        .orderBy(desc(messagePins.pinnedAt), desc(messagePins.messageId));
+      const messageList = await this.withThreadSummaries(
+        tx,
+        conversationId,
+        rows,
+        userId,
+      );
+      return rows.map((row, index) => ({
+        message: messageList[index] ?? toMessage(row),
+        pinnedBy: row.pinnedBy,
+        pinnedAt: row.pinnedAt.toISOString(),
+      }));
+    }, SNAPSHOT);
+  }
+
+  /**
+   * Pins a live user or integration message (KAN-152, ADR-0029). Any
+   * participant with access may pin; a self chat is refused with
+   * `409 pins_not_supported`, a system or deleted message with
+   * `409 message_not_pinnable`, and more than MESSAGE_PIN_LIMIT pins with
+   * `409 message_pin_limit`. Repeating an existing pin is idempotent: it
+   * keeps `pinnedBy`, `pinnedAt` and `changeSeq` and re-emits
+   * `message:pinned`. A new pin takes the next `changeSeq` of the message in
+   * the same transaction as the conversation counter and emits
+   * `message:pinned` after commit to the conversation room.
+   */
+  async pin(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<Message> {
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const conversation = await lockedConversationForPin(
+          tx,
+          userId,
+          conversationId,
+        );
+        if (conversation.kind === 'self') throw pinsNotSupported();
+        const current = await this.findMessageInConversation(
+          tx,
+          conversationId,
+          messageId,
+        );
+        if (!current) throw messageNotFound();
+        if (!isPinnableMessage(current)) throw messageNotPinnable();
+
+        const [existing] = await tx
+          .select({
+            pinnedBy: messagePins.pinnedBy,
+            pinnedAt: messagePins.pinnedAt,
+          })
+          .from(messagePins)
+          .where(
+            and(
+              eq(messagePins.conversationId, conversationId),
+              eq(messagePins.messageId, messageId),
+            ),
+          );
+        let pin = existing;
+        let changed = false;
+        if (!pin) {
+          const [{ count }] = await tx
+            .select({ count: sql<number>`count(*)::int` })
+            .from(messagePins)
+            .innerJoin(
+              messages,
+              and(
+                eq(messages.conversationId, messagePins.conversationId),
+                eq(messages.id, messagePins.messageId),
+              ),
+            )
+            .where(
+              and(
+                eq(messagePins.conversationId, conversationId),
+                isNull(messages.deletedAt),
+                inArray(messages.kind, ['user', 'integration']),
+              ),
+            );
+          if (Number(count) >= MESSAGE_PIN_LIMIT) throw messagePinLimit();
+          const [inserted] = await tx
+            .insert(messagePins)
+            .values({
+              messageId,
+              conversationId,
+              pinnedBy: userId,
+            })
+            .returning({
+              pinnedBy: messagePins.pinnedBy,
+              pinnedAt: messagePins.pinnedAt,
+            });
+          if (!inserted) throw messageNotFound();
+          pin = inserted;
+          changed = true;
+        }
+
+        let row = current;
+        if (changed) {
+          const [{ lastSeq }] = await tx
+            .update(conversations)
+            .set({ lastSeq: sql`${conversations.lastSeq} + 1` })
+            .where(eq(conversations.id, conversationId))
+            .returning({ lastSeq: conversations.lastSeq });
+          const [updatedRow] = await tx
+            .update(messages)
+            .set({ changeSeq: lastSeq })
+            .where(
+              and(
+                eq(messages.id, messageId),
+                eq(messages.conversationId, conversationId),
+              ),
+            )
+            .returning(messageColumns);
+          if (!updatedRow) throw messageNotFound();
+          row = updatedRow;
+        }
+
+        const details = await this.withMessageDetails(
+          tx,
+          conversationId,
+          [row],
+          userId,
+        );
+        return {
+          message: details.messages[0] ?? toMessage(row),
+          pinnedBy: pin.pinnedBy,
+          pinnedAt: pin.pinnedAt,
+        };
+      }),
+    );
+    this.rooms.emitMessagePinned({
+      conversationId,
+      messageId,
+      pinnedBy: result.pinnedBy,
+      pinnedAt: result.pinnedAt.toISOString(),
+    });
+    return result.message;
+  }
+
+  /**
+   * Removes a pin from a live user or integration message (KAN-152,
+   * ADR-0029). Repeating an absent pin is idempotent: nothing is written,
+   * `changeSeq` stays, the current message is returned and `message:unpinned`
+   * is emitted again. A real removal takes the next `changeSeq` of the
+   * message in the same transaction as the conversation counter.
+   */
+  async unpin(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<Message> {
+    const result = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const conversation = await lockedConversationForPin(
+          tx,
+          userId,
+          conversationId,
+        );
+        if (conversation.kind === 'self') throw pinsNotSupported();
+        const current = await this.findMessageInConversation(
+          tx,
+          conversationId,
+          messageId,
+        );
+        if (!current) throw messageNotFound();
+        if (!isPinnableMessage(current)) throw messageNotPinnable();
+
+        const removed = await tx
+          .delete(messagePins)
+          .where(
+            and(
+              eq(messagePins.conversationId, conversationId),
+              eq(messagePins.messageId, messageId),
+            ),
+          )
+          .returning({ messageId: messagePins.messageId });
+
+        let row = current;
+        if (removed.length > 0) {
+          const [{ lastSeq }] = await tx
+            .update(conversations)
+            .set({ lastSeq: sql`${conversations.lastSeq} + 1` })
+            .where(eq(conversations.id, conversationId))
+            .returning({ lastSeq: conversations.lastSeq });
+          const [updatedRow] = await tx
+            .update(messages)
+            .set({ changeSeq: lastSeq })
+            .where(
+              and(
+                eq(messages.id, messageId),
+                eq(messages.conversationId, conversationId),
+              ),
+            )
+            .returning(messageColumns);
+          if (!updatedRow) throw messageNotFound();
+          row = updatedRow;
+        }
+
+        const details = await this.withMessageDetails(
+          tx,
+          conversationId,
+          [row],
+          userId,
+        );
+        return details.messages[0] ?? toMessage(row);
+      }),
+    );
+    this.rooms.emitMessageUnpinned({ conversationId, messageId });
+    return result;
   }
 
   /**
@@ -1794,6 +2061,56 @@ function messageNotReactable() {
   return new ConflictException('Message cannot have reactions', {
     errorCode: 'message_not_reactable',
   });
+}
+
+/**
+ * Locks the conversation row for a pin or unpin and checks access again
+ * after the lock is held (KAN-152, ADR-0020). The locking statement keeps its
+ * READ COMMITTED snapshot while it waits: membership can be revoked and
+ * another participant can pin a message in the meantime, and the waiting
+ * request must neither mutate a pin created after it was checked nor act on
+ * stale access. A fresh statement after the lock sees the committed changes.
+ */
+async function lockedConversationForPin(
+  tx: Transaction,
+  userId: string,
+  conversationId: string,
+) {
+  const locked = await findAccessibleConversation(tx, userId, conversationId, {
+    lock: true,
+  });
+  if (!locked) throw conversationNotFound();
+  const current = await findAccessibleConversation(tx, userId, conversationId);
+  if (!current) throw conversationNotFound();
+  return current;
+}
+
+function pinsNotSupported() {
+  return new ConflictException(
+    'Pinned messages are not supported in self chats',
+    {
+      errorCode: 'pins_not_supported',
+    },
+  );
+}
+
+function messageNotPinnable() {
+  return new ConflictException('Message cannot be pinned', {
+    errorCode: 'message_not_pinnable',
+  });
+}
+
+function messagePinLimit() {
+  return new ConflictException('Conversation has too many pinned messages', {
+    errorCode: 'message_pin_limit',
+  });
+}
+
+function isPinnableMessage(row: MessageRow): boolean {
+  return (
+    (row.kind === 'user' || row.kind === 'integration') &&
+    row.deletedAt === null
+  );
 }
 
 /** Groups reaction rows by emoji in palette order for one viewer. */

@@ -1,0 +1,311 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "8de15c32-dbc6-47ed-8147-e64bc4833e22",
+  "prevIds": [
+    "618e4680-133e-40d1-b3d6-63331e7d077f"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_pins"
+      ],
+      "writes": [
+        "s|tbl|public.message_pins",
+        "n|tbl|public.message_pins",
+        "e|tbl|public.message_pins",
+        "n|rel|public.message_pins",
+        "n|type|public.message_pins",
+        "n|rel|public.message_pins_pk"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "message_pins",
+        "message_pins_conversation_pinned_idx"
+      ],
+      "writes": [
+        "s|idx|public.message_pins_conversation_pinned_idx",
+        "n|idx|public.message_pins_conversation_pinned_idx",
+        "e|idx|public.message_pins_conversation_pinned_idx",
+        "n|rel|public.message_pins_conversation_pinned_idx"
+      ],
+      "reads": [
+        "n|tbl|public.message_pins",
+        "n|sch|public",
+        "n|col|public.message_pins.conversation_id",
+        "n|col|public.message_pins.pinned_at",
+        "n|col|public.message_pins.message_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "message_pins",
+        "message_pins_pinned_by_idx"
+      ],
+      "writes": [
+        "s|idx|public.message_pins_pinned_by_idx",
+        "n|idx|public.message_pins_pinned_by_idx",
+        "e|idx|public.message_pins_pinned_by_idx",
+        "n|rel|public.message_pins_pinned_by_idx"
+      ],
+      "reads": [
+        "n|tbl|public.message_pins",
+        "n|sch|public",
+        "n|col|public.message_pins.pinned_by"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_pins"
+      ],
+      "writes": [
+        "s|fk|public.message_pins.message_pins_message_fk",
+        "n|fk|public.message_pins.message_pins_message_fk",
+        "e|fk|public.message_pins.message_pins_message_fk",
+        "n|con|public.message_pins.message_pins_message_fk"
+      ],
+      "reads": [
+        "n|tbl|public.message_pins",
+        "n|sch|public",
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.message_pins.conversation_id",
+        "n|col|public.message_pins.message_id",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id",
+        "e|uniqueness|public.messages.conversation_id.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "message_pins"
+      ],
+      "writes": [
+        "s|fk|public.message_pins.message_pins_pinned_by_fk",
+        "n|fk|public.message_pins.message_pins_pinned_by_fk",
+        "e|fk|public.message_pins.message_pins_pinned_by_fk",
+        "n|con|public.message_pins.message_pins_pinned_by_fk"
+      ],
+      "reads": [
+        "n|tbl|public.message_pins",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.message_pins.pinned_by",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "message_pins",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "message_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "conversation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "pinned_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "pinned_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "clock_timestamp()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "message_pins_conversation_pinned_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "conversation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "pinned_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "message_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "message_pins_pinned_by_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "pinned_by",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "message_pins_message_fk",
+        "nameExplicit": true,
+        "columns": [
+          "conversation_id",
+          "message_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "messages",
+        "columnsTo": [
+          "conversation_id",
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "message_pins_pinned_by_fk",
+        "nameExplicit": true,
+        "columns": [
+          "pinned_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "message_pins",
+        "name": "message_pins_pk",
+        "columns": [
+          "conversation_id",
+          "message_id"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

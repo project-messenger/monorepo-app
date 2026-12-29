@@ -10,6 +10,10 @@ import type {
 } from './schemas/message.ts';
 import type { NotificationChanged } from './schemas/notification.ts';
 import type {
+  MessagePinnedPayload,
+  MessageUnpinnedPayload,
+} from './schemas/pin.ts';
+import type {
   BoardColumn,
   TaskCard,
   TaskDeletedPayload,
@@ -97,6 +101,18 @@ export interface ServerToClientEvents {
    * conversation room, including the author's other tabs.
    */
   'message:updated': (message: Message) => void;
+  /**
+   * A message was pinned in a conversation (KAN-152). Sent after the HTTP
+   * mutation commits to the conversation room, including the author's other
+   * tabs and other backend instances. Clients refetch the pinned list over
+   * HTTP; pin metadata is not part of `Message`.
+   */
+  'message:pinned': (payload: MessagePinnedPayload) => void;
+  /**
+   * A message was unpinned (KAN-152), including when soft deletion removed
+   * its pin. Clients refetch the pinned list over HTTP.
+   */
+  'message:unpinned': (payload: MessageUnpinnedPayload) => void;
   /** A user started or stopped typing in a conversation (KAN-142). */
   'typing:changed': (payload: TypingChangedPayload) => void;
   /**

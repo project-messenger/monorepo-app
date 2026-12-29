@@ -33,6 +33,7 @@ import type {
   MessagePage,
   MessageReactionRequest,
   OpenDirectMessageRequest,
+  PinnedMessage,
   SelfChat,
 } from "../model";
 
@@ -652,6 +653,183 @@ export const useConversationsControllerMarkRead = <
     queryClient,
   );
 };
+export const getConversationsControllerFindPinnedMessagesUrl = (id: string) => {
+  return `/api/conversations/${id}/pins`;
+};
+
+export const conversationsControllerFindPinnedMessages = async (
+  id: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<PinnedMessage[]> => {
+  return apiFetch<PinnedMessage[]>(
+    getConversationsControllerFindPinnedMessagesUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getConversationsControllerFindPinnedMessagesQueryKey = (
+  id: string,
+) => {
+  return [`/api/conversations/${id}/pins`] as const;
+};
+
+export const getConversationsControllerFindPinnedMessagesQueryOptions = <
+  TData = Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getConversationsControllerFindPinnedMessagesQueryKey(id);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>
+  > = ({ signal }) =>
+    conversationsControllerFindPinnedMessages(id, {
+      signal,
+      ...requestOptions,
+    });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: id !== null && id !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type ConversationsControllerFindPinnedMessagesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>
+>;
+export type ConversationsControllerFindPinnedMessagesQueryError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+
+export function useConversationsControllerFindPinnedMessages<
+  TData = Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options: {
+    query: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+          TError,
+          Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerFindPinnedMessages<
+  TData = Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+          TError,
+          Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerFindPinnedMessages<
+  TData = Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useConversationsControllerFindPinnedMessages<
+  TData = Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof conversationsControllerFindPinnedMessages>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getConversationsControllerFindPinnedMessagesQueryOptions(
+    id,
+    options,
+  );
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getConversationsControllerFindMessagesUrl = (
   id: string,
   params?: ConversationsControllerFindMessagesParams,
@@ -1351,6 +1529,204 @@ export const useConversationsControllerRemoveMessageReaction = <
 > => {
   return useMutation(
     getConversationsControllerRemoveMessageReactionMutationOptions(options),
+    queryClient,
+  );
+};
+export const getConversationsControllerPinMessageUrl = (
+  id: string,
+  messageId: string,
+) => {
+  return `/api/conversations/${id}/messages/${messageId}/pin`;
+};
+
+export const conversationsControllerPinMessage = async (
+  id: string,
+  messageId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Message> => {
+  return apiFetch<Message>(
+    getConversationsControllerPinMessageUrl(id, messageId),
+    {
+      ...options,
+      method: "PUT",
+    },
+  );
+};
+
+export const getConversationsControllerPinMessageMutationKey = () =>
+  ["conversationsControllerPinMessage"] as const;
+
+export const getConversationsControllerPinMessageMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof conversationsControllerPinMessage>>,
+    TError,
+    ConversationsControllerPinMessageMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof conversationsControllerPinMessage>>,
+  TError,
+  ConversationsControllerPinMessageMutationVariables,
+  TContext
+> => {
+  const mutationKey = getConversationsControllerPinMessageMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof conversationsControllerPinMessage>>,
+    ConversationsControllerPinMessageMutationVariables
+  > = (props) => {
+    const { id, messageId } = props ?? {};
+
+    return conversationsControllerPinMessage(id, messageId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ConversationsControllerPinMessageMutationResult = NonNullable<
+  Awaited<ReturnType<typeof conversationsControllerPinMessage>>
+>;
+
+export type ConversationsControllerPinMessageMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type ConversationsControllerPinMessageMutationVariables = {
+  id: string;
+  messageId: string;
+};
+
+export const useConversationsControllerPinMessage = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof conversationsControllerPinMessage>>,
+      TError,
+      ConversationsControllerPinMessageMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof conversationsControllerPinMessage>>,
+  TError,
+  ConversationsControllerPinMessageMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getConversationsControllerPinMessageMutationOptions(options),
+    queryClient,
+  );
+};
+export const getConversationsControllerUnpinMessageUrl = (
+  id: string,
+  messageId: string,
+) => {
+  return `/api/conversations/${id}/messages/${messageId}/pin`;
+};
+
+export const conversationsControllerUnpinMessage = async (
+  id: string,
+  messageId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<Message> => {
+  return apiFetch<Message>(
+    getConversationsControllerUnpinMessageUrl(id, messageId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export const getConversationsControllerUnpinMessageMutationKey = () =>
+  ["conversationsControllerUnpinMessage"] as const;
+
+export const getConversationsControllerUnpinMessageMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof conversationsControllerUnpinMessage>>,
+    TError,
+    ConversationsControllerUnpinMessageMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof conversationsControllerUnpinMessage>>,
+  TError,
+  ConversationsControllerUnpinMessageMutationVariables,
+  TContext
+> => {
+  const mutationKey = getConversationsControllerUnpinMessageMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof conversationsControllerUnpinMessage>>,
+    ConversationsControllerUnpinMessageMutationVariables
+  > = (props) => {
+    const { id, messageId } = props ?? {};
+
+    return conversationsControllerUnpinMessage(id, messageId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ConversationsControllerUnpinMessageMutationResult = NonNullable<
+  Awaited<ReturnType<typeof conversationsControllerUnpinMessage>>
+>;
+
+export type ConversationsControllerUnpinMessageMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type ConversationsControllerUnpinMessageMutationVariables = {
+  id: string;
+  messageId: string;
+};
+
+export const useConversationsControllerUnpinMessage = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof conversationsControllerUnpinMessage>>,
+      TError,
+      ConversationsControllerUnpinMessageMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof conversationsControllerUnpinMessage>>,
+  TError,
+  ConversationsControllerUnpinMessageMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getConversationsControllerUnpinMessageMutationOptions(options),
     queryClient,
   );
 };

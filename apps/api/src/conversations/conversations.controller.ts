@@ -46,6 +46,7 @@ import {
   MessageReactionRequestSchema,
   MessageSchema,
   OpenDirectMessageRequestSchema,
+  PinnedMessageSchema,
   SelfChatSchema,
   type ConversationReadState,
   type DirectMessage,
@@ -55,6 +56,7 @@ import {
   type MessagePage,
   type MessageReactionRequest,
   type OpenDirectMessageRequest,
+  type PinnedMessage,
   type SelfChat,
 } from './conversations.schema.js';
 import { ConversationsService } from './conversations.service.js';
@@ -182,6 +184,37 @@ export class ConversationsController {
     body: MarkConversationReadRequest,
   ): Promise<ConversationReadState> {
     return this.conversations.markRead(user.id, id, body.lastReadSeq);
+  }
+
+  @Get('conversations/:id/pins')
+  @ApiOkResponse({
+    standardSchema: z.array(PinnedMessageSchema),
+    description:
+      'The conversation’s pinned messages (KAN-152), newest pin first (`pinnedAt` descending, then `messageId` descending). Only live user and integration messages are returned. Pins are available in channels, DMs and groups; a self chat answers `409 pins_not_supported`.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: BAD_ID,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation, or the current user is not in it or no longer a member of its workspace (including a closed channel the user is not in, or a foreign conversation). One answer for all.',
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The conversation is a self chat: pinned messages are not supported there (`errorCode: pins_not_supported`).',
+  })
+  findPinnedMessages(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+  ): Promise<PinnedMessage[]> {
+    return this.messages.findPinned(user.id, id);
   }
 
   @Get('conversations/:id/messages')
@@ -361,6 +394,80 @@ export class ConversationsController {
     body: MessageReactionRequest,
   ): Promise<Message> {
     return this.messages.removeReaction(user.id, id, messageId, body.emoji);
+  }
+
+  @Put('conversations/:id/messages/:messageId/pin')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: MessageSchema,
+    description:
+      'The current user pinned a live user or integration message (KAN-152). Any participant with access to the conversation may pin. A new pin takes the next `changeSeq` of the message in the same transaction as the conversation counter, returns the updated `Message`, and emits `message:pinned` to the conversation room after commit. Repeating an existing pin is idempotent: `pinnedBy`, `pinnedAt` and `changeSeq` stay, the current message is returned and `message:pinned` is emitted again.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`messageId\` is not a positive decimal bigint.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation or the current user may not read it (including a closed channel the user is not in, or a foreign conversation); or no such message in it. One answer for all.',
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The conversation is a self chat (`errorCode: pins_not_supported`); the message is system or deleted (`errorCode: message_not_pinnable`); or the conversation already has 100 pinned messages (`errorCode: message_pin_limit`). Repeating an existing pin is idempotent and does not check the limit.',
+  })
+  pinMessage(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+  ): Promise<Message> {
+    return this.messages.pin(user.id, id, messageId);
+  }
+
+  @Delete('conversations/:id/messages/:messageId/pin')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: MessageSchema,
+    description:
+      'The current user removed the pin from a live user or integration message (KAN-152). Any participant with access to the conversation may unpin. A real removal takes the next `changeSeq` of the message in the same transaction as the conversation counter, returns the updated `Message`, and emits `message:unpinned` to the conversation room after commit. Removing an absent pin is idempotent: `changeSeq` stays, the current message is returned and `message:unpinned` is emitted again.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`messageId\` is not a positive decimal bigint.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation or the current user may not read it (including a closed channel the user is not in, or a foreign conversation); or no such message in it. One answer for all.',
+  })
+  @ApiConflictResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'The conversation is a self chat (`errorCode: pins_not_supported`); or the message is system or deleted (`errorCode: message_not_pinnable`). Removing an absent pin from a live user or integration message is idempotent.',
+  })
+  unpinMessage(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+  ): Promise<Message> {
+    return this.messages.unpin(user.id, id, messageId);
   }
 
   @Get('conversations/:id/messages/:messageId/replies')

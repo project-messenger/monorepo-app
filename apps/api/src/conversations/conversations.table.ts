@@ -444,3 +444,51 @@ export const messageReactions = pgTable(
     index('message_reactions_user_id_idx').on(t.userId, t.conversationId),
   ],
 );
+
+/**
+ * Pinned messages of conversations (KAN-152): at most one row per message.
+ * `conversation_id` is stored for the pinned-list index and is kept equal to
+ * the message's conversation by the composite FK, which also cascades when a
+ * message is physically deleted. The primary key enforces one pin per
+ * message; soft deletion and losing access are handled by MessagesService and
+ * the access-checked HTTP endpoints, not by the table. Deleting the pinner
+ * cascades their pins.
+ */
+export const messagePins = pgTable(
+  'message_pins',
+  {
+    messageId: bigint('message_id', { mode: 'string' }).notNull(),
+    conversationId: uuid('conversation_id').notNull(),
+    pinnedBy: uuid('pinned_by').notNull(),
+    // clock_timestamp(), not now(): now() is the transaction start, before a
+    // wait for the conversation lock, so pins could get out of lock order.
+    // Ordering the pinned list uses pinned_at (newest first, then message id).
+    pinnedAt: timestamp('pinned_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    primaryKey({
+      name: 'message_pins_pk',
+      columns: [t.conversationId, t.messageId],
+    }),
+    foreignKey({
+      name: 'message_pins_message_fk',
+      columns: [t.conversationId, t.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'message_pins_pinned_by_fk',
+      columns: [t.pinnedBy],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // "Pinned messages of a conversation" in pinned order.
+    index('message_pins_conversation_pinned_idx').on(
+      t.conversationId,
+      t.pinnedAt,
+      t.messageId,
+    ),
+    // User deletion cascade and "pins of a user".
+    index('message_pins_pinned_by_idx').on(t.pinnedBy),
+  ],
+);
