@@ -37,6 +37,8 @@ function createMessage(seq: string, userId: string | null): Message {
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],
+    threadSubscribed: false,
+    threadUnreadCount: 0,
     createdAt: today.toISOString(),
   };
 }

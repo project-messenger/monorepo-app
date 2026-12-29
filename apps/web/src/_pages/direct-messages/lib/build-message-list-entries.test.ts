@@ -43,6 +43,8 @@ function createMessage(seq: string, userId: string, date: Date): Message {
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],
+    threadSubscribed: false,
+    threadUnreadCount: 0,
     createdAt: date.toISOString(),
   };
 }

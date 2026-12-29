@@ -271,6 +271,20 @@ export const MessageSchema = z
      * first; empty for a reply or a root without replies.
      */
     replyParticipantIds: z.array(z.uuid()),
+    /**
+     * Whether the current user is subscribed to this message's thread
+     * (KAN-158). Subscription is manual per root; always `false` for a reply
+     * or a system message.
+     */
+    threadSubscribed: z.boolean(),
+    /**
+     * Number of live replies in this root's thread written by another user
+     * with `seq` above the subscriber's read mark (KAN-158). `0` when the
+     * current user is not subscribed or the message is not a root (a reply or
+     * a system message); thread replies never count in the conversation's
+     * `unreadCount`.
+     */
+    threadUnreadCount: z.number().int().min(0),
     createdAt: z.iso.datetime(),
   })
   .meta({ id: "Message" });

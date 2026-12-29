@@ -45,6 +45,11 @@ import {
   type GithubPullRequestRow,
   type GithubRepositorySource,
 } from './github-pull-requests.store.js';
+import {
+  type IntegrationMessageResult,
+  type NotificationChange,
+  type ThreadStateChange,
+} from '../conversations/messages.service.js';
 import { GithubNotificationsService } from './github-notifications.service.js';
 import { verifyGithubWebhookSignature } from './github-webhook-signature.js';
 import {
@@ -179,10 +184,29 @@ interface WebhookEffects {
   taskUpdates: Array<{ projectId: string; task: TaskCard }>;
   pullRequestUpdates: Array<{ projectId: string; taskIds: string[] }>;
   messages: Message[];
+  notificationChanges: NotificationChange[];
+  threadStateChanges: ThreadStateChange[];
 }
 
 function emptyEffects(): WebhookEffects {
-  return { taskUpdates: [], pullRequestUpdates: [], messages: [] };
+  return {
+    taskUpdates: [],
+    pullRequestUpdates: [],
+    messages: [],
+    notificationChanges: [],
+    threadStateChanges: [],
+  };
+}
+
+function addIntegrationResults(
+  effects: WebhookEffects,
+  results: readonly IntegrationMessageResult[],
+): void {
+  for (const result of results) {
+    effects.messages.push(result.message);
+    effects.notificationChanges.push(...result.notificationChanges);
+    effects.threadStateChanges.push(...result.threadStateChanges);
+  }
 }
 
 function addPullRequestUpdate(
@@ -527,6 +551,12 @@ export class GithubWebhooksService {
     for (const message of effects.messages) {
       this.realtimeRooms.emitNewMessage(message.conversationId, message);
     }
+    for (const change of effects.notificationChanges) {
+      this.realtimeRooms.emitNotificationChanged(change.userId, change.change);
+    }
+    for (const state of effects.threadStateChanges) {
+      this.realtimeRooms.emitThreadStateUpdated(state.userId, state.payload);
+    }
   }
 
   private async process(
@@ -659,13 +689,14 @@ export class GithubWebhooksService {
       // first) still need their message and automatic status transition when
       // the transition still matches the stored PR state.
       if (action === 'opened' && pullRequest.openedProcessedAt === null) {
-        effects.messages.push(
-          ...(await this.notifications.notifyOpened(
+        addIntegrationResults(
+          effects,
+          await this.notifications.notifyOpened(
             tx,
             project,
             notificationContext,
             pullRequest,
-          )),
+          ),
         );
         if (connection.openedStatusId && canApplyOpenedStatus(pullRequest)) {
           effects.taskUpdates.push(
@@ -688,14 +719,15 @@ export class GithubWebhooksService {
           deliveryId,
         )
       ) {
-        effects.messages.push(
-          ...(await this.notifications.notifyEvent(
+        addIntegrationResults(
+          effects,
+          await this.notifications.notifyEvent(
             tx,
             project,
             notificationContext,
             pullRequest,
             'reopened',
-          )),
+          ),
         );
         await this.markTransitionProcessed(
           tx,
@@ -726,14 +758,15 @@ export class GithubWebhooksService {
           deliveryId,
         )
       ) {
-        effects.messages.push(
-          ...(await this.notifications.notifyEvent(
+        addIntegrationResults(
+          effects,
+          await this.notifications.notifyEvent(
             tx,
             project,
             notificationContext,
             pullRequest,
             'closed',
-          )),
+          ),
         );
         await this.markTransitionProcessed(
           tx,
@@ -761,13 +794,14 @@ export class GithubWebhooksService {
       ) {
         return effects;
       }
-      effects.messages.push(
-        ...(await this.notifications.notifyMerged(
+      addIntegrationResults(
+        effects,
+        await this.notifications.notifyMerged(
           tx,
           project,
           notificationContext,
           pullRequest,
-        )),
+        ),
       );
       await this.markMergeProcessed(tx, pullRequest.id);
       if (connection.mergedStatusId) {
@@ -793,25 +827,27 @@ export class GithubWebhooksService {
     let targetStatusId: string | null = null;
     if (action === 'closed' && snapshot.merged) {
       if (pullRequest.mergeProcessedAt === null) {
-        effects.messages.push(
-          ...(await this.notifications.notifyMerged(
+        addIntegrationResults(
+          effects,
+          await this.notifications.notifyMerged(
             tx,
             project,
             notificationContext,
             pullRequest,
-          )),
+          ),
         );
         await this.markMergeProcessed(tx, pullRequest.id);
         targetStatusId = connection.mergedStatusId;
       }
     } else if (action === 'opened') {
-      effects.messages.push(
-        ...(await this.notifications.notifyOpened(
+      addIntegrationResults(
+        effects,
+        await this.notifications.notifyOpened(
           tx,
           project,
           notificationContext,
           pullRequest,
-        )),
+        ),
       );
       targetStatusId = canApplyOpenedStatus(pullRequest)
         ? connection.openedStatusId
@@ -825,14 +861,15 @@ export class GithubWebhooksService {
           deliveryId,
         )
       ) {
-        effects.messages.push(
-          ...(await this.notifications.notifyEvent(
+        addIntegrationResults(
+          effects,
+          await this.notifications.notifyEvent(
             tx,
             project,
             notificationContext,
             pullRequest,
             'reopened',
-          )),
+          ),
         );
         await this.markTransitionProcessed(
           tx,
@@ -852,14 +889,15 @@ export class GithubWebhooksService {
           deliveryId,
         )
       ) {
-        effects.messages.push(
-          ...(await this.notifications.notifyEvent(
+        addIntegrationResults(
+          effects,
+          await this.notifications.notifyEvent(
             tx,
             project,
             notificationContext,
             pullRequest,
             'closed',
-          )),
+          ),
         );
         await this.markTransitionProcessed(
           tx,
@@ -871,23 +909,25 @@ export class GithubWebhooksService {
         targetStatusId = connection.closedStatusId;
       }
     } else if (action === 'review_requested') {
-      effects.messages.push(
-        ...(await this.notifications.notifyEvent(
+      addIntegrationResults(
+        effects,
+        await this.notifications.notifyEvent(
           tx,
           project,
           notificationContext,
           pullRequest,
           'review_requested',
-        )),
+        ),
       );
     }
-    effects.messages.push(
-      ...(await this.notifications.notifyFinalChecksIfNeeded(
+    addIntegrationResults(
+      effects,
+      await this.notifications.notifyFinalChecksIfNeeded(
         tx,
         project,
         notificationContext,
         pullRequest,
-      )),
+      ),
     );
     if (targetStatusId) {
       effects.taskUpdates.push(
@@ -1487,13 +1527,14 @@ export class GithubWebhooksService {
       repositoryPrivate: connection.repositoryPrivate,
     };
     for (const pullRequest of updatedPullRequests) {
-      effects.messages.push(
-        ...(await this.notifications.notifyFinalChecksIfNeeded(
+      addIntegrationResults(
+        effects,
+        await this.notifications.notifyFinalChecksIfNeeded(
           tx,
           project,
           notificationContext,
           pullRequest,
-        )),
+        ),
       );
     }
     const linked = await tx

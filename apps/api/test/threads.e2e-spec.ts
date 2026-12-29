@@ -445,7 +445,7 @@ describe('Reply threads (e2e, PostgreSQL, Redis)', () => {
   it('allows replies to an integration root and counts integration replies in the summary', async () => {
     const group = await createGroup(owner, [ann.id]);
     const messages = first.app.get(MessagesService);
-    const root = await db.transaction((tx) =>
+    const { message: root } = await db.transaction((tx) =>
       messages.addIntegrationMessage(
         tx,
         group.id,
@@ -458,7 +458,7 @@ describe('Reply threads (e2e, PostgreSQL, Redis)', () => {
       parentId: null,
       text: 'PR по задаче SITE-1 открыт.',
     });
-    const integrationReply = await db.transaction((tx) =>
+    const { message: integrationReply } = await db.transaction((tx) =>
       messages.addIntegrationMessage(
         tx,
         group.id,

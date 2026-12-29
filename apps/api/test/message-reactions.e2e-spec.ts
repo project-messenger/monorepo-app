@@ -617,7 +617,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       ).toMatchObject({ errorCode: 'message_not_reactable' });
 
       // Integration messages cannot get reactions either.
-      const integration = await db.transaction((tx) =>
+      const { message: integration } = await db.transaction((tx) =>
         first.app
           .get(MessagesService)
           .addIntegrationMessage(tx, dmId, 'PR opened'),

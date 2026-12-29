@@ -360,6 +360,60 @@ export const messages = pgTable(
 );
 
 /**
+ * Manual subscriptions to message threads (KAN-158, ADR-0031): one row per
+ * subscriber and root message. A row exists only while the user is subscribed;
+ * it both enables `thread_reply` notifications and stores the subscriber's
+ * high-water mark `last_read_seq` of read replies in the thread (only live
+ * foreign replies with `seq` above it count as unread). Deleting the root
+ * message, conversation or user cascades.
+ */
+export const threadSubscriptions = pgTable(
+  'thread_subscriptions',
+  {
+    conversationId: uuid('conversation_id').notNull(),
+    rootMessageId: bigint('root_message_id', { mode: 'string' }).notNull(),
+    userId: uuid('user_id').notNull(),
+    // The subscriber's high-water mark of replies read in this thread. Set to
+    // the conversation's current `last_seq` on subscribe, only grows via
+    // mark-read, clamped to the conversation counter. Stored as bigint string.
+    lastReadSeq: bigint('last_read_seq', { mode: 'string' })
+      .notNull()
+      .default('0'),
+    subscribedAt: timestamp('subscribed_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // One subscription per user and root; serves "subscribers of a root".
+    primaryKey({
+      name: 'thread_subscriptions_pk',
+      columns: [t.rootMessageId, t.userId],
+    }),
+    // The root must belong to the same conversation (the pair is unique on
+    // messages). Deleting the message physically removes its subscriptions.
+    foreignKey({
+      name: 'thread_subscriptions_message_fk',
+      columns: [t.conversationId, t.rootMessageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'thread_subscriptions_user_id_fk',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // "Subscriptions of a user in a conversation" and the user cascade.
+    index('thread_subscriptions_user_conversation_idx').on(
+      t.userId,
+      t.conversationId,
+    ),
+    check(
+      'thread_subscriptions_last_read_seq_non_negative',
+      sql`${t.lastReadSeq} >= 0`,
+    ),
+  ],
+);
+
+/**
  * The current mentions of a user message (KAN-154): one row per mentioned
  * participant, unique by message and user. MessagesService recalculates them
  * from the text on edit and clears them on soft delete. The unique pair
