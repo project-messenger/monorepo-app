@@ -725,12 +725,37 @@ describe('RealtimeGateway', () => {
       expect(checkTypingAccess).toHaveBeenCalledWith(
         'user-1',
         payload.conversationId,
+        null,
       );
       expect(socket.to).toHaveBeenCalledWith(`chat:${payload.conversationId}`);
       expect(socket.emit).toHaveBeenCalledWith('typing:changed', {
         conversationId: payload.conversationId,
         userId: 'user-1',
         isTyping: true,
+        parentId: null,
+      });
+    });
+
+    it('broadcasts thread typing with the root id and treats omitted parentId as the main feed', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const rootId = '42';
+
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        parentId: rootId,
+      });
+
+      expect(checkTypingAccess).toHaveBeenCalledWith(
+        'user-1',
+        payload.conversationId,
+        rootId,
+      );
+      expect(socket.emit).toHaveBeenCalledWith('typing:changed', {
+        conversationId: payload.conversationId,
+        userId: 'user-1',
+        isTyping: true,
+        parentId: rootId,
       });
     });
 
@@ -741,22 +766,26 @@ describe('RealtimeGateway', () => {
       await gateway.setTyping(socket as unknown as AppSocket, {
         ...payload,
         isTyping: false,
+        parentId: null,
       });
 
       expect(socket.emit).toHaveBeenCalledWith('typing:changed', {
-        ...payload,
-        isTyping: false,
+        conversationId: payload.conversationId,
         userId: 'user-1',
+        isTyping: false,
+        parentId: null,
       });
     });
 
     it('ignores a payload that does not match the schema', async () => {
       const socket = await connected();
 
-      await gateway.setTyping(socket as unknown as AppSocket, {
-        ...payload,
-        isTyping: 'yes',
-      });
+      for (const invalid of [
+        { ...payload, isTyping: 'yes' },
+        { ...payload, parentId: '0' },
+      ]) {
+        await gateway.setTyping(socket as unknown as AppSocket, invalid);
+      }
 
       expect(checkTypingAccess).not.toHaveBeenCalled();
       expect(socket.to).not.toHaveBeenCalled();

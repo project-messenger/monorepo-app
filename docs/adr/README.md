@@ -41,6 +41,7 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0027](./0027-github-integration.md)                      | GitHub-интеграция: репозиторий проекта, PR в задачах, доступ и уведомления         | api, web, shared | принято |
 | [0028](./0028-message-reactions.md)                       | Реакции на сообщения: палитра, агрегат в Message и персональный `message:updated`  | api, web, shared | принято |
 | [0029](./0029-message-pins.md)                            | Закреплённые сообщения: отдельная таблица, HTTP-список и события pin/unpin        | api, web, shared | принято |
+| [0030](./0030-thread-typing.md)                           | Индикатор «печатает» в ветках: `parentId` в событиях без отдельной комнаты       | api, web, shared | принято |
 
 ## Когда писать ADR
 

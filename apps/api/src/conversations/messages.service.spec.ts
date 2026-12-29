@@ -909,6 +909,44 @@ describe('MessagesService', () => {
       expect(queries).toHaveLength(1);
     });
 
+    it('allows typing in a thread whose root is in the same conversation', async () => {
+      const messages = service([
+        [conversation],
+        [{ userId: other }],
+        [{ id: 'm-2' }],
+      ]);
+
+      expect(await messages.checkTypingAccess(me, conversationId, 'm-2')).toBe(
+        true,
+      );
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(3);
+    });
+
+    it('rejects typing when the thread root query finds no row', async () => {
+      const messages = service([[conversation], [{ userId: other }], []]);
+
+      expect(await messages.checkTypingAccess(me, conversationId, 'm-2')).toBe(
+        false,
+      );
+      expect(writes()).toEqual([]);
+      expect(queries).toHaveLength(3);
+    });
+
+    it('does not look up a thread root without access or in a read-only DM', async () => {
+      const noAccess = service([[]]);
+      expect(await noAccess.checkTypingAccess(me, conversationId, 'm-2')).toBe(
+        false,
+      );
+      expect(queries).toHaveLength(1);
+
+      const readOnly = service([[conversation], []]);
+      expect(await readOnly.checkTypingAccess(me, conversationId, 'm-2')).toBe(
+        false,
+      );
+      expect(queries).toHaveLength(2);
+    });
+
     it('rejects when the database fails', async () => {
       const messages = service([]);
 

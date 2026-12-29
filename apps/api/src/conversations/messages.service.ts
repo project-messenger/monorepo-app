@@ -1063,15 +1063,18 @@ export class MessagesService {
   }
 
   /**
-   * Whether the user may announce typing in the conversation (KAN-142): the
-   * same rules as sending a message — the user is in the conversation and
-   * still in its workspace, and a DM is not read-only because the other
-   * person left the workspace. Read-only: no lock and no writes. Throws only
-   * when the database fails.
+   * Whether the user may announce typing in the conversation (KAN-142,
+   * KAN-157): the same rules as sending a message — the user is in the
+   * conversation and still in its workspace, and a DM is not read-only
+   * because the other person left the workspace. When `parentId` is set, it
+   * must be a live root user or integration message of the same conversation
+   * (the same rule as a reply in `message:send`). Read-only: no lock and no
+   * writes. Throws only when the database fails.
    */
   async checkTypingAccess(
     userId: string,
     conversationId: string,
+    parentId: string | null = null,
   ): Promise<boolean> {
     const conversation = await findAccessibleConversation(
       this.db,
@@ -1079,7 +1082,24 @@ export class MessagesService {
       conversationId,
     );
     if (!conversation) return false;
-    return this.canWriteConversation(this.db, conversation, userId);
+    if (!(await this.canWriteConversation(this.db, conversation, userId))) {
+      return false;
+    }
+    if (parentId === null) return true;
+    const [root] = await this.db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, parentId),
+          eq(messages.conversationId, conversationId),
+          isNull(messages.parentId),
+          isNull(messages.deletedAt),
+          inArray(messages.kind, ['user', 'integration']),
+        ),
+      )
+      .limit(1);
+    return root !== undefined;
   }
 
   /**
