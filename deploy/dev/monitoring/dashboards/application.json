@@ -94,7 +94,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "HTTP · запросы в секунду",
+      "title": "HTTP · запросы в секунду в среднем за 5 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -124,6 +124,19 @@
           ]
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -155,9 +168,26 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=api&var-method=${__field.labels.method:percentencode}&var-route=${__field.labels.route:percentencode}"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -170,7 +200,7 @@
         "w": 12,
         "h": 8
       },
-      "description": "Гистограмма включает прерванные запросы. При малом числе запросов перцентили приблизительны.",
+      "description": "p50 — медиана. В p95 и p99 укладываются примерно 95% и 99% запросов. Гистограмма включает прерванные запросы. При малом числе запросов перцентили приблизительны.",
       "datasource": {
         "uid": "prometheus",
         "type": "prometheus"
@@ -197,11 +227,24 @@
           "unit": "s"
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 4,
-      "title": "HTTP · количество за период",
+      "title": "HTTP · оценка числа ответов и обрывов за период",
       "type": "stat",
       "gridPos": {
         "x": 12,
@@ -230,13 +273,94 @@
             "lastNotNull"
           ]
         },
-        "textMode": "value_and_name"
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 16,
+          "valueSize": 32
+        }
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "2xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "3xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "4xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "5xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "aborted"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
       },
       "description": "Оценка Prometheus по разнице счётчиков. Точные записи единичных запросов доступны в диагностике."
     },
@@ -254,28 +378,94 @@
         "uid": "prometheus",
         "type": "prometheus"
       },
+      "description": "Для предупреждения используется доля 5xx по всему API. Фильтры метода и маршрута влияют только на ряды «по фильтрам». В них первые ошибки на новом маршруте могут не учитываться. Порог — выше 10% в течение 2 минут при наличии хотя бы 20 ответов и 3 ошибок за 15 минут.",
       "targets": [
         {
           "refId": "A",
           "expr": "100 * (sum(increase(http_requests_total{job=\"api\",route!~\"/api/(ready|health)/?\",method=~\"$method\",route=~\"$route\",status_class=~\"4xx\"}[15m])) or vector(0)) / (sum(increase(http_requests_total{job=\"api\",route!~\"/api/(ready|health)/?\",method=~\"$method\",route=~\"$route\",status_class=~\"[1-5]xx\"}[15m])) > 0)",
-          "legendFormat": "4xx"
+          "legendFormat": "4xx · по фильтрам"
         },
         {
           "refId": "B",
+          "expr": "100 * sum(increase(http_application_responses_total{job=\"api\",result=\"5xx\"}[15m])) / (sum(increase(http_application_responses_total{job=\"api\"}[15m])) > 0)",
+          "legendFormat": "5xx · весь API"
+        },
+        {
+          "refId": "C",
           "expr": "100 * (sum(increase(http_requests_total{job=\"api\",route!~\"/api/(ready|health)/?\",method=~\"$method\",route=~\"$route\",status_class=~\"5xx\"}[15m])) or vector(0)) / (sum(increase(http_requests_total{job=\"api\",route!~\"/api/(ready|health)/?\",method=~\"$method\",route=~\"$route\",status_class=~\"[1-5]xx\"}[15m])) > 0)",
-          "legendFormat": "5xx"
+          "legendFormat": "5xx · по фильтрам"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "percent",
+          "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "5xx · весь API"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "5xx · по фильтрам"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "4xx · по фильтрам"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 6,
-      "title": "HTTP · ошибки и обрывы за 15 минут",
+      "title": "HTTP · ошибки и обрывы по фильтрам за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -296,9 +486,72 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "4xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "5xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "aborted"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -311,7 +564,7 @@
         "w": 24,
         "h": 8
       },
-      "description": "Выберите маршрут для поиска операции API. unmatched означает, что маршрут не определён. Число запросов рассчитано по приросту счётчиков.",
+      "description": "Выберите маршрут для поиска операции API. unmatched означает, что маршрут не определён. Число запросов рассчитано по приросту счётчиков. Прочерк означает, что для расчёта времени ответа недостаточно данных.",
       "datasource": {
         "uid": "prometheus",
         "type": "prometheus"
@@ -392,7 +645,7 @@
               "Value #D": "p99 (с)",
               "Value #E": "4xx",
               "Value #F": "5xx",
-              "Value #G": "aborted"
+              "Value #G": "Обрывы"
             }
           }
         }
@@ -401,7 +654,19 @@
         "defaults": {
           "custom": {
             "minWidth": 65
-          }
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "nan",
+                "result": {
+                  "text": "—"
+                }
+              }
+            }
+          ],
+          "noValue": "—"
         },
         "overrides": [
           {
@@ -424,6 +689,14 @@
                 "value": 280
               }
             ]
+          }
+        ]
+      },
+      "options": {
+        "sortBy": [
+          {
+            "displayName": "Запросы",
+            "desc": true
           }
         ]
       }
@@ -451,9 +724,26 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -484,14 +774,31 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 10,
-      "title": "Socket.IO · отказы при подключении",
+      "title": "Socket.IO · отказы при подключении за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -512,14 +819,31 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 11,
-      "title": "Socket.IO · обработка за 15 минут",
+      "title": "Socket.IO · время обработки событий за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -553,11 +877,24 @@
           "unit": "s"
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 12,
-      "title": "Socket.IO · Успешные события за 15 минут",
+      "title": "Socket.IO · успешные события за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -584,14 +921,31 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=api&var-operation=${__field.labels.event:percentencode}"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 13,
-      "title": "Socket.IO · Ожидаемые отказы за 15 минут",
+      "title": "Socket.IO · ожидаемые отказы за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -618,14 +972,32 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=api&var-operation=${__field.labels.event:percentencode}"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "description": "Обработчик отклонил событие по правилам приложения. Внутренние ошибки показаны отдельно.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 14,
-      "title": "Socket.IO · Внутренние ошибки за 15 минут",
+      "title": "Socket.IO · внутренние ошибки за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -652,9 +1024,26 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=api&var-operation=${__field.labels.event:percentencode}"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     }
   ],

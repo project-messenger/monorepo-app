@@ -11,6 +11,7 @@ function grafana(path: string, ...args: string[]) {
   ], { encoding: 'utf8' }));
 }
 
+let apiErrorPercentage: string | undefined;
 const dashboards = new Map<string, Set<number>>();
 for (const name of ['overview', 'application', 'resources', 'databases', 'diagnostics']) {
   const uid = 'messenger-dev-' + name;
@@ -32,6 +33,13 @@ for (const name of ['overview', 'application', 'resources', 'databases', 'diagno
       const run = (route?: string) => grafana('datasources/proxy/uid/' + endpoint, '--get', '--data-urlencode', 'query=' + query(route));
       const response = run();
       assert.equal(response.status, 'success', panel.title);
+      if (name === 'databases' && panel.id === 13) {
+        assert.equal(response.data.result.length, 1, target.legendFormat);
+        assert(Number(response.data.result[0].value[1]) > 0, target.legendFormat);
+      }
+      if (name === 'application' && panel.id === 5 && target.refId === 'B') {
+        apiErrorPercentage = target.expr;
+      }
       if (name === 'diagnostics' && panel.id === 7) {
         const routes = (result: { stream: { route: string } }[]) => new Set(result.map(r => r.stream.route));
         assert(routes(response.data.result).has('/api/workspaces/:id'));
@@ -45,6 +53,7 @@ for (const name of ['overview', 'application', 'resources', 'databases', 'diagno
   }
 }
 
+assert(apiErrorPercentage);
 const receivers = grafana('alertmanager/grafana/config/api/v1/alerts').alertmanager_config.receivers;
 assert.deepEqual(receivers.find((r: { name: string }) => r.name === 'empty'), { name: 'empty' });
 const rules = grafana('v1/provisioning/alert-rules');
@@ -62,7 +71,7 @@ for (const rule of rules) {
 }
 
 // The real Prometheus image evaluates the provisioned expressions with deterministic samples.
-function scenario(failure: boolean, requests: string) {
+function scenario(failure: boolean, requests: string, expectedPercentage: number | null) {
   const series = (name: string, values: string) => ({ series: name, values });
   const http = 'job="api",route="/messages"';
   return {
@@ -84,14 +93,20 @@ function scenario(failure: boolean, requests: string) {
       series('http_request_duration_seconds_count{' + http + '}', requests),
       ...['2.5', '+Inf'].map(le => series('http_request_duration_seconds_bucket{' + http + ',le="' + le + '"}', requests)),
     ],
-    promql_expr_test: checks.map(expr => ({
-      expr, eval_time: '15m', exp_samples: [{ labels: '{}', value: Number(failure) }],
-    })),
+    promql_expr_test: [
+      ...checks.map(expr => ({
+        expr, eval_time: '15m', exp_samples: [{ labels: '{}', value: Number(failure) }],
+      })),
+      {
+        expr: apiErrorPercentage, eval_time: '15m',
+        exp_samples: expectedPercentage === null ? [] : [{ labels: '{}', value: expectedPercentage }],
+      },
+    ],
   };
 }
 console.log(JSON.stringify({ tests: [
-  scenario(false, '0+0x15'), // Only readiness probes.
-  scenario(false, '0+0x14 1'), // A single slow 5xx.
-  scenario(false, '0+1x15'), // Below both traffic thresholds.
-  scenario(true, '0+3x15'), // First three 5xx in a single scrape interval among 20 responses.
+  scenario(false, '0+0x15', null), // Only readiness probes.
+  scenario(false, '0+0x14 1', 100), // A single slow 5xx.
+  scenario(false, '0+1x15', 100), // Below both traffic thresholds.
+  scenario(true, '0+3x15', 15), // First three 5xx in a single scrape interval among 20 responses.
 ] }));

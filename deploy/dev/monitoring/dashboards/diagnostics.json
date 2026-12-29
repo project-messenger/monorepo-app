@@ -144,13 +144,13 @@
   "panels": [
     {
       "id": 1,
-      "title": "Связанные записи · укажите Request ID",
+      "title": "Nginx и API · укажите Request ID для поиска связанных записей",
       "type": "logs",
       "gridPos": {
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 8
+        "h": 5
       },
       "description": "Вставьте X-Request-ID или откройте ссылку из строки журнала. Остальные фильтры здесь не применяются.",
       "datasource": {
@@ -169,7 +169,8 @@
         "showTime": true,
         "wrapLogMessage": true,
         "enableLogDetails": true,
-        "sortOrder": "Descending"
+        "sortOrder": "Descending",
+        "prettifyLogMessage": false
       }
     },
     {
@@ -178,9 +179,9 @@
       "type": "logs",
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 5,
         "w": 24,
-        "h": 8
+        "h": 5
       },
       "datasource": {
         "uid": "loki",
@@ -199,15 +200,16 @@
         "wrapLogMessage": true,
         "enableLogDetails": true,
         "sortOrder": "Descending"
-      }
+      },
+      "description": "Действуют фильтры модуля, операции, уровня, метода и маршрута. Очистите фильтры, чтобы увидеть все предупреждения и ошибки API."
     },
     {
       "id": 3,
-      "title": "API · запросы по разделам",
+      "title": "Nginx · запросы по разделам API за интервал",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -226,18 +228,43 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 2,
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "fillOpacity": 65
+          },
+          "decimals": 0
         },
         "overrides": []
+      },
+      "description": "Интервал зависит от масштаба графика. Фильтры приложения здесь не действуют. Проверки стенда и документация исключены.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 4,
-      "title": "API · ответы по HTTP-кодам",
+      "title": "Nginx · ответы по HTTP-кодам за интервал",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -256,9 +283,34 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 2,
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "fillOpacity": 65
+          },
+          "decimals": 0
         },
         "overrides": []
+      },
+      "description": "Интервал зависит от масштаба графика. Фильтры приложения здесь не действуют. Проверки стенда и документация исключены.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -267,7 +319,7 @@
       "type": "logs",
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 18,
         "w": 24,
         "h": 8
       },
@@ -288,7 +340,8 @@
         "wrapLogMessage": true,
         "enableLogDetails": true,
         "sortOrder": "Descending"
-      }
+      },
+      "description": "Журнал Nginx. Для поиска по методу и шаблону маршрута откройте «API · операции HTTP»."
     },
     {
       "id": 6,
@@ -296,7 +349,7 @@
       "type": "logs",
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 26,
         "w": 24,
         "h": 8
       },
@@ -317,7 +370,8 @@
         "wrapLogMessage": true,
         "enableLogDetails": true,
         "sortOrder": "Descending"
-      }
+      },
+      "description": "Журнал Nginx. Для поиска по методу и шаблону маршрута откройте «API · операции HTTP»."
     },
     {
       "id": 7,
@@ -325,7 +379,7 @@
       "type": "logs",
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 34,
         "w": 24,
         "h": 8
       },
@@ -355,7 +409,7 @@
       "type": "logs",
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 42,
         "w": 24,
         "h": 8
       },
@@ -384,7 +438,7 @@
       "type": "logs",
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 50,
         "w": 24,
         "h": 8
       },
@@ -413,7 +467,7 @@
       "type": "logs",
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 58,
         "w": 24,
         "h": 8
       },
@@ -438,11 +492,11 @@
     },
     {
       "id": 11,
-      "title": "Журнал сервисов · фильтры «Сервис» и «Текст»",
+      "title": "Журнал сервисов · фильтры «Сервис в журнале» и «Текст в журнале»",
       "type": "logs",
       "gridPos": {
         "x": 0,
-        "y": 72,
+        "y": 66,
         "w": 24,
         "h": 8
       },

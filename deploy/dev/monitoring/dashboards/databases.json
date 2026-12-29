@@ -42,13 +42,13 @@
   "panels": [
     {
       "id": 1,
-      "title": "PostgreSQL",
+      "title": "",
       "type": "stat",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 12,
-        "h": 5
+        "w": 6,
+        "h": 2
       },
       "datasource": {
         "uid": "prometheus",
@@ -58,7 +58,7 @@
         {
           "refId": "A",
           "expr": "pg_up",
-          "legendFormat": "Доступность",
+          "legendFormat": "PostgreSQL",
           "instant": true,
           "range": false
         }
@@ -70,6 +70,12 @@
           "calcs": [
             "lastNotNull"
           ]
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 16,
+          "valueSize": 18
         }
       },
       "fieldConfig": {
@@ -110,13 +116,13 @@
     },
     {
       "id": 2,
-      "title": "Redis",
+      "title": "",
       "type": "stat",
       "gridPos": {
-        "x": 12,
+        "x": 6,
         "y": 0,
-        "w": 12,
-        "h": 5
+        "w": 6,
+        "h": 2
       },
       "datasource": {
         "uid": "prometheus",
@@ -126,7 +132,7 @@
         {
           "refId": "A",
           "expr": "redis_up",
-          "legendFormat": "Доступность",
+          "legendFormat": "Redis",
           "instant": true,
           "range": false
         }
@@ -138,6 +144,12 @@
           "calcs": [
             "lastNotNull"
           ]
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 16,
+          "valueSize": 18
         }
       },
       "fieldConfig": {
@@ -177,14 +189,60 @@
       }
     },
     {
+      "id": 13,
+      "title": "",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 2
+      },
+      "datasource": {
+        "uid": "prometheus",
+        "type": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(pg_stat_database_numbackends{job=\"postgres\"})",
+          "legendFormat": "Сеансы PostgreSQL",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "expr": "max(pg_settings_max_connections{job=\"postgres\"})",
+          "legendFormat": "Лимит подключений",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 18
+        }
+      }
+    },
+    {
       "id": 3,
-      "title": "Подключения PostgreSQL",
+      "title": "PostgreSQL · сеансы по состояниям",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 2,
         "w": 12,
-        "h": 8
+        "h": 10
       },
       "datasource": {
         "uid": "prometheus",
@@ -205,20 +263,38 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=postgres"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "description": "active — выполняется запрос, idle — ожидание команды, idle in transaction — открытая транзакция без активного запроса. Вверху показан общий лимит max_connections.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 4,
-      "title": "Транзакции в секунду",
+      "title": "PostgreSQL · транзакции в секунду за 5 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 2,
         "w": 12,
-        "h": 8
+        "h": 10
       },
       "datasource": {
         "uid": "prometheus",
@@ -228,12 +304,12 @@
         {
           "refId": "A",
           "expr": "sum(rate(pg_stat_database_xact_commit[5m]))",
-          "legendFormat": "commit"
+          "legendFormat": "Фиксации (commit)"
         },
         {
           "refId": "B",
           "expr": "sum(rate(pg_stat_database_xact_rollback[5m]))",
-          "legendFormat": "rollback"
+          "legendFormat": "Откаты (rollback)"
         }
       ],
       "fieldConfig": {
@@ -244,20 +320,51 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=postgres"
             }
+          ],
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Откаты (rollback)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
           ]
         },
-        "overrides": []
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 5,
-      "title": "Длинные транзакции",
+      "title": "PostgreSQL · длинные транзакции",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 12,
         "w": 12,
-        "h": 8
+        "h": 10
       },
       "datasource": {
         "uid": "prometheus",
@@ -278,20 +385,35 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=postgres"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "description": "Если значение долго выше нуля, сравните данные с блокировками и временем ответа API за тот же период.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
       "id": 6,
-      "title": "Блокировки по режиму",
+      "title": "PostgreSQL · блокировки по режимам",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 13,
+        "y": 12,
         "w": 12,
-        "h": 8
+        "h": 10
       },
       "datasource": {
         "uid": "prometheus",
@@ -312,9 +434,27 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=postgres"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "description": "Блокировки возникают и при обычной работе. Число блокировок не показывает, сколько запросов ждёт освобождения ресурса.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -323,7 +463,7 @@
       "type": "table",
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 22,
         "w": 24,
         "h": 8
       },
@@ -377,7 +517,8 @@
             }
           }
         }
-      ]
+      ],
+      "description": "Топ-10 по среднему времени выполнения. Сопоставьте среднее время, число вызовов и суммарное время. Текст SQL не собирается."
     },
     {
       "id": 8,
@@ -385,7 +526,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 30,
         "w": 12,
         "h": 8
       },
@@ -408,9 +549,23 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=redis"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
@@ -419,7 +574,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 29,
+        "y": 30,
         "w": 12,
         "h": 8
       },
@@ -445,15 +600,25 @@
           ]
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
       "id": 10,
-      "title": "Redis · Операции в секунду",
+      "title": "Redis · операции в секунду за 5 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 38,
         "w": 12,
         "h": 8
       },
@@ -479,15 +644,25 @@
           ]
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
       "id": 11,
-      "title": "Redis · Вытеснения за час",
+      "title": "Redis · вытесненные ключи за час",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 37,
+        "y": 38,
         "w": 12,
         "h": 8
       },
@@ -510,9 +685,24 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=redis"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "description": "Рост означает, что Redis удаляет ключи из-за ограничения памяти. Сравните с расходом памяти и промахами кеша.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
@@ -521,7 +711,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 45,
+        "y": 46,
         "w": 24,
         "h": 8
       },
@@ -549,9 +739,27 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=redis"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     }
   ]

@@ -42,7 +42,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "Контейнеры · актуальный снимок",
+      "title": "Контейнеры · состояние Docker",
       "type": "stat",
       "gridPos": {
         "x": 0,
@@ -70,6 +70,11 @@
           "calcs": [
             "lastNotNull"
           ]
+        },
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 16
         }
       },
       "fieldConfig": {
@@ -106,11 +111,12 @@
           ]
         },
         "overrides": []
-      }
+      },
+      "description": "Нужен свежий снимок за последние 90 секунд. Если панель пуста, проверьте возраст снимка на дашборде «VDS и контейнеры»."
     },
     {
       "id": 2,
-      "title": "Опрос Prometheus и доступность БД",
+      "title": "Prometheus · опрос целей и подключение к БД",
       "type": "stat",
       "gridPos": {
         "x": 12,
@@ -133,14 +139,14 @@
         {
           "refId": "B",
           "expr": "pg_up",
-          "legendFormat": "PostgreSQL",
+          "legendFormat": "БД · PostgreSQL",
           "instant": true,
           "range": false
         },
         {
           "refId": "C",
           "expr": "redis_up",
-          "legendFormat": "Redis",
+          "legendFormat": "БД · Redis",
           "instant": true,
           "range": false
         }
@@ -152,6 +158,11 @@
           "calcs": [
             "lastNotNull"
           ]
+        },
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 16
         }
       },
       "fieldConfig": {
@@ -188,7 +199,8 @@
           ]
         },
         "overrides": []
-      }
+      },
+      "description": "Опрос показывает, может ли Prometheus получить метрики. PostgreSQL и Redis отдельно показывают, удалось ли экспортёрам подключиться к базам."
     },
     {
       "id": 3,
@@ -239,7 +251,7 @@
     },
     {
       "id": 5,
-      "title": "Ресурсы VDS",
+      "title": "VDS · загрузка CPU, использование памяти и диска",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -270,9 +282,25 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "percent",
+          "min": 0
         },
         "overrides": []
+      },
+      "description": "Пороги предупреждений за 5 минут подряд — CPU выше 85%, память выше 90% или диск выше 85%.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -301,11 +329,21 @@
           "unit": "bytes"
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
       "id": 7,
-      "title": "Запросы за 15 минут",
+      "title": "HTTP · ответы и обрывы за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -332,14 +370,32 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=api"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 8,
-      "title": "Время ответа за 15 минут",
+      "title": "HTTP · время ответа p95 за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -366,14 +422,43 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=api"
             }
-          ]
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          }
         },
         "overrides": []
+      },
+      "description": "Около 95% запросов укладываются в это время. Для предупреждения нужны минимум 30 запросов за 15 минут и p95 выше 1 с в течение 5 минут.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
       "id": 9,
-      "title": "Активные соединения",
+      "title": "Socket.IO · активные соединения",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -394,14 +479,28 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
       "id": 10,
-      "title": "Ошибки событий за 15 минут",
+      "title": "Socket.IO · ошибки обработчиков за 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -428,9 +527,27 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-operation=${__field.labels.event:percentencode}"
             }
-          ]
+          ],
+          "min": 0,
+          "custom": {
+            "axisSoftMax": 1
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {

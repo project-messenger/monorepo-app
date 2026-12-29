@@ -81,14 +81,45 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "percent",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "max": 100
         },
         "overrides": []
+      },
+      "description": "Пунктир — порог 85%. Предупреждение срабатывает после 5 минут непрерывного превышения.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
       "id": 2,
-      "title": "Средняя нагрузка",
+      "title": "Средняя нагрузка · задачи за 1, 5 и 15 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -119,9 +150,25 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0
         },
         "overrides": []
+      },
+      "description": "Учитываются задачи, готовые выполняться или ожидающие ввода-вывода. Сравните с числом ядер и дисковой активностью.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -147,9 +194,40 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "percent",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "max": 100
         },
         "overrides": []
+      },
+      "description": "Пунктир — порог 90%. Предупреждение срабатывает после 5 минут непрерывного превышения.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
@@ -183,6 +261,20 @@
           "unit": "bytes"
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -208,9 +300,40 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "percent",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "max": 100
         },
         "overrides": []
+      },
+      "description": "Пунктир — порог 85%. Предупреждение срабатывает после 5 минут непрерывного превышения.",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
@@ -239,11 +362,21 @@
           "unit": "bytes"
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        }
       }
     },
     {
       "id": 7,
-      "title": "Дисковые операции VDS",
+      "title": "VDS · скорость чтения и записи за 5 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -272,11 +405,25 @@
           "unit": "Bps"
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 8,
-      "title": "Сеть VDS",
+      "title": "VDS · сетевой трафик в среднем за 5 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -305,11 +452,25 @@
           "unit": "Bps"
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 9,
-      "title": "CPU контейнеров",
+      "title": "CPU контейнеров · 100% на ядро за 5 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -337,14 +498,29 @@
               "title": "Запросы и диагностика",
               "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=${__field.labels.service:percentencode}"
             }
-          ]
+          ],
+          "min": 0
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 10,
-      "title": "Память контейнеров",
+      "title": "Память контейнеров · рабочий набор",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -374,11 +550,25 @@
           ]
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 11,
-      "title": "Дисковые операции контейнеров",
+      "title": "Контейнеры · скорость чтения и записи за 5 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -413,11 +603,25 @@
           ]
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 12,
-      "title": "Сеть контейнеров",
+      "title": "Контейнеры · сетевой трафик в среднем за 5 минут",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -452,17 +656,31 @@
           ]
         },
         "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 13,
       "title": "Состояние контейнеров",
-      "type": "stat",
+      "type": "table",
       "gridPos": {
         "x": 0,
         "y": 48,
-        "w": 12,
-        "h": 5
+        "w": 24,
+        "h": 11
       },
       "datasource": {
         "uid": "prometheus",
@@ -472,42 +690,67 @@
         {
           "refId": "A",
           "expr": "messenger_container_state{service=~\"$service\",service!=\"\",service!=\"migrate\"} and on() (time() - messenger_host_snapshot_timestamp_seconds <= 90)",
-          "legendFormat": "{{service}} · {{state}} · {{health}}",
           "instant": true,
-          "range": false
+          "range": false,
+          "format": "table"
         }
       ],
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "textMode": "name"
-      },
       "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "links": [
-            {
-              "title": "Запросы и диагностика",
-              "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=${__field.labels.service:percentencode}"
-            }
-          ]
-        },
-        "overrides": []
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Сервис"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Запросы и диагностика",
+                    "url": "/grafana/d/messenger-dev-diagnostics/diagnostics?${__url_time_range}&var-service=${__value.raw:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
-      "description": "Сервис, состояние Docker и результат healthcheck. none означает, что проверка не настроена."
+      "description": "Нажмите на сервис, чтобы открыть его журнал. none означает, что проверка не настроена.",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "Value #A": true,
+              "job": true,
+              "instance": true,
+              "__name__": true
+            },
+            "indexByName": {
+              "service": 0,
+              "state": 1,
+              "health": 2
+            },
+            "renameByName": {
+              "service": "Сервис",
+              "state": "Состояние Docker",
+              "health": "Проверка (healthcheck)"
+            }
+          }
+        }
+      ]
     },
     {
       "id": 14,
       "title": "Перезапуски текущих контейнеров",
       "type": "stat",
       "gridPos": {
-        "x": 12,
-        "y": 48,
+        "x": 0,
+        "y": 59,
         "w": 12,
         "h": 5
       },
@@ -532,7 +775,11 @@
             "lastNotNull"
           ]
         },
-        "textMode": "value_and_name"
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 16
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -549,13 +796,13 @@
     },
     {
       "id": 15,
-      "title": "Цели Prometheus",
+      "title": "Prometheus · доступность источников метрик",
       "type": "stat",
       "gridPos": {
-        "x": 0,
-        "y": 53,
+        "x": 12,
+        "y": 59,
         "w": 12,
-        "h": 8
+        "h": 5
       },
       "datasource": {
         "uid": "prometheus",
@@ -577,6 +824,11 @@
           "calcs": [
             "lastNotNull"
           ]
+        },
+        "textMode": "value_and_name",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 16
         }
       },
       "fieldConfig": {
@@ -620,10 +872,10 @@
       "title": "Возраст снимка Docker",
       "type": "timeseries",
       "gridPos": {
-        "x": 12,
-        "y": 53,
-        "w": 12,
-        "h": 8
+        "x": 0,
+        "y": 64,
+        "w": 24,
+        "h": 6
       },
       "description": "Больше 90 секунд означает, что данные контейнеров устарели.",
       "datasource": {
@@ -639,7 +891,26 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "axisSoftMax": 100
+          }
         },
         "overrides": []
       }
