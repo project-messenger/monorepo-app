@@ -283,9 +283,11 @@ duplicate `thread_reply`. Editing a reply creates/removes only `mention` notific
 both its `mention` and `thread_reply` notifications and emits `notification:changed` (`removed`) with `rootMessageId`.
 `NotificationChanged` is a discriminated union of `workspace_invitation`, `mention` and `thread_reply`; `Notification`
 likewise has a `thread_reply` variant with `conversationId`, `messageId`, `rootMessageId` and `author` (`null` for an
-integration reply). `PATCH /api/notifications/:id/read` returns the root id of the notification's message (for
-`mention` and `thread_reply`), emits the typed `read` event only on the first read, and `GET /api/notifications`
-applies the same `accessibilityFilter` to both types.
+integration reply). `GET /api/notifications` applies the same `accessibilityFilter` to `mention` and `thread_reply`.
+`PATCH /api/notifications/:id/read` checks only that the notification belongs to the caller (a saved id can still be
+marked read after losing access) and returns only `{ id, readAt }`; the root id of the notification's message (for
+`mention` and `thread_reply`) is carried by the typed `read` `notification:changed` event, emitted only on the first
+read.
 
 When `message:new` or `message:updated` carries a root with thread subscribers, `RealtimeRooms` personalizes
 `threadSubscribed`/`threadUnreadCount` per socket (together with `reactedByMe` when reactions exist) using the

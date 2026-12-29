@@ -103,8 +103,12 @@
   - `mention` в ответе создаётся как раньше и получает в данных `rootMessageId` — id корня ветки или `null` для
     сообщения основной ленты. Упоминание не подписывает на ветку.
   - При мягком удалении ответа удаляются и `mention`, и `thread_reply` с `notification:changed` (`removed`) для
-    имеющих доступ; правка, убирающая упоминание, удаляет только `mention`. `GET /api/notifications` и
-    `PATCH /api/notifications/:id/read` поддерживают новый тип с тем же `accessibilityFilter`.
+    имеющих доступ; правка, убирающая упоминание, удаляет только `mention`. `GET /api/notifications` показывает
+    `thread_reply` с тем же `accessibilityFilter`, что и `mention`; `PATCH /api/notifications/:id/read` проверяет
+    только, что уведомление принадлежит пользователю (как и для остальных типов), поэтому сохранённый id
+    собственного уведомления можно отметить прочитанным и после потери доступа к переписке. HTTP-ответ — только
+    `{ id, readAt }`, а `rootMessageId` для `mention`/`thread_reply` передаётся в событии `notification:changed`
+    (`read`).
 - **Realtime**: новое событие `thread:state_updated` (`{ conversationId, rootMessageId, subscribed, lastReadSeq,
   unreadCount }`) уходит в `user:<userId>` после коммита при подписке/отписке/прочтении и при изменении
   `unreadCount` из-за нового или удалённого ответа у подписчика. `message:new` для ответов и сводка корня

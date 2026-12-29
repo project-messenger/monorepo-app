@@ -272,7 +272,7 @@
 - Отправляется только в комнату `user:<userId>` после коммита: при `PUT`/`DELETE .../thread/subscription`, `PATCH .../thread/read` и когда у подписчика меняется `unreadCount` из-за нового или мягко удалённого чужого ответа. Другие участники ветки события не получают; отдельной комнаты ветки нет.
 - Payload — та же форма, что возвращают HTTP-эндпоинты ветки, плюс `conversationId` и `rootMessageId`. `lastReadSeq: null` и `unreadCount: 0` при `subscribed: false`.
 - Непрочитанные ветки считают живые ответы (`parentId = rootMessageId`) чужого автора с `seq > lastReadSeq` только при наличии подписки; ответы в ветках не входят в `unreadCount`, `mentionCount` и `firstUnreadSeq` переписки.
-- Событие — сигнал обновить состояние ветки; порядок доставки с разных инстансов не гарантирован, после переподключения перечитывайте `Message.threadSubscribed` и `Message.threadUnreadCount` из истории или `message:sync`.
+- Событие — сигнал обновить состояние ветки; порядок доставки с разных инстансов не гарантирован. После переподключения обязательно перечитывайте HTTP-историю переписки, чтобы восстановить `Message.threadSubscribed` и `Message.threadUnreadCount`: `message:sync` выбирает сообщения по `changeSeq` и может не вернуть корень, у которого изменилась только подписка (например, отписка с другой вкладки).
 - `message:new`/`message:updated` корня тоже несут `threadSubscribed` и `threadUnreadCount` для получателя, а новый ответ дополнительно приходит в `message:new` с `parentId`.
 
 **Payload — `ThreadStateUpdatedPayload`**
