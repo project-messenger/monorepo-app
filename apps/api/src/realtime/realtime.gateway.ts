@@ -207,12 +207,15 @@ export class RealtimeGateway
   }
 
   /**
-   * Announces whether the user is typing in a conversation (KAN-142).
-   * Fire-and-forget: no ack, accepted or rejected. Ephemeral: no database
-   * write, no counters, not in `message:sync`. Access is checked in the
-   * database like `message:send`; only after it passes does `typing:changed`
+   * Announces whether the user is typing in a conversation or in one of its
+   * threads (KAN-142, KAN-157). Fire-and-forget: no ack, accepted or
+   * rejected. Ephemeral: no database write, no counters, not in
+   * `message:sync`. Access and the optional thread root are checked in the
+   * database like `message:send`; only after they pass does `typing:changed`
    * go to the other sockets in the conversation room (broadcast by the Redis
-   * adapter to every instance).
+   * adapter to every instance) with the same `parentId` — `null` for the main
+   * feed, a root message id for a thread. There is no separate thread room:
+   * clients filter the event by the thread they show.
    */
   @SubscribeMessage('typing:set')
   async setTyping(
@@ -222,11 +225,13 @@ export class RealtimeGateway
     await this.ready.get(socket.id);
     const payload = TypingSetPayloadSchema.safeParse(body);
     if (!payload.success) return;
+    const parentId = payload.data.parentId ?? null;
     let allowed: boolean;
     try {
       allowed = await this.messages.checkTypingAccess(
         socket.data.userId,
         payload.data.conversationId,
+        parentId,
       );
     } catch (err) {
       this.logger.warn(`typing:set failed: ${describeDatabaseError(err)}`);
@@ -237,6 +242,7 @@ export class RealtimeGateway
       conversationId: payload.data.conversationId,
       userId: socket.data.userId,
       isTyping: payload.data.isTyping,
+      parentId,
     });
   }
 

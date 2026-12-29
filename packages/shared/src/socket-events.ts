@@ -75,10 +75,12 @@ export interface ClientToServerEvents {
     ack: (answer: SyncMessagesAck) => void,
   ) => void;
   /**
-   * Started or stopped typing in a conversation (KAN-142), fire-and-forget:
-   * no ack, accepted or rejected. Ephemeral: no database write, no counters,
-   * not in `message:sync`. The server checks access like `message:send` and
-   * sends `typing:changed` to the other sockets in the conversation room.
+   * Started or stopped typing in a conversation or in one of its threads
+   * (KAN-142, KAN-157), fire-and-forget: no ack, accepted or rejected.
+   * Ephemeral: no database write, no counters, not in `message:sync`. The
+   * server checks access like `message:send`, checks that `parentId` (when
+   * set) is a live root message of the conversation, and sends
+   * `typing:changed` to the other sockets in the conversation room.
    */
   'typing:set': (payload: TypingSetPayload) => void;
 }
@@ -114,7 +116,10 @@ export interface ServerToClientEvents {
    * its pin. Clients refetch the pinned list over HTTP.
    */
   'message:unpinned': (payload: MessageUnpinnedPayload) => void;
-  /** A user started or stopped typing in a conversation (KAN-142). */
+  /**
+   * A user started or stopped typing in a conversation's main feed
+   * (`parentId: null`) or in one thread (KAN-142, KAN-157).
+   */
   'typing:changed': (payload: TypingChangedPayload) => void;
   /**
    * The recipient's read state of a conversation changed (KAN-150). Sent
