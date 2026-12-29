@@ -424,6 +424,39 @@ describe('Direct messages (e2e, PostgreSQL, Redis)', () => {
       );
     });
 
+    it('allows a burst of 10 messages per socket, then answers rate_limited without saving', async () => {
+      const dm = await openDm(ann, bob);
+      const socket = await socketOf(ann);
+      const acks: unknown[] = [];
+
+      for (let i = 0; i < 11; i += 1) {
+        acks.push(await send(socket, dm.id, `Message ${i}`));
+      }
+
+      expect(acks.slice(0, 10)).toEqual(
+        Array.from({ length: 10 }, (_, i) =>
+          expect.objectContaining({
+            ok: true,
+            message: expect.objectContaining({ text: `Message ${i}` }),
+          }),
+        ),
+      );
+      const limited = acks[10] as {
+        ok: boolean;
+        error: string;
+        retryAfterMs: number;
+      };
+      expect(limited).toMatchObject({ ok: false, error: 'rate_limited' });
+      expect(Number.isInteger(limited.retryAfterMs)).toBe(true);
+      expect(limited.retryAfterMs).toBeGreaterThan(0);
+      expect(limited.retryAfterMs).toBeLessThanOrEqual(1000);
+      const rows = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.conversationId, dm.id));
+      expect(rows).toHaveLength(10);
+    });
+
     it('answers invalid_payload to a payload that fails the schema', async () => {
       const dm = await openDm(ann, bob);
       const socket = await socketOf(ann);

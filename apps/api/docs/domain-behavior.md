@@ -305,7 +305,9 @@ message id means that thread; when set, it must be a live root `user`/`integrati
 silently ignored, like no access. `typing:changed` is broadcast to `chat:<conversationId>` with the same `parentId` —
 `null` for the main feed or the root id for a thread — and there is no separate thread room (ADR-0011, ADR-0030);
 clients filter by `parentId`. The sender's own socket does not receive it, the sender's other tabs do with the
-sender's `userId`. Rates and local timeout live on the frontend.
+sender's `userId`. The server throttles `typing:set` per socket and conversation (2 in a burst, then 1 per 2 s,
+excess events silently dropped before the access check — see [WebSocket event throttling](#websocket-event-throttling-kan-172));
+the local indicator timeout still lives on the frontend.
 
 ## Message edits and soft deletes
 
@@ -562,3 +564,21 @@ holds the counters for every API instance.
   rate-limit headers (`RATE_LIMIT_EXPOSED_HEADERS`). The general e2e config sets `RATE_LIMIT_ENABLED=false`;
   `test/rate-limit.e2e-spec.ts` turns limiting on by overriding `RATE_LIMIT_SETTINGS` with a unique Redis namespace
   per run/test (never `FLUSHDB`).
+
+## WebSocket event throttling (KAN-172)
+
+`RealtimeGateway` throttles two client events with an in-memory token bucket per socket on each API instance
+([ADR-0032](../../../docs/adr/0032-socket-rate-limit.md); the bucket is `src/realtime/socket-rate-limit.ts`, lazy
+refill in whole milliseconds, no timers or Redis). The state is not shared between instances and is cleared on
+`socket.disconnect` (a reconnect or another tab starts with a full bucket; separate sockets of one user count
+separately). Both checks run after schema validation, so an invalid payload spends no tokens.
+
+- **`message:send`:** per socket, shared by all conversations: capacity 10, then 1 token per 1000 ms. Checked before
+  `MessagesService.sendWithKind`; over the limit the gateway answers `{ ok: false, error: 'rate_limited', retryAfterMs }`
+  without saving or broadcasting. `retryAfterMs` is a positive whole number of milliseconds until the next token.
+  `SendMessageAck` gains `SendMessageError` (`MessageError` codes + `rate_limited`) and the optional `retryAfterMs`
+  field (required by the schema only for `rate_limited`); `message:sync` keeps `MessageError`. Repeating the same
+  `clientId` after `retryAfterMs` goes through the usual idempotency and returns the saved message or saves once.
+- **`typing:set`:** per socket and conversation (main feed and threads share one bucket), capacity 2, then 1 token
+  per 2000 ms. Checked before `MessagesService.checkTypingAccess`; over the limit the event is dropped silently (no
+  ack, no `typing:changed`, no database query).

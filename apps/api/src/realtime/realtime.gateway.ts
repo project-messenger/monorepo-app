@@ -34,6 +34,12 @@ import {
 import { RealtimeRooms } from './realtime-rooms.js';
 import { chatRoom, projectRoom, sessionRoom, userRoom } from './rooms.js';
 import { authenticateHandshake } from './socket-auth.js';
+import {
+  MESSAGE_SEND_RATE_LIMIT,
+  TYPING_RATE_LIMIT,
+  TokenBucket,
+  type TokenBucketResult,
+} from './socket-rate-limit.js';
 import type { AppServer, AppSocket } from './socket.types.js';
 
 /** `setTimeout` fires at once for a delay above 2³¹ − 1 ms (~24.8 days). */
@@ -67,6 +73,10 @@ export class RealtimeGateway
   private readonly timers = new Map<string, NodeJS.Timeout>();
   /** Sockets waiting to retry their project rooms after a database error. */
   private readonly projectRoomTimers = new Map<string, NodeJS.Timeout>();
+  /** `message:send` token buckets, one per socket on this instance (KAN-172). */
+  private readonly messageLimits = new Map<string, TokenBucket>();
+  /** `typing:set` token buckets, per socket and conversation (KAN-172). */
+  private readonly typingLimits = new Map<string, Map<string, TokenBucket>>();
   private subscription?: Subscription;
   /**
    * Resolves when the socket is in the rooms of its conversations, by socket
@@ -142,6 +152,8 @@ export class RealtimeGateway
     this.clearTimer(socket.id);
     this.clearProjectRoomTimer(socket.id);
     this.ready.delete(socket.id);
+    this.messageLimits.delete(socket.id);
+    this.typingLimits.delete(socket.id);
   }
 
   /**
@@ -150,6 +162,12 @@ export class RealtimeGateway
    * `clientId` sends the saved message again: the first try may have failed
    * before its broadcast (ADR-0011). One socket's sends are handled one at a
    * time, in order (`IO_ADAPTER_OPTIONS` in redis-io.adapter.ts).
+   *
+   * Each socket has an in-memory token bucket (10 in a burst, then 1/sec,
+   * KAN-172); the check runs after payload validation and before the
+   * database, so a refused send saves and broadcasts nothing. A retry with
+   * the same `clientId` after `retryAfterMs` goes through the same
+   * idempotency as any other retry.
    */
   @SubscribeMessage('message:send')
   async sendMessage(
@@ -159,6 +177,14 @@ export class RealtimeGateway
     await this.ready.get(socket.id);
     const payload = SendMessagePayloadSchema.safeParse(body);
     if (!payload.success) return { ok: false, error: 'invalid_payload' };
+    const limit = this.takeMessageLimit(socket.id);
+    if (!limit.allowed) {
+      return {
+        ok: false,
+        error: 'rate_limited',
+        retryAfterMs: limit.retryAfterMs,
+      };
+    }
     let result: SendMessageResult;
     try {
       result = await this.messages.sendWithKind(
@@ -216,6 +242,9 @@ export class RealtimeGateway
    * adapter to every instance) with the same `parentId` — `null` for the main
    * feed, a root message id for a thread. There is no separate thread room:
    * clients filter the event by the thread they show.
+   *
+   * Throttled per socket and conversation (2 in a burst, then 1 per 2 sec,
+   * KAN-172) before the access check: excess events are dropped silently.
    */
   @SubscribeMessage('typing:set')
   async setTyping(
@@ -225,6 +254,9 @@ export class RealtimeGateway
     await this.ready.get(socket.id);
     const payload = TypingSetPayloadSchema.safeParse(body);
     if (!payload.success) return;
+    if (!this.takeTypingLimit(socket.id, payload.data.conversationId).allowed) {
+      return;
+    }
     const parentId = payload.data.parentId ?? null;
     let allowed: boolean;
     try {
@@ -257,6 +289,36 @@ export class RealtimeGateway
       clearTimeout(timer);
     }
     this.projectRoomTimers.clear();
+    this.messageLimits.clear();
+    this.typingLimits.clear();
+  }
+
+  private takeMessageLimit(socketId: string): TokenBucketResult {
+    const now = Date.now();
+    let bucket = this.messageLimits.get(socketId);
+    if (!bucket) {
+      bucket = new TokenBucket(MESSAGE_SEND_RATE_LIMIT, now);
+      this.messageLimits.set(socketId, bucket);
+    }
+    return bucket.take(now);
+  }
+
+  private takeTypingLimit(
+    socketId: string,
+    conversationId: string,
+  ): TokenBucketResult {
+    const now = Date.now();
+    let buckets = this.typingLimits.get(socketId);
+    if (!buckets) {
+      buckets = new Map();
+      this.typingLimits.set(socketId, buckets);
+    }
+    let bucket = buckets.get(conversationId);
+    if (!bucket) {
+      bucket = new TokenBucket(TYPING_RATE_LIMIT, now);
+      buckets.set(conversationId, bucket);
+    }
+    return bucket.take(now);
   }
 
   /**

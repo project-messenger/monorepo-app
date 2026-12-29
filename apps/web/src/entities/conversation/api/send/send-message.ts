@@ -1,7 +1,7 @@
 import type {
   Message,
-  MessageError,
   SendMessageAck,
+  SendMessageError,
   SendMessagePayload,
 } from "@app/shared";
 
@@ -25,7 +25,7 @@ type SendMessageResult =
     }
   | {
       status: "failed";
-      reason: Exclude<MessageError, "unavailable">;
+      reason: Exclude<SendMessageError, "unavailable">;
     };
 
 /** Отправляет сообщение через активное WebSocket-соединение. */

@@ -1,0 +1,88 @@
+import {
+  MESSAGE_SEND_RATE_LIMIT,
+  TYPING_RATE_LIMIT,
+  TokenBucket,
+} from './socket-rate-limit.js';
+
+describe('TokenBucket', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-29T12:00:00Z') });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('allows a full burst, then refuses with the wait until one token refills', () => {
+    const bucket = new TokenBucket({
+      capacity: 3,
+      refillIntervalMs: 1_000,
+    });
+
+    expect([bucket.take(), bucket.take(), bucket.take()]).toEqual([
+      { allowed: true },
+      { allowed: true },
+      { allowed: true },
+    ]);
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 1_000 });
+
+    vi.advanceTimersByTime(500);
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 500 });
+
+    vi.advanceTimersByTime(500);
+    expect(bucket.take()).toEqual({ allowed: true });
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 1_000 });
+  });
+
+  it('refills at the configured interval and never exceeds capacity', () => {
+    const bucket = new TokenBucket({
+      capacity: 2,
+      refillIntervalMs: 2_000,
+    });
+
+    expect(bucket.take()).toEqual({ allowed: true });
+    expect(bucket.take()).toEqual({ allowed: true });
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 2_000 });
+
+    // Waiting much longer than the bucket's size only restores the capacity.
+    vi.advanceTimersByTime(10_000);
+    expect([bucket.take(), bucket.take()]).toEqual([
+      { allowed: true },
+      { allowed: true },
+    ]);
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 2_000 });
+  });
+
+  it('returns a positive whole number of milliseconds to wait', () => {
+    const bucket = new TokenBucket({
+      capacity: 1,
+      refillIntervalMs: 2_000,
+    });
+    bucket.take();
+
+    vi.advanceTimersByTime(1_999);
+    expect(bucket.take()).toEqual({ allowed: false, retryAfterMs: 1 });
+  });
+
+  it('ignores a clock that moved backwards', () => {
+    const bucket = new TokenBucket(
+      { capacity: 1, refillIntervalMs: 1_000 },
+      1_000,
+    );
+    expect(bucket.take(1_000)).toEqual({ allowed: true });
+    expect(bucket.take(900)).toEqual({ allowed: false, retryAfterMs: 1_000 });
+    expect(bucket.take(1_999)).toEqual({ allowed: false, retryAfterMs: 1 });
+    expect(bucket.take(2_000)).toEqual({ allowed: true });
+  });
+
+  it('defines the agreed limits for message:send and typing:set', () => {
+    expect(MESSAGE_SEND_RATE_LIMIT).toEqual({
+      capacity: 10,
+      refillIntervalMs: 1_000,
+    });
+    expect(TYPING_RATE_LIMIT).toEqual({
+      capacity: 2,
+      refillIntervalMs: 2_000,
+    });
+  });
+});

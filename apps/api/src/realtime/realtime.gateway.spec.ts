@@ -701,6 +701,98 @@ describe('RealtimeGateway', () => {
       await connecting;
       expect(await sending).toEqual({ ok: true, message });
     });
+
+    it('limits message:send to a burst of 10 per socket, then one per second', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+
+      for (let i = 0; i < 10; i += 1) {
+        expect(
+          await gateway.sendMessage(socket as unknown as AppSocket, payload),
+        ).toEqual({ ok: true, message });
+      }
+      expect(sendWithKind).toHaveBeenCalledTimes(10);
+
+      expect(
+        await gateway.sendMessage(socket as unknown as AppSocket, payload),
+      ).toEqual({
+        ok: false,
+        error: 'rate_limited',
+        retryAfterMs: 1_000,
+      });
+      expect(sendWithKind).toHaveBeenCalledTimes(10);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(
+        await gateway.sendMessage(socket as unknown as AppSocket, payload),
+      ).toEqual({ ok: true, message });
+      expect(sendWithKind).toHaveBeenCalledTimes(11);
+    });
+
+    it('does not spend the message limit on an invalid payload or another socket', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      for (let i = 0; i < 11; i += 1) {
+        expect(
+          await gateway.sendMessage(socket as unknown as AppSocket, {
+            ...payload,
+            text: '   ',
+          }),
+        ).toEqual({ ok: false, error: 'invalid_payload' });
+      }
+      expect(sendWithKind).not.toHaveBeenCalled();
+
+      for (let i = 0; i < 10; i += 1) {
+        await gateway.sendMessage(socket as unknown as AppSocket, payload);
+      }
+      expect(
+        await gateway.sendMessage(socket as unknown as AppSocket, {
+          ...payload,
+          text: '   ',
+        }),
+      ).toEqual({ ok: false, error: 'invalid_payload' });
+
+      const other = fakeSocket();
+      other.id = 'socket-2';
+      expect(
+        await gateway.sendMessage(other as unknown as AppSocket, payload),
+      ).toEqual({ ok: true, message });
+      expect(sendWithKind).toHaveBeenCalledTimes(11);
+    });
+
+    it('starts a fresh message limit after reconnect and drops it on destroy', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      for (let i = 0; i < 10; i += 1) {
+        await gateway.sendMessage(socket as unknown as AppSocket, payload);
+      }
+      expect(
+        await gateway.sendMessage(socket as unknown as AppSocket, payload),
+      ).toEqual({
+        ok: false,
+        error: 'rate_limited',
+        retryAfterMs: 1_000,
+      });
+
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      gateway.onModuleDestroy();
+
+      expect(
+        await gateway.sendMessage(socket as unknown as AppSocket, payload),
+      ).toEqual({ ok: true, message });
+    });
   });
 
   describe('typing:set', () => {
@@ -849,6 +941,64 @@ describe('RealtimeGateway', () => {
       await connecting;
       await setting;
       expect(checkTypingAccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('silently drops typing:set beyond a burst of 2 per socket and conversation', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+
+      expect(checkTypingAccess).toHaveBeenCalledTimes(2);
+      expect(socket.to).toHaveBeenCalledTimes(2);
+      expect(socket.emit).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+
+      expect(checkTypingAccess).toHaveBeenCalledTimes(3);
+      expect(socket.to).toHaveBeenCalledTimes(3);
+      expect(socket.emit).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps typing limits separate per conversation and per socket', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const otherConversation = '3c1d0a4f-7b63-4b9f-8a54-3d2c1a9e8e22';
+
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        conversationId: otherConversation,
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(3);
+
+      const other = fakeSocket();
+      other.id = 'socket-2';
+      await gateway.setTyping(other as unknown as AppSocket, payload);
+      expect(checkTypingAccess).toHaveBeenCalledTimes(4);
+    });
+
+    it('does not spend typing tokens on an invalid payload', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+
+      for (let i = 0; i < 5; i += 1) {
+        await gateway.setTyping(socket as unknown as AppSocket, {
+          ...payload,
+          isTyping: 'yes',
+        });
+      }
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+
+      expect(checkTypingAccess).toHaveBeenCalledTimes(2);
+      expect(socket.to).toHaveBeenCalledTimes(2);
     });
   });
 
