@@ -579,8 +579,9 @@ before; an invalid payload spends no tokens and goes to the handler, which answe
 before. Both handlers check `socket.connected` and whether the gateway is shutting down after waiting for chat
 readiness, so a socket that disconnected while its rooms were being joined returns `unavailable` (`message:send`) or
 stops (`typing:set`) without creating buckets; the middleware also refuses events while the gateway is shutting
-down. Events refused by the middleware are still counted in `websocket_events_total` (`rejected`, or `error` for
-`unavailable`).
+down and for a disconnected socket (Socket.IO still runs it for an EVENT packet after DISCONNECT), so a removed
+bucket is not recreated. Events refused by the middleware are still counted in `websocket_events_total`
+(`rejected`, or `error` for `unavailable`).
 
 - **`message:send`:** per socket, shared by all conversations: capacity 10, then 1 token per 1000 ms. Checked before
   the global guard, `MessagesService.sendWithKind` and any database read; over the limit the gateway answers

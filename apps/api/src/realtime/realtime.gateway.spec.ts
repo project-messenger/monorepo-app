@@ -917,6 +917,33 @@ describe('RealtimeGateway', () => {
       });
     });
 
+    it('does not create buckets for events of a disconnected socket', async () => {
+      const socket = await connected();
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      socket.connected = false;
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+        typingLimits: Map<string, unknown>;
+      };
+
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: false,
+        error: 'unavailable',
+      });
+      await deliverTyping(socket, {
+        conversationId: payload.conversationId,
+        isTyping: true,
+      });
+
+      expect(limits.messageLimits.size).toBe(0);
+      expect(limits.typingLimits.size).toBe(0);
+      expect(sendWithKind).not.toHaveBeenCalled();
+      expect(checkTypingAccess).not.toHaveBeenCalled();
+      expect(await metrics.registry.metrics()).toContain(
+        'websocket_events_total{event="message:send",result="error"} 1',
+      );
+    });
+
     it('clears message limits and refuses sends when the module is destroyed', async () => {
       const socket = await connected();
       sendWithKind.mockResolvedValue({

@@ -335,14 +335,24 @@ export class RealtimeGateway
       const payloadArgs = ack ? args.slice(0, -1) : args;
       const body = payloadArgs.length === 1 ? payloadArgs[0] : payloadArgs;
 
+      // Socket.IO runs middleware for an EVENT packet that follows a
+      // DISCONNECT packet too: `connected` is already false and
+      // `handleDisconnect()` has already removed the buckets. Refuse such
+      // events before they can create entries nobody will clean up.
+      if (this.destroyed || !socket.connected) {
+        this.metrics.events.inc({
+          event: eventName,
+          result: eventName === 'message:send' ? 'error' : 'rejected',
+        });
+        if (eventName === 'message:send') {
+          ack?.({ ok: false, error: 'unavailable' });
+        }
+        return;
+      }
+
       if (eventName === 'message:send') {
         if (!SendMessagePayloadSchema.safeParse(body).success) {
           next();
-          return;
-        }
-        if (this.destroyed) {
-          this.metrics.events.inc({ event: eventName, result: 'error' });
-          ack?.({ ok: false, error: 'unavailable' });
           return;
         }
         const limit = this.takeMessageLimit(socket.id);
@@ -365,7 +375,6 @@ export class RealtimeGateway
         return;
       }
       if (
-        this.destroyed ||
         !this.takeTypingLimit(socket.id, payload.data.conversationId)?.allowed
       ) {
         this.metrics.events.inc({ event: eventName, result: 'rejected' });
