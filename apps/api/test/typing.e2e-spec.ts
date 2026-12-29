@@ -30,6 +30,8 @@ import { connectSocket, type TestSocket } from './socket-client.js';
 
 /** An id no conversation has. */
 const MISSING_ID = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
+/** A valid message id no message has. */
+const MISSING_MESSAGE_ID = '999999999999999999';
 
 interface Instance {
   app: INestApplication<Server>;
@@ -593,6 +595,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       .where(
         and(eq(messages.conversationId, group.id), eq(messages.kind, 'system')),
       );
+    if (!system) throw new Error('Expected a system message in the group');
 
     // Typing in a thread carries the root id, not null like the main feed.
     emitTyping(annTab, dm.id, true, root.id);
@@ -602,18 +605,14 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       isTyping: true,
       parentId: root.id,
     };
-    expect(
-      await waitForTyping(
-        bobTab,
-        (event) => event.parentId === root.id && event.isTyping,
-      ),
-    ).toEqual(threadStarted);
-    expect(
-      await waitForTyping(
-        annOtherTab,
-        (event) => event.parentId === root.id && event.isTyping,
-      ),
-    ).toEqual(threadStarted);
+    for (const tab of [bobTab, annOtherTab]) {
+      expect(
+        await waitForTyping(
+          tab,
+          (event) => event.parentId === root.id && event.isTyping,
+        ),
+      ).toEqual(threadStarted);
+    }
 
     emitTyping(annTab, dm.id, true);
     const feedStarted: TypingChanged = {
@@ -622,12 +621,14 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       isTyping: true,
       parentId: null,
     };
-    expect(
-      await waitForTyping(
-        bobTab,
-        (event) => event.parentId === null && event.isTyping,
-      ),
-    ).toEqual(feedStarted);
+    for (const tab of [bobTab, annOtherTab]) {
+      expect(
+        await waitForTyping(
+          tab,
+          (event) => event.parentId === null && event.isTyping,
+        ),
+      ).toEqual(feedStarted);
+    }
 
     // A reply, a deleted root, a foreign message, a missing id and a system
     // message are not thread roots: ignored silently, then a sentinel proves
@@ -636,19 +637,21 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       reply.id,
       deletedRoot.id,
       foreignRoot.id,
-      MISSING_ID,
-      system?.id ?? MISSING_ID,
+      MISSING_MESSAGE_ID,
+      system.id,
     ]) {
       emitTyping(annTab, dm.id, true, parentId);
     }
     emitTyping(annTab, dm.id, false);
     const feedStopped: TypingChanged = { ...feedStarted, isTyping: false };
-    expect(
-      await waitForTyping(
-        bobTab,
-        (event) => event.parentId === null && !event.isTyping,
-      ),
-    ).toEqual(feedStopped);
+    for (const tab of [bobTab, annOtherTab]) {
+      expect(
+        await waitForTyping(
+          tab,
+          (event) => event.parentId === null && !event.isTyping,
+        ),
+      ).toEqual(feedStopped);
+    }
 
     // A live integration message is a valid root.
     emitTyping(ownerTab, group.id, true, integrationRoot.id);
@@ -658,12 +661,14 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       isTyping: true,
       parentId: integrationRoot.id,
     };
-    expect(
-      await waitForTyping(annTab, (event) => event.conversationId === group.id),
-    ).toEqual(integrationStarted);
+    for (const tab of [annTab, annOtherTab, bobTab]) {
+      expect(
+        await waitForTyping(tab, (event) => event.conversationId === group.id),
+      ).toEqual(integrationStarted);
+    }
 
     // A system message of the same conversation is still rejected.
-    emitTyping(ownerTab, group.id, true, system?.id ?? MISSING_ID);
+    emitTyping(ownerTab, group.id, true, system.id);
     emitTyping(ownerTab, group.id, false);
     const groupSentinel: TypingChanged = {
       conversationId: group.id,
@@ -671,12 +676,14 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       isTyping: false,
       parentId: null,
     };
-    expect(
-      await waitForTyping(
-        annTab,
-        (event) => event.conversationId === group.id && !event.isTyping,
-      ),
-    ).toEqual(groupSentinel);
+    for (const tab of [annTab, annOtherTab, bobTab]) {
+      expect(
+        await waitForTyping(
+          tab,
+          (event) => event.conversationId === group.id && !event.isTyping,
+        ),
+      ).toEqual(groupSentinel);
+    }
 
     await settle();
     expect(receivedTyping(bobTab)).toEqual([
@@ -705,5 +712,25 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       .where(eq(conversations.id, group.id));
     // The group has system, integrationRoot and foreignRoot messages.
     expect(conversation?.lastSeq).toBe('3');
+    const rows = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.conversationId, group.id));
+    expect(rows).toHaveLength(3);
+    const sync = (await bobTab.emitWithAck('message:sync', {
+      conversationId: group.id,
+      afterChangeSeq: null,
+    })) as {
+      ok: boolean;
+      messages: unknown[];
+      hasMore: boolean;
+      lastChangeSeq: string;
+    };
+    expect(sync).toMatchObject({
+      ok: true,
+      hasMore: false,
+      lastChangeSeq: '3',
+    });
+    expect(sync.messages).toHaveLength(3);
   });
 });
