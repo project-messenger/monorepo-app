@@ -572,9 +572,10 @@ holds the counters for every API instance.
 refill in whole milliseconds by monotonic `performance.now()`, no timers or Redis; system clock changes do not
 affect the limits). The state is not shared between instances and is cleared on
 `socket.disconnect` (a reconnect or another tab starts with a full bucket; separate sockets of one user count
-separately). Both handlers check `socket.connected` after waiting for chat readiness, so a socket that disconnected
-while its rooms were being joined returns `unavailable` (`message:send`) or stops (`typing:set`) without creating
-buckets. Both checks run after schema validation, so an invalid payload spends no tokens.
+separately). Both handlers check `socket.connected` and whether the gateway is shutting down after waiting for chat
+readiness, so a socket that disconnected while its rooms were being joined returns `unavailable` (`message:send`) or
+stops (`typing:set`) without creating buckets. Both checks run after schema validation, so an invalid payload spends
+no tokens.
 
 - **`message:send`:** per socket, shared by all conversations: capacity 10, then 1 token per 1000 ms. Checked before
   `MessagesService.sendWithKind`; over the limit the gateway answers `{ ok: false, error: 'rate_limited', retryAfterMs }`

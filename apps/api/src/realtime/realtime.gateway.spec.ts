@@ -739,6 +739,41 @@ describe('RealtimeGateway', () => {
       expect(limits.messageLimits.size).toBe(0);
     });
 
+    it('answers unavailable when the module is destroyed while waiting for readiness', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const sending = gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      gateway.onModuleDestroy();
+      answer([payload.conversationId]);
+      await connecting;
+
+      expect(await sending).toEqual({ ok: false, error: 'unavailable' });
+      expect(sendWithKind).not.toHaveBeenCalled();
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+      };
+      expect(limits.messageLimits.size).toBe(0);
+    });
+
     it('limits message:send to a burst of 10 per socket, then one per second', async () => {
       const socket = await connected();
       sendWithKind.mockResolvedValue({
@@ -830,7 +865,7 @@ describe('RealtimeGateway', () => {
       ).toEqual({ ok: true, message });
     });
 
-    it('drops message limits when the module is destroyed', async () => {
+    it('clears message limits and refuses sends when the module is destroyed', async () => {
       const socket = await connected();
       sendWithKind.mockResolvedValue({
         ok: true,
@@ -849,10 +884,16 @@ describe('RealtimeGateway', () => {
       });
 
       gateway.onModuleDestroy();
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+      };
+      expect(limits.messageLimits.size).toBe(0);
 
       expect(
         await gateway.sendMessage(socket as unknown as AppSocket, payload),
-      ).toEqual({ ok: true, message });
+      ).toEqual({ ok: false, error: 'unavailable' });
+      expect(sendWithKind).toHaveBeenCalledTimes(10);
+      expect(limits.messageLimits.size).toBe(0);
     });
   });
 
@@ -1189,6 +1230,55 @@ describe('RealtimeGateway', () => {
       const limits = gateway as unknown as {
         typingLimits: Map<string, unknown>;
       };
+      expect(limits.typingLimits.size).toBe(0);
+    });
+
+    it('does not create typing buckets when the module is destroyed while waiting for readiness', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      checkTypingAccess.mockResolvedValue(true);
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const setting = gateway.setTyping(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      gateway.onModuleDestroy();
+      answer([payload.conversationId]);
+      await connecting;
+      await setting;
+
+      expect(checkTypingAccess).not.toHaveBeenCalled();
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, unknown>;
+      };
+      expect(limits.typingLimits.size).toBe(0);
+    });
+
+    it('clears typing limits and stops handling typing:set when the module is destroyed', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, Map<string, unknown>>;
+      };
+      expect(limits.typingLimits.get(socket.id)?.size).toBe(1);
+
+      gateway.onModuleDestroy();
+      expect(limits.typingLimits.size).toBe(0);
+
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      expect(checkTypingAccess).toHaveBeenCalledTimes(1);
+      expect(socket.to).toHaveBeenCalledTimes(1);
       expect(limits.typingLimits.size).toBe(0);
     });
 

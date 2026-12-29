@@ -177,7 +177,9 @@ export class RealtimeGateway
     @MessageBody() body: unknown,
   ): Promise<SendMessageAck> {
     await this.ready.get(socket.id);
-    if (!socket.connected) return { ok: false, error: 'unavailable' };
+    if (!socket.connected || this.destroyed) {
+      return { ok: false, error: 'unavailable' };
+    }
     const payload = SendMessagePayloadSchema.safeParse(body);
     if (!payload.success) return { ok: false, error: 'invalid_payload' };
     const limit = this.takeMessageLimit(socket.id);
@@ -255,7 +257,7 @@ export class RealtimeGateway
     @MessageBody() body: unknown,
   ): Promise<void> {
     await this.ready.get(socket.id);
-    if (!socket.connected) return;
+    if (!socket.connected || this.destroyed) return;
     const payload = TypingSetPayloadSchema.safeParse(body);
     if (!payload.success) return;
     if (
