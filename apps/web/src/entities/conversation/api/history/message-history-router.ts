@@ -1,5 +1,5 @@
 import type { Message, Seq } from "@app/shared";
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 
 import { sessionQueryKey, type User } from "@/shared/api";
 
@@ -156,46 +156,63 @@ async function refreshConversationHistories(
     return;
   }
 
+  const shouldRefresh = (query: Query): boolean => {
+    const isRootHistory =
+      query.meta?.messageHistoryConversationId === conversationId;
+
+    const isThreadHistory =
+      query.meta?.threadHistoryConversationId === conversationId;
+
+    if (!isRootHistory && !isThreadHistory) {
+      return false;
+    }
+
+    const history = queryClient.getQueryData<MessageHistoryData>(
+      query.queryKey,
+    );
+
+    if (!history?.pages.length) {
+      return false;
+    }
+
+    if (isRootHistory) {
+      return (
+        query.isActive() &&
+        history.pages.some(
+          (page) =>
+            page.threadSummaryNeedsRefresh === true ||
+            Object.values(page.threadSummaryStates ?? {}).some(
+              (state) => state !== null && state.replies.length > 0,
+            ),
+        )
+      );
+    }
+
+    return history.pages.some(
+      (page) => BigInt(page.lastChangeSeq) < BigInt(lastChangeSeq),
+    );
+  };
+
+  // Помечаем устаревшие истории и ожидаем обновления активных запросов.
   await queryClient.invalidateQueries(
     {
-      predicate: (query) => {
-        const isRootHistory =
-          query.meta?.messageHistoryConversationId === conversationId;
+      predicate: shouldRefresh,
+      refetchType: "active",
+    },
+    {
+      cancelRefetch: true,
+    },
+  );
 
-        const isThreadHistory =
-          query.meta?.threadHistoryConversationId === conversationId;
+  if (!isCurrent()) {
+    return;
+  }
 
-        if (!isRootHistory && !isThreadHistory) {
-          return false;
-        }
-
-        const history = queryClient.getQueryData<MessageHistoryData>(
-          query.queryKey,
-        );
-
-        if (!history?.pages.length) {
-          return false;
-        }
-
-        if (isRootHistory) {
-          return (
-            query.isActive() &&
-            history.pages.some(
-              (page) =>
-                page.threadSummaryNeedsRefresh === true ||
-                Object.values(page.threadSummaryStates ?? {}).some(
-                  (state) => state !== null && state.replies.length > 0,
-                ),
-            )
-          );
-        }
-
-        return history.pages.some(
-          (page) => BigInt(page.lastChangeSeq) < BigInt(lastChangeSeq),
-        );
-      },
-
-      refetchType: "all",
+  // Закрытые ветки обновляем в фоне, не задерживая следующий sync.
+  void queryClient.refetchQueries(
+    {
+      predicate: shouldRefresh,
+      type: "inactive",
     },
     {
       cancelRefetch: true,

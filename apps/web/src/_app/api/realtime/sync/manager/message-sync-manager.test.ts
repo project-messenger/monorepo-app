@@ -614,6 +614,93 @@ describe("createMessageSyncManager", () => {
       afterChangeSeq: "5",
     });
   });
+  it("не задерживает следующий sync обновлением закрытой ветки", async () => {
+    openHistory();
+
+    const root = createMessage("5");
+    const threadKey = getThreadHistoryQueryKey(conversationId, root.id);
+
+    queryClient.setQueryData<MessageHistoryData>(threadKey, {
+      pages: [
+        {
+          messages: [],
+          hasMore: false,
+          lastChangeSeq: "5",
+        },
+      ],
+      pageParams: [null],
+    });
+
+    const response = Promise.withResolvers<MessagePage>();
+    const queryFn = vi.fn(() => response.promise);
+
+    const observer = new InfiniteQueryObserver(queryClient, {
+      queryKey: threadKey,
+      queryFn,
+      meta: {
+        threadHistoryConversationId: conversationId,
+        threadHistoryParentId: root.id,
+      },
+      initialPageParam: null as string | null,
+      getNextPageParam: () => undefined,
+    });
+
+    const unsubscribe = observer.subscribe(() => {});
+    unsubscribe();
+
+    // Первый sync восстанавливает изменение 6.
+    socketMock.emitWithAck.mockResolvedValueOnce({
+      ok: true,
+      messages: [createMessage("6")],
+      hasMore: false,
+      lastChangeSeq: "6",
+    });
+
+    connect();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(queryFn).toHaveBeenCalledOnce();
+    expect(queryClient.getQueryState(threadKey)?.fetchStatus).toBe("fetching");
+
+    // Пока закрытая ветка обновляется, пропускаем изменение 7.
+    const message7 = createMessage("7");
+    const message8 = createMessage("8");
+
+    await updateMessageHistory(queryClient, conversationId, [message8]);
+
+    socketMock.emitWithAck.mockResolvedValueOnce({
+      ok: true,
+      messages: [message7, message8],
+      hasMore: false,
+      lastChangeSeq: "8",
+    });
+
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    // Следующий sync запускается до завершения HTTP-запроса ветки.
+    expect(socketMock.emitWithAck).toHaveBeenNthCalledWith(2, "message:sync", {
+      conversationId,
+      afterChangeSeq: "6",
+    });
+
+    const history =
+      queryClient.getQueryData<MessageHistoryData>(historyQueryKey);
+
+    expect(history?.pages[0].messages.map((message) => message.seq)).toEqual([
+      "5",
+      "6",
+      "7",
+      "8",
+    ]);
+
+    response.resolve({
+      messages: [],
+      hasMore: false,
+      lastChangeSeq: "8",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+  });
   it.each([true, false])(
     "восстанавливает устаревшую историю ветки (ветка открыта: %s)",
     async (isOpen) => {
