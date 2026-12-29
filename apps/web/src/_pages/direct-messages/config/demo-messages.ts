@@ -15,6 +15,7 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
       authorName: "Максим Волков",
       message: {
         text: "Привет! Посмотрел макет лички — предлагаю открывать ветку панелью справа, как в каналах.",
+        deletedAt: null,
         createdAt: "2026-11-29T09:04:00.000Z",
       },
     },
@@ -27,6 +28,7 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
       authorName: "Анна Смирнова",
       message: {
         text: "Согласна. Зафиксировала правила:\n• ответы — внутри ветки;\n• основная переписка остаётся на экране.",
+        deletedAt: null,
         createdAt: "2026-11-29T09:06:00.000Z",
       },
       isEdited: true,
@@ -45,6 +47,7 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
       authorName: "Максим Волков",
       message: {
         text: "@Анна, в сайдбаре непрочитанные лички подсвечиваем бейджем. Ветка — только для участников диалога.",
+        deletedAt: null,
         createdAt: "2026-11-29T09:08:00.000Z",
       },
       isMentioned: true,
@@ -60,6 +63,7 @@ const DIRECT_MESSAGE_DEMO_ENTRIES: MessageListEntry[] = [
       authorName: "Анна Смирнова",
       message: {
         text: "Ок, добавлю статус «В сети» и «печатает…».\nОсновная переписка остаётся видимой.",
+        deletedAt: null,
         createdAt: "2026-11-29T09:09:00.000Z",
       },
     },
@@ -75,6 +79,7 @@ const THREAD_DEMO_ENTRIES: MessageListEntry[] = [
       authorName: "Анна Смирнова",
       message: {
         text: "Тогда ветка наследует участников лички — третьих не добавим.",
+        deletedAt: null,
         createdAt: "2026-11-29T09:10:00.000Z",
       },
     },
@@ -86,6 +91,7 @@ const THREAD_DEMO_ENTRIES: MessageListEntry[] = [
       authorName: "Максим Волков",
       message: {
         text: "Верно. Здесь только мы с тобой. Для групповых обсуждений — каналы.",
+        deletedAt: null,
         createdAt: "2026-11-29T09:11:00.000Z",
       },
     },
@@ -97,6 +103,7 @@ const THREAD_DEMO_ENTRIES: MessageListEntry[] = [
       authorName: "Анна Смирнова",
       message: {
         text: "Принято, беру в работу.",
+        deletedAt: null,
         createdAt: "2026-11-29T09:12:00.000Z",
       },
     },

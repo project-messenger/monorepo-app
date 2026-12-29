@@ -5,6 +5,7 @@ import { MessageItem } from "./message-item";
 
 const message = {
   text: "Новое сообщение",
+  deletedAt: null,
   createdAt: new Date("2026-12-20T12:04:00").toISOString(),
 };
 

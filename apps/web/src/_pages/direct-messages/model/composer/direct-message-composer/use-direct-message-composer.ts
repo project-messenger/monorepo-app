@@ -44,8 +44,14 @@ function useDirectMessageComposer(
     parentId,
   });
 
+  const hasLoadedHistory = (historyPages?.length ?? 0) > 0;
+
   const canTransmit =
-    isReady && canWrite && connectionStatus === "connected" && !isSending;
+    isReady &&
+    canWrite &&
+    hasLoadedHistory &&
+    connectionStatus === "connected" &&
+    !isSending;
 
   const canSend = canTransmit && isValid && !pendingMessage;
 

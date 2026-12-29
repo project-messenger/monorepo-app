@@ -127,6 +127,18 @@ describe("useDirectMessageComposer — подтверждение через и�
   it("подтверждает отправку при появлении сообщения в истории", () => {
     const { result, rerender } = renderComposer();
 
+    expect(result.current.canRetry).toBe(false);
+
+    rerender({
+      pages: [
+        {
+          messages: [],
+          hasMore: false,
+          lastChangeSeq: "0",
+        },
+      ],
+    });
+
     expect(result.current.canRetry).toBe(true);
 
     rerender({ pages: confirmedPages });

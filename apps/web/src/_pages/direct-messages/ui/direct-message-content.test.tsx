@@ -617,6 +617,7 @@ describe("DirectMessageContent", () => {
     });
 
     expect(await within(thread).findByText("Существующий ответ")).toBeVisible();
+    expect(within(thread).getByText("Сообщение удалено")).toBeVisible();
 
     expect(
       within(thread).getByRole("textbox", { name: "Ответить в ветке…" }),

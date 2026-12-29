@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/shared/ui/tooltip";
 
 const message = {
   text: "Первая строка\nВторая строка",
+  deletedAt: null,
   createdAt: new Date("2026-11-29T12:04:00").toISOString(),
 };
 

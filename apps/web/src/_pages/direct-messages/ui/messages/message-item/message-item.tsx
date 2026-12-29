@@ -36,7 +36,7 @@ const messageTimeFormatter = new Intl.DateTimeFormat("ru-RU", {
 type MessageItemProps = {
   variant?: "message" | "incoming-message" | "outgoing-message";
   authorName: string;
-  message: Pick<Message, "text" | "createdAt">;
+  message: Pick<Message, "text" | "createdAt" | "deletedAt">;
   isEdited?: boolean;
   isMentioned?: boolean;
   reactionCount?: number;
@@ -99,7 +99,7 @@ function MessageItem(props: MessageItemProps) {
           variant="body"
           className="mt-2 wrap-break-word whitespace-pre-wrap"
         >
-          {message.text}
+          {message.deletedAt !== null ? "Сообщение удалено" : message.text}
         </Typography>
 
         {(reactionCount > 0 || replyCount > 0) && (

@@ -9,7 +9,7 @@ import {
   type SendMessageResult,
   useDirectMessageDraftStore,
 } from "@/entities/conversation";
-import { sessionQueryKey, type User } from "@/shared/api";
+import { sessionQueryKey, type User, type MessagePage } from "@/shared/api";
 import { useConnectionStore } from "@/shared/realtime";
 
 import { useDirectMessageComposer } from "./use-direct-message-composer";
@@ -31,6 +31,13 @@ const refreshListsMock = vi.mocked(refreshDirectMessagesLists);
 const USER_ID = "6f1c1c3e-0000-4000-8000-000000000001";
 const CONVERSATION_ID = "6f1c1c3e-0000-4000-8000-000000000002";
 const CLIENT_ID = "6f1c1c3e-0000-4000-8000-000000000003";
+const emptyHistory: MessagePage[] = [
+  {
+    messages: [],
+    hasMore: false,
+    lastChangeSeq: "0",
+  },
+];
 
 const user: User = {
   id: USER_ID,
@@ -102,7 +109,7 @@ describe("useDirectMessageComposer — повторная отправка", () 
           USER_ID,
           CONVERSATION_ID,
           canWrite,
-          undefined,
+          emptyHistory,
           parentId,
         ),
       {
