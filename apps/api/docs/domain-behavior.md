@@ -235,6 +235,18 @@ roots and replies. A `MessagePage.lastChangeSeq` cursor only catches changes aft
 confirmation that existing replies were loaded, so read a root's thread via `/replies`. System messages are never
 replies.
 
+## Typing indicator in threads (KAN-142, KAN-157)
+
+The typing indicator is ephemeral: `typing:set` is fire-and-forget (no ack) and writes nothing to the database, does
+not move `seq`/`changeSeq` and never appears in `message:sync`. Access is checked in `MessagesService.checkTypingAccess`
+with the same rules as `message:send` (membership and workspace, and a DM with a member who left the workspace is
+read-only). `parentId` is optional: `null` or omitted means the main feed, a root message id means that thread; when
+set, it must be a live root `user`/`integration` message of the same conversation (`parent_id IS NULL`,
+`deleted_at IS NULL`). A reply, system, deleted, foreign or missing message makes the event silently ignored, like no
+access. `typing:changed` is broadcast to `chat:<conversationId>` with the same `parentId` — `null` for the main feed or the
+root id for a thread — and there is no separate thread room (ADR-0011, ADR-0030); clients filter by `parentId`. The sender's own socket does not receive it, the sender's other tabs
+do with the sender's `userId`. Rates and local timeout live on the frontend.
+
 ## Message edits and soft deletes
 
 Message mutations (`MessagesService.edit` / `remove`, KAN-148, KAN-153,
