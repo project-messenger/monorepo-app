@@ -9,6 +9,7 @@ x-logging: &service-logging
 services:
   postgres:
     image: postgres:18.7-bookworm
+    command: [postgres, -c, shared_preload_libraries=pg_stat_statements]
     restart: unless-stopped
     logging: *service-logging
     environment:
@@ -124,6 +125,84 @@ services:
     logging: *service-logging
     depends_on:
       postgres:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    logging: *service-logging
+    mem_limit: 512m
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks: [monitoring]
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:9090/-/ready]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  node-exporter:
+    extends:
+      file: ${METRICS_HOST_FILE:-./monitoring/host.yml}
+      service: node-exporter
+    image: prom/node-exporter:v1.13.1
+    restart: unless-stopped
+    logging: *service-logging
+    mem_limit: 64m
+    volumes:
+      - ${METRICS_TEXTFILE_DIR:-/var/lib/messenger-dev/textfile}:/textfile:ro
+    networks: [monitoring]
+
+  cadvisor:
+    extends:
+      file: ${METRICS_HOST_FILE:-./monitoring/host.yml}
+      service: cadvisor
+    image: ghcr.io/google/cadvisor:v0.62.0
+    restart: unless-stopped
+    logging: *service-logging
+    mem_limit: 192m
+    healthcheck:
+      interval: 10s
+      start_period: 15s
+    networks: [monitoring]
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    restart: unless-stopped
+    logging: *service-logging
+    mem_limit: 64m
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB}?sslmode=disable
+      DATA_SOURCE_USER: messenger_metrics
+      DATA_SOURCE_PASS_FILE: /run/secrets/metrics_password
+    volumes:
+      - type: bind
+        source: ${METRICS_PASSWORD_FILE:-/etc/messenger-dev/metrics-password}
+        target: /run/secrets/metrics_password
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - --collector.long_running_transactions
+      - --collector.stat_statements
+      - --no-collector.stat_statements.include_query
+      - --collector.stat_statements.limit=30
+      - --collector.stat_statements.exclude_users=messenger_metrics
+    networks: [backend, monitoring]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.100.0
+    restart: unless-stopped
+    logging: *service-logging
+    mem_limit: 64m
+    command: [--redis.addr=redis://redis:6379, --disable-scrape-endpoint, --disable-exporting-key-values]
+    networks: [backend, monitoring]
+    depends_on:
+      redis:
         condition: service_healthy
 
   loki:
@@ -243,6 +322,7 @@ volumes:
   postgres_data:
   redis_data:
   mailpit_data:
+  prometheus_data:
   loki_data:
   alloy_data:
   grafana_data:

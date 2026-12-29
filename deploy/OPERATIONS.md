@@ -395,6 +395,81 @@ sudo certbot renew --cert-name slack-dev-ip --dry-run --run-deploy-hooks
 systemctl list-timers snap.certbot.renew.timer
 ```
 
+## Метрики инфраструктуры (KAN-161)
+
+[ADR-0031](../docs/adr/0031-shared-dev-metrics.md). Следующие шаги предназначены для согласованного окна
+на VDS. До merge приостановите автоматическую доставку через `/etc/messenger-dev/deploy-paused`, дождитесь
+окончания текущего деплоя. Зафиксируйте SHA и digest для отката, сохраните резервные копии БД и данных
+Grafana (включая OAuth и ручные дашборды). Проверьте `free -h`, `df -h /`, `docker stats --no-stream`,
+`docker info --format '{{.Driver}} {{.DockerRootDir}}'`. Ожидается корень Docker `/var/lib/docker`.
+Новые контейнеры ограничены суммарно 896 МиБ RAM. Prometheus собирает данные раз в 30 с,
+удаляет старые блоки по достижении 7 дней или 1 ГБ. Для WAL, активного блока и уплотнения нужен запас.
+
+Только на VDS применяется [host.yml](./dev/monitoring/host.yml). Node Exporter видит файловую систему
+хоста только для чтения. cAdvisor получает доступ к cgroups, данным Docker и Docker socket.
+Как и Alloy, это доверенный компонент с фактическими правами администратора. Для драйвера
+`overlayfs` с containerd snapshotter [cAdvisor требует доступ к containerd](https://github.com/google/cadvisor/blob/v0.62.0/container/docker/factory.go#L331-L336).
+Только после проверки пути и согласования этого доступа укажите
+`CADVISOR_CONTAINERD_SOCKET=/run/containerd/containerd.sock` в stack.env. При overlay2 оставьте переменную
+незаданной. Не открывайте эти сокеты по сети. Тестовые стеки подставляют test-host.yml без этих монтирований.
+
+На существующем стенде выполните из проверенной версии репозитория от root при работающем старом стеке:
+
+```bash
+set -euo pipefail
+test -f /etc/messenger-dev/deploy-paused
+pg=$(docker compose --env-file /etc/messenger-dev/stack.env -f /opt/messenger-dev/stack/deploy/dev/compose.yml ps -q postgres)
+bash deploy/dev/monitoring/prepare-postgres.sh "$pg"
+```
+
+Скрипт создаёт pg_stat_statements в БД приложения и роль messenger_metrics с pg_monitor.
+Пароль хранится в /etc/messenger-dev/metrics-password (65534:65534, 400), при повторном запуске
+используется тот же файл. При первом запуске нового стенда это делает bootstrap.sh.
+Параметр shared_preload_libraries применяется при первом обновлении Compose с перезапуском PostgreSQL.
+Если уже настроены другие библиотеки, сначала согласуйте их сохранение.
+
+На обоих типах стенда установите сборщик от root из проверенной версии. Автодеплой эти файлы не устанавливает.
+
+```bash
+install -d -m 755 /var/lib/messenger-dev/textfile /usr/local/lib/messenger-dev
+install -m 755 deploy/dev/monitoring/collect-host.sh /usr/local/lib/messenger-dev/
+install -m 644 deploy/dev/systemd/messenger-metrics.{service,timer} /etc/systemd/system/
+systemd-analyze verify /etc/systemd/system/messenger-metrics.{service,timer}
+systemctl daemon-reload
+systemctl enable --now messenger-metrics.timer
+systemctl start messenger-metrics.service
+```
+
+После подготовки снимите паузу в согласованное окно и проверьте штатную доставку, /api/ready, OAuth,
+старые панели и логи. В Grafana → Explore → Prometheus проверьте пять целей up=1,
+pg_up=redis_up=1 и pg_exporter_last_scrape_error=0, метрики CPU, диска, сети и памяти по сервисам.
+Проверьте `node_filesystem_avail_bytes{mountpoint="/"}`, `node_memory_SwapFree_bytes`,
+`container_fs_reads_bytes_total`, `container_network_receive_bytes_total`, `pg_stat_activity_count`,
+`redis_connected_clients`. Отсутствие серий не означает нулевую нагрузку. Таймер каждые 30 с атомарно
+записывает состояние контейнеров и трафик интерфейсов хоста. Если
+`time() - messenger_host_snapshot_timestamp_seconds` превышает 90 с, проверьте
+`journalctl -u messenger-metrics.service`. Сравните расход ресурсов до и после обновления.
+
+При откате на версию до KAN-161 приостановите доставку, отключите `systemctl disable --now messenger-metrics.timer`
+и остановите пять новых сервисов через Compose новой версии перед штатным откатом. Старый Compose не управляет
+ими. Сохраните все volumes, пароль и роль. Возврат старой команды PostgreSQL тоже перезапустит БД.
+
+### Запросы для проверки метрик в Grafana
+
+| Что проверить | PromQL |
+| --- | --- |
+| Отвечают ли экспортёры | `up` |
+| Доступность самих БД | `pg_up`, `redis_up` |
+| Свободная память VDS | `node_memory_MemAvailable_bytes` |
+| Память контейнеров | `sum by (service) (container_memory_working_set_bytes{service!=""})` |
+| Состояние и перезапуски | `messenger_container_state`, `messenger_container_restarts_total` |
+| Длинные транзакции и блокировки | `pg_long_running_transactions`, `pg_locks_count` |
+| Самые медленные запросы в среднем за час | `topk(10, increase(pg_stat_statements_seconds_total[1h]) / (increase(pg_stat_statements_calls_total[1h]) > 0))` |
+| Память, операции и вытеснения Redis | `redis_memory_used_bytes`, `rate(redis_commands_processed_total[5m])`, `increase(redis_evicted_keys_total[1h])` |
+
+При пересоздании контейнера его счётчик начинается заново с новым идентификатором.
+Статистика SQL агрегирована по ID. В Grafana нет текста запроса и значений параметров.
+
 ## Логи и внешние уведомления
 
 Сервисы и версии — в [Compose](./dev/compose.yml), переменные — в [шаблоне](./dev/.env.example),
@@ -405,6 +480,16 @@ Alloy — доверенный контейнер с Docker socket; bind mount `
 
 Loki: хранение `168h` с Compactor, ограничение поиска `168h`; физическое удаление chunks асинхронно
 (по умолчанию дополнительная задержка 2 часа). Семь дней не ограничивают объём диска.
+
+В Grafana откройте **Explore → Loki**, выберите время сбоя и сервис:
+
+```logql
+{environment="dev", service="api"} |~ "(?i)error|exception|failed"
+```
+
+Для запросов через прокси используйте `service="nginx"`; другие имена совпадают с сервисами Compose.
+`/api/ready` возвращает 503 при отказе PostgreSQL/Redis. `/api/health` проверяет только HTTP-процесс.
+
 Для проверки коллегой запросите уникальный путь `/KAN50-probe-<дата-время>` и найдите 404:
 `{service="nginx"} |= "KAN50-probe-<дата-время>"`. Не используйте в нём секреты.
 В целевой конфигурации Nginx маскирует токены приглашений и исключает query string из access log.

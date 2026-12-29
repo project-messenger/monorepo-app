@@ -99,7 +99,11 @@ engine.verify('fixture', 'fixture', process.argv[2]);`;
   write(join(settings, 'mail.htpasswd'), `dev:${hashed}\n`);
   write(join(settings, 'grafana-admin-password'), password + '\n');
   fs.chmodSync(join(settings, 'grafana-admin-password'), 0o644);
+  fs.mkdirSync(join(scratch, 'textfile'));
+  write(join(settings, 'metrics-password'), randomBytes(32).toString('hex') + '\n');
+  fs.chmodSync(join(settings, 'metrics-password'), 0o644);
   write(join(settings, 'stack.env'), `API_IMAGE=${baseImage}\nAPI_DOMAIN=localhost\nCORS_ORIGIN=http://localhost:3000\n` +
+    `METRICS_HOST_FILE=./monitoring/test-host.yml\nMETRICS_TEXTFILE_DIR=${scratch}/textfile\nMETRICS_PASSWORD_FILE=${settings}/metrics-password\n` +
     `POSTGRES_DB=messenger\nPOSTGRES_USER=messenger\nPOSTGRES_PASSWORD=${password}\n` +
     `TLS_CERTS_DIR=${scratch}/tls\nACME_WEBROOT=${scratch}/acme\nMAIL_AUTH_FILE=${settings}/mail.htpasswd\nHTTP_BIND=127.0.0.1\n` +
     `GRAFANA_ADMIN_PASSWORD_FILE=${settings}/grafana-admin-password\nGRAFANA_PUBLIC_PORT=:${httpsPort}\nHTTP_PORT=${httpPort}\nHTTPS_PORT=${httpsPort}\n`);
@@ -132,6 +136,8 @@ engine.verify('fixture', 'fixture', process.argv[2]);`;
   const manual = join(base, 'stack');
   fs.mkdirSync(manual);
   git('--work-tree', manual, 'restore', `--source=${first}`, '--worktree', '--', 'deploy/dev', 'apps/api/migrations');
+  stack(['up', '-d', '--wait', 'postgres']);
+  command(['bash', 'deploy/dev/monitoring/prepare-postgres.sh', stack(['ps', '-q', 'postgres']), join(settings, 'metrics-password')]);
   engine.apply(manual, baseImage, `https://localhost:${httpsPort}/api/ready`);
   stack(['exec', '-T', 'postgres', 'psql', '-U', 'messenger', '-d', 'messenger', '-v', 'ON_ERROR_STOP=1',
     '-c', "CREATE TABLE kan49_probe (value text); INSERT INTO kan49_probe VALUES ('persisted')"]);
@@ -202,9 +208,10 @@ engine.verify('fixture', 'fixture', process.argv[2]);`;
   await engine.deploy(); current(second);
   assert.equal(stack(['exec', '-T', 'redis', 'redis-cli', 'GET', 'kan49:probe']), 'persisted');
   console.log('PASS: same-revision reconciliation repairs failed readiness instead of skipping recovery');
-  stack(['stop', 'alloy']);
+  stack(['stop', 'alloy', 'postgres-exporter']);
   await engine.deploy(); current(second);
   assert.equal(stack(['ps', '--status', 'running', '--services', 'alloy']), 'alloy');
+  assert.equal(stack(['ps', '--status', 'running', '--services', 'postgres-exporter']), 'postgres-exporter');
   console.log('PASS: same-revision reconciliation also repairs a stopped monitoring service');
   const migrations = join(scratch, 'timeout-migrations');
   fs.cpSync(join(source, 'apps/api/migrations'), migrations, { recursive: true });
