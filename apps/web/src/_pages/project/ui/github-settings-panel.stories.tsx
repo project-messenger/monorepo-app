@@ -90,7 +90,7 @@ export const NotConfigured: Story = {
       githubSettingsHandler({
         configured: false,
         installUrl: null,
-        viewer: { githubLogin: null },
+        viewer: { githubLogin: null, githubLinked: false, hasPassword: true },
         connection: null,
       }),
     ),

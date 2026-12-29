@@ -215,6 +215,10 @@ callback URL, когда браузерный хост запроса не со�
 Настройки GitHub App (callback URL, Setup URL `/github/setup`, webhook URL, права и события), контракт маршрутов
 `/api/workspaces/{id}/projects/{projectId}/github*` и `/api/auth/github/link*`, коды ошибок и правила реализации —
 в [ADR-0027](../../docs/adr/0027-github-integration.md), Swagger `/api/docs` и [docs/github.md](./docs/github.md).
+`DELETE /api/auth/github/link` (KAN-156) идемпотентно отвязывает личный GitHub-аккаунт текущего пользователя:
+удаляет строку `user_github_accounts` с токенами, не меняет сессию и не затрагивает подключение репозитория проекта.
+Конфликты при привязке возвращаются отдельными кодами в редиректе: `github=account_linked_elsewhere` (GitHub уже
+привязан к другому пользователю) и `github=another_account_linked` (у пользователя уже привязан другой GitHub).
 Поток для фронтенда — в [docs/auth-flows.md](../../docs/auth-flows.md#подключение-github-к-уже-вошедшему-пользователю-kan-139).
 
 

@@ -1,7 +1,18 @@
-import { Controller, Get, HttpStatus, Query, Req, Res } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import {
+  ApiForbiddenResponse,
   ApiFoundResponse,
+  ApiNoContentResponse,
   ApiQuery,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -16,7 +27,10 @@ import {
 import { RATE_LIMITED } from '../rate-limit/rate-limit.description.js';
 import { RateLimit } from '../rate-limit/rate-limit.decorator.js';
 import type { PublicUser } from '../users/users.service.js';
-import { UNAUTHORIZED } from '../workspaces/api-descriptions.js';
+import {
+  CROSS_ORIGIN_REFUSED,
+  UNAUTHORIZED,
+} from '../workspaces/api-descriptions.js';
 import { GithubAccountLinkService } from './github-account-link.service.js';
 
 const STATE_COOKIE_DESCRIPTION =
@@ -113,7 +127,7 @@ export class GithubAuthLinkController {
   })
   @ApiFoundResponse({
     description:
-      'Browser redirect. Success: `{CORS_ORIGIN}{returnTo}` with `github=connected`; the current session stays signed in as the same user. Failure: `{CORS_ORIGIN}{returnTo}` with `github=access_denied` (the person refused) or `github=oauth_failed` (GitHub is not configured, the OAuth state is missing/mismatched/already used, Redis is unavailable, GitHub failed, or this GitHub account is already linked to another user / this user has another GitHub account linked). No session is changed on failure. The state cookie is cleared on every callback answer.',
+      'Browser redirect. Success: `{CORS_ORIGIN}{returnTo}` with `github=connected`; the current session stays signed in as the same user. Failure: `{CORS_ORIGIN}{returnTo}` with `github=access_denied` (the person refused), `github=account_linked_elsewhere` (this GitHub account is already linked to another user), `github=another_account_linked` (this user already has another GitHub account linked), or `github=oauth_failed` (GitHub is not configured, the OAuth state is missing/mismatched/already used, Redis is unavailable, GitHub failed, or the link could not be stored). No session is changed on failure. The state cookie is cleared on every callback answer.',
   })
   @ApiUnauthorizedResponse({
     standardSchema: ErrorResponseSchema,
@@ -145,6 +159,24 @@ export class GithubAuthLinkController {
     this.clearStateCookie(request, response, stateCookie);
     response.setHeader('Cache-Control', 'no-store');
     response.redirect(HttpStatus.FOUND, redirectTo);
+  }
+
+  @Delete('link')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description:
+      'The current user’s GitHub account link and stored GitHub tokens are deleted. Also 204 when no GitHub account is linked. The session stays signed in; project repository connections, webhooks and notifications keep working because they use the GitHub App installation.',
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  unlink(@CurrentUser() user: PublicUser): Promise<void> {
+    return this.links.unlink(user.id);
   }
 
   private stateCookieSecure(
