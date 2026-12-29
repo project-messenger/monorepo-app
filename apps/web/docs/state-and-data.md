@@ -123,24 +123,34 @@ useXControllerCreate({
 ### Ошибки
 
 Все хуки ходят через `apiFetch` (`src/shared/api/http.ts`). Он подставляет адрес бэкенда и cookie сессии, а на
-ответ не 2xx бросает `ApiError`: `error.status` — HTTP-код, `error.body` — тело ответа по Swagger (у входа
-`ErrorResponse` с `errorCode`, у 400 — ещё и `errors` по полям формы). Но тело может быть и не по Swagger: текст
-(например, 502 от прокси, когда бэкенд лежит) или пусто — поэтому в типе `error.body` есть `string | undefined`.
-Нет сети — придёт обычная ошибка `fetch`, не `ApiError`. Порядок проверок: `instanceof`, затем
-`typeof error.body === "object"`, затем поля:
+ответ не 2xx бросает `ApiError`: `error.status` — HTTP-код, `error.body` — тело ответа по Swagger.
+Ответ может содержать `errorCode` и массив `errors` по полям формы. Тело также может быть текстом
+(например, 502 от прокси) или отсутствовать, поэтому в типе `error.body` есть `string | undefined`.
+При отсутствии сети придёт обычная ошибка `fetch`, не `ApiError`.
+
+Порядок проверок: `instanceof`, затем тип тела ответа, затем наличие необходимых полей.
 
 ```ts
 import { ApiError } from "@/shared/api";
 
 if (error instanceof ApiError && typeof error.body === "object") {
-  if ("errors" in error.body) {
-    // error.body.errors — [{ path: "email", message: "…" }]: подсветить поля формы
-  } else if (error.body.errorCode === "invalid_credentials") {
-    // «Неверный email или пароль»
+  if ("errors" in error.body && Array.isArray(error.body.errors)) {
+    // Сопоставить ошибки с полями формы по path и сформировать сообщения по коду ошибки.
+  } else if (
+    "errorCode" in error.body &&
+    error.body.errorCode === "invalid_credentials"
+  ) {
+    // Общая ошибка формы: «Неверный email или пароль».
   }
 }
-// всё остальное — общий тост «Что-то пошло не так»
 ```
+
+Наличие `errorCode: "validation_failed"` само по себе не гарантирует наличия массива `errors`.
+Ошибки, связанные с отправкой конкретной формы, отображаются в области этой формы.
+Toast-уведомления об ошибках используются для глобальных событий и операций, не связанных с видимой формой.
+
+Подробные правила отображения, удаления сообщений об ошибках и повторной отправки определены в
+[регламенте разработки и поведения форм](./forms.md#11-обработка-ошибок-backend-и-сетевых-ошибок).
 
 ### Сессия
 
@@ -244,6 +254,10 @@ generate-api`). Если у эндпоинта поменялся тип, `pnpm 
 
 Тела запросов и ответов Orval генерирует как zod-схемы — `src/shared/api/generated/model/<имя>.zod.ts`. В файле
 три вещи: сама схема, константы ограничений из Swagger и типы.
+
+Обязательные требования к схемам и валидации форм описаны в
+[регламенте разработки и поведения форм](./forms.md#4-схемы-валидации-и-api-контракты).
+Ниже приведены технические подробности и примеры работы со сгенерированными схемами.
 
 ```ts
 export const registerRequestNameMin = 2; // ограничения из OpenAPI — константами
@@ -510,7 +524,8 @@ const [assignee, setAssignee] = useQueryState("assignee", parseAsString);
 
 ## Проверка данных: zod
 
-- Данные **от пользователя** проверяем схемой формы (`features/*/model/schemas.ts`).
+- Данные **от пользователя** проверяем схемой формы (`model/schemas.ts` соответствующего слайса)
+  согласно [регламенту форм](./forms.md).
 - Данные **от бэкенда** типизирует Orval из `openapi.json` — модели теперь это zod-схемы
   ([Orval](./tooling.md#orval--клиент-api-из-swagger)). Что типы фронтенда совпадают со схемой бэкенда, проверяет
   CI ([docs/architecture.md](../../../docs/architecture.md#контракт-фронтенд--бэкенд)). Ответы бэкенда во время

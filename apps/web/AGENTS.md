@@ -84,6 +84,8 @@ Before work, read [README.md](./README.md) and relevant guides from `docs/`: str
 purpose of each library — `docs/stack.md`, where to store state — `docs/state-and-data.md`, tests — `docs/testing.md`,
 linters, CI, Orval — `docs/tooling.md`. Project-wide docs (git, ADR, API contract, backlog) — [`../../docs/`](../../docs/README.md).
 If your change affects what's described there (new package, new layer, new command) — update documentation in same PR.
+When creating, modifying or reviewing forms, follow the mandatory [form development and behavior rules](./docs/forms.md):
+validation, submission states, error handling, cancellation, accessibility and required tests.
 
 ## Architecture: Feature-Sliced Design
 
