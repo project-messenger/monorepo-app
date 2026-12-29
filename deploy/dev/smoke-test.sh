@@ -10,7 +10,7 @@ https_port=${KAN47_TEST_HTTPS_PORT:-18443}
 
 stack() {
   docker compose --project-name "$project" --env-file "$scratch/stack.env" \
-    -f deploy/dev/compose.yml "$@"
+    -f deploy/dev/compose.yml -f "$scratch/smoke.yml" "$@"
 }
 
 cleanup() {
@@ -25,6 +25,24 @@ cleanup() {
 }
 
 mkdir "$scratch/textfile" "$scratch/tls" "$scratch/acme"
+# Without the Docker socket cAdvisor sees its own cgroup but no Compose labels.
+# Supply only those labels and exercise the shared stack's actual relabeling rules.
+shared_project=$(awk '/^name:/ {print $2}' deploy/dev/compose.yml)
+awk -v project="$shared_project" '
+  { print }
+  /targets: \[cadvisor:8080\]/ {
+    print "        labels:"
+    print "          container_label_com_docker_compose_project: " project
+    print "          container_label_com_docker_compose_service: smoke-cadvisor"
+  }
+' deploy/dev/monitoring/prometheus.yml > "$scratch/prometheus.yml"
+chmod 644 "$scratch/prometheus.yml"
+cat > "$scratch/smoke.yml" <<EOF
+services:
+  prometheus:
+    volumes:
+      - $scratch/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+EOF
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -keyout "$scratch/tls/privkey.pem" -out "$scratch/tls/fullchain.pem" \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost >/dev/null 2>&1
@@ -152,6 +170,8 @@ query='(count(up == 1) == 6) / 6
   and on() websocket_connections_active{job="api"} and on() (pg_up == 1) and on() (redis_up == 1)
   and on() pg_stat_statements_seconds_total and on() pg_locks_count and on() redis_memory_used_bytes
   and on() messenger_container_restarts_total{service="api"} and on() node_cpu_seconds_total
+  and on() container_memory_working_set_bytes{job="cadvisor",service="smoke-cadvisor"}
+  and on() container_cpu_usage_seconds_total{job="cadvisor",service="smoke-cadvisor"}
   and on() (node_network_receive_bytes_total{device="test0"} == 123)
   unless on() pg_stat_statements_query_id{query!=""}'
 for attempt in {1..35}; do
