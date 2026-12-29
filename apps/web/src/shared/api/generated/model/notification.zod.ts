@@ -36,7 +36,31 @@ export const notificationTwoDataConversationIdRegExp = new RegExp(
 export const notificationTwoDataMessageIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
+export const notificationTwoDataRootMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
 export const notificationTwoDataAuthorIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationThreeIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationThreeCreatedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationThreeReadAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationThreeDataConversationIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationThreeDataMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const notificationThreeDataRootMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const notificationThreeDataAuthorIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
 
@@ -72,10 +96,43 @@ export const Notification = zod.union([
     data: zod.object({
       conversationId: zod.uuid().regex(notificationTwoDataConversationIdRegExp),
       messageId: zod.string().regex(notificationTwoDataMessageIdRegExp),
+      rootMessageId: zod
+        .string()
+        .regex(notificationTwoDataRootMessageIdRegExp)
+        .nullable(),
       author: zod.object({
         id: zod.uuid().regex(notificationTwoDataAuthorIdRegExp),
         name: zod.string(),
       }),
+    }),
+  }),
+  zod.object({
+    id: zod.uuid().regex(notificationThreeIdRegExp),
+    createdAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationThreeCreatedAtRegExp),
+    readAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationThreeReadAtRegExp)
+      .nullable(),
+    type: zod.enum(["thread_reply"]),
+    data: zod.object({
+      conversationId: zod
+        .uuid()
+        .regex(notificationThreeDataConversationIdRegExp),
+      messageId: zod.string().regex(notificationThreeDataMessageIdRegExp),
+      rootMessageId: zod
+        .string()
+        .regex(notificationThreeDataRootMessageIdRegExp),
+      author: zod
+        .object({
+          id: zod.uuid().regex(notificationThreeDataAuthorIdRegExp),
+          name: zod.string(),
+        })
+        .nullable()
+        .describe(
+          "The reply author; `null` for a GitHub integration reply with no user author.",
+        ),
     }),
   }),
 ]);

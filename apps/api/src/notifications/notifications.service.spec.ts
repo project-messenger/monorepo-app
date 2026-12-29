@@ -65,6 +65,7 @@ describe('NotificationsService', () => {
           workspaceName: null,
           conversationId,
           messageId,
+          rootMessageId: null,
           authorId: author.id,
           authorName: author.name,
           createdAt,
@@ -77,7 +78,7 @@ describe('NotificationsService', () => {
       {
         id: notificationId,
         type: 'mention',
-        data: { conversationId, messageId, author },
+        data: { conversationId, messageId, rootMessageId: null, author },
         createdAt: createdAt.toISOString(),
         readAt: null,
       },
@@ -95,6 +96,7 @@ describe('NotificationsService', () => {
           invitationId: null,
           conversationId,
           messageId,
+          rootMessageId: null,
           readAt,
         },
       ],
@@ -110,6 +112,7 @@ describe('NotificationsService', () => {
       notificationId,
       conversationId,
       messageId,
+      rootMessageId: null,
     });
   });
 
@@ -147,6 +150,137 @@ describe('NotificationsService', () => {
       readAt: readAt.toISOString(),
     });
     expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('maps thread_reply navigation data with its root and author', async () => {
+    const conversationId = 'conversation';
+    const messageId = '43';
+    const rootMessageId = '41';
+    const author = { id: 'author', name: 'Bob' };
+    const { service } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'thread_reply',
+          invitationId: null,
+          workspaceId: null,
+          workspaceName: null,
+          conversationId,
+          messageId,
+          rootMessageId,
+          authorId: author.id,
+          authorName: author.name,
+          createdAt,
+          readAt: null,
+        },
+      ],
+    ]);
+
+    await expect(service.findMine(userId)).resolves.toEqual([
+      {
+        id: notificationId,
+        type: 'thread_reply',
+        data: { conversationId, messageId, rootMessageId, author },
+        createdAt: createdAt.toISOString(),
+        readAt: null,
+      },
+    ]);
+  });
+
+  it('maps a thread_reply from an integration reply with a null author', async () => {
+    const conversationId = 'conversation';
+    const messageId = '43';
+    const rootMessageId = '41';
+    const { service } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'thread_reply',
+          invitationId: null,
+          workspaceId: null,
+          workspaceName: null,
+          conversationId,
+          messageId,
+          rootMessageId,
+          authorId: null,
+          authorName: null,
+          createdAt,
+          readAt: null,
+        },
+      ],
+    ]);
+
+    await expect(service.findMine(userId)).resolves.toEqual([
+      {
+        id: notificationId,
+        type: 'thread_reply',
+        data: { conversationId, messageId, rootMessageId, author: null },
+        createdAt: createdAt.toISOString(),
+        readAt: null,
+      },
+    ]);
+  });
+
+  it('broadcasts thread_reply ids and root on the first read', async () => {
+    const conversationId = 'conversation';
+    const messageId = '43';
+    const rootMessageId = '41';
+    const { service, emit } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'thread_reply',
+          invitationId: null,
+          conversationId,
+          messageId,
+          rootMessageId,
+          readAt,
+        },
+      ],
+    ]);
+
+    await expect(service.markRead(userId, notificationId)).resolves.toEqual({
+      id: notificationId,
+      readAt: readAt.toISOString(),
+    });
+    expect(emit).toHaveBeenCalledExactlyOnceWith(userId, {
+      kind: 'read',
+      type: 'thread_reply',
+      notificationId,
+      conversationId,
+      messageId,
+      rootMessageId,
+    });
+  });
+
+  it('includes the root id when a mention notification in a reply is read', async () => {
+    const conversationId = 'conversation';
+    const messageId = '43';
+    const rootMessageId = '41';
+    const { service, emit } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'mention',
+          invitationId: null,
+          conversationId,
+          messageId,
+          rootMessageId,
+          readAt,
+        },
+      ],
+    ]);
+
+    await service.markRead(userId, notificationId);
+
+    expect(emit).toHaveBeenCalledExactlyOnceWith(userId, {
+      kind: 'read',
+      type: 'mention',
+      notificationId,
+      conversationId,
+      messageId,
+      rootMessageId,
+    });
   });
 
   it('answers 404 when no owned notification is found', async () => {

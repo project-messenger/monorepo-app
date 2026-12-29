@@ -574,7 +574,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       .send({ userId: bob.id })
       .expect(201);
     const messagesService = first.app.get(MessagesService);
-    const integrationRoot = await db.transaction((tx) =>
+    const { message: integrationRoot } = await db.transaction((tx) =>
       messagesService.addIntegrationMessage(tx, group.id, 'PR открыт.'),
     );
     const annTab = await socketOf(ann, first);

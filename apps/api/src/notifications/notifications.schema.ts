@@ -8,12 +8,15 @@ const NotificationBaseSchema = z.object({
 });
 
 /**
- * A notification of the current user (KAN-79, KAN-154):
+ * A notification of the current user (KAN-79, KAN-154, KAN-158):
  * - `workspace_invitation`: `data.invitationId` and the workspace to open;
- * - `mention`: the conversation and message to navigate to and the message
- *   author `{ id, name }`. It carries no message text or channel name and
- *   grants no access: opening the conversation still checks the user's
- *   current access (a closed channel may have become inaccessible later).
+ * - `mention`: the conversation, message and thread root (`null` for a root
+ *   message) to navigate to and the message author `{ id, name }`;
+ * - `thread_reply`: a reply in a subscribed thread, with the conversation,
+ *   reply, thread root and reply author `{ id, name }`, who is `null` for a
+ *   GitHub integration reply.
+ * Notifications carry no message text or channel name and grant no access:
+ * opening the conversation still checks the user's current access.
  */
 export const NotificationSchema = z
   .discriminatedUnion('type', [
@@ -29,7 +32,22 @@ export const NotificationSchema = z
       data: z.object({
         conversationId: z.uuid(),
         messageId: MessageIdSchema,
+        rootMessageId: MessageIdSchema.nullable(),
         author: z.object({ id: z.uuid(), name: z.string() }),
+      }),
+    }),
+    NotificationBaseSchema.extend({
+      type: z.literal('thread_reply'),
+      data: z.object({
+        conversationId: z.uuid(),
+        messageId: MessageIdSchema,
+        rootMessageId: MessageIdSchema,
+        author: z
+          .object({ id: z.uuid(), name: z.string() })
+          .nullable()
+          .describe(
+            'The reply author; `null` for a GitHub integration reply with no user author.',
+          ),
       }),
     }),
   ])

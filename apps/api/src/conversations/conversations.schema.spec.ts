@@ -284,6 +284,8 @@ describe('PinnedMessageSchema', () => {
       replyCount: 0,
       lastReplyAt: null,
       replyParticipantIds: [],
+      threadSubscribed: false,
+      threadUnreadCount: 0,
       createdAt: '2026-12-01T12:00:00.000Z',
     },
     pinnedBy: conversationId.toLowerCase(),
@@ -398,6 +400,8 @@ describe('MessageSchema', () => {
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],
+    threadSubscribed: false,
+    threadUnreadCount: 0,
     createdAt: '2026-12-01T12:00:00.000Z',
   };
 
@@ -412,6 +416,8 @@ describe('MessageSchema', () => {
       'replyCount',
       'lastReplyAt',
       'replyParticipantIds',
+      'threadSubscribed',
+      'threadUnreadCount',
     ]) {
       const copy: Record<string, unknown> = { ...message };
       delete copy[field];
