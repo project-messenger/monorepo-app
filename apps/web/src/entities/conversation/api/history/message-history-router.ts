@@ -193,10 +193,25 @@ async function refreshConversationHistories(
     );
   };
 
-  // Помечаем устаревшие истории и ожидаем обновления активных запросов.
+  function removeStaleInactiveHistories() {
+    queryClient.removeQueries({
+      predicate: shouldRefresh,
+      type: "inactive",
+    });
+  }
+
+  // Удаляем устаревшие кэши закрытых веток без HTTP-запросов.
+  removeStaleInactiveHistories();
+
+  if (!isCurrent()) {
+    return;
+  }
+
+  // Обновляем только активные истории.
   await queryClient.invalidateQueries(
     {
       predicate: shouldRefresh,
+      type: "active",
       refetchType: "active",
     },
     {
@@ -204,20 +219,10 @@ async function refreshConversationHistories(
     },
   );
 
-  if (!isCurrent()) {
-    return;
+  // Учитываем ветки, закрытые во время обновления активных историй.
+  if (isCurrent()) {
+    removeStaleInactiveHistories();
   }
-
-  // Закрытые ветки обновляем в фоне, не задерживая следующий sync.
-  void queryClient.refetchQueries(
-    {
-      predicate: shouldRefresh,
-      type: "inactive",
-    },
-    {
-      cancelRefetch: true,
-    },
-  );
 }
 
 /** Удаляет кэш всех веток указанной переписки. */

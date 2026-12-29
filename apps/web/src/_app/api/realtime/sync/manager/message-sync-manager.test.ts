@@ -614,10 +614,15 @@ describe("createMessageSyncManager", () => {
       afterChangeSeq: "5",
     });
   });
-  it("не задерживает следующий sync обновлением закрытой ветки", async () => {
-    openHistory();
+  it("восстанавливает пропущенный ответ без загрузки закрытой ветки", async () => {
+    const initialHistory = createHistory();
+    const root = initialHistory.pages[0].messages[0];
 
-    const root = createMessage("5");
+    let serverPage: MessagePage = initialHistory.pages[0];
+
+    queryClient.setQueryData(historyQueryKey, initialHistory);
+    observeHistory(conversationId, () => Promise.resolve(serverPage));
+
     const threadKey = getThreadHistoryQueryKey(conversationId, root.id);
 
     queryClient.setQueryData<MessageHistoryData>(threadKey, {
@@ -648,10 +653,11 @@ describe("createMessageSyncManager", () => {
     const unsubscribe = observer.subscribe(() => {});
     unsubscribe();
 
-    // Первый sync восстанавливает изменение 6.
+    const message6 = createMessage("6");
+
     socketMock.emitWithAck.mockResolvedValueOnce({
       ok: true,
-      messages: [createMessage("6")],
+      messages: [message6],
       hasMore: false,
       lastChangeSeq: "6",
     });
@@ -659,25 +665,44 @@ describe("createMessageSyncManager", () => {
     connect();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(queryFn).toHaveBeenCalledOnce();
-    expect(queryClient.getQueryState(threadKey)?.fetchStatus).toBe("fetching");
+    // Устаревший кэш закрытой ветки удалён без HTTP-запроса.
+    expect(queryFn).not.toHaveBeenCalled();
+    expect(queryClient.getQueryState(threadKey)).toBeUndefined();
 
-    // Пока закрытая ветка обновляется, пропускаем изменение 7.
-    const message7 = createMessage("7");
+    const reply7: Message = {
+      ...createMessage("7"),
+      parentId: root.id,
+    };
+
     const message8 = createMessage("8");
 
+    serverPage = {
+      messages: [
+        {
+          ...root,
+          replyCount: 1,
+          lastReplyAt: reply7.createdAt,
+          replyParticipantIds: [userId],
+        },
+        message6,
+        message8,
+      ],
+      hasMore: false,
+      lastChangeSeq: "8",
+    };
+
+    // Пропускаем ответ 7 и получаем корневое сообщение 8.
     await updateMessageHistory(queryClient, conversationId, [message8]);
 
     socketMock.emitWithAck.mockResolvedValueOnce({
       ok: true,
-      messages: [message7, message8],
+      messages: [reply7, message8],
       hasMore: false,
       lastChangeSeq: "8",
     });
 
     await vi.advanceTimersByTimeAsync(1_500);
 
-    // Следующий sync запускается до завершения HTTP-запроса ветки.
     expect(socketMock.emitWithAck).toHaveBeenNthCalledWith(2, "message:sync", {
       conversationId,
       afterChangeSeq: "6",
@@ -689,17 +714,24 @@ describe("createMessageSyncManager", () => {
     expect(history?.pages[0].messages.map((message) => message.seq)).toEqual([
       "5",
       "6",
-      "7",
       "8",
     ]);
 
-    response.resolve({
-      messages: [],
-      hasMore: false,
-      lastChangeSeq: "8",
-    });
+    expect(history?.pages[0].messages[0].replyCount).toBe(1);
+
+    expect(queryFn).not.toHaveBeenCalled();
+    expect(queryClient.getQueryState(threadKey)).toBeUndefined();
+
+    // Проверяем, что курсор продвинулся с учётом пропущенного ответа.
+    disconnect();
+    connect();
 
     await vi.advanceTimersByTimeAsync(0);
+
+    expect(socketMock.emitWithAck).toHaveBeenNthCalledWith(3, "message:sync", {
+      conversationId,
+      afterChangeSeq: "8",
+    });
   });
   it.each([true, false])(
     "восстанавливает устаревшую историю ветки (ветка открыта: %s)",
@@ -747,7 +779,7 @@ describe("createMessageSyncManager", () => {
         lastChangeSeq: "6",
       }));
 
-      const observer = new InfiniteQueryObserver(queryClient, {
+      const observerOptions = {
         queryKey: threadKey,
         queryFn,
         meta: {
@@ -757,9 +789,12 @@ describe("createMessageSyncManager", () => {
         initialPageParam: null as string | null,
         getNextPageParam: () => undefined,
         staleTime: Infinity,
-      });
+      };
+
+      const observer = new InfiniteQueryObserver(queryClient, observerOptions);
 
       const unsubscribe = observer.subscribe(() => {});
+      let unsubscribeReopened: (() => void) | undefined;
 
       if (!isOpen) {
         unsubscribe();
@@ -777,6 +812,21 @@ describe("createMessageSyncManager", () => {
           afterChangeSeq: "6",
         });
 
+        if (!isOpen) {
+          expect(queryFn).not.toHaveBeenCalled();
+          expect(queryClient.getQueryState(threadKey)).toBeUndefined();
+
+          // При повторном открытии получаем актуальную историю с сервера.
+          const reopenedObserver = new InfiniteQueryObserver(
+            queryClient,
+            observerOptions,
+          );
+
+          unsubscribeReopened = reopenedObserver.subscribe(() => {});
+
+          await vi.advanceTimersByTimeAsync(0);
+        }
+
         expect(queryFn).toHaveBeenCalledOnce();
 
         const updatedHistory =
@@ -787,6 +837,8 @@ describe("createMessageSyncManager", () => {
         if (isOpen) {
           unsubscribe();
         }
+
+        unsubscribeReopened?.();
       }
     },
   );
