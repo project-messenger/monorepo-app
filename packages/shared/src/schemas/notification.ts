@@ -8,8 +8,8 @@ const NotificationChangeKindSchema = z.enum(["created", "read", "removed"]);
  * event goes to all the recipient's connections after the change commits;
  * clients refresh the notifications list over HTTP. `type` matches the
  * notification's `type`: an invitation notification carries `invitationId`, a
- * mention or thread_reply notification carries the conversation, message and
- * thread root to navigate to.
+ * mention, reply or thread_reply notification carries the conversation,
+ * message and thread root to navigate to.
  */
 export const NotificationChangedSchema = z.discriminatedUnion("type", [
   z.object({
@@ -29,6 +29,16 @@ export const NotificationChangedSchema = z.discriminatedUnion("type", [
     messageId: MessageIdSchema,
     // The thread root when the mention is in a reply; `null` for a root
     // message in the main feed.
+    rootMessageId: MessageIdSchema.nullable(),
+  }),
+  z.object({
+    kind: NotificationChangeKindSchema,
+    type: z.literal("reply"),
+    notificationId: z.uuid(),
+    conversationId: z.uuid(),
+    messageId: MessageIdSchema,
+    // The thread root when the reply is in a thread; `null` for a reply in
+    // the main feed.
     rootMessageId: MessageIdSchema.nullable(),
   }),
   z.object({

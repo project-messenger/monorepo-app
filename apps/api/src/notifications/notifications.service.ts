@@ -21,7 +21,7 @@ import { notifications } from './notifications.table.js';
 
 interface NotificationRow {
   id: string;
-  type: 'workspace_invitation' | 'mention' | 'thread_reply';
+  type: 'workspace_invitation' | 'mention' | 'reply' | 'thread_reply';
   invitationId: string | null;
   workspaceId: string | null;
   workspaceName: string | null;
@@ -101,11 +101,12 @@ export class NotificationsService {
           eq(notifications.recipientId, userId),
           or(
             eq(notifications.type, 'workspace_invitation'),
-            // A mention or thread_reply notification is listed only while
-            // its recipient may still read the conversation: losing access to
-            // a closed channel or the workspace hides it (KAN-154, KAN-158).
+            // A mention, reply or thread_reply notification is listed only
+            // while its recipient may still read the conversation: losing
+            // access to a closed channel or the workspace hides it (KAN-154,
+            // KAN-158, KAN-168).
             and(
-              inArray(notifications.type, ['mention', 'thread_reply']),
+              inArray(notifications.type, ['mention', 'reply', 'thread_reply']),
               accessibilityFilter(notifications.recipientId),
             ),
           ),
@@ -147,10 +148,10 @@ export class NotificationsService {
           });
         }
       } else if (updated.conversationId && updated.messageId) {
-        if (updated.type === 'mention') {
+        if (updated.type === 'mention' || updated.type === 'reply') {
           this.realtime.emitNotificationChanged(userId, {
             ...change,
-            type: 'mention',
+            type: updated.type,
             conversationId: updated.conversationId,
             messageId: updated.messageId,
             rootMessageId: updated.rootMessageId ?? null,
@@ -206,20 +207,31 @@ function toNotification(row: NotificationRow): Notification {
   if (row.conversationId === null || row.messageId === null) {
     throw new Error(`Invalid ${row.type} notification row`);
   }
-  if (row.type === 'mention') {
+  if (row.type === 'mention' || row.type === 'reply') {
     if (row.authorId === null || row.authorName === null) {
-      throw new Error('Invalid mention notification row');
+      throw new Error(`Invalid ${row.type} notification row`);
     }
-    return {
-      ...base,
-      type: 'mention',
-      data: {
-        conversationId: row.conversationId,
-        messageId: row.messageId,
-        rootMessageId: row.rootMessageId,
-        author: { id: row.authorId, name: row.authorName },
-      },
-    };
+    return row.type === 'mention'
+      ? {
+          ...base,
+          type: 'mention',
+          data: {
+            conversationId: row.conversationId,
+            messageId: row.messageId,
+            rootMessageId: row.rootMessageId,
+            author: { id: row.authorId, name: row.authorName },
+          },
+        }
+      : {
+          ...base,
+          type: 'reply',
+          data: {
+            conversationId: row.conversationId,
+            messageId: row.messageId,
+            rootMessageId: row.rootMessageId,
+            author: { id: row.authorId, name: row.authorName },
+          },
+        };
   }
   if (row.rootMessageId === null) {
     throw new Error('Invalid thread_reply notification row');

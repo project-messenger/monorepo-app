@@ -55,6 +55,8 @@ function message(overrides: Partial<Message> = {}): Message {
     editedAt: null,
     deletedAt: null,
     parentId: null,
+    replyToMessageId: null,
+    replyTo: null,
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],

@@ -50,6 +50,7 @@ describe('MessagesService', () => {
     savedFromConversationId: null as string | null,
     savedFromMessageId: null as string | null,
     parentId: null as string | null,
+    replyToMessageId: null as string | null,
     createdAt,
     ...overrides,
   });
@@ -63,6 +64,13 @@ describe('MessagesService', () => {
     mentions: { userId: string; name: string }[] = [],
     reactions: { emoji: string; userIds: string[] }[] = [],
     thread: { subscribed?: boolean; unreadCount?: number } = {},
+    replyTo: {
+      id: string;
+      userId: string | null;
+      kind: string;
+      text: string;
+      deletedAt: string | null;
+    } | null = null,
   ) => ({
     id: r.id,
     conversationId: r.conversationId,
@@ -84,6 +92,8 @@ describe('MessagesService', () => {
     editedAt: r.editedAt?.toISOString() ?? null,
     deletedAt: r.deletedAt?.toISOString() ?? null,
     parentId: r.parentId,
+    replyToMessageId: r.replyToMessageId,
+    replyTo,
     replyCount: summary.replyCount ?? 0,
     lastReplyAt: summary.lastReplyAt ?? null,
     replyParticipantIds: summary.replyParticipantIds ?? [],
@@ -255,6 +265,7 @@ describe('MessagesService', () => {
         savedFromConversationId: null,
         savedFromMessageId: null,
         parentId: null,
+        replyToMessageId: null,
       });
     });
 
@@ -3057,6 +3068,281 @@ describe('MessagesService', () => {
           conversationId,
           messageId: reply.id,
           rootMessageId: parent.id,
+        },
+      );
+    });
+  });
+
+  describe('replies (KAN-168)', () => {
+    const groupConversation = {
+      id: conversationId,
+      workspaceId: 'ws-1',
+      kind: 'group',
+      dmUserA: null,
+      dmUserB: null,
+      lastSeq: '3',
+    };
+    const target = row('1', { userId: other, text: 'Original' });
+    const targetQuote = {
+      id: target.id,
+      userId: other,
+      kind: 'user',
+      text: 'Original',
+      deletedAt: null,
+    };
+
+    it('answers invalid_payload when the quoted target is not a live message', async () => {
+      const messages = service([[groupConversation], [], []]);
+
+      expect(
+        await messages.send(me, { ...payload, replyToMessageId: '42' }),
+      ).toEqual({ ok: false, error: 'invalid_payload' });
+      expect(writes()).toEqual([]);
+      expect(rooms.emitNotificationChanged).not.toHaveBeenCalled();
+    });
+
+    it('saves the quote, returns its live target and creates a reply notification', async () => {
+      const saved = row('4', {
+        clientId,
+        text: 'Answer',
+        replyToMessageId: target.id,
+      });
+      const messages = service([
+        [groupConversation],
+        [],
+        [target],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+        [{ id: other, name: 'Bob' }],
+        [{ id: 'notification-reply', recipientId: other }],
+      ]);
+
+      const ack = await messages.send(me, {
+        ...payload,
+        text: 'Answer',
+        replyToMessageId: target.id,
+      });
+
+      expect(ack).toEqual({
+        ok: true,
+        message: asMessage(saved, {}, [], [], {}, targetQuote),
+      });
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[1].args.values).toMatchObject({
+        replyToMessageId: target.id,
+      });
+      expect(writes()[2].args.values).toEqual({
+        recipientId: other,
+        type: 'reply',
+        conversationId,
+        messageId: saved.id,
+        actorId: me,
+      });
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        other,
+        {
+          kind: 'created',
+          type: 'reply',
+          notificationId: 'notification-reply',
+          conversationId,
+          messageId: saved.id,
+          rootMessageId: null,
+        },
+      );
+    });
+
+    it('creates only the mention notification when the quoted author is also mentioned', async () => {
+      const mentioned = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      const mentionedTarget = row('1', {
+        userId: mentioned,
+        text: 'Original',
+      });
+      const text = `Hi <@${mentioned}>`;
+      const saved = row('4', {
+        clientId,
+        text,
+        replyToMessageId: mentionedTarget.id,
+      });
+      const messages = service([
+        [groupConversation],
+        [],
+        [mentionedTarget],
+        [{ id: mentioned, name: 'Bob' }],
+        [{ lastSeq: '4', lastMessageAt: createdAt }],
+        [saved],
+        [],
+        [{ id: 'notification-mention', recipientId: mentioned }],
+      ]);
+
+      expect(
+        await messages.send(me, {
+          ...payload,
+          text,
+          replyToMessageId: mentionedTarget.id,
+        }),
+      ).toEqual({
+        ok: true,
+        message: asMessage(
+          saved,
+          {},
+          [{ userId: mentioned, name: 'Bob' }],
+          [],
+          {},
+          {
+            id: mentionedTarget.id,
+            userId: mentioned,
+            kind: 'user',
+            text: 'Original',
+            deletedAt: null,
+          },
+        ),
+      });
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+        'insert',
+      ]);
+      expect(writes()[3].args.values).toEqual([
+        {
+          recipientId: mentioned,
+          type: 'mention',
+          conversationId,
+          messageId: saved.id,
+          actorId: me,
+        },
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        mentioned,
+        {
+          kind: 'created',
+          type: 'mention',
+          notificationId: 'notification-mention',
+          conversationId,
+          messageId: saved.id,
+          rootMessageId: null,
+        },
+      );
+    });
+
+    it('loads live and tombstone quotes for history pages', async () => {
+      const deletedAt = new Date('2026-12-01T12:40:00Z');
+      const quotedDeleted = row('2', { replyToMessageId: 'm-4' });
+      const quotedLive = row('3', { replyToMessageId: 'm-5' });
+      const messages = service([
+        [conversation],
+        [quotedLive, quotedDeleted, target],
+        [
+          {
+            id: 'm-4',
+            userId: other,
+            kind: 'user',
+            text: '',
+            deletedAt,
+          },
+          {
+            id: 'm-5',
+            userId: null,
+            kind: 'integration',
+            text: 'GitHub edited',
+            deletedAt: null,
+          },
+        ],
+        [],
+        [],
+      ]);
+
+      await expect(
+        messages.findPage(me, conversationId, { limit: 50 }),
+      ).resolves.toEqual({
+        messages: [
+          asMessage(target),
+          asMessage(
+            quotedDeleted,
+            {},
+            [],
+            [],
+            {},
+            {
+              id: 'm-4',
+              userId: other,
+              kind: 'user',
+              text: '',
+              deletedAt: deletedAt.toISOString(),
+            },
+          ),
+          asMessage(
+            quotedLive,
+            {},
+            [],
+            [],
+            {},
+            {
+              id: 'm-5',
+              userId: null,
+              kind: 'integration',
+              text: 'GitHub edited',
+              deletedAt: null,
+            },
+          ),
+        ],
+        hasMore: false,
+        lastChangeSeq: '3',
+      });
+    });
+
+    it('clears its reply notification on soft delete and emits removed', async () => {
+      const deletedAt = new Date('2026-12-01T12:40:00Z');
+      const current = row('2', { replyToMessageId: target.id });
+      const deleted = row('2', {
+        replyToMessageId: target.id,
+        changeSeq: '4',
+        text: '',
+        deletedAt,
+      });
+      const messages = service([
+        [groupConversation],
+        [current],
+        [{ lastSeq: '4' }],
+        [deleted],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [{ id: 'notification-reply', recipientId: other, type: 'reply' }],
+        [{ id: other, name: 'Bob' }],
+        [target],
+        [],
+        [],
+      ]);
+
+      await expect(
+        messages.remove(me, conversationId, current.id),
+      ).resolves.toEqual(asMessage(deleted, {}, [], [], {}, targetQuote));
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'update',
+        'update',
+        'update',
+        'delete',
+        'delete',
+        'delete',
+        'delete',
+      ]);
+      expect(rooms.emitNotificationChanged).toHaveBeenCalledExactlyOnceWith(
+        other,
+        {
+          kind: 'removed',
+          type: 'reply',
+          notificationId: 'notification-reply',
+          conversationId,
+          messageId: current.id,
+          rootMessageId: null,
         },
       );
     });

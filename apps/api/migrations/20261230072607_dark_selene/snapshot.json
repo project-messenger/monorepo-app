@@ -1,0 +1,285 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "d86f64a3-a803-443a-9952-c82957448a67",
+  "prevIds": [
+    "8c7aea9a-a5fd-410c-a628-550cfe2d46ac"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "notification_type"
+      ],
+      "writes": [
+        "s|enum|public.notification_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "messages",
+        "reply_to_message_id"
+      ],
+      "writes": [
+        "s|col|public.messages.reply_to_message_id",
+        "n|col|public.messages.reply_to_message_id",
+        "e|col|public.messages.reply_to_message_id"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "messages",
+        "messages_reply_to_idx"
+      ],
+      "writes": [
+        "s|idx|public.messages_reply_to_idx",
+        "n|idx|public.messages_reply_to_idx",
+        "e|idx|public.messages_reply_to_idx",
+        "n|rel|public.messages_reply_to_idx"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.reply_to_message_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "notifications",
+        "notifications_reply_unique"
+      ],
+      "writes": [
+        "s|idx|public.notifications_reply_unique",
+        "n|idx|public.notifications_reply_unique",
+        "e|idx|public.notifications_reply_unique",
+        "n|rel|public.notifications_reply_unique"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.recipient_id",
+        "n|col|public.notifications.message_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "messages"
+      ],
+      "writes": [
+        "s|fk|public.messages.messages_reply_to_fk",
+        "n|fk|public.messages.messages_reply_to_fk",
+        "e|fk|public.messages.messages_reply_to_fk",
+        "n|con|public.messages.messages_reply_to_fk"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.reply_to_message_id",
+        "n|col|public.messages.conversation_id",
+        "n|col|public.messages.id",
+        "e|uniqueness|public.messages.conversation_id.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "messages"
+      ],
+      "writes": [
+        "s|ck|public.messages.messages_reply_to_not_self",
+        "n|ck|public.messages.messages_reply_to_not_self",
+        "e|ck|public.messages.messages_reply_to_not_self",
+        "n|con|public.messages.messages_reply_to_not_self"
+      ],
+      "reads": [
+        "n|tbl|public.messages",
+        "n|sch|public",
+        "n|col|public.messages.reply_to_message_id",
+        "n|col|public.messages.id"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notifications"
+      ],
+      "writes": [
+        "s|ck|public.notifications.notifications_type_fields"
+      ],
+      "reads": [
+        "n|tbl|public.notifications",
+        "n|sch|public",
+        "n|col|public.notifications.type",
+        "n|col|public.notifications.invitation_id",
+        "n|col|public.notifications.conversation_id",
+        "n|col|public.notifications.message_id",
+        "n|col|public.notifications.actor_id",
+        "e|col|public.notifications.type",
+        "e|col|public.notifications.invitation_id",
+        "e|col|public.notifications.conversation_id",
+        "e|col|public.notifications.message_id",
+        "e|col|public.notifications.actor_id"
+      ],
+      "sqlHash": "bd9da57611bd7d0d"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "reply_to_message_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "messages_reply_to_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "conversation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "reply_to_message_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"reply_to_message_id\" IS NOT NULL",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notifications",
+        "name": "notifications_reply_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "recipient_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "message_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"type\" = 'reply'",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "messages_reply_to_fk",
+        "nameExplicit": true,
+        "columns": [
+          "conversation_id",
+          "reply_to_message_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "messages",
+        "columnsTo": [
+          "conversation_id",
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "messages",
+        "name": "messages_reply_to_not_self",
+        "value": "\"reply_to_message_id\" IS NULL OR \"reply_to_message_id\" <> \"id\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"notification_type\"]",
+      "set": {
+        "values": [
+          "workspace_invitation",
+          "mention",
+          "thread_reply",
+          "reply"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"notifications\",\"notifications_type_fields\"]",
+      "set": {
+        "value": "(\"type\" = 'workspace_invitation'\n          AND \"invitation_id\" IS NOT NULL\n          AND \"conversation_id\" IS NULL\n          AND \"message_id\" IS NULL\n          AND \"actor_id\" IS NULL)\n        OR (\"type\" = 'mention'\n          AND \"invitation_id\" IS NULL\n          AND \"conversation_id\" IS NOT NULL\n          AND \"message_id\" IS NOT NULL\n          AND \"actor_id\" IS NOT NULL)\n        OR (\"type\" = 'thread_reply'\n          AND \"invitation_id\" IS NULL\n          AND \"conversation_id\" IS NOT NULL\n          AND \"message_id\" IS NOT NULL)\n        OR (\"type\" = 'reply'\n          AND \"invitation_id\" IS NULL\n          AND \"conversation_id\" IS NOT NULL\n          AND \"message_id\" IS NOT NULL\n          AND \"actor_id\" IS NOT NULL)"
+      }
+    }
+  ]
+}

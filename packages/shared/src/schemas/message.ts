@@ -209,6 +209,23 @@ export const SavedFromSchema = z
 export type SavedFrom = z.infer<typeof SavedFromSchema>;
 
 /**
+ * The quoted message embedded in `Message.replyTo` (KAN-168, ADR-0035). It is
+ * the current state of the target: `text` reflects edits, and a soft-deleted
+ * target is a tombstone with empty `text` and non-null `deletedAt` (the client
+ * shows «сообщение удалено»). `userId` is `null` for an integration message.
+ */
+export const ReplyToSchema = z
+  .object({
+    id: MessageIdSchema,
+    userId: z.uuid().nullable(),
+    kind: MessageKindSchema,
+    text: z.string(),
+    deletedAt: z.iso.datetime().nullable(),
+  })
+  .meta({ id: "ReplyTo" });
+export type ReplyTo = z.infer<typeof ReplyToSchema>;
+
+/**
  * A message as both sides see it. `id` names it in generated schemas
  * (`$ref: Message`), e.g. in the WebSocket reference `docs/websocket.md`.
  */
@@ -267,6 +284,22 @@ export const MessageSchema = z
     deletedAt: z.iso.datetime().nullable(),
     /** `id` of the root message this replies to; `null` for a root message. */
     parentId: MessageIdSchema.nullable(),
+    /**
+     * `id` of the message this message quotes (`reply`); `null` when it is
+     * not a reply to a specific message. Independent of `parentId` (KAN-168):
+     * a message may be both a thread reply and a quote, and a quote in the
+     * main feed never creates a thread.
+     */
+    replyToMessageId: MessageIdSchema.nullable(),
+    /**
+     * The quoted message as it is now: current `text`, or a tombstone with
+     * empty `text` and non-null `deletedAt` when the target was soft-deleted.
+     * `null` when `replyToMessageId` is `null` (or the target no longer
+     * exists). The quote is live on every load/sync; editing or deleting the
+     * target sends its own `message:updated` and does not change the reply's
+     * `changeSeq` (ADR-0035).
+     */
+    replyTo: ReplyToSchema.nullable(),
     /** Number of replies in the thread; `0` for a reply. */
     replyCount: z.number().int().min(0),
     /**
@@ -306,8 +339,10 @@ export type Message = z.infer<typeof MessageSchema>;
  *   to a conversation other than the user's own self chat, `parentId` is
  *   not a root user or integration message of the same conversation (a reply
  *   to a reply, a system or deleted message, or a message of another
- *   conversation), or a `<@userId>` mention names a nonexistent user or a
- *   user without access to this conversation. A bug in the client; don't retry.
+ *   conversation), `replyToMessageId` is not a live user or integration
+ *   message of the same conversation (a deleted, system or foreign message),
+ *   or a `<@userId>` mention names a nonexistent user or a user without
+ *   access to this conversation. A bug in the client; don't retry.
  * - `not_found`: no such conversation, or the user is not in it or no longer
  *   in its workspace; or `savedFrom` points to a source conversation or
  *   message the user cannot read. One answer for all.
@@ -342,7 +377,9 @@ export type SendMessageError = z.infer<typeof SendMessageErrorSchema>;
  * `message:send`: the client makes `clientId` with `crypto.randomUUID()`.
  * `savedFrom` is allowed only in the user's own self chat ("Избранное").
  * `parentId` makes the message a reply in the thread of that root user or
- * integration message; without it the message is a root. `text` is the raw
+ * integration message; without it the message is a root. `replyToMessageId`
+ * quotes a live user or integration message of the same conversation
+ * (independent of `parentId`; it never creates a thread). `text` is the raw
  * Markdown subset from `docs/message-formatting.md`.
  */
 export const SendMessagePayloadSchema = z.object({
@@ -351,6 +388,7 @@ export const SendMessagePayloadSchema = z.object({
   text: MessageTextSchema,
   savedFrom: SavedFromSchema.optional(),
   parentId: MessageIdSchema.optional(),
+  replyToMessageId: MessageIdSchema.optional(),
 });
 export type SendMessagePayload = z.infer<typeof SendMessagePayloadSchema>;
 

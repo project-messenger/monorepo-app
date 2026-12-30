@@ -46,6 +46,7 @@ ADR (Architecture Decision Record) — короткая запись одног�
 | [0032](./0032-shared-dev-metrics.md) | Метрики и диагностика общего dev-стенда | dev-стенд, API | принято |
 | [0033](./0033-socket-rate-limit.md)                       | Тротлинг WebSocket-событий: in-memory token bucket на сокет                      | api, web, shared | принято |
 | [0034](./0034-message-reaction-user-ids.md)               | Реакции на сообщения: `userIds` вместо персонального `reactedByMe`               | api, web, shared | принято |
+| [0035](./0035-message-replies.md)                         | Ответы-цитаты на сообщения, живая цитата и уведомление `reply`                  | api, web, shared | принято |
 
 ## Когда писать ADR
 

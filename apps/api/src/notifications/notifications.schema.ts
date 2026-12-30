@@ -8,10 +8,13 @@ const NotificationBaseSchema = z.object({
 });
 
 /**
- * A notification of the current user (KAN-79, KAN-154, KAN-158):
+ * A notification of the current user (KAN-79, KAN-154, KAN-158, KAN-168):
  * - `workspace_invitation`: `data.invitationId` and the workspace to open;
  * - `mention`: the conversation, message and thread root (`null` for a root
  *   message) to navigate to and the message author `{ id, name }`;
+ * - `reply`: someone replied to the user's message; the conversation, the new
+ *   reply message, its thread root (`null` for a reply in the main feed) and
+ *   the reply author `{ id, name }`;
  * - `thread_reply`: a reply in a subscribed thread, with the conversation,
  *   reply, thread root and reply author `{ id, name }`, who is `null` for a
  *   GitHub integration reply.
@@ -29,6 +32,15 @@ export const NotificationSchema = z
     }),
     NotificationBaseSchema.extend({
       type: z.literal('mention'),
+      data: z.object({
+        conversationId: z.uuid(),
+        messageId: MessageIdSchema,
+        rootMessageId: MessageIdSchema.nullable(),
+        author: z.object({ id: z.uuid(), name: z.string() }),
+      }),
+    }),
+    NotificationBaseSchema.extend({
+      type: z.literal('reply'),
       data: z.object({
         conversationId: z.uuid(),
         messageId: MessageIdSchema,

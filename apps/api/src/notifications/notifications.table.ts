@@ -18,6 +18,7 @@ export const notificationType = pgEnum('notification_type', [
   'workspace_invitation',
   'mention',
   'thread_reply',
+  'reply',
 ]);
 
 /**
@@ -34,6 +35,12 @@ export const notificationType = pgEnum('notification_type', [
  *   created for subscribers of the root when a reply is sent, deleted with the
  *   message or explicitly on soft delete. One notification per recipient and
  *   reply (`notifications_thread_reply_unique`).
+ * - `reply`: `conversation_id`, `message_id` (the new reply to a message),
+ *   `actor_id` (its user author); created in the send transaction for the
+ *   author of the quoted message unless the reply is to oneself or the
+ *   recipient already gets `mention` (KAN-168, ADR-0035), deleted with the
+ *   message or explicitly on soft delete. One notification per recipient and
+ *   reply (`notifications_reply_unique`).
  */
 export const notifications = pgTable(
   'notifications',
@@ -78,10 +85,15 @@ export const notifications = pgTable(
         OR (${t.type} = 'thread_reply'
           AND ${t.invitationId} IS NULL
           AND ${t.conversationId} IS NOT NULL
-          AND ${t.messageId} IS NOT NULL)`,
+          AND ${t.messageId} IS NOT NULL)
+        OR (${t.type} = 'reply'
+          AND ${t.invitationId} IS NULL
+          AND ${t.conversationId} IS NOT NULL
+          AND ${t.messageId} IS NOT NULL
+          AND ${t.actorId} IS NOT NULL)`,
     ),
-    // A mention or thread_reply notification points at a message of its
-    // conversation.
+    // A mention, reply or thread_reply notification points at a message of
+    // its conversation.
     foreignKey({
       name: 'notifications_conversation_message_fk',
       columns: [t.conversationId, t.messageId],
@@ -95,6 +107,9 @@ export const notifications = pgTable(
     uniqueIndex('notifications_thread_reply_unique')
       .on(t.recipientId, t.messageId)
       .where(sql`${t.type} = 'thread_reply'`),
+    uniqueIndex('notifications_reply_unique')
+      .on(t.recipientId, t.messageId)
+      .where(sql`${t.type} = 'reply'`),
     // Removing a mention or soft-deleting a message finds its notifications.
     index('notifications_message_id_idx').on(t.messageId),
   ],

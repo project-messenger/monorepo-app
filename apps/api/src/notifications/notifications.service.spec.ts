@@ -152,6 +152,71 @@ describe('NotificationsService', () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
+  it('maps reply navigation data, author and a null root in the main feed', async () => {
+    const conversationId = 'conversation';
+    const messageId = '43';
+    const author = { id: 'author', name: 'Bob' };
+    const { service } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'reply',
+          invitationId: null,
+          workspaceId: null,
+          workspaceName: null,
+          conversationId,
+          messageId,
+          rootMessageId: null,
+          authorId: author.id,
+          authorName: author.name,
+          createdAt,
+          readAt: null,
+        },
+      ],
+    ]);
+
+    await expect(service.findMine(userId)).resolves.toEqual([
+      {
+        id: notificationId,
+        type: 'reply',
+        data: { conversationId, messageId, rootMessageId: null, author },
+        createdAt: createdAt.toISOString(),
+        readAt: null,
+      },
+    ]);
+  });
+
+  it('broadcasts reply ids and the nullable root on the first read', async () => {
+    const conversationId = 'conversation';
+    const messageId = '43';
+    const { service, emit } = setup([
+      [
+        {
+          id: notificationId,
+          type: 'reply',
+          invitationId: null,
+          conversationId,
+          messageId,
+          rootMessageId: null,
+          readAt,
+        },
+      ],
+    ]);
+
+    await expect(service.markRead(userId, notificationId)).resolves.toEqual({
+      id: notificationId,
+      readAt: readAt.toISOString(),
+    });
+    expect(emit).toHaveBeenCalledExactlyOnceWith(userId, {
+      kind: 'read',
+      type: 'reply',
+      notificationId,
+      conversationId,
+      messageId,
+      rootMessageId: null,
+    });
+  });
+
   it('maps thread_reply navigation data with its root and author', async () => {
     const conversationId = 'conversation';
     const messageId = '43';

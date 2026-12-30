@@ -7,7 +7,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "The current user’s notifications, newest first: workspace invitations, mentions and replies in subscribed threads. A `mention` carries `conversationId`, `messageId`, `rootMessageId` (`null` for a main-feed message) and the author `{ id, name }`; a `thread_reply` carries the same with a non-null `rootMessageId` of the thread, and its `author` is `null` for a GitHub integration reply. Notifications grant no access: they are listed only while the user may still read that conversation (losing access to a closed channel or workspace hides it).",
+            "description": "The current user’s notifications, newest first: workspace invitations, mentions, replies to the user’s messages and replies in subscribed threads. A `mention` or `reply` carries `conversationId`, `messageId`, `rootMessageId` (the thread root, `null` for a main-feed message) and the author `{ id, name }`; a `thread_reply` carries the same with a non-null `rootMessageId` of the thread, and its `author` is `null` for a GitHub integration reply. Notifications grant no access: they are listed only while the user may still read that conversation (losing access to a closed channel or workspace hides it).",
             "content": {
               "application/json": {
                 "schema": {
@@ -52,7 +52,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Marks an owned invitation, mention or thread_reply notification as read and returns its first read time; all the recipient’s connections get `notification:changed` (`kind: read`) with the notification type and navigation ids (including `rootMessageId`).",
+            "description": "Marks an owned invitation, mention, reply or thread_reply notification as read and returns its first read time; all the recipient’s connections get `notification:changed` (`kind: read`) with the notification type and navigation ids (including `rootMessageId`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2554,7 +2554,7 @@
         },
         "responses": {
           "200": {
-            "description": "The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps stored mentions from its source without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated` with their own thread fields, and affected recipients get `notification:changed` (`created` or `removed`, with `rootMessageId` for a reply) after commit. Editing does not create `thread_reply` notifications. History, replies and `message:sync` return the updated message.",
+            "description": "The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `replyToMessageId`, `replyTo`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps stored mentions from its source without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated` with their own thread fields, and affected recipients get `notification:changed` (`created` or `removed`, with `rootMessageId` for a mention in a thread reply) after commit. Editing does not create `reply` or `thread_reply` notifications and keeps an existing `reply` notification: the quoted target does not change. History, replies and `message:sync` return the updated message with the live quote.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2643,7 +2643,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, no `mentions` (`[]`), the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, mention rows and both `mention` and `thread_reply` notifications are cleared, and recipients get `notification:changed` (`removed`) after commit; subscribers whose thread unread count dropped get `thread:state_updated`; all sockets in the conversation room get `message:updated` with their own thread fields.",
+            "description": "The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, no `mentions` (`[]`), the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, mention rows and `mention`, `reply` and `thread_reply` notifications of this message are cleared, and recipients get `notification:changed` (`removed`) after commit; subscribers whose thread unread count dropped get `thread:state_updated`; all sockets in the conversation room get `message:updated` with their own thread fields. Other messages quoting this one stay and now load it as a tombstone (`replyTo` with empty `text` and `deletedAt`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8534,6 +8534,85 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "reply"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "conversationId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "messageId": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "rootMessageId": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "author": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "conversationId",
+                  "messageId",
+                  "rootMessageId",
+                  "author"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "createdAt",
+              "readAt",
+              "type",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "readAt": {
+                "nullable": true,
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
                   "thread_reply"
                 ]
               },
@@ -9459,6 +9538,24 @@
             "type": "string",
             "pattern": "^[1-9][0-9]{0,18}$"
           },
+          "replyToMessageId": {
+            "nullable": true,
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "replyTo": {
+            "nullable": true,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplyTo"
+              },
+              {
+                "enum": [
+                  null
+                ]
+              }
+            ]
+          },
           "replyCount": {
             "type": "integer",
             "minimum": 0,
@@ -9507,6 +9604,8 @@
           "editedAt",
           "deletedAt",
           "parentId",
+          "replyToMessageId",
+          "replyTo",
           "replyCount",
           "lastReplyAt",
           "replyParticipantIds",
@@ -9583,6 +9682,46 @@
         "required": [
           "conversationId",
           "messageId"
+        ],
+        "additionalProperties": false
+      },
+      "ReplyTo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "userId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "system",
+              "integration"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "deletedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "kind",
+          "text",
+          "deletedAt"
         ],
         "additionalProperties": false
       },
