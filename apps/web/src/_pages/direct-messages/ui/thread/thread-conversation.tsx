@@ -88,6 +88,11 @@ function ThreadConversation(props: ThreadConversationProps) {
             variant="thread"
             composer={composer}
             canWrite={canWrite}
+            readOnlyMessage={
+              threadRoot.deletedAt !== null
+                ? "На удалённое сообщение нельзя ответить."
+                : undefined
+            }
           />
         )
       }

@@ -81,6 +81,7 @@ function createHistory(id = conversationId): MessageHistoryData {
 describe("createMessageSyncManager", () => {
   let queryClient: QueryClient;
   let manager: ReturnType<typeof createMessageSyncManager>;
+  let isCurrentSession: boolean;
 
   const subscriptions = new Set<() => void>();
 
@@ -153,10 +154,12 @@ describe("createMessageSyncManager", () => {
       lastChangeSeq: payload.afterChangeSeq ?? "0",
     }));
 
+    isCurrentSession = true;
+
     manager = createMessageSyncManager({
       queryClient,
       socket: getSocket(),
-      isCurrentSession: () => true,
+      isCurrentSession: () => isCurrentSession,
     });
   });
 
@@ -384,6 +387,42 @@ describe("createMessageSyncManager", () => {
       "5",
       "6",
     ]);
+  });
+
+  it("игнорирует ответ синхронизации после смены сессии", async () => {
+    const response = Promise.withResolvers<SyncMessagesAck>();
+
+    socketMock.emitWithAck.mockReturnValueOnce(response.promise);
+
+    openHistory();
+    connect();
+
+    expect(socketMock.emitWithAck).toHaveBeenCalledOnce();
+
+    // Сессия изменилась во время ожидания ответа сервера.
+    isCurrentSession = false;
+
+    response.resolve({
+      ok: true,
+      messages: [createMessage("6")],
+      hasMore: false,
+      lastChangeSeq: "6",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+
+    const history =
+      queryClient.getQueryData<MessageHistoryData>(historyQueryKey);
+
+    expect(history?.pages[0].messages.map((message) => message.seq)).toEqual([
+      "5",
+    ]);
+
+    expect(history?.pages[0].lastChangeSeq).toBe("5");
+
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    expect(socketMock.emitWithAck).toHaveBeenCalledOnce();
   });
 
   it.each([true, false])(

@@ -10,11 +10,17 @@ type MessageComposerSectionProps = {
   composer: ReturnType<typeof useDirectMessageComposer>;
   canWrite: boolean;
   variant?: "direct" | "thread";
+  readOnlyMessage?: string;
 };
 
 /** Общая область ввода сообщения, ошибок и состояния отправки. */
 function MessageComposerSection(props: MessageComposerSectionProps) {
-  const { composer, canWrite, variant = "direct" } = props;
+  const {
+    composer,
+    canWrite,
+    variant = "direct",
+    readOnlyMessage = "Переписка доступна только для чтения.",
+  } = props;
 
   const sendError =
     composer.sendState?.status === "sending"
@@ -29,7 +35,7 @@ function MessageComposerSection(props: MessageComposerSectionProps) {
 
       {!canWrite && (
         <Typography variant="body-small" className="text-muted-foreground">
-          Переписка доступна только для чтения.
+          {readOnlyMessage}
         </Typography>
       )}
 
