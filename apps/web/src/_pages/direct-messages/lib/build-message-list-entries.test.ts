@@ -40,6 +40,8 @@ function createMessage(seq: string, userId: string, date: Date): Message {
     editedAt: null,
     deletedAt: null,
     parentId: null,
+    replyToMessageId: null,
+    replyTo: null,
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],
@@ -134,6 +136,8 @@ describe("buildMessageListEntries", () => {
     const replyMessage: Message = {
       ...createMessage("2", currentUser.id, new Date(2026, 11, 17, 12)),
       parentId: rootMessage.id,
+      replyToMessageId: null,
+      replyTo: null,
     };
 
     const pages: MessagePage[] = [

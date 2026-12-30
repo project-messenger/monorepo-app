@@ -112,6 +112,7 @@ export * from "./registerByInvitationRequest.zod.ts";
 export * from "./registerRequest.zod.ts";
 export * from "./registerResponse.zod.ts";
 export * from "./reorderBoardColumnsRequest.zod.ts";
+export * from "./replyTo.zod.ts";
 export * from "./resendVerificationCodeRequest.zod.ts";
 export * from "./resetPasswordRequest.zod.ts";
 export * from "./savedFrom.zod.ts";

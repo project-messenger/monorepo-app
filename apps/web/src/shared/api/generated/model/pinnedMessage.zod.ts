@@ -43,6 +43,18 @@ export const pinnedMessageMessageDeletedAtRegExp = new RegExp(
 export const pinnedMessageMessageParentIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
+export const pinnedMessageMessageReplyToMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const pinnedMessageMessageReplyToOneIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const pinnedMessageMessageReplyToOneUserIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const pinnedMessageMessageReplyToOneDeletedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
 export const pinnedMessageMessageReplyCountMin = 0;
 export const pinnedMessageMessageReplyCountMax = 9007199254740991;
 
@@ -113,6 +125,26 @@ export const PinnedMessage = zod.object({
       .regex(pinnedMessageMessageDeletedAtRegExp)
       .nullable(),
     parentId: zod.string().regex(pinnedMessageMessageParentIdRegExp).nullable(),
+    replyToMessageId: zod
+      .string()
+      .regex(pinnedMessageMessageReplyToMessageIdRegExp)
+      .nullable(),
+    replyTo: zod.union([
+      zod.object({
+        id: zod.string().regex(pinnedMessageMessageReplyToOneIdRegExp),
+        userId: zod
+          .uuid()
+          .regex(pinnedMessageMessageReplyToOneUserIdRegExp)
+          .nullable(),
+        kind: zod.enum(["user", "integration"]),
+        text: zod.string(),
+        deletedAt: zod.iso
+          .datetime({ offset: true })
+          .regex(pinnedMessageMessageReplyToOneDeletedAtRegExp)
+          .nullable(),
+      }),
+      zod.literal(null),
+    ]),
     replyCount: zod
       .int()
       .min(pinnedMessageMessageReplyCountMin)

@@ -234,7 +234,8 @@ a message that is not a root user or integration message of the conversation); `
 roots and replies. A `MessagePage.lastChangeSeq` cursor only catches changes after its snapshot — it is not
 confirmation that existing replies were loaded, so read a root's thread via `/replies`. System messages are never
 replies. Thread subscriptions, reply notifications and per-thread unread state (KAN-158) are described in the next
-section.
+section; replies-quotes (`replyToMessageId`) are independent of `parentId` and described in
+[Message replies and quotes (KAN-168)](#message-replies-and-quotes-kan-168).
 
 ## Thread subscriptions and reply notifications (KAN-158)
 
@@ -270,29 +271,78 @@ implicitly).
   never affect the conversation's `unreadCount`, `mentionCount` or `firstUnreadSeq`.
 
 Notifications for replies use the `thread_reply` type: the enum `notification_type` includes `workspace_invitation`,
-`mention` and `thread_reply`, the CHECK covers `thread_reply` with `conversation_id`, `message_id` (the reply),
-`actor_id` (its author), and there is a partial unique index `notifications_thread_reply_unique (recipient_id,
+`mention`, `reply` and `thread_reply`, the CHECK covers `thread_reply` with `conversation_id`, `message_id` (the
+reply), `actor_id` (its author), and there is a partial unique index `notifications_thread_reply_unique (recipient_id,
 message_id) WHERE type = 'thread_reply'`. When a reply is sent (not on edit or a `clientId` retry), in the same
 transaction every accessible subscriber of the root gets a `thread_reply` notification except the author and anyone
-already getting a `mention` for this reply. A GitHub integration reply has no author (`actor_id = NULL`), so it
-notifies every accessible subscriber; its notifications have `data.author: null`. Integration replies create the same
-`thread_reply` notifications and `thread:state_updated` events as user replies (the webhook transaction carries them
-out to `RealtimeRooms` after commit). `mention` notifications and `notification:changed` carry `rootMessageId` (the
-reply's `parent_id`, or `null` for a root message); a mention in a reply never subscribes anyone and never creates a
-duplicate `thread_reply`. Editing a reply creates/removes only `mention` notifications; soft-deleting a reply deletes
-both its `mention` and `thread_reply` notifications and emits `notification:changed` (`removed`) with `rootMessageId`.
-`NotificationChanged` is a discriminated union of `workspace_invitation`, `mention` and `thread_reply`; `Notification`
-likewise has a `thread_reply` variant with `conversationId`, `messageId`, `rootMessageId` and `author` (`null` for an
-integration reply). `GET /api/notifications` applies the same `accessibilityFilter` to `mention` and `thread_reply`.
+already getting a `mention` or `reply` for this reply (priority `mention` > `reply` > `thread_reply`, KAN-168). A
+GitHub integration reply has no author (`actor_id = NULL`), so it notifies every accessible subscriber; its
+notifications have `data.author: null`. Integration replies create the same `thread_reply` notifications and
+`thread:state_updated` events as user replies (the webhook transaction carries them out to `RealtimeRooms` after
+commit). `mention` notifications and `notification:changed` carry `rootMessageId` (the reply's `parent_id`, or `null`
+for a root message); a mention in a reply never subscribes anyone and never creates a duplicate `thread_reply`.
+Editing a reply recalculates `mention` notifications; if an edit adds a `mention` for a recipient who already has
+`reply` or `thread_reply` for this message, that lower-priority notification is deleted with `notification:changed`
+(`removed`) and replaced by `mention` (one notification per recipient and message). Removing a `mention` does not
+restore `reply`/`thread_reply`. Soft-deleting a reply always deletes its `mention`, `reply` and `thread_reply`
+notifications by `message_id` and emits `notification:changed` (`removed`) with `rootMessageId`.
+`NotificationChanged` is a discriminated union of `workspace_invitation`, `mention`, `reply` and `thread_reply`;
+`Notification` likewise has `reply` and `thread_reply` variants with `conversationId`, `messageId`, `rootMessageId`
+and `author` (`null` only for `thread_reply` of an integration reply; `reply` always has an author).
+`GET /api/notifications` applies the same `accessibilityFilter` to `mention`, `reply` and `thread_reply`.
 `PATCH /api/notifications/:id/read` checks only that the notification belongs to the caller (a saved id can still be
 marked read after losing access) and returns only `{ id, readAt }`; the root id of the notification's message (for
-`mention` and `thread_reply`) is carried by the typed `read` `notification:changed` event, emitted only on the first
-read.
+`mention`, `reply` and `thread_reply`) is carried by the typed `read` `notification:changed` event, emitted only on
+the first read.
 
 When `message:new` or `message:updated` carries a root with thread subscribers, `RealtimeRooms` personalizes
 `threadSubscribed`/`threadUnreadCount` per socket using the subscribers' states loaded in the transaction; a retried
 `message:send` also passes those states. Without subscribers the plain room broadcast stays. Reactions carry the same
 `userIds` for every recipient and never trigger per-socket delivery.
+
+## Message replies and quotes (KAN-168)
+
+Replies-quotes ([ADR-0035](../../../docs/adr/0035-message-replies.md)) are separate from threads: `messages.reply_to_message_id`
+is a nullable bigint pointing at any live (`deleted_at IS NULL`) `user` or `integration` message of the same
+conversation — a root or a thread reply. A message may be both a thread reply (`parentId`) and a quote
+(`replyToMessageId`), and a quote in the main feed never creates a thread. The composite FK `(conversation_id,
+reply_to_message_id) → messages(conversation_id, id) ON DELETE SET NULL (reply_to_message_id)` (PostgreSQL 15+
+column list keeps `NOT NULL` `conversation_id` intact), CHECK `messages_reply_to_not_self`
+(`reply_to_message_id IS NULL OR reply_to_message_id <> id`) and partial index `messages_reply_to_idx
+(conversation_id, reply_to_message_id) WHERE reply_to_message_id IS NOT NULL` keep it consistent; physical deletion
+clears the link through the FK, soft deletion keeps the row.
+
+`message:send` accepts optional `replyToMessageId` in `SendMessagePayload`. Inside the send transaction, after
+`parentId` validation and before the `read_only` check (like the structural `parentId` check), the target must be a
+live `user` or `integration` message of the same conversation; a deleted, system, missing or foreign target returns
+`invalid_payload` without taking a `seq` or bumping the counter. A retry with the same `clientId` returns the stored
+message with its own `replyToMessageId` and current quote, even if the retry passes different fields. A message in a
+read-only DM with a valid target still answers `read_only`.
+
+`Message` gains `replyToMessageId` and `replyTo` (`ReplyTo`: `{ id, userId, kind, text, deletedAt } | null`,
+`userId` null for integration). The quote is live in every serialization place (history, `/replies`, `message:sync`,
+`message:send` ack and retry, edit/delete/reaction/pin responses, `message:new`, `message:updated`): `text` is the
+target's current text (edits included), and a soft-deleted target is a tombstone with `text: ""` and non-null
+`deletedAt`. `withMessageDetails()` loads target rows for a page in one batched query (`loadReplyTargets`), no query
+when the page has no quotes; a physically deleted target has already been cleared by the FK, so `replyTo` is `null`.
+There is no separate event or fan-out when a target is edited/deleted: the target's usual `message:updated` arrives
+with its new `text`/`deletedAt`, clients may refresh cached quotes with `replyTo.id === message.id`, and fresh loads,
+`/replies`, `message:sync` and retries contain the current quote; the reply's `changeSeq` does not change.
+
+A `reply` notification is created in the send transaction (not on edit or retry) for the target's author when it has
+`userId` (not an integration), is not the sender, still has access to the conversation, and does not already receive a
+`mention` for this message; priority is `mention` > `reply` > `thread_reply`. Its fields are `recipient_id` (target
+author), `conversation_id`, `message_id` (the new reply), `actor_id` (reply author, non-null), CHECK
+`notifications_type_fields` covers the type, and partial unique index `notifications_reply_unique (recipient_id,
+message_id) WHERE type = 'reply'`. `Notification` in `GET /api/notifications` carries `conversationId`, `messageId`
+(the new reply), `rootMessageId` (the reply's thread root or `null` for the main feed) and `author { id, name }` (the
+reply author, never `null` for `reply`). `notification:changed` carries only `conversationId`, `messageId` and
+`rootMessageId` (no `author`): clients take the author from the refreshed `GET /api/notifications` list. Editing a
+message keeps its `reply` notification while the recipient is not mentioned; if the edit
+adds a `mention` for that recipient, `reply`/`thread_reply` is removed (`notification:changed` `removed`) and only
+`mention` remains (one notification per recipient and message, priority `mention` > `reply` > `thread_reply`);
+removing a `mention` does not restore `reply`/`thread_reply`. Soft-deleting the reply always deletes its `mention`,
+`reply` and `thread_reply` notifications and emits `notification:changed` (`removed`) with the same `rootMessageId`.
 
 ## Typing indicator in threads (KAN-142, KAN-157)
 
@@ -317,7 +367,8 @@ Message mutations (`MessagesService.edit` / `remove`, KAN-148, KAN-153,
 WebSocket. Access is checked first (a missing conversation, an outsider or a non-member gets 404; a read-only DM and
 a closed channel still allow the author to change their own messages). The conversation row is locked `FOR UPDATE`
 and the mutation runs inside `withDeadlockRetry()`, so concurrent edits and deletes get consecutive `changeSeq`
-numbers without gaps; `seq`, `createdAt`, `userId`, `parentId`, `savedFrom` and the thread summary stay, while
+numbers without gaps; `seq`, `createdAt`, `userId`, `parentId`, `replyToMessageId`, `savedFrom` and the thread
+summary stay (editing changes only text and keeps the quoted target), while
 `lastMessageAt` is not changed. Only the author of a live `user` message may edit or delete: another member gets
 `403 message_not_author`; system and integration messages cannot be edited (`409 message_not_editable`) or deleted
 (`409 message_not_deletable`); a deleted message cannot be edited (`409 message_not_editable`). `text` obeys the
@@ -327,9 +378,10 @@ same `MessageTextSchema` rules as sending (trimmed 1–4000 characters including
 and `message:sync` and never expose the old text. Deleting also clears `savedFrom` on saved copies in the same
 transaction (the existing trigger bumps their `changeSeq` and counter) and clears `tasks.sourceConversationId` /
 `sourceMessageId`; deleted messages are excluded from saved-copy sources, task sources, new replies, reactions and
-pins (reaction and pin rows are cleared in the delete transaction); mention rows and mention notifications are
-handled as described below, and unread counters and other later features must exclude and clear deleted messages as
-well (extension points are noted in `MessagesService.edit`/`remove`).
+pins (reaction and pin rows are cleared in the delete transaction); mention rows and
+`mention`/`reply`/`thread_reply` notifications are handled as described below, quotes of a soft-deleted target
+become tombstones in fresh loads, and unread counters and other later features must exclude and clear deleted
+messages as well (extension points are noted in `MessagesService.edit`/`remove`).
 Repeating a delete by the author returns the same tombstone without a counter
 bump and re-emits `message:updated` with the same state (like a repeated send, so a retry can recover a missed
 broadcast; clients ignore an equal `changeSeq`). After commit, `RealtimeRooms.emitUpdatedMessage()` broadcasts
@@ -446,33 +498,39 @@ same UUID is allowed and stays literal text too. A newly added inaccessible toke
 mentions of the previous text — still rejects the edit. Legacy messages with tokens but no stored rows get rows created
 on edit when the user is accessible, by diffing against `message_mentions` rather than the old text.
 
-`notifications` (KAN-79, KAN-154, KAN-158) has enum `notification_type` values `workspace_invitation`, `mention` and
-`thread_reply` (the migration rebuilds the enum because Drizzle applies all migrations in one transaction);
-`invitation_id` is nullable and `mention`/`thread_reply` rows use `conversation_id`, `message_id`, `actor_id` (message
-author) with a CHECK `notifications_type_fields` enforcing exactly the fields of each type, a composite FK
-`(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, partial unique indexes
-`notifications_mention_unique` and `notifications_thread_reply_unique` on `(recipient_id, message_id)` per type for
-idempotency, and `notifications_message_id_idx` for cleanup. `mention` requires `actor_id`; `thread_reply` allows
-`actor_id = NULL` for an integration reply. `thread_reply` creation and cleanup are described in the thread
-subscriptions section above. Mention notifications are inserted in the same transaction as the new message or
-the edited mention set, only for recipients other than the author; `edit` diffs the old and new mention ids (against
-stored `message_mentions` rows, the source of truth; legacy rows missing for old tokens are inserted on edit), deletes
-mention rows/notifications for gone users and inserts ones for added users; `remove` deletes all message mentions and
-both `mention` and `thread_reply` notifications of the message; no duplicate notification is created. After commit,
-recipients get `notification:changed` (`kind: created|removed`, `type: mention|thread_reply`, `notificationId`,
-`conversationId`, `messageId`, and `rootMessageId`: the reply's root or `null` for a root mention) via
-`RealtimeRooms.emitNotificationChanged()`; a `removed` event is skipped for a recipient who no longer has access to the
-conversation (their notification is already hidden from `GET`).
+`notifications` (KAN-79, KAN-154, KAN-158, KAN-168) has enum `notification_type` values `workspace_invitation`,
+`mention`, `reply` and `thread_reply` (the migration rebuilds the enum because Drizzle applies all migrations in one
+transaction); `invitation_id` is nullable and `mention`/`reply`/`thread_reply` rows use `conversation_id`,
+`message_id`, `actor_id` (message author) with a CHECK `notifications_type_fields` enforcing exactly the fields of
+each type, a composite FK `(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, partial
+unique indexes `notifications_mention_unique`, `notifications_reply_unique` and
+`notifications_thread_reply_unique` on `(recipient_id, message_id)` per type for idempotency, and
+`notifications_message_id_idx` for cleanup. `mention` and `reply` require `actor_id`; `thread_reply` allows
+`actor_id = NULL` for an integration reply. `reply` creation and priority are described in
+[Message replies and quotes (KAN-168)](#message-replies-and-quotes-kan-168); `thread_reply` creation and cleanup are
+described in the thread subscriptions section above. Mention notifications are inserted in the same transaction as the
+new message or the edited mention set, only for recipients other than the author; `edit` diffs the old and new
+mention ids (against stored `message_mentions` rows, the source of truth; legacy rows missing for old tokens are
+inserted on edit), deletes mention rows/notifications for gone users and inserts ones for added users; `remove`
+deletes all message mentions and `mention`, `reply` and `thread_reply` notifications of the message always by `message_id` (even if the current text
+and `parent_id`/`reply_to_message_id` are empty, e.g. after a physical deletion cleared the quote link); an edit that
+adds `mention` for a recipient with an existing `reply`/`thread_reply` removes the lower-priority notification and
+replaces it with `mention`, while removing a `mention` does not restore them. No duplicate notification is created.
+After commit, recipients get `notification:changed` (`kind: created|removed`, `type:
+mention|reply|thread_reply`, `notificationId`, `conversationId`, `messageId`, and `rootMessageId`: the reply's root or
+`null` for a root message) via `RealtimeRooms.emitNotificationChanged()`; a `removed` event is skipped for a recipient
+who no longer has access to the conversation (their notification is already hidden from `GET`).
 
 `NotificationSchema` is a discriminated union by `type`: `workspace_invitation` carries `data.invitationId` and
 `data.workspace`, `mention` carries `data.conversationId`, `data.messageId`, `data.rootMessageId` (nullable) and
-`data.author { id, name }`, `thread_reply` carries the same with non-null `data.rootMessageId`;
-`NotificationReadSchema` stays `{ id, readAt }`. `GET /api/notifications` lists invitation notifications for the
-recipient and `mention`/`thread_reply` notifications only while `accessibilityFilter(recipientId)` still allows
-reading that conversation (losing access to a closed channel or workspace hides it; the notification itself never
-grants access). `PATCH /api/notifications/:id/read` checks ownership, returns the first read time and emits the
-type-specific `read` event only on the first read (a repeated PATCH returns the original `readAt` without another
-event); `mention` and `thread_reply` read events include `rootMessageId` from the message; invitation
+`data.author { id, name }`, `reply` carries the same with a nullable `data.rootMessageId`, `thread_reply` carries the
+same with non-null `data.rootMessageId`; `NotificationReadSchema` stays `{ id, readAt }`. `GET /api/notifications`
+lists invitation notifications for the recipient and `mention`/`reply`/`thread_reply` notifications only while
+`accessibilityFilter(recipientId)` still allows reading that conversation (losing access to a closed channel or
+workspace hides it; the notification itself never grants access). `PATCH /api/notifications/:id/read` checks
+ownership, returns the first read time and emits the type-specific `read` event only on the first read (a repeated
+PATCH returns the original `readAt` without another event); `mention`, `reply` and `thread_reply` read events include
+`rootMessageId` from the message; invitation
 create/cancel/decline/accept/revoke events also carry `type: workspace_invitation` and the notification id. Accept and
 decline always emit `removed` for the user's other tabs; cancel emits it to the verified account with the invitation's
 email, including when the invitation was created before verification and has no notification row. `notificationId` is

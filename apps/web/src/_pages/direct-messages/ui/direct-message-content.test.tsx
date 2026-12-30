@@ -73,6 +73,8 @@ function createPage(id: string, text: string): MessagePage {
         editedAt: null,
         deletedAt: null,
         parentId: null,
+        replyToMessageId: null,
+        replyTo: null,
         replyCount: 0,
         lastReplyAt: null,
         replyParticipantIds: [],

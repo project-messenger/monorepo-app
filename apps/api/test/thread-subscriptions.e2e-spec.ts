@@ -759,14 +759,23 @@ describe('Thread subscriptions and notifications (e2e, PostgreSQL, Redis)', () =
       rootMessageId: root.id,
     });
 
-    // Editing a reply to add a mention creates the mention notification
-    // without touching thread_reply; removing it deletes only the mention.
+    // Editing a reply to add a mention replaces the lower-priority
+    // thread_reply notification with mention (one notification per message);
+    // removing the mention later does not restore thread_reply.
     await edit(bob, groupId, replyPlain.id, `Edited ${mention(ann.id)}`).expect(
       200,
     );
+    expect(await annTab.waitFor('notification:changed', 5)).toEqual({
+      kind: 'removed',
+      type: 'thread_reply',
+      notificationId: threadReply.id,
+      conversationId: groupId,
+      messageId: replyPlain.id,
+      rootMessageId: root.id,
+    });
     const editMentionCreated = (await annTab.waitFor(
       'notification:changed',
-      5,
+      6,
     )) as NotificationChangedBody;
     expect(editMentionCreated).toEqual({
       kind: 'created',
@@ -778,10 +787,16 @@ describe('Thread subscriptions and notifications (e2e, PostgreSQL, Redis)', () =
     });
     await settle();
     expect(annTab.received('thread:state_updated')).toHaveLength(3);
-    expect((await notifications(ann).expect(200)).body).toHaveLength(3);
+    const afterEditMention = (await notifications(ann).expect(200))
+      .body as NotificationBody[];
+    expect(afterEditMention).toHaveLength(2);
+    expect(afterEditMention.map((item) => item.type)).toEqual([
+      'mention',
+      'mention',
+    ]);
 
     await edit(bob, groupId, replyPlain.id, 'Edited plain').expect(200);
-    expect(await annTab.waitFor('notification:changed', 6)).toEqual({
+    expect(await annTab.waitFor('notification:changed', 7)).toEqual({
       kind: 'removed',
       type: 'mention',
       notificationId: editMentionCreated.notificationId,
@@ -791,17 +806,13 @@ describe('Thread subscriptions and notifications (e2e, PostgreSQL, Redis)', () =
     });
     await settle();
     expect(annTab.received('thread:state_updated')).toHaveLength(3);
-    expect((await notifications(ann).expect(200)).body).toHaveLength(2);
+    expect((await notifications(ann).expect(200)).body).toHaveLength(1);
 
+    // Editing the message no longer has a notification attached: deleting it
+    // updates the thread state but emits no notification:changed.
     await remove(bob, groupId, replyPlain.id).expect(200);
-    expect(await annTab.waitFor('notification:changed', 7)).toEqual({
-      kind: 'removed',
-      type: 'thread_reply',
-      notificationId: threadReply.id,
-      conversationId: groupId,
-      messageId: replyPlain.id,
-      rootMessageId: root.id,
-    });
+    await settle();
+    expect(annTab.received('notification:changed')).toHaveLength(7);
     expect(await annTab.waitFor('thread:state_updated', 4)).toEqual({
       ...stateEvent,
       unreadCount: 1,

@@ -10,6 +10,8 @@ import {
   type MessageReaction,
   type MessageReactionEmoji,
   type NotificationChanged,
+  type ReplyTo,
+  type ReplyToKind,
   type SendMessageAck,
   type SendMessagePayload,
   type SyncMessagesAck,
@@ -93,6 +95,7 @@ const messageColumns = {
   savedFromConversationId: messages.savedFromConversationId,
   savedFromMessageId: messages.savedFromMessageId,
   parentId: messages.parentId,
+  replyToMessageId: messages.replyToMessageId,
   createdAt: messages.createdAt,
 };
 
@@ -110,7 +113,17 @@ type MessageRow = {
   savedFromConversationId: string | null;
   savedFromMessageId: string | null;
   parentId: string | null;
+  replyToMessageId: string | null;
   createdAt: Date;
+};
+
+/** The quoted target of a reply (KAN-168), before serializing `replyTo`. */
+type ReplyTargetRow = {
+  id: string;
+  userId: string | null;
+  kind: ReplyToKind;
+  text: string;
+  deletedAt: Date | null;
 };
 
 /** The summary of a root message's thread, not stored in the database. */
@@ -233,6 +246,12 @@ export class MessagesService {
       if (isForeignKeyViolation(err, 'messages_saved_from_fk')) {
         return { ok: false, error: 'not_found' };
       }
+      // The quoted target was physically deleted after the check (unlikely
+      // under the conversation lock; e.g. a cascade): the quote cannot be
+      // saved.
+      if (isForeignKeyViolation(err, 'messages_reply_to_fk')) {
+        return { ok: false, error: 'invalid_payload' };
+      }
       // The same `clientId` in another conversation at the same moment: the
       // conversation locks don't make them wait for each other, the unique
       // index does.
@@ -311,8 +330,9 @@ export class MessagesService {
    * authorship, kind and state are checked after the conversation row lock,
    * so concurrent edits and deletes are serialized in commit order. Takes the
    * next conversation number for `changeSeq`, keeps `seq`, `createdAt`,
-   * `parentId` and `savedFrom`, and emits `message:updated` after the commit.
-   * A read-only DM still allows the author to edit their own message.
+   * `parentId`, `replyToMessageId` and `savedFrom`, and emits
+   * `message:updated` after the commit. A read-only DM still allows the author
+   * to edit their own message.
    *
    * Mentions are recalculated from the new text against stored rows in the
    * same transaction: mentioned users must be participants with access to the
@@ -320,7 +340,12 @@ export class MessagesService {
    * without re-checking access and never notifies). Removed mentions
    * delete their notifications, new mentions create notifications, and both
    * emit `notification:changed` after commit (removed only to recipients who
-   * still have access).
+   * still have access). A `reply` or `thread_reply` notification is kept
+   * while the recipient is not mentioned; if the edit adds a mention for a
+   * recipient who already has one, it is deleted with `removed` and `mention`
+   * replaces it (`mention` > `reply` > `thread_reply`, one notification per
+   * recipient and message). Removing a mention does not restore `reply` or
+   * `thread_reply`: they are created only when the message is sent.
    */
   async edit(
     userId: string,
@@ -483,6 +508,53 @@ export class MessagesService {
           }
           const addedRecipients = addedMentionIds.filter((id) => id !== userId);
           if (addedRecipients.length > 0) {
+            // One notification per recipient and message (KAN-168): an added
+            // mention supersedes an earlier reply or thread_reply for this
+            // message. Removing the mention later does not restore them.
+            const supersededNotifications = await tx
+              .delete(notifications)
+              .where(
+                and(
+                  eq(notifications.messageId, messageId),
+                  inArray(notifications.recipientId, addedRecipients),
+                  inArray(notifications.type, ['reply', 'thread_reply']),
+                ),
+              )
+              .returning({
+                id: notifications.id,
+                recipientId: notifications.recipientId,
+                type: notifications.type,
+              });
+            for (const notification of supersededNotifications) {
+              if (notification.type === 'reply') {
+                notificationChanges.push({
+                  userId: notification.recipientId,
+                  change: {
+                    kind: 'removed',
+                    type: 'reply',
+                    notificationId: notification.id,
+                    conversationId,
+                    messageId,
+                    rootMessageId: current.parentId,
+                  },
+                });
+              } else if (
+                notification.type === 'thread_reply' &&
+                current.parentId !== null
+              ) {
+                notificationChanges.push({
+                  userId: notification.recipientId,
+                  change: {
+                    kind: 'removed',
+                    type: 'thread_reply',
+                    notificationId: notification.id,
+                    conversationId,
+                    messageId,
+                    rootMessageId: current.parentId,
+                  },
+                });
+              }
+            }
             const createdNotifications = await tx
               .insert(notifications)
               .values(
@@ -556,10 +628,12 @@ export class MessagesService {
    * `savedFrom` links (the existing trigger gives each copy a new `changeSeq`
    * and its conversation a new counter number) and task sources in the same
    * transaction, as are reactions (KAN-151), mentions and their notification
-   * rows (KAN-154), pins (KAN-152, emitting `message:unpinned` after
-   * `message:updated`), emitting `notification:changed` with `removed` after
-   * commit; unread counters and other message-linked data added later must be
-   * cleared here too.
+   * rows (KAN-154), reply-quote notifications (KAN-168), pins (KAN-152,
+   * emitting `message:unpinned` after `message:updated`), emitting
+   * `notification:changed` with `removed` after commit; unread counters and
+   * other message-linked data added later must be cleared here too. Soft
+   * deletion does not clear quotes of other messages: they stay live and load
+   * this row as a tombstone.
    */
   async remove(
     userId: string,
@@ -653,67 +727,71 @@ export class MessagesService {
             ),
           )
           .returning({ messageId: messagePins.messageId });
-        // Only a message with mentions or a reply can have notifications:
-        // mention notifications point at the message itself, thread_reply at
-        // a reply in a subscribed thread.
-        const hadMentions = extractMentionUserIds(current.text).length > 0;
-        if (hadMentions || current.parentId !== null) {
-          await tx
-            .delete(messageMentions)
-            .where(eq(messageMentions.messageId, messageId));
-          const removedNotifications = await tx
-            .delete(notifications)
-            .where(
-              and(
-                eq(notifications.messageId, messageId),
-                inArray(notifications.type, ['mention', 'thread_reply']),
-              ),
-            )
-            .returning({
-              id: notifications.id,
-              recipientId: notifications.recipientId,
-              type: notifications.type,
-            });
-          if (removedNotifications.length > 0) {
-            // Recipients who lost access to the conversation get no removed
-            // event: the notification is already hidden from them.
-            const accessibleRecipients = await this.accessibleRecipients(
-              tx,
-              conversationId,
-              removedNotifications.map(
-                (notification) => notification.recipientId,
-              ),
-            );
-            for (const notification of removedNotifications) {
-              if (!accessibleRecipients.has(notification.recipientId)) continue;
-              if (notification.type === 'mention') {
-                notificationChanges.push({
-                  userId: notification.recipientId,
-                  change: {
-                    kind: 'removed',
-                    type: 'mention',
-                    notificationId: notification.id,
-                    conversationId,
-                    messageId,
-                    rootMessageId: current.parentId,
-                  },
-                });
-              } else if (
-                notification.type === 'thread_reply' &&
-                current.parentId !== null
-              ) {
-                notificationChanges.push({
-                  userId: notification.recipientId,
-                  change: {
-                    kind: 'removed',
-                    type: 'thread_reply',
-                    notificationId: notification.id,
-                    conversationId,
-                    messageId,
-                    rootMessageId: current.parentId,
-                  },
-                });
-              }
+        // Delete message-linked rows by message_id for every message: mention
+        // and reply notifications point at the message itself (a reply-quote
+        // notification is for the author of the quoted message), thread_reply
+        // at a reply in a subscribed thread. Do not gate this on the current
+        // text or columns: a physical delete of a quoted target clears
+        // `reply_to_message_id` through the FK while its `reply` notification
+        // still belongs to this message.
+        await tx
+          .delete(messageMentions)
+          .where(eq(messageMentions.messageId, messageId));
+        const removedNotifications = await tx
+          .delete(notifications)
+          .where(
+            and(
+              eq(notifications.messageId, messageId),
+              inArray(notifications.type, ['mention', 'reply', 'thread_reply']),
+            ),
+          )
+          .returning({
+            id: notifications.id,
+            recipientId: notifications.recipientId,
+            type: notifications.type,
+          });
+        if (removedNotifications.length > 0) {
+          // Recipients who lost access to the conversation get no removed
+          // event: the notification is already hidden from them.
+          const accessibleRecipients = await this.accessibleRecipients(
+            tx,
+            conversationId,
+            removedNotifications.map(
+              (notification) => notification.recipientId,
+            ),
+          );
+          for (const notification of removedNotifications) {
+            if (!accessibleRecipients.has(notification.recipientId)) continue;
+            if (
+              notification.type === 'mention' ||
+              notification.type === 'reply'
+            ) {
+              notificationChanges.push({
+                userId: notification.recipientId,
+                change: {
+                  kind: 'removed',
+                  type: notification.type,
+                  notificationId: notification.id,
+                  conversationId,
+                  messageId,
+                  rootMessageId: current.parentId,
+                },
+              });
+            } else if (
+              notification.type === 'thread_reply' &&
+              current.parentId !== null
+            ) {
+              notificationChanges.push({
+                userId: notification.recipientId,
+                change: {
+                  kind: 'removed',
+                  type: 'thread_reply',
+                  notificationId: notification.id,
+                  conversationId,
+                  messageId,
+                  rootMessageId: current.parentId,
+                },
+              });
             }
           }
         }
@@ -1239,8 +1317,10 @@ export class MessagesService {
         seq: lastSeq,
         changeSeq: lastSeq,
         text,
-        // System messages are never replies (KAN-123).
+        // System messages are never thread replies or quotes (KAN-123,
+        // KAN-168).
         parentId: null,
+        replyToMessageId: null,
         createdAt: lastMessageAt ?? undefined,
       })
       .returning(messageColumns);
@@ -1299,6 +1379,7 @@ export class MessagesService {
         changeSeq: updated.lastSeq,
         text,
         parentId: parentId ?? null,
+        replyToMessageId: null,
         createdAt: updated.lastMessageAt ?? undefined,
       })
       .returning(messageColumns);
@@ -1312,7 +1393,7 @@ export class MessagesService {
           messageId: row.id,
           parentId,
           authorUserId: null,
-          mentionRecipientIds: new Set(),
+          notifiedRecipientIds: new Set(),
         },
         notificationChanges,
         threadStateChanges,
@@ -1709,9 +1790,10 @@ export class MessagesService {
    * Reply side effects for thread subscribers with access (KAN-158): a
    * `thread_reply` notification for each subscriber except the author (a user
    * reply; `authorUserId` is `null` for an integration reply) and anyone
-   * already mentioned in this message, plus `thread:state_updated` for every
-   * accessible subscriber whose unread count grew. The caller emits the
-   * collected changes after commit.
+   * already notified about this message (`notifiedRecipientIds`: mentioned
+   * users and the quoted author who got `reply`, KAN-168), plus
+   * `thread:state_updated` for every accessible subscriber whose unread count
+   * grew. The caller emits the collected changes after commit.
    */
   private async notifyReplySubscribers(
     tx: Transaction,
@@ -1720,13 +1802,13 @@ export class MessagesService {
       messageId,
       parentId,
       authorUserId,
-      mentionRecipientIds,
+      notifiedRecipientIds,
     }: {
       conversationId: string;
       messageId: string;
       parentId: string;
       authorUserId: string | null;
-      mentionRecipientIds: ReadonlySet<string>;
+      notifiedRecipientIds: ReadonlySet<string>;
     },
     notificationChanges: NotificationChange[],
     threadStateChanges: ThreadStateChange[],
@@ -1747,7 +1829,7 @@ export class MessagesService {
       (subscriberId) =>
         subscriberId !== authorUserId &&
         accessible.has(subscriberId) &&
-        !mentionRecipientIds.has(subscriberId),
+        !notifiedRecipientIds.has(subscriberId),
     );
     if (replyRecipients.length > 0) {
       const createdNotifications = await tx
@@ -1852,7 +1934,14 @@ export class MessagesService {
   private async sendInTransaction(
     tx: Transaction,
     userId: string,
-    { conversationId, clientId, text, savedFrom, parentId }: SendMessagePayload,
+    {
+      conversationId,
+      clientId,
+      text,
+      savedFrom,
+      parentId,
+      replyToMessageId,
+    }: SendMessagePayload,
     notificationChanges: NotificationChange[],
     threadStateChanges: ThreadStateChange[],
   ): Promise<SendMessageResult> {
@@ -1919,8 +2008,8 @@ export class MessagesService {
     if (!conversation) return { ok: false, error: 'not_found' };
 
     // A retry: the first try is committed, the lock above waited for it.
-    // It returns the saved message with its own parentId, even if the retry
-    // passes another parentId.
+    // It returns the saved message with its own parentId and quote, even if
+    // the retry passes other values.
     const existing = await this.findByClientId(tx, userId, clientId);
     if (existing) {
       return this.retryAnswer(
@@ -1949,6 +2038,39 @@ export class MessagesService {
           ),
         );
       if (!parent) return { ok: false, error: 'invalid_payload' };
+    }
+
+    // A reply-quote (KAN-168, ADR-0035): the target is a live user or
+    // integration message of this conversation (a root or a thread reply).
+    // Independent of parentId and checked before taking the next seq; unlike
+    // parentId, a quoted message may be a thread reply.
+    let replyTarget: ReplyTargetRow | undefined;
+    if (replyToMessageId !== undefined) {
+      const [target] = await tx
+        .select({
+          id: messages.id,
+          userId: messages.userId,
+          kind: messages.kind,
+          text: messages.text,
+          deletedAt: messages.deletedAt,
+        })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, replyToMessageId),
+            eq(messages.conversationId, conversationId),
+            isNull(messages.deletedAt),
+            inArray(messages.kind, ['user', 'integration']),
+          ),
+        )
+        .limit(1);
+      if (
+        !target ||
+        (target.kind !== 'user' && target.kind !== 'integration')
+      ) {
+        return { ok: false, error: 'invalid_payload' };
+      }
+      replyTarget = { ...target, kind: target.kind };
     }
 
     // A direct conversation is read-only once the other person has left the
@@ -1997,6 +2119,7 @@ export class MessagesService {
         savedFromConversationId: savedFrom?.conversationId ?? null,
         savedFromMessageId: savedFrom?.messageId ?? null,
         parentId: parentId ?? null,
+        replyToMessageId: replyToMessageId ?? null,
         // Set just above, so never null here.
         createdAt: lastMessageAt ?? undefined,
       })
@@ -2053,6 +2176,53 @@ export class MessagesService {
       }
     }
 
+    // Reply notification (KAN-168, ADR-0035): the author of the quoted
+    // message gets `reply` unless they are the sender or already get
+    // `mention` for this message (mention > reply > thread_reply). A target
+    // without an author (integration) or one who lost access gets nothing.
+    const replyRecipientIds = new Set<string>();
+    if (
+      replyTarget !== undefined &&
+      replyTarget.userId !== null &&
+      replyTarget.userId !== userId &&
+      !mentionRecipientIds.has(replyTarget.userId)
+    ) {
+      const recipientId = replyTarget.userId;
+      const accessible = await this.accessibleRecipients(tx, conversationId, [
+        recipientId,
+      ]);
+      if (accessible.has(recipientId)) {
+        const [notification] = await tx
+          .insert(notifications)
+          .values({
+            recipientId,
+            type: 'reply' as const,
+            conversationId,
+            messageId: row.id,
+            actorId: userId,
+          })
+          .onConflictDoNothing()
+          .returning({
+            id: notifications.id,
+            recipientId: notifications.recipientId,
+          });
+        if (notification) {
+          replyRecipientIds.add(notification.recipientId);
+          notificationChanges.push({
+            userId: notification.recipientId,
+            change: {
+              kind: 'created',
+              type: 'reply',
+              notificationId: notification.id,
+              conversationId,
+              messageId: row.id,
+              rootMessageId: row.parentId,
+            },
+          });
+        }
+      }
+    }
+
     if (parentId !== undefined) {
       await this.notifyReplySubscribers(
         tx,
@@ -2061,7 +2231,10 @@ export class MessagesService {
           messageId: row.id,
           parentId,
           authorUserId: userId,
-          mentionRecipientIds,
+          notifiedRecipientIds: new Set([
+            ...mentionRecipientIds,
+            ...replyRecipientIds,
+          ]),
         },
         notificationChanges,
         threadStateChanges,
@@ -2074,6 +2247,9 @@ export class MessagesService {
         row,
         EMPTY_THREAD_SUMMARY,
         toMentionList(resolvedMentions),
+        [],
+        undefined,
+        replyTarget !== undefined ? toReplyTo(replyTarget) : null,
       ),
       conversationKind: conversation.kind,
     };
@@ -2435,6 +2611,51 @@ export class MessagesService {
     return result;
   }
 
+  /**
+   * Live quotes of a page of messages, keyed by quoted target id: one batched
+   * query to `messages` for the whole page in the caller's snapshot (KAN-168).
+   * A soft-deleted target stays in the map as a tombstone (`text: ''`, non-null
+   * `deletedAt`); an edited target carries its current text. Rows without
+   * `replyToMessageId` are skipped without a query. A physical delete clears
+   * `replyToMessageId` through the FK, so a missing target is simply absent.
+   */
+  private async loadReplyTargets(
+    db: Database | Transaction,
+    conversationId: string,
+    rows: readonly MessageRow[],
+  ): Promise<Map<string, ReplyTo>> {
+    const result = new Map<string, ReplyTo>();
+    const targetIds = [
+      ...new Set(
+        rows
+          .map((row) => row.replyToMessageId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    if (targetIds.length === 0) return result;
+    const targets = await db
+      .select({
+        id: messages.id,
+        userId: messages.userId,
+        kind: messages.kind,
+        text: messages.text,
+        deletedAt: messages.deletedAt,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          inArray(messages.id, targetIds),
+          inArray(messages.kind, ['user', 'integration']),
+        ),
+      );
+    for (const target of targets) {
+      if (target.kind !== 'user' && target.kind !== 'integration') continue;
+      result.set(target.id, toReplyTo({ ...target, kind: target.kind }));
+    }
+    return result;
+  }
+
   private async withThreadSummary(
     db: Database | Transaction,
     row: MessageRow,
@@ -2456,10 +2677,10 @@ export class MessagesService {
   }
 
   /**
-   * Adds the thread summary (KAN-123, KAN-140), mentions (KAN-154) and
-   * reactions (KAN-151) to messages: batched queries for the whole page, in
-   * the caller's snapshot. A reply has the empty summary; a system root
-   * cannot have replies.
+   * Adds the thread summary (KAN-123, KAN-140), mentions (KAN-154),
+   * reactions (KAN-151) and live quotes (KAN-168) to messages: batched
+   * queries for the whole page, in the caller's snapshot. A reply has the
+   * empty summary; a system root cannot have replies.
    */
   private async withThreadSummaries(
     db: Database | Transaction,
@@ -2491,6 +2712,11 @@ export class MessagesService {
       row.kind === 'user' && row.deletedAt === null
         ? toReactions(reactionRowsByMessage.get(row.id) ?? [])
         : [];
+    const replyTargets = await this.loadReplyTargets(db, conversationId, rows);
+    const replyToOf = (row: MessageRow): ReplyTo | null =>
+      row.replyToMessageId === null
+        ? null
+        : (replyTargets.get(row.replyToMessageId) ?? null);
     const rootIds = [
       ...new Set(rows.filter(isThreadRootMessage).map((row) => row.id)),
     ];
@@ -2502,6 +2728,8 @@ export class MessagesService {
             EMPTY_THREAD_SUMMARY,
             mentions.get(row.id) ?? [],
             reactionsOf(row),
+            undefined,
+            replyToOf(row),
           ),
         ),
       };
@@ -2602,12 +2830,15 @@ export class MessagesService {
               mentions.get(row.id) ?? [],
               reactionsOf(row),
               threadStateOf(row),
+              replyToOf(row),
             )
           : toMessage(
               row,
               EMPTY_THREAD_SUMMARY,
               mentions.get(row.id) ?? [],
               reactionsOf(row),
+              undefined,
+              replyToOf(row),
             ),
       ),
     };
@@ -2784,12 +3015,28 @@ function isThreadRootMessage(row: {
   );
 }
 
+/**
+ * A quoted message as the client sees it (KAN-168, ADR-0035): the current
+ * text, or a tombstone with empty text and `deletedAt` set when the target is
+ * soft-deleted.
+ */
+function toReplyTo(row: ReplyTargetRow): ReplyTo {
+  return {
+    id: row.id,
+    userId: row.userId,
+    kind: row.kind,
+    text: row.deletedAt === null ? row.text : '',
+    deletedAt: row.deletedAt?.toISOString() ?? null,
+  };
+}
+
 function toMessage(
   row: MessageRow,
   summary: ThreadSummary = EMPTY_THREAD_SUMMARY,
   mentions: MessageMention[] = [],
   reactions: MessageReaction[] = [],
   threadState?: ThreadState,
+  replyTo: ReplyTo | null = null,
 ): Message {
   return {
     id: row.id,
@@ -2812,6 +3059,8 @@ function toMessage(
     editedAt: row.editedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     parentId: row.parentId,
+    replyToMessageId: row.replyToMessageId,
+    replyTo,
     replyCount: summary.replyCount,
     lastReplyAt: summary.lastReplyAt?.toISOString() ?? null,
     replyParticipantIds: summary.replyParticipantIds,

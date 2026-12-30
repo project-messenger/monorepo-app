@@ -4,6 +4,7 @@ import {
   MessageReactionSchema,
   MessageSchema,
   MessageUnpinnedPayloadSchema,
+  ReplyToSchema,
   SendMessagePayloadSchema,
   SeqSchema,
   SyncMessagesPayloadSchema,
@@ -183,6 +184,37 @@ describe('SendMessagePayloadSchema', () => {
       }).success,
     ).toBe(false);
   });
+
+  it('takes an optional replyToMessageId independently of parentId', () => {
+    expect(
+      SendMessagePayloadSchema.parse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        parentId: '42',
+        replyToMessageId: '43',
+      }),
+    ).toMatchObject({ parentId: '42', replyToMessageId: '43' });
+  });
+
+  it.each([
+    ['null', null],
+    ['a missing value in another type', 42],
+    ['zero', '0'],
+    ['a negative number', '-1'],
+    ['a non-numeric id', 'm-42'],
+    ['an id above bigint', '9223372036854775808'],
+    ['a huge id', '1'.repeat(100000)],
+  ])('refuses replyToMessageId with %s', (_, replyToMessageId) => {
+    expect(
+      SendMessagePayloadSchema.safeParse({
+        conversationId,
+        clientId,
+        text: 'Hi',
+        replyToMessageId,
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe('EditMessageRequestSchema', () => {
@@ -291,6 +323,8 @@ describe('PinnedMessageSchema', () => {
       editedAt: null,
       deletedAt: null,
       parentId: null,
+      replyToMessageId: null,
+      replyTo: null,
       replyCount: 0,
       lastReplyAt: null,
       replyParticipantIds: [],
@@ -407,6 +441,8 @@ describe('MessageSchema', () => {
     editedAt: null,
     deletedAt: null,
     parentId: null,
+    replyToMessageId: null,
+    replyTo: null,
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],
@@ -415,12 +451,14 @@ describe('MessageSchema', () => {
     createdAt: '2026-12-01T12:00:00.000Z',
   };
 
-  it('requires the edit, delete and thread fields', () => {
+  it('requires the edit, delete, quote and thread fields', () => {
     expect(MessageSchema.safeParse(message).success).toBe(true);
     for (const field of [
       'editedAt',
       'deletedAt',
       'parentId',
+      'replyToMessageId',
+      'replyTo',
       'mentions',
       'reactions',
       'replyCount',
@@ -435,20 +473,67 @@ describe('MessageSchema', () => {
     }
   });
 
-  it('accepts an edited and a deleted tombstone message', () => {
+  it('accepts a live quote and a tombstone quote', () => {
+    const quoted = {
+      id: '42',
+      userId: conversationId.toLowerCase(),
+      kind: 'user' as const,
+      text: 'Original',
+      deletedAt: null,
+    };
     expect(
       MessageSchema.safeParse({
         ...message,
-        editedAt: '2026-12-01T12:05:00.000Z',
+        replyToMessageId: '42',
+        replyTo: quoted,
       }).success,
     ).toBe(true);
     expect(
       MessageSchema.safeParse({
         ...message,
-        text: '',
-        deletedAt: '2026-12-01T12:10:00.000Z',
+        replyToMessageId: '42',
+        replyTo: {
+          ...quoted,
+          text: '',
+          deletedAt: '2026-12-01T12:10:00.000Z',
+        },
       }).success,
     ).toBe(true);
+    expect(
+      MessageSchema.safeParse({
+        ...message,
+        replyToMessageId: '42',
+        replyTo: { ...quoted, kind: 'integration', userId: null },
+      }).success,
+    ).toBe(true);
+    expect(
+      MessageSchema.safeParse({
+        ...message,
+        replyToMessageId: '0',
+        replyTo: quoted,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('quotes only a user or integration message, never a system one', () => {
+    const quoted = {
+      id: '42',
+      userId: null,
+      kind: 'integration',
+      text: 'Original',
+      deletedAt: null,
+    };
+    expect(ReplyToSchema.safeParse(quoted).success).toBe(true);
+    expect(ReplyToSchema.safeParse({ ...quoted, kind: 'system' }).success).toBe(
+      false,
+    );
+    expect(
+      MessageSchema.safeParse({
+        ...message,
+        replyToMessageId: '42',
+        replyTo: { ...quoted, kind: 'system' },
+      }).success,
+    ).toBe(false);
   });
 
   it('refuses a negative or fractional replyCount and non-UUID participants', () => {

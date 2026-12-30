@@ -278,6 +278,14 @@ export const messages = pgTable(
     // so the root row stays and existing replies keep their parent; new
     // replies to a deleted root are refused by the service.
     parentId: bigint('parent_id', { mode: 'string' }),
+    // The message this one answers as a quote (KAN-168, ADR-0035):
+    // independent of `parent_id`; a composite FK keeps the target in the same
+    // conversation. Soft deletion keeps the target row, so the reply keeps
+    // this id and serializes a tombstone quote; a physical delete clears only
+    // this column (`ON DELETE SET NULL (reply_to_message_id)` — the column
+    // list is added in the generated migration, because otherwise PostgreSQL
+    // would also try to null the NOT NULL `conversation_id`).
+    replyToMessageId: bigint('reply_to_message_id', { mode: 'string' }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -314,12 +322,25 @@ export const messages = pgTable(
       columns: [t.conversationId, t.parentId],
       foreignColumns: [t.conversationId, t.id],
     }),
+    // A quoted message belongs to the same conversation (KAN-168). The
+    // physical delete clears only `reply_to_message_id` (see the migration);
+    // soft delete keeps the row, so the quote stays as a tombstone.
+    foreignKey({
+      name: 'messages_reply_to_fk',
+      columns: [t.conversationId, t.replyToMessageId],
+      foreignColumns: [t.conversationId, t.id],
+    }).onDelete('set null'),
     // Clearing links when a source message is deleted (ON DELETE SET NULL)
     // looks copies up by this pair; partial, because most messages are not
     // saved copies.
     index('messages_saved_from_idx')
       .on(t.savedFromConversationId, t.savedFromMessageId)
       .where(sql`${t.savedFromConversationId} IS NOT NULL`),
+    // Quoted replies of a message (live quote fetch) and the FK action on a
+    // physical delete; partial, because most messages are not quotes.
+    index('messages_reply_to_idx')
+      .on(t.conversationId, t.replyToMessageId)
+      .where(sql`${t.replyToMessageId} IS NOT NULL`),
     // Thread reads by root and main history of roots only (KAN-123).
     index('messages_thread_replies_idx')
       .on(t.conversationId, t.parentId, t.seq)
@@ -330,6 +351,10 @@ export const messages = pgTable(
     check(
       'messages_parent_not_self',
       sql`${t.parentId} IS NULL OR ${t.parentId} <> ${t.id}`,
+    ),
+    check(
+      'messages_reply_to_not_self',
+      sql`${t.replyToMessageId} IS NULL OR ${t.replyToMessageId} <> ${t.id}`,
     ),
     check(
       'messages_saved_from_pair',
