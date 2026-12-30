@@ -109,11 +109,12 @@ tombstone), поэтому FK срабатывает только при физ�
   прежнее уведомление удаляется с `notification:changed` (`removed`), а новое создаётся только как `mention`.
   При снятии `mention` правкой `reply` и `thread_reply` не восстанавливаются — они создаются только при
   отправке сообщения. `thread_reply` для остальных подписчиков и `thread:state_updated` работают как раньше.
-  `Notification` для `reply`: `conversationId`, `messageId` (новый ответ), `rootMessageId` (корень ветки,
-  `null` для сообщения основной ленты) и `author { id, name }` (автор ответа, не `null`).
-  `notification:changed` получает вариант `reply` с теми же полями, что `mention`; `read` и `removed`
-  содержат `rootMessageId`. `GET /api/notifications` применяет `accessibilityFilter` к `reply` так же, как
-  к `mention`/`thread_reply`.
+  `Notification` (`GET /api/notifications`) для `reply`: `conversationId`, `messageId` (новый ответ),
+  `rootMessageId` (корень ветки, `null` для сообщения основной ленты) и `author { id, name }` (автор ответа,
+  не `null`). `notification:changed` получает вариант `reply` с теми же полями, что `mention`
+  (`conversationId`, `messageId`, `rootMessageId`), без `author` — имя автора клиент берёт из
+  `GET /api/notifications`; `read` и `removed` содержат `rootMessageId`. `GET /api/notifications` применяет
+  `accessibilityFilter` к `reply` так же, как к `mention`/`thread_reply`.
 - **Очистка уведомлений**: мягкое удаление сообщения всегда удаляет его `message_mentions` и связанные
   `mention`, `reply` и `thread_reply` уведомления по `message_id` и шлёт `notification:changed` (`removed`)
   доступным получателям — без условия на текущие текст/`parent_id`/`reply_to_message_id`, потому что

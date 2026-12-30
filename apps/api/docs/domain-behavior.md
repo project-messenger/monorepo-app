@@ -334,9 +334,11 @@ A `reply` notification is created in the send transaction (not on edit or retry)
 `mention` for this message; priority is `mention` > `reply` > `thread_reply`. Its fields are `recipient_id` (target
 author), `conversation_id`, `message_id` (the new reply), `actor_id` (reply author, non-null), CHECK
 `notifications_type_fields` covers the type, and partial unique index `notifications_reply_unique (recipient_id,
-message_id) WHERE type = 'reply'`. `Notification`/`notification:changed` `reply` carries `conversationId`,
-`messageId` (the new reply), `rootMessageId` (the reply's thread root or `null` for the main feed) and `author`
-(reply author). Editing a message keeps its `reply` notification while the recipient is not mentioned; if the edit
+message_id) WHERE type = 'reply'`. `Notification` in `GET /api/notifications` carries `conversationId`, `messageId`
+(the new reply), `rootMessageId` (the reply's thread root or `null` for the main feed) and `author { id, name }` (the
+reply author, never `null` for `reply`). `notification:changed` carries only `conversationId`, `messageId` and
+`rootMessageId` (no `author`): clients take the author from the refreshed `GET /api/notifications` list. Editing a
+message keeps its `reply` notification while the recipient is not mentioned; if the edit
 adds a `mention` for that recipient, `reply`/`thread_reply` is removed (`notification:changed` `removed`) and only
 `mention` remains (one notification per recipient and message, priority `mention` > `reply` > `thread_reply`);
 removing a `mention` does not restore `reply`/`thread_reply`. Soft-deleting the reply always deletes its `mention`,
