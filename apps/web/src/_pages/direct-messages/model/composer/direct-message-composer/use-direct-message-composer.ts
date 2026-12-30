@@ -13,55 +13,47 @@ import {
 import { sessionQueryKey, type MessagePage, type User } from "@/shared/api";
 import { useConnectionStore } from "@/shared/realtime";
 
-import { getMessageTextValidationError } from "../errors/error-messages";
+import { useMessageDraft } from "../use-message-draft";
 
-/** Управляет полем ввода и отправкой сообщения в личной переписке. */
+/** Управляет полем ввода и отправкой сообщения в переписке или ветке. */
 function useDirectMessageComposer(
   userId: string | undefined,
   conversationId: string,
   canWrite: boolean,
   historyPages?: readonly MessagePage[],
+  parentId?: string,
 ) {
   const queryClient = useQueryClient();
 
   const connectionStatus = useConnectionStore((state) => state.status);
 
-  const isReady = useDirectMessageDraftStore(
-    (state) => state.isInitialized && state.userId === userId,
-  );
+  const {
+    scopeKey,
+    draft,
+    isReady,
+    isSending,
+    isValid,
+    pendingMessage,
+    sendState,
+    validationError,
+    handleDraftChange,
+  } = useMessageDraft({
+    userId,
+    conversationId,
+    canWrite,
+    parentId,
+  });
 
-  const draft = useDirectMessageDraftStore((state) =>
-    state.isInitialized && state.userId === userId
-      ? (state.drafts[conversationId] ?? "")
-      : "",
-  );
-
-  const pendingMessage = useDirectMessageDraftStore((state) =>
-    state.isInitialized && state.userId === userId
-      ? state.pendingMessages[conversationId]
-      : undefined,
-  );
-
-  const sendState = useDirectMessageDraftStore((state) =>
-    state.isInitialized && state.userId === userId
-      ? state.sendStates[conversationId]
-      : undefined,
-  );
-
-  const isSending = sendState?.status === "sending";
-
-  const setDraft = useDirectMessageDraftStore((state) => state.setDraft);
-
-  const validation = MessageTextSchema.safeParse(draft);
-
-  const validationError = validation.success
-    ? undefined
-    : getMessageTextValidationError(validation.error);
+  const hasLoadedHistory = (historyPages?.length ?? 0) > 0;
 
   const canTransmit =
-    isReady && canWrite && connectionStatus === "connected" && !isSending;
+    isReady &&
+    canWrite &&
+    hasLoadedHistory &&
+    connectionStatus === "connected" &&
+    !isSending;
 
-  const canSend = canTransmit && validation.success && !pendingMessage;
+  const canSend = canTransmit && isValid && !pendingMessage;
 
   const canRetry = canTransmit && !!pendingMessage;
   const canDiscard = isReady && !!pendingMessage && !isSending;
@@ -75,29 +67,11 @@ function useDirectMessageComposer(
       return;
     }
 
-    const { payload } = pendingMessage;
-
-    const isConfirmed = historyPages.some((page) =>
-      page.messages.some(
-        (message) =>
-          message.clientId === payload.clientId &&
-          message.userId === userId &&
-          message.conversationId === payload.conversationId,
-      ),
+    useDirectMessageDraftStore.getState().confirmPendingMessages(
+      userId,
+      historyPages.flatMap((page) => page.messages),
     );
-
-    if (isConfirmed) {
-      useDirectMessageDraftStore
-        .getState()
-        .finishSend(userId, payload, { status: "sent" });
-    }
   }, [historyPages, pendingMessage, queryClient, userId]);
-
-  function handleDraftChange(text: string) {
-    if (userId && isReady && canWrite) {
-      setDraft(userId, conversationId, text);
-    }
-  }
 
   function isConnectionAvailable(ownerId: string) {
     return (
@@ -151,7 +125,7 @@ function useDirectMessageComposer(
     }
 
     const validation = MessageTextSchema.safeParse(
-      state.drafts[conversationId] ?? "",
+      state.drafts[scopeKey] ?? "",
     );
 
     if (!validation.success) {
@@ -162,6 +136,7 @@ function useDirectMessageComposer(
       conversationId,
       clientId: crypto.randomUUID(),
       text: validation.data,
+      ...(parentId !== undefined ? { parentId } : {}),
     };
 
     if (!state.startSend(userId, payload)) {
@@ -177,7 +152,7 @@ function useDirectMessageComposer(
 
     const payload = useDirectMessageDraftStore
       .getState()
-      .startRetry(userId, conversationId);
+      .startRetry(userId, conversationId, parentId);
 
     if (!payload) {
       return;
@@ -197,7 +172,7 @@ function useDirectMessageComposer(
 
     useDirectMessageDraftStore
       .getState()
-      .discardPendingSend(userId, conversationId);
+      .discardPendingSend(userId, conversationId, parentId);
   }
 
   return {

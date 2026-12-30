@@ -1,23 +1,27 @@
-import { MessageComposer } from "../message-composer/message-composer";
-import { MessageList } from "../messages/message-list";
+import type { ReactNode } from "react";
+
 import { ThreadHeader } from "./thread-header";
-import { THREAD_DEMO_ENTRIES } from "../../config/demo-messages";
 
 type ThreadPanelProps = {
+  history: ReactNode;
+  composer: ReactNode;
   onClose: () => void;
 };
 
 /** Панель ветки обсуждения. */
 function ThreadPanel(props: ThreadPanelProps) {
-  const { onClose } = props;
+  const { history, composer, onClose } = props;
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 rounded-sm bg-surface p-6 text-surface-foreground">
+    <section
+      aria-label="Ветка обсуждения"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 rounded-sm bg-surface p-6 text-surface-foreground"
+    >
       <ThreadHeader onClose={onClose} />
 
-      <MessageList entries={THREAD_DEMO_ENTRIES} />
+      {history}
 
-      <MessageComposer variant="thread" placeholder="Ответить в ветке…" />
+      {composer}
     </section>
   );
 }

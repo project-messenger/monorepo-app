@@ -40,6 +40,7 @@ describe("MessageList", () => {
           authorName: "Максим Волков",
           message: {
             text: "Первое сообщение",
+            deletedAt: null,
             createdAt,
           },
         },
@@ -51,6 +52,7 @@ describe("MessageList", () => {
           authorName: "Анна Смирнова",
           message: {
             text: "Второе сообщение",
+            deletedAt: null,
             createdAt,
           },
         },
@@ -82,6 +84,7 @@ describe("MessageList", () => {
           authorName: "Максим Волков",
           message: {
             text: "Первое сообщение",
+            deletedAt: null,
             createdAt,
           },
         },
@@ -97,6 +100,7 @@ describe("MessageList", () => {
           authorName: "Анна Смирнова",
           message: {
             text: "Второе сообщение",
+            deletedAt: null,
             createdAt,
           },
         },
@@ -135,6 +139,7 @@ describe("MessageList", () => {
           authorName: "Максим Волков",
           message: {
             text: "Исходное сообщение",
+            deletedAt: null,
             createdAt,
           },
         },
@@ -151,6 +156,7 @@ describe("MessageList", () => {
           authorName: "Анна Смирнова",
           message: {
             text: "Ответ в ветке",
+            deletedAt: null,
             createdAt,
           },
         },

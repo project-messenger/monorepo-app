@@ -2,10 +2,11 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
 
 import { DateSeparator } from "./date-separator";
-import { MessageItem } from "./message-item";
+import { MessageItem } from "../message-item/message-item";
 import { UnreadMessageSeparator } from "./unread-message-separator";
-import { ThreadRepliesSeparator } from "../thread/thread-replies-separator";
-import { INITIAL_MESSAGE_LIST_INDEX } from "../../config/message-list";
+import { ThreadRepliesSeparator } from "../../thread/thread-replies-separator";
+import { INITIAL_MESSAGE_LIST_INDEX } from "../../../config/message-list";
+import { TooltipProvider } from "@/shared/ui/tooltip";
 
 type MessageListEntry =
   | {
@@ -84,31 +85,35 @@ function MessageList(props: MessageListProps) {
   );
 
   return (
-    <Virtuoso
-      key={anchorId}
-      className="min-h-0 min-w-0 flex-1 scrollbar-thin scrollbar-thumb-muted-foreground scrollbar-track-transparent"
-      data={entries}
-      firstItemIndex={firstItemIndex}
-      initialTopMostItemIndex={
-        startAtBottom && entries.length > 0
-          ? { index: entries.length - 1, align: "end" }
-          : 0
-      }
-      followOutput
-      startReached={onStartReached}
-      components={{ Header: MessageListHeader }}
-      context={header}
-      computeItemKey={(_, entry) => entry.id}
-      itemContent={(_, entry) => (
-        <div
-          className={
-            entry.id !== entries[entries.length - 1]?.id ? "pr-3 pb-6" : "pr-3"
-          }
-        >
-          {renderMessageListEntry(entry)}
-        </div>
-      )}
-    />
+    <TooltipProvider>
+      <Virtuoso
+        key={anchorId}
+        className="min-h-0 min-w-0 flex-1 scrollbar-thin scrollbar-thumb-muted-foreground scrollbar-track-transparent"
+        data={entries}
+        firstItemIndex={firstItemIndex}
+        initialTopMostItemIndex={
+          startAtBottom && entries.length > 0
+            ? { index: entries.length - 1, align: "end" }
+            : 0
+        }
+        followOutput
+        startReached={onStartReached}
+        components={{ Header: MessageListHeader }}
+        context={header}
+        computeItemKey={(_, entry) => entry.id}
+        itemContent={(_, entry) => (
+          <div
+            className={
+              entry.id !== entries[entries.length - 1]?.id
+                ? "pr-3 pb-6"
+                : "pr-3"
+            }
+          >
+            {renderMessageListEntry(entry)}
+          </div>
+        )}
+      />
+    </TooltipProvider>
   );
 }
 
