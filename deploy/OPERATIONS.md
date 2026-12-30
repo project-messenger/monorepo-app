@@ -419,19 +419,18 @@ sudo certbot renew --cert-name slack-dev-ip --dry-run --run-deploy-hooks
 systemctl list-timers snap.certbot.renew.timer
 ```
 
-## Метрики инфраструктуры (KAN-161)
+## Метрики инфраструктуры
 
-[ADR-0032](../docs/adr/0032-shared-dev-metrics.md). Следующие шаги предназначены для согласованного окна
-на VDS. До merge приостановите автоматическую доставку через `/etc/messenger-dev/deploy-paused`, дождитесь
-окончания текущего деплоя. Зафиксируйте SHA и digest для отката, сохраните резервные копии БД и данных
-Grafana (включая OAuth и ручные дашборды). Проверьте `free -h`, `df -h /`, `docker stats --no-stream`,
-`docker info --format '{{.Driver}} {{.DockerRootDir}}'`. Ожидается корень Docker `/var/lib/docker`.
-Новые контейнеры ограничены суммарно 896 МиБ RAM. Prometheus опрашивает API каждые 15 с, остальные цели каждые 30 с,
-удаляет старые блоки по достижении 7 дней или 1 ГБ. Для WAL, активного блока и уплотнения нужен запас.
+Prometheus опрашивает API каждые 15 с, остальные цели каждые 30 с. Он удаляет старые блоки
+по достижении 7 дней или 1 ГБ. Для WAL, активного блока и уплотнения нужен запас.
+Суммарный лимит памяти Prometheus и четырёх экспортёров — 896 МиБ.
+Для проверки ресурсов используйте `free -h`, `df -h /` и `docker stats --no-stream`.
 
 Только на VDS применяется [host.yml](./dev/monitoring/host.yml). Node Exporter видит файловую систему
 хоста только для чтения. cAdvisor получает доступ к cgroups, данным Docker и Docker socket.
-Как и Alloy, это доверенный компонент с фактическими правами администратора. Для драйвера
+Как и Alloy, это доверенный компонент с фактическими правами администратора.
+Проверьте драйвер и корень Docker командой `docker info --format '{{.Driver}} {{.DockerRootDir}}'`.
+Ожидается корень `/var/lib/docker`. Для драйвера
 `overlayfs` с containerd snapshotter [cAdvisor требует доступ к containerd](https://github.com/google/cadvisor/blob/v0.62.0/container/docker/factory.go#L331-L336).
 Только после проверки пути и согласования этого доступа укажите
 `CADVISOR_CONTAINERD_SOCKET=/run/containerd/containerd.sock` в stack.env. При overlay2 оставьте переменную
@@ -440,22 +439,18 @@ Smoke-тест добавляет к метрикам cAdvisor тестовые 
 фильтрации в Prometheus есть данные CPU и памяти. Получение меток от Docker проверяется на VDS.
 Фильтр Prometheus и сборщик хоста рассчитаны на имя проекта `messenger-dev` из compose.yml.
 
-На существующем стенде выполните из проверенной версии репозитория от root при работающем старом стеке:
+[Bootstrap](./dev/bootstrap.sh) запускает [подготовку PostgreSQL](./dev/monitoring/prepare-postgres.sh).
+Скрипт создаёт расширение `pg_stat_statements` и роль `messenger_metrics` с правами `pg_monitor`.
+Пароль хранится в `/etc/messenger-dev/metrics-password` (65534:65534, 400) и используется повторно.
+Автодеплой этот скрипт не запускает. Если на существующем или восстановленном стенде нет роли,
+расширения или файла пароля, приостановите автодоставку. Пока PostgreSQL работает, выполните
+`sudo bash deploy/dev/monitoring/prepare-postgres.sh CONTAINER_ID` перед запуском экспортёра.
+Вместо `CONTAINER_ID` укажите ID контейнера PostgreSQL. После подготовки возобновите автодоставку.
 
-```bash
-set -euo pipefail
-test -f /etc/messenger-dev/deploy-paused
-pg=$(docker compose --env-file /etc/messenger-dev/stack.env -f /opt/messenger-dev/stack/deploy/dev/compose.yml ps -q postgres)
-bash deploy/dev/monitoring/prepare-postgres.sh "$pg"
-```
+Изменение `shared_preload_libraries` в Compose требует перезапуска PostgreSQL.
+Перед такими изменениями согласуйте окно работ, сохраните SHA и digest для отката и сделайте резервную копию БД.
 
-Скрипт создаёт pg_stat_statements в БД приложения и роль messenger_metrics с pg_monitor.
-Пароль хранится в /etc/messenger-dev/metrics-password (65534:65534, 400), при повторном запуске
-используется тот же файл. При первом запуске нового стенда это делает bootstrap.sh.
-Параметр shared_preload_libraries применяется при первом обновлении Compose с перезапуском PostgreSQL.
-Если уже настроены другие библиотеки, сначала согласуйте их сохранение.
-
-На обоих типах стенда установите сборщик от root из проверенной версии. Автодеплой эти файлы не устанавливает.
+На VDS установите сборщик от root из проверенной версии. Автодеплой эти файлы не устанавливает.
 
 ```bash
 install -d -m 755 /var/lib/messenger-dev/textfile /usr/local/lib/messenger-dev
@@ -467,19 +462,20 @@ systemctl enable --now messenger-metrics.timer
 systemctl start messenger-metrics.service
 ```
 
-После подготовки снимите паузу в согласованное окно и проверьте штатную доставку, /api/ready, OAuth,
-старые панели и логи. В Grafana → Explore → Prometheus проверьте шесть целей up=1,
-pg_up=redis_up=1 и pg_exporter_last_scrape_error=0, метрики CPU, диска, сети и памяти по сервисам.
+В Grafana → Explore → Prometheus проверьте `up=1` для всех шести целей,
+`pg_up=1`, `redis_up=1` и `pg_exporter_last_scrape_error=0`. Убедитесь, что доступны
+метрики CPU, диска, сети и памяти по сервисам.
 Проверьте `node_filesystem_avail_bytes{mountpoint="/"}`, `node_memory_SwapFree_bytes`,
 `container_fs_reads_bytes_total`, `container_network_receive_bytes_total`, `pg_stat_activity_count`,
 `redis_connected_clients`. Отсутствие серий не означает нулевую нагрузку. Таймер каждые 30 с атомарно
 записывает состояние контейнеров и трафик интерфейсов хоста. Если
 `time() - messenger_host_snapshot_timestamp_seconds` превышает 90 с, проверьте
-`journalctl -u messenger-metrics.service`. Сравните расход ресурсов до и после обновления.
+`journalctl -u messenger-metrics.service`.
 
-При откате на версию до KAN-161 приостановите доставку, отключите `systemctl disable --now messenger-metrics.timer`
-и остановите пять новых сервисов через Compose новой версии перед штатным откатом. Старый Compose не управляет
-ими. Сохраните все volumes, пароль и роль. Возврат старой команды PostgreSQL тоже перезапустит БД.
+Если целевая версия не содержит Prometheus и экспортёров, перед [откатом](#административный-откат)
+приостановите доставку, выполните `systemctl disable --now messenger-metrics.timer` и остановите
+эти сервисы через текущий Compose. Старый Compose ими не управляет. Сохраните volumes, пароль и роль.
+Возврат старой команды PostgreSQL перезапустит БД.
 
 ### Запросы для проверки метрик в Grafana
 
@@ -515,13 +511,12 @@ Prometheus опрашивает `http://api:9091/metrics` (переменная 
 
 ### Дашборды и предупреждения Grafana
 
-Перед первой доставкой сохраните резервную копию `grafana_data` с БД Grafana при остановленной записи.
-Проверьте, что UID из [дашбордов](./dev/dashboards.mts) и [правил](./dev/monitoring/alerting/rules.yml)
-не заняты ручными объектами. В Alerting → Contact points проверьте наличие встроенного получателя
-`empty` без интеграций (в API `/grafana/api/alertmanager/grafana/config/api/v1/alerts` это
-`{"name":"empty"}` в `alertmanager_config.receivers`). При несовпадении приостановите обновление.
-Grafana проверяет получателя при запуске. Все шесть правил используют его напрямую, общая политика
-не меняется. SMTP и Mailpit для мониторинга не нужны.
+Перед изменением [дашбордов](./dev/dashboards.mts) и [правил](./dev/monitoring/alerting/rules.yml)
+проверьте, что новые UID не заняты ручными объектами. Резервную копию `grafana_data` с БД Grafana
+делайте при остановленной записи. Все шесть правил используют встроенного получателя `empty` без
+интеграций. Grafana проверяет его при запуске. Перед обновлением откройте **Alerting → Contact points**.
+Если получателя `empty` нет или у него настроена хотя бы одна интеграция, приостановите обновление.
+SMTP и Mailpit для мониторинга не нужны.
 
 После успешных миграций контейнер `migrate` собирает пять JSON из [описаний панелей](./dev/dashboards.mts)
 в том `grafana_dashboards`. При откате дашборды собираются из выбранной версии. Grafana читает этот том
@@ -531,11 +526,10 @@ Grafana проверяет получателя при запуске. Все ш
 Для локального просмотра JSON из корня репозитория выполните `node deploy/dev/dashboards.mts /tmp/messenger-dashboards`
 с Node.js 24. Изменения вносите в TypeScript. Сгенерированные файлы в Git не добавляйте.
 
-Правила загружаются при старте Grafana. После доставки проверьте старые ручные дашборды, вход
-участника организации через GitHub и отказ постороннему. Сверьте пять новых UID, доступ Viewer
-к панелям и журналу, переход по Request ID, привязки правил и отсутствие ошибок вычисления.
+Правила загружаются при старте Grafana. После изменений проверьте доступ Viewer к панелям и журналу,
+переход по Request ID, привязки правил и отсутствие ошибок вычисления.
 
-Группа `messenger-dev` проверяет условия раз в минуту. Начальные значения следует сверить с нагрузкой VDS.
+Группа `messenger-dev` проверяет условия раз в минуту. Пороги сверяйте с нагрузкой VDS.
 
 | Условие | Сколько должно сохраняться |
 | --- | --- |
@@ -564,7 +558,7 @@ Grafana проверяет получателя при запуске. Все ш
 Внешняя проверка готовности независима от этих правил.
 
 Откат файлов сам по себе не удаляет объекты из БД. Провайдер использует `disableDeletion: true`.
-При возврате на версию до KAN-163 проверьте оставшиеся правила и панели. Для полного возврата
+После отката проверьте оставшиеся правила и панели. Для полного возврата
 к исходному состоянию восстановите согласованную резервную копию Grafana до запуска старой версии,
 учитывая потерю последующих изменений в её БД. Повторно проверьте OAuth и ручные дашборды.
 

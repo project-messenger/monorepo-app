@@ -12,7 +12,10 @@ type DirectMessageQueryError = {
 };
 
 /** Определяет текст ошибки загрузки переписки и возможность повторного запроса. */
-function getDirectMessageQueryError(error: unknown): DirectMessageQueryError {
+function getDirectMessageQueryError(
+  error: unknown,
+  scope: "conversation" | "thread" = "conversation",
+): DirectMessageQueryError {
   if (!(error instanceof ApiError)) {
     return {
       message: "Нет сети, попробуйте позже",
@@ -33,9 +36,13 @@ function getDirectMessageQueryError(error: unknown): DirectMessageQueryError {
         canRetry: false,
       };
 
+    case 403:
     case 404:
       return {
-        message: DIRECT_MESSAGE_UNAVAILABLE_MESSAGE,
+        message:
+          scope === "thread"
+            ? "Ветка не найдена или недоступна"
+            : DIRECT_MESSAGE_UNAVAILABLE_MESSAGE,
         canRetry: false,
       };
 

@@ -6,10 +6,11 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Typography } from "@/shared/ui/typography";
 
-import { UserIdentity } from "../user-identity/user-identity";
-import { formatReplyCount } from "../../lib/format-reply-count";
+import { UserIdentity } from "../../user-identity/user-identity";
+import { formatReplyCount } from "../../../lib/format-reply-count";
+import { MessageActions } from "./message-actions";
 
-const messageItemVariants = cva("min-w-0 rounded-sm", {
+const messageItemVariants = cva("group/message min-w-0 rounded-sm", {
   variants: {
     variant: {
       message: "",
@@ -35,12 +36,13 @@ const messageTimeFormatter = new Intl.DateTimeFormat("ru-RU", {
 type MessageItemProps = {
   variant?: "message" | "incoming-message" | "outgoing-message";
   authorName: string;
-  message: Pick<Message, "text" | "createdAt">;
+  message: Pick<Message, "text" | "createdAt" | "deletedAt">;
   isEdited?: boolean;
   isMentioned?: boolean;
   reactionCount?: number;
   replyCount?: number;
   isThreadSelected?: boolean;
+  onOpenThread?: () => void;
 };
 
 /** Карточка отдельного сообщения. */
@@ -54,6 +56,7 @@ function MessageItem(props: MessageItemProps) {
     reactionCount = 0,
     replyCount = 0,
     isThreadSelected = false,
+    onOpenThread,
   } = props;
 
   return (
@@ -66,6 +69,14 @@ function MessageItem(props: MessageItemProps) {
       <UserIdentity
         name={authorName}
         variant={variant}
+        actions={
+          onOpenThread ? (
+            <MessageActions
+              onOpenThread={onOpenThread}
+              className="group-focus-within/message:opacity-100 group-hover/message:opacity-100 aria-expanded:opacity-100 pointer-fine:not-any-pointer-coarse:opacity-0"
+            />
+          ) : undefined
+        }
         meta={
           <div className="flex items-center gap-1 text-caption-small text-muted-foreground">
             <time dateTime={message.createdAt}>
@@ -88,7 +99,7 @@ function MessageItem(props: MessageItemProps) {
           variant="body"
           className="mt-2 wrap-break-word whitespace-pre-wrap"
         >
-          {message.text}
+          {message.deletedAt !== null ? "Сообщение удалено" : message.text}
         </Typography>
 
         {(reactionCount > 0 || replyCount > 0) && (
@@ -104,16 +115,26 @@ function MessageItem(props: MessageItemProps) {
             )}
 
             {replyCount > 0 && (
-              <Button
-                type="button"
-                variant="link"
-                size="xs"
-                className="px-0"
-                disabled
-              >
-                <CornerDownRightIcon aria-hidden />
-                {formatReplyCount(replyCount)} · Открыть ветку
-              </Button>
+              <>
+                <span className="flex items-center gap-1 text-muted-foreground">
+                  <CornerDownRightIcon className="size-3" aria-hidden />
+
+                  <Typography as="span" variant="caption-small">
+                    {formatReplyCount(replyCount)}
+                  </Typography>
+                </span>
+
+                <Button
+                  type="button"
+                  variant="link"
+                  size="xs"
+                  className="px-0"
+                  disabled={!onOpenThread}
+                  onClick={onOpenThread}
+                >
+                  Открыть ветку
+                </Button>
+              </>
             )}
           </div>
         )}

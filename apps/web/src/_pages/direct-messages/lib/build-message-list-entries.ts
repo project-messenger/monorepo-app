@@ -3,7 +3,7 @@ import { ru } from "date-fns/locale";
 
 import type { DirectMessageUser, MessagePage, User } from "@/shared/api";
 
-import type { MessageListEntry } from "../ui/messages/message-list";
+import type { MessageListEntry } from "../ui/messages/message-list/message-list";
 import { getMessageAuthorName } from "./get-message-author-name";
 
 /** Формирует подпись разделителя сообщений по датам. */
@@ -23,17 +23,28 @@ function getDateLabel(date: Date, today: Date): string {
     : format(date, "d MMMM yyyy", { locale: ru });
 }
 
-/** Преобразует страницы истории в элементы списка сообщений. */
+type MessageListOptions = {
+  parentId?: string | null;
+  openThreadId?: string | null;
+  onOpenThread?: (messageId: string) => void;
+};
+
+/** Преобразует страницы истории переписки или ветки в элементы списка. */
 function buildMessageListEntries(
   pages: readonly MessagePage[],
   currentUser: User | null | undefined,
   otherUser: DirectMessageUser,
   today = new Date(),
+  options: MessageListOptions = {},
 ): MessageListEntry[] {
+  const { parentId = null, openThreadId, onOpenThread } = options;
+
+  const isThread = parentId !== null;
+
   const messages = [...pages]
     .reverse()
     .flatMap((page) => page.messages)
-    .filter((message) => message.parentId === null);
+    .filter((message) => message.parentId === parentId);
 
   const entries: MessageListEntry[] = [];
   let previousDateKey: string | undefined;
@@ -57,20 +68,32 @@ function buildMessageListEntries(
         ? "outgoing-message"
         : "incoming-message";
 
+    const canOpenThread =
+      !isThread &&
+      !!currentUser &&
+      (message.kind === "user" || message.kind === "integration") &&
+      ((otherUser.isMember && message.deletedAt === null) ||
+        message.replyCount > 0);
+
     entries.push({
       type: "message",
       id: message.id,
       item: {
         variant:
-          message.kind === "system" || !currentUser
+          isThread || message.kind === "system" || !currentUser
             ? "message"
             : userMessageVariant,
-        authorName: getMessageAuthorName(
-          message.userId,
-          currentUser,
-          otherUser,
-        ),
+        authorName:
+          message.kind === "integration"
+            ? "Интеграция"
+            : getMessageAuthorName(message.userId, currentUser, otherUser),
         message,
+        replyCount: isThread ? 0 : message.replyCount,
+        isThreadSelected: !isThread && message.id === openThreadId,
+        onOpenThread:
+          canOpenThread && onOpenThread
+            ? () => onOpenThread(message.id)
+            : undefined,
       },
     });
   }

@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { VirtuosoMockContext } from "react-virtuoso";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { useDirectMessageDraftStore } from "@/entities/conversation";
 import type { DirectMessage, MessagePage } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
@@ -130,6 +131,17 @@ function renderContent(id = conversationId) {
 }
 
 describe("DirectMessageContent", () => {
+  afterEach(() => {
+    useDirectMessageDraftStore.setState({
+      userId: null,
+      drafts: {},
+      pendingMessages: {},
+      sendStates: {},
+      isInitialized: false,
+    });
+
+    useDirectMessageDraftStore.persist.clearStorage();
+  });
   it("отображает загрузку, а затем пустую переписку", async () => {
     mockApi();
 
@@ -252,5 +264,370 @@ describe("DirectMessageContent", () => {
     ).not.toBeInTheDocument();
 
     expect(screen.getByRole("heading", { name: "Иван Орлов" })).toBeVisible();
+  });
+
+  it("загружает ответы при открытии ветки, обрабатывает ошибку и переключает ветки", async () => {
+    mockApi();
+
+    const firstRoot = {
+      ...createPage(conversationId, "Первое исходное сообщение").messages[0],
+      id: "101",
+      replyCount: 1,
+    };
+
+    const secondRoot = {
+      ...createPage(conversationId, "Второе исходное сообщение").messages[0],
+      id: "102",
+      seq: "2",
+      changeSeq: "2",
+    };
+
+    const reply = {
+      ...createPage(conversationId, "Ответ первой ветки").messages[0],
+      id: "103",
+      seq: "3",
+      changeSeq: "3",
+      parentId: firstRoot.id,
+    };
+
+    const requestedThreads: string[] = [];
+
+    server.use(
+      http.get(`${API_URL}/api/conversations/${conversationId}/messages`, () =>
+        HttpResponse.json({
+          messages: [firstRoot, secondRoot],
+          hasMore: false,
+          lastChangeSeq: "3",
+        }),
+      ),
+
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/101/replies`,
+        () => {
+          requestedThreads.push("101");
+
+          if (requestedThreads.length === 1) {
+            return new HttpResponse(null, { status: 500 });
+          }
+
+          return HttpResponse.json({
+            messages: [reply],
+            hasMore: false,
+            lastChangeSeq: "3",
+          });
+        },
+      ),
+
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/102/replies`,
+        () => {
+          requestedThreads.push("102");
+
+          return HttpResponse.json({
+            messages: [],
+            hasMore: false,
+            lastChangeSeq: "3",
+          });
+        },
+      ),
+    );
+
+    const user = userEvent.setup();
+
+    renderContent();
+
+    await waitFor(() => {
+      expect(screen.getByText("Первое исходное сообщение")).toBeVisible();
+    });
+
+    expect(requestedThreads).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Открыть ветку" }));
+
+    const firstThread = screen.getByRole("region", {
+      name: "Ветка обсуждения",
+    });
+
+    expect(
+      await within(firstThread).findByText("Не удалось загрузить ответы"),
+    ).toBeVisible();
+
+    expect(
+      within(firstThread).getByText("Первое исходное сообщение"),
+    ).toBeVisible();
+
+    await user.click(
+      within(firstThread).getByRole("button", {
+        name: "Повторить",
+      }),
+    );
+
+    expect(
+      await within(firstThread).findByText("Ответ первой ветки"),
+    ).toBeVisible();
+
+    expect(within(firstThread).getByText("1 ответ")).toBeVisible();
+
+    expect(
+      within(firstThread).queryByRole("button", {
+        name: "Действия",
+      }),
+    ).not.toBeInTheDocument();
+
+    expect(screen.getAllByText("Ответ первой ветки")).toHaveLength(1);
+
+    const actions = screen.getAllByRole("button", {
+      name: "Действия",
+    });
+
+    expect(actions).toHaveLength(2);
+
+    await user.click(actions[1]);
+
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Открыть ветку",
+      }),
+    );
+
+    await waitFor(() => {
+      const secondThread = screen.getByRole("region", {
+        name: "Ветка обсуждения",
+      });
+
+      expect(
+        within(secondThread).getByText("Второе исходное сообщение"),
+      ).toBeVisible();
+
+      expect(within(secondThread).getByText("0 ответов")).toBeVisible();
+
+      expect(
+        within(secondThread).queryByText("Загружаем ответы…"),
+      ).not.toBeInTheDocument();
+
+      expect(requestedThreads).toEqual(["101", "101", "102"]);
+    });
+
+    expect(screen.queryByText("Ответ первой ветки")).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Закрыть ветку обсуждения",
+      }),
+    );
+
+    expect(
+      screen.queryByRole("region", { name: "Ветка обсуждения" }),
+    ).not.toBeInTheDocument();
+
+    expect(screen.getByText("Первое исходное сообщение")).toBeVisible();
+  });
+
+  it("сохраняет независимые черновики при переключении веток", async () => {
+    mockApi();
+
+    useDirectMessageDraftStore.getState().setUser(currentUser.id);
+
+    const firstRoot = {
+      ...createPage(conversationId, "Первое исходное сообщение").messages[0],
+      id: "101",
+    };
+
+    const secondRoot = {
+      ...createPage(conversationId, "Второе исходное сообщение").messages[0],
+      id: "102",
+      seq: "2",
+      changeSeq: "2",
+    };
+
+    server.use(
+      http.get(`${API_URL}/api/conversations/${conversationId}/messages`, () =>
+        HttpResponse.json({
+          messages: [firstRoot, secondRoot],
+          hasMore: false,
+          lastChangeSeq: "2",
+        }),
+      ),
+
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/:parentId/replies`,
+        () =>
+          HttpResponse.json({
+            ...emptyPage,
+            lastChangeSeq: "2",
+          }),
+      ),
+    );
+
+    const user = userEvent.setup();
+
+    renderContent();
+
+    await waitFor(() => {
+      expect(screen.getByText("Первое исходное сообщение")).toBeVisible();
+    });
+
+    const mainInput = screen.getByRole("textbox", {
+      name: "Сообщение…",
+    });
+
+    await user.type(mainInput, "Основной черновик");
+
+    async function openThread(index: number) {
+      await user.click(
+        screen.getAllByRole("button", { name: "Действия" })[index],
+      );
+
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: "Открыть ветку",
+        }),
+      );
+    }
+
+    function getThreadInput() {
+      return screen.getByRole("textbox", {
+        name: "Ответить в ветке…",
+      });
+    }
+
+    await openThread(0);
+
+    await user.type(getThreadInput(), "Первая ветка");
+
+    expect(getThreadInput()).toHaveValue("Первая ветка");
+
+    await openThread(1);
+
+    expect(getThreadInput()).toHaveValue("");
+
+    await user.type(getThreadInput(), "Вторая ветка");
+
+    await openThread(0);
+
+    expect(getThreadInput()).toHaveValue("Первая ветка");
+
+    await openThread(1);
+
+    expect(getThreadInput()).toHaveValue("Вторая ветка");
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Закрыть ветку обсуждения",
+      }),
+    );
+
+    expect(mainInput).toHaveValue("Основной черновик");
+  });
+
+  it("сохраняет основную переписку при недоступности ветки", async () => {
+    mockApi();
+
+    const root = {
+      ...createPage(conversationId, "Исходное сообщение").messages[0],
+      id: "101",
+      replyCount: 1,
+    };
+
+    server.use(
+      http.get(`${API_URL}/api/conversations/${conversationId}/messages`, () =>
+        HttpResponse.json({
+          messages: [root],
+          hasMore: false,
+          lastChangeSeq: "1",
+        }),
+      ),
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/101/replies`,
+        () => new HttpResponse(null, { status: 404 }),
+      ),
+    );
+
+    const user = userEvent.setup();
+
+    renderContent();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Открыть ветку" }),
+    );
+
+    const thread = screen.getByRole("region", {
+      name: "Ветка обсуждения",
+    });
+
+    expect(
+      await within(thread).findByText("Ветка не найдена или недоступна"),
+    ).toBeVisible();
+
+    expect(screen.getByText("Исходное сообщение")).toBeVisible();
+
+    expect(screen.getByRole("textbox", { name: "Сообщение…" })).toBeVisible();
+
+    expect(within(thread).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("сохраняет историю удалённой ветки, запрещая новые ответы", async () => {
+    mockApi();
+
+    useDirectMessageDraftStore.getState().setUser(currentUser.id);
+
+    const root = {
+      ...createPage(conversationId, "").messages[0],
+      id: "101",
+      changeSeq: "3",
+      deletedAt: "2026-12-18T11:00:00.000Z",
+      replyCount: 1,
+    };
+
+    const reply = {
+      ...createPage(conversationId, "Существующий ответ").messages[0],
+      id: "102",
+      seq: "2",
+      changeSeq: "2",
+      parentId: root.id,
+    };
+
+    server.use(
+      http.get(`${API_URL}/api/conversations/${conversationId}/messages`, () =>
+        HttpResponse.json({
+          messages: [root],
+          hasMore: false,
+          lastChangeSeq: "3",
+        }),
+      ),
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/101/replies`,
+        () =>
+          HttpResponse.json({
+            messages: [reply],
+            hasMore: false,
+            lastChangeSeq: "3",
+          }),
+      ),
+    );
+
+    const user = userEvent.setup();
+
+    renderContent();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Открыть ветку" }),
+    );
+
+    const thread = screen.getByRole("region", {
+      name: "Ветка обсуждения",
+    });
+
+    expect(await within(thread).findByText("Существующий ответ")).toBeVisible();
+    expect(within(thread).getByText("Сообщение удалено")).toBeVisible();
+    expect(
+      within(thread).getByText("На удалённое сообщение нельзя ответить."),
+    ).toBeVisible();
+
+    expect(
+      within(thread).getByRole("textbox", { name: "Ответить в ветке…" }),
+    ).toBeDisabled();
+
+    expect(screen.getByRole("textbox", { name: "Сообщение…" })).toBeEnabled();
   });
 });

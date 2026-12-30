@@ -5,10 +5,18 @@ import { useDirectMessageDraftStore } from "@/entities/conversation";
 import { useDirectMessageComposer } from "./use-direct-message-composer";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useConnectionStore } from "@/shared/realtime";
+import type { MessagePage } from "@/shared/api";
 
 const USER_ID = "user-1";
 const OTHER_USER_ID = "user-2";
 const CONVERSATION_ID = "conversation-1";
+const emptyHistory: MessagePage[] = [
+  {
+    messages: [],
+    hasMore: false,
+    lastChangeSeq: "0",
+  },
+];
 
 function resetStore() {
   useDirectMessageDraftStore.setState({
@@ -22,12 +30,16 @@ function resetStore() {
   useDirectMessageDraftStore.persist.clearStorage();
 }
 
-function renderComposer(userId = USER_ID) {
+function renderComposer(userId = USER_ID, hasLoadedHistory = true) {
   const queryClient = new QueryClient();
 
   return renderHook(
-    () => useDirectMessageComposer(userId, CONVERSATION_ID, true),
+    ({ pages }: { pages?: readonly MessagePage[] }) =>
+      useDirectMessageComposer(userId, CONVERSATION_ID, true, pages),
     {
+      initialProps: {
+        pages: hasLoadedHistory ? emptyHistory : undefined,
+      },
       wrapper: ({ children }) => (
         <QueryClientProvider client={queryClient}>
           {children}
@@ -164,5 +176,20 @@ describe("useDirectMessageComposer", () => {
     expect(result.current.isReady).toBe(false);
     expect(result.current.draft).toBe("");
     expect(result.current.canSend).toBe(false);
+  });
+  it("разрешает ввод текста, но блокирует отправку до загрузки истории", () => {
+    const { result, rerender } = renderComposer(USER_ID, false);
+
+    act(() => {
+      result.current.handleDraftChange("Новое сообщение");
+    });
+
+    expect(result.current.draft).toBe("Новое сообщение");
+    expect(result.current.canSend).toBe(false);
+
+    rerender({ pages: emptyHistory });
+
+    expect(result.current.draft).toBe("Новое сообщение");
+    expect(result.current.canSend).toBe(true);
   });
 });
