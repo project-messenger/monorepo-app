@@ -10,6 +10,7 @@ import { TITLE_INPUT_ID, TITLE_LABEL } from "../config/create-task";
 export type TaskTitleFieldProps = {
   error: { message?: string } | undefined;
   register: UseFormRegisterReturn;
+  disabled: boolean;
 };
 
 const ERROR_ID = "task-title-error";
@@ -31,6 +32,7 @@ export function TaskTitleField(props: TaskTitleFieldProps) {
         autoComplete="off"
         aria-invalid={isInvalid || undefined}
         aria-describedby={errorId}
+        disabled={props.disabled}
         {...register}
       />
       <FieldError id={errorId} errors={[error]} />

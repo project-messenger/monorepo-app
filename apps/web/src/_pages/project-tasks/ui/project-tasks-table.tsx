@@ -1,3 +1,4 @@
+import { useSearchParams } from "next/navigation";
 import type { TaskCard } from "@/shared/api";
 import {
   Table,
@@ -20,6 +21,7 @@ export type ProjectTasksTableProps = {
 };
 
 export function ProjectTasksTable({ tasks }: ProjectTasksTableProps) {
+  const createdId = useSearchParams().get("created");
   return (
     <div className="rounded-xl bg-card">
       <Table>
@@ -33,7 +35,11 @@ export function ProjectTasksTable({ tasks }: ProjectTasksTableProps) {
         </TableHeader>
         <TableBody>
           {tasks.map((task) => (
-            <ProjectTaskRow key={task.id} task={task} />
+            <ProjectTaskRow
+              key={task.id}
+              task={task}
+              created={task.id === createdId}
+            />
           ))}
         </TableBody>
       </Table>

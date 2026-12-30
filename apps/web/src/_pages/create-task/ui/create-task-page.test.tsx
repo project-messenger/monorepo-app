@@ -20,10 +20,7 @@ import {
 } from "@/shared/api";
 import { API_URL } from "@/shared/config";
 
-import {
-  BREADCRUMBS_ARIA_LABEL,
-  CHECKLIST_DRAFT_ARIA_LABEL,
-} from "../config/create-task";
+import { CHECKLIST_DRAFT_ARIA_LABEL } from "../config/create-task";
 import { CreateTaskPage } from "./create-task-page";
 
 const push = vi.fn();
@@ -254,7 +251,7 @@ describe("CreateTaskPage", () => {
       screen.getByRole("link", { name: "Тестовый проект" }),
     ).toHaveAttribute("href", `/${workspaceId}/projects/${projectId}`);
     const breadcrumbsNav = screen.getByRole("navigation", {
-      name: BREADCRUMBS_ARIA_LABEL,
+      name: "Хлебные крошки",
     });
     expect(
       within(breadcrumbsNav).getByText("Тестовое пространство"),
@@ -272,10 +269,10 @@ describe("CreateTaskPage", () => {
     expect(screen.queryByRole("textbox", { name: "Автор" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Автор" })).toBeNull();
     expect(
-      screen.getByText(
+      screen.queryByText(
         "Исполнитель получит уведомление после создания задачи.",
       ),
-    ).toBeInTheDocument();
+    ).toBeNull();
   });
 
   it("не подставляет демо-значения макета и ставит дефолты статуса, приоритета и исполнителя", async () => {

@@ -1,10 +1,7 @@
 export const PAGE_TITLE = "Новая задача";
 export const SUBTITLE = "Новая задача без исходного сообщения";
-export const BREADCRUMBS_ARIA_LABEL = "Хлебные крошки";
 export const PROJECT_HINT_SUFFIX =
   "Идентификатор будет присвоен после создания";
-export const WORKSPACE_FALLBACK_LABEL = "Пространство";
-export const PROJECT_FALLBACK_LABEL = "—";
 export const TITLE_LABEL = "Название";
 export const DESCRIPTION_LABEL = "Описание";
 export const CHECKLIST_LABEL = "Чеклист";
@@ -27,13 +24,10 @@ export const SUBMIT_LABEL = "Создать задачу";
 export const CANCEL_LABEL = "Отмена";
 export const RETRY_LABEL = "Повторить";
 export const BLOCKING_LABEL = "Отметить блокировку";
-export const NOTIFICATION_HINT =
-  "Исполнитель получит уведомление после создания задачи.";
 export const NON_MEMBER_TEXT =
   "Создание задач доступно только участникам проекта.";
 export const STATUSES_EMPTY_TEXT =
   "В проекте нет доступных статусов. Обратитесь к администратору проекта.";
-export const PROJECT_LOADER_LABEL = "Загрузка проекта";
 export const STATUSES_LOADER_LABEL = "Загрузка статусов";
 export const MEMBERS_LOADING_TEXT = "Загрузка участников проекта…";
 export const MEMBERS_LOAD_ERROR_TEXT =

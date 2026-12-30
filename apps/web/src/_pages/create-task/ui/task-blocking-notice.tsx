@@ -1,7 +1,7 @@
 import { Checkbox } from "@/shared/ui/checkbox";
 import { Typography } from "@/shared/ui/typography";
 
-import { BLOCKING_LABEL, NOTIFICATION_HINT } from "../config/create-task";
+import { BLOCKING_LABEL } from "../config/create-task";
 
 export function TaskBlockingNotice() {
   return (
@@ -12,9 +12,6 @@ export function TaskBlockingNotice() {
           {BLOCKING_LABEL}
         </Typography>
       </div>
-      <Typography as="p" variant="body" className="text-muted-foreground">
-        {NOTIFICATION_HINT}
-      </Typography>
     </div>
   );
 }

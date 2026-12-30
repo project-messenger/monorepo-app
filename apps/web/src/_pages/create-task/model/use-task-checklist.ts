@@ -54,11 +54,12 @@ export function useTaskChecklist(params: {
       setDraftErrorMessage(
         parsed.error.issues[0]?.message ?? CHECKLIST_DRAFT_FALLBACK_MESSAGE,
       );
-      return;
+      return false;
     }
     append({ text: parsed.data, isDone: false });
     setDraft("");
     setDraftErrorMessage(null);
+    return true;
   }
 
   function handleDraftChange(event: ChangeEvent<HTMLInputElement>) {
@@ -116,6 +117,7 @@ export function useTaskChecklist(params: {
     onDraftChange: handleDraftChange,
     onDraftKeyDown: handleDraftKeyDown,
     onAdd: handleAddClick,
+    commitDraft: () => draft === "" || addDraft(),
     isDraftDisabled: params.disabled,
   };
 }

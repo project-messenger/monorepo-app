@@ -10,8 +10,6 @@ import { Typography } from "@/shared/ui/typography";
 import {
   CREATE_TASK_LABEL,
   EMPTY_TASKS_TEXT,
-  NON_MEMBER_TEXT,
-  PROJECT_LOADER_LABEL,
   RETRY_LABEL,
   TASKS_LOADER_LABEL,
   TASKS_LOAD_ERROR_TEXT,
@@ -24,39 +22,6 @@ export type ProjectTasksContentProps = {
 };
 
 export function ProjectTasksContent({ model }: ProjectTasksContentProps) {
-  if (model.isProjectPending) {
-    return (
-      <div className="mt-8">
-        <Loader size="md" label={PROJECT_LOADER_LABEL} />
-      </div>
-    );
-  }
-  if (model.isProjectError) {
-    return (
-      <div className="mt-8 flex flex-col items-start gap-4">
-        <Alert variant="destructive">
-          <AlertDescription>{model.projectErrorMessage}</AlertDescription>
-        </Alert>
-        <Button
-          type="button"
-          variant="outline"
-          size="app"
-          onClick={model.onRetryProject}
-        >
-          {RETRY_LABEL}
-        </Button>
-      </div>
-    );
-  }
-  if (model.isNonMember) {
-    return (
-      <div className="mt-8">
-        <Typography as="p" variant="body" className="text-muted-foreground">
-          {NON_MEMBER_TEXT}
-        </Typography>
-      </div>
-    );
-  }
   if (model.isTasksPending) {
     return (
       <div className="mt-8">

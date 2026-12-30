@@ -2,9 +2,9 @@
 
 import { Typography } from "@/shared/ui/typography";
 
-import { PAGE_TITLE, SUBTITLE } from "../config/create-task";
+import { NON_MEMBER_TEXT, PAGE_TITLE, SUBTITLE } from "../config/create-task";
 import { useCreateTaskPageData } from "../model/use-create-task-page-data";
-import { CreateTaskBreadcrumbs } from "./create-task-breadcrumbs";
+import { ProjectBreadcrumbs, ProjectMemberContent } from "@/entities/project";
 import { CreateTaskContent } from "./create-task-content";
 
 export type CreateTaskPageProps = { workspaceId: string; projectId: string };
@@ -19,10 +19,11 @@ export function CreateTaskPage({
     <div className="flex flex-col bg-background pb-8">
       <div className="bg-card">
         <div className="flex flex-col gap-1 px-4 pt-4 pb-2 sm:px-6 lg:px-8">
-          <CreateTaskBreadcrumbs
+          <ProjectBreadcrumbs
             workspaceLabel={model.workspaceLabel}
             projectLabel={model.projectName}
             projectHref={model.projectHref}
+            currentLabel={PAGE_TITLE}
           />
           <Typography as="h1" variant="heading-page">
             {PAGE_TITLE}
@@ -42,7 +43,9 @@ export function CreateTaskPage({
             {projectHintText}
           </Typography>
         )}
-        <CreateTaskContent model={model} />
+        <ProjectMemberContent model={model} nonMemberText={NON_MEMBER_TEXT}>
+          <CreateTaskContent model={model} />
+        </ProjectMemberContent>
       </div>
     </div>
   );

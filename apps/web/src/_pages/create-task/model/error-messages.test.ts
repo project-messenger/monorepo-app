@@ -10,7 +10,6 @@ import {
 import {
   createTaskFieldErrorMessage,
   parseTaskServerFieldErrors,
-  projectLoadErrorMessage,
   statusesLoadErrorMessage,
   taskCreateFormErrorMessage,
   taskCreatedToastMessage,
@@ -212,18 +211,8 @@ describe("parseTaskServerFieldErrors", () => {
   });
 });
 
-describe("projectLoadErrorMessage и statusesLoadErrorMessage", () => {
-  it("для 404 и 403 у проекта и 404 у статусов сообщает о проекте, для остальных — об ошибке загрузки", () => {
-    expect(projectLoadErrorMessage(new ApiError(404, {}))).toBe(
-      "Проект не найден или вы не состоите в нём.",
-    );
-    expect(projectLoadErrorMessage(new ApiError(403, {}))).toBe(
-      "Проект не найден или вы не состоите в нём.",
-    );
-    expect(projectLoadErrorMessage(new ApiError(500, {}))).toBe(
-      "Не удалось загрузить проект. Попробуйте ещё раз.",
-    );
-
+describe("statusesLoadErrorMessage", () => {
+  it("для 404 сообщает о проекте, для остальных ошибок — о загрузке статусов", () => {
     expect(statusesLoadErrorMessage(new ApiError(404, {}))).toBe(
       "Проект не найден или вы не состоите в нём.",
     );

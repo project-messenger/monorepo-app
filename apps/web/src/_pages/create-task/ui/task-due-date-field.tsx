@@ -14,6 +14,7 @@ import {
 export type TaskDueDateFieldProps = {
   error: { message?: string } | undefined;
   register: UseFormRegisterReturn;
+  disabled: boolean;
 };
 
 const ERROR_ID = "task-due-date-error";
@@ -36,6 +37,7 @@ export function TaskDueDateField(props: TaskDueDateFieldProps) {
         autoComplete="off"
         aria-invalid={isInvalid || undefined}
         aria-describedby={errorId}
+        disabled={props.disabled}
         {...register}
       />
       <FieldError id={errorId} errors={[error]} />

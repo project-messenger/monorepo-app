@@ -158,16 +158,6 @@ export function parseTaskServerFieldErrors(
   return { fields, checklistMessage };
 }
 
-export function projectLoadErrorMessage(error: unknown): string {
-  if (
-    error instanceof ApiError &&
-    (error.status === 403 || error.status === 404)
-  ) {
-    return "Проект не найден или вы не состоите в нём.";
-  }
-  return "Не удалось загрузить проект. Попробуйте ещё раз.";
-}
-
 export function statusesLoadErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 404) {
     return "Проект не найден или вы не состоите в нём.";

@@ -249,8 +249,8 @@ describe("CreateTaskPage submit", () => {
     await waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith("Задача WEB-128 создана"),
     );
-    expect(push).toHaveBeenCalledWith(
-      `/${workspaceId}/projects/${projectId}/tasks`,
+    expect(replace).toHaveBeenCalledWith(
+      `/${workspaceId}/projects/${projectId}/tasks?created=${createdTaskId}`,
     );
   });
 
@@ -326,15 +326,55 @@ describe("CreateTaskPage submit", () => {
       screen.getByRole("button", { name: "Создать задачу" }),
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: "Отмена" })).toBeDisabled();
+    for (const label of [
+      "Название",
+      "Описание",
+      "Срок",
+      "Новый пункт чеклиста",
+    ]) {
+      expect(screen.getByLabelText(label)).toBeDisabled();
+    }
     await user.click(screen.getByRole("button", { name: "Отмена" }));
 
     await waitFor(
       () => {
         expect(postedBodies).toHaveLength(1);
-        expect(push).toHaveBeenCalledTimes(1);
+        expect(replace).toHaveBeenCalledTimes(1);
       },
       { timeout: 3000 },
     );
+  });
+
+  it("не отправляет повторный POST после успеха до смены страницы", async () => {
+    const user = userEvent.setup();
+    mockApi();
+    renderPage();
+    const submit = await waitForForm();
+    await user.type(screen.getByLabelText("Название"), "Один раз");
+    await user.click(submit);
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledOnce());
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(postCount).toBe(1);
+  });
+
+  it("блокирует неполную дату и разрешает отправку после исправления", async () => {
+    const user = userEvent.setup();
+    mockApi();
+    renderPage();
+    const submit = await waitForForm();
+    await user.type(screen.getByLabelText("Название"), "С датой");
+    const date = screen.getByLabelText<HTMLInputElement>("Срок");
+    const validity = vi
+      .spyOn(date, "validity", "get")
+      .mockReturnValueOnce({ ...date.validity, badInput: true });
+    await user.click(submit);
+    expect(await screen.findByText("Введите дату полностью")).toBeVisible();
+    expect(postCount).toBe(0);
+    validity.mockRestore();
+    await fillDueDate(user, "2026-11-19");
+    await user.click(submit);
+    await waitFor(() => expect(postedBodies[0]?.dueDate).toBe("2026-11-19"));
   });
 
   it("при 400 validation_failed показывает русские ошибки поля, чеклиста и формы без текста сервера", async () => {
@@ -443,56 +483,50 @@ describe("CreateTaskPage submit", () => {
     expect(postedBodies).toHaveLength(3);
   });
 
-  it("Отмена при наличии истории вызывает router.back без POST", async () => {
-    const user = userEvent.setup();
-    mockApi();
-    renderPage();
-
-    const originalLength = window.history.length;
-    try {
+  it.each([1, 5])(
+    "Отмена ведёт в список без POST при длине истории %i",
+    async (length) => {
+      const user = userEvent.setup();
+      mockApi();
+      renderPage();
       Object.defineProperty(window.history, "length", {
-        value: originalLength + 1,
+        value: length,
         configurable: true,
       });
       await waitForForm();
       await user.click(screen.getByRole("button", { name: "Отмена" }));
-
-      expect(back).toHaveBeenCalledTimes(1);
-      expect(push).not.toHaveBeenCalled();
-      expect(postedBodies).toHaveLength(0);
-    } finally {
-      Object.defineProperty(window.history, "length", {
-        value: originalLength,
-        configurable: true,
-      });
-    }
-  });
-
-  it("Отмена без истории ведёт на страницу проекта без POST", async () => {
-    const user = userEvent.setup();
-    mockApi();
-    renderPage();
-
-    const originalLength = window.history.length;
-    try {
-      Object.defineProperty(window.history, "length", {
-        value: 1,
-        configurable: true,
-      });
-      await waitForForm();
-      await user.click(screen.getByRole("button", { name: "Отмена" }));
-
-      expect(push).toHaveBeenCalledWith(
-        `/${workspaceId}/projects/${projectId}`,
+      expect(replace).toHaveBeenCalledWith(
+        `/${workspaceId}/projects/${projectId}/tasks`,
       );
       expect(back).not.toHaveBeenCalled();
-      expect(postedBodies).toHaveLength(0);
-    } finally {
-      Object.defineProperty(window.history, "length", {
-        value: originalLength,
-        configurable: true,
-      });
-    }
+      expect(postCount).toBe(0);
+    },
+  );
+
+  it("проверяет черновик и автоматически добавляет его ровно один раз", async () => {
+    const user = userEvent.setup();
+    mockApi();
+    renderPage();
+    const submit = await waitForForm();
+    await addChecklistItem(user, "Первый");
+    const draft = screen.getByLabelText("Новый пункт чеклиста");
+    await user.type(draft, "   ");
+    await user.click(submit);
+    expect(
+      await screen.findByText("Введите текст пункта чеклиста"),
+    ).toBeVisible();
+    expect(postCount).toBe(0);
+    await user.type(draft, "Второй ");
+    await user.click(submit);
+    await screen.findByText("Введите название задачи");
+    await user.type(screen.getByLabelText("Название"), "Задача");
+    await user.click(submit);
+    await waitFor(() =>
+      expect(postedBodies[0]?.checklist).toEqual([
+        { text: "Первый", isDone: false },
+        { text: "Второй", isDone: false },
+      ]),
+    );
   });
 
   it("после ошибки сабмита повторная попытка сбрасывает form-level ошибку и успешно создаёт задачу", async () => {
@@ -536,7 +570,7 @@ describe("CreateTaskPage submit", () => {
     await user.click(screen.getByRole("button", { name: "Создать задачу" }));
 
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledTimes(1));
-    expect(push).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByText(
         "Не удалось создать задачу. Проверьте поля формы и выбранные значения.",

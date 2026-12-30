@@ -2,34 +2,22 @@
 
 import {
   useProjectMembersControllerFindAll,
-  useProjectsControllerFindOne,
   useSession,
   useTasksControllerFindStatuses,
-  useWorkspacesControllerFindMine,
 } from "@/shared/api";
 import type { ProjectMember, TaskStatus } from "@/shared/api";
-import { ROUTES } from "@/shared/config";
+import { useProjectPageData } from "@/entities/project";
 
-import {
-  AUTHOR_FALLBACK,
-  PROJECT_FALLBACK_LABEL,
-  PROJECT_HINT_SUFFIX,
-  WORKSPACE_FALLBACK_LABEL,
-} from "../config/create-task";
-import {
-  projectLoadErrorMessage,
-  statusesLoadErrorMessage,
-} from "./error-messages";
+import { AUTHOR_FALLBACK, PROJECT_HINT_SUFFIX } from "../config/create-task";
+import { statusesLoadErrorMessage } from "./error-messages";
 
 const EMPTY_STATUSES: readonly TaskStatus[] = [];
 const EMPTY_MEMBERS: readonly ProjectMember[] = [];
 
 export function useCreateTaskPageData(workspaceId: string, projectId: string) {
-  const projectQuery = useProjectsControllerFindOne(workspaceId, projectId);
-  const workspacesQuery = useWorkspacesControllerFindMine();
+  const project = useProjectPageData(workspaceId, projectId);
+  const { isProjectMember } = project;
   const sessionQuery = useSession();
-  const isProjectMember =
-    projectQuery.data !== undefined && projectQuery.data.role !== null;
   const statusesQuery = useTasksControllerFindStatuses(workspaceId, projectId, {
     query: { enabled: isProjectMember },
   });
@@ -43,28 +31,9 @@ export function useCreateTaskPageData(workspaceId: string, projectId: string) {
   const members = membersQuery.data ?? EMPTY_MEMBERS;
   const authorName = sessionQuery.data?.name ?? AUTHOR_FALLBACK;
 
-  const workspace = workspacesQuery.data?.find(
-    (item) => item.id === workspaceId,
-  );
-  let workspaceLabel = WORKSPACE_FALLBACK_LABEL;
-  if (workspace !== undefined) {
-    workspaceLabel = workspace.name;
-  }
-
-  const projectNameValue = projectQuery.data?.name;
-  let projectName = PROJECT_FALLBACK_LABEL;
-  if (projectNameValue !== undefined && projectNameValue !== "") {
-    projectName = projectNameValue;
-  }
-
-  let projectHintText: string | null = null;
-  if (projectQuery.data !== undefined) {
-    projectHintText = `${projectQuery.data.name} · ${PROJECT_HINT_SUFFIX}`;
-  }
-
-  function onRetryProject() {
-    void projectQuery.refetch();
-  }
+  const projectHintText = project.isProjectMember
+    ? `${project.projectName} · ${PROJECT_HINT_SUFFIX}`
+    : null;
 
   function onRetryStatuses() {
     void statusesQuery.refetch();
@@ -77,17 +46,9 @@ export function useCreateTaskPageData(workspaceId: string, projectId: string) {
   return {
     workspaceId,
     projectId,
-    workspaceLabel,
-    projectName,
+    ...project,
     projectHintText,
-    projectHref: ROUTES.workspaceProject(workspaceId, projectId),
     authorName,
-    isProjectMember,
-    isProjectPending: projectQuery.isPending,
-    isProjectError: projectQuery.isError && projectQuery.data === undefined,
-    projectErrorMessage: projectLoadErrorMessage(projectQuery.error),
-    isNonMember:
-      projectQuery.data !== undefined && projectQuery.data.role === null,
     isStatusesPending: isProjectMember && statusesQuery.isPending,
     isStatusesError:
       isProjectMember &&
@@ -99,8 +60,6 @@ export function useCreateTaskPageData(workspaceId: string, projectId: string) {
       isProjectMember &&
       statusesQuery.data !== undefined &&
       statuses.length === 0,
-    isFormReady:
-      isProjectMember && statusesQuery.isSuccess && statuses.length > 0,
     initialStatusId: statuses[0]?.id ?? "",
     members,
     membersIsPending: isProjectMember && membersQuery.isPending,
@@ -108,7 +67,7 @@ export function useCreateTaskPageData(workspaceId: string, projectId: string) {
       isProjectMember &&
       membersQuery.isError &&
       membersQuery.data === undefined,
-    onRetryProject,
+
     onRetryStatuses,
     onRetryMembers,
   };

@@ -1,23 +1,23 @@
 import { Link } from "@/shared/ui/link";
 import { Typography } from "@/shared/ui/typography";
 
-import { BREADCRUMBS_ARIA_LABEL, PAGE_TITLE } from "../config/create-task";
-
 const SEPARATOR = "/";
 
-export type CreateTaskBreadcrumbsProps = {
+export type ProjectBreadcrumbsProps = {
   workspaceLabel: string;
   projectLabel: string;
   projectHref: string;
+  currentLabel: string;
 };
 
-export function CreateTaskBreadcrumbs({
+export function ProjectBreadcrumbs({
   workspaceLabel,
   projectLabel,
   projectHref,
-}: CreateTaskBreadcrumbsProps) {
+  currentLabel,
+}: ProjectBreadcrumbsProps) {
   return (
-    <nav aria-label={BREADCRUMBS_ARIA_LABEL}>
+    <nav aria-label="Хлебные крошки">
       <div className="flex flex-wrap items-center gap-2">
         <Typography as="span" variant="body" className="text-muted-foreground">
           {workspaceLabel}
@@ -44,7 +44,7 @@ export function CreateTaskBreadcrumbs({
           {SEPARATOR}
         </Typography>
         <Typography as="span" variant="body" className="text-muted-foreground">
-          {PAGE_TITLE}
+          {currentLabel}
         </Typography>
       </div>
     </nav>

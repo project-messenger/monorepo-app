@@ -10,6 +10,7 @@ import { DESCRIPTION_INPUT_ID, DESCRIPTION_LABEL } from "../config/create-task";
 export type TaskDescriptionFieldProps = {
   error: { message?: string } | undefined;
   register: UseFormRegisterReturn;
+  disabled: boolean;
 };
 
 const ERROR_ID = "task-description-error";
@@ -33,6 +34,7 @@ export function TaskDescriptionField(props: TaskDescriptionFieldProps) {
         className="min-h-24"
         aria-invalid={isInvalid || undefined}
         aria-describedby={errorId}
+        disabled={props.disabled}
         {...register}
       />
       <FieldError id={errorId} errors={[error]} />

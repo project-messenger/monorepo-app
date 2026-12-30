@@ -22,6 +22,7 @@ import { ROUTES } from "@/shared/config";
 import type { SingleSelectOption } from "@/shared/ui/single-select";
 
 import {
+  DUE_DATE_INPUT_ID,
   ASSIGNEE_LABEL,
   ASSIGNEE_SELECT_ID,
   MEMBERS_LOAD_ERROR_TEXT,
@@ -96,7 +97,9 @@ export function useCreateTaskForm(params: {
     control: form.control,
   });
   const isSubmitDisabled =
-    form.formState.isSubmitting || createMutation.isPending;
+    form.formState.isSubmitting ||
+    createMutation.isPending ||
+    createMutation.isSuccess;
 
   function handleChecklistChange(): void {
     setChecklistServerMessage(null);
@@ -142,6 +145,7 @@ export function useCreateTaskForm(params: {
         data: body,
       });
     } catch (error) {
+      submittingRef.current = false;
       const parsed = parseTaskServerFieldErrors(error);
       if (parsed !== null) {
         for (const item of parsed.fields) {
@@ -153,8 +157,6 @@ export function useCreateTaskForm(params: {
       }
       setFormErrorMessage(taskCreateFormErrorMessage(error));
       return;
-    } finally {
-      submittingRef.current = false;
     }
     if (createdTask === null) {
       return;
@@ -165,22 +167,31 @@ export function useCreateTaskForm(params: {
       params.projectId,
     );
     toast.success(taskCreatedToastMessage(createdTask.key));
-    router.push(
-      ROUTES.workspaceProjectTasks(params.workspaceId, params.projectId),
+    router.replace(
+      `${ROUTES.workspaceProjectTasks(params.workspaceId, params.projectId)}?created=${encodeURIComponent(createdTask.id)}`,
     );
   }
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
+    if (submittingRef.current || isSubmitDisabled) return;
+    const date = event.currentTarget.elements.namedItem(DUE_DATE_INPUT_ID);
+    if (date instanceof HTMLInputElement && date.validity.badInput) {
+      form.setError(
+        "dueDate",
+        { type: "badInput", message: "Введите дату полностью" },
+        { shouldFocus: true },
+      );
+      return;
+    }
+    if (!checklistResult.commitDraft()) return;
     void form.handleSubmit(submitTask)(event);
   }
 
   function handleCancel(): void {
-    if (window.history.length > 1) {
-      router.back();
-      return;
-    }
-    router.push(ROUTES.workspaceProject(params.workspaceId, params.projectId));
+    router.replace(
+      ROUTES.workspaceProjectTasks(params.workspaceId, params.projectId),
+    );
   }
 
   return {
@@ -190,14 +201,17 @@ export function useCreateTaskForm(params: {
     titleField: {
       error: form.formState.errors.title,
       register: form.register("title"),
+      disabled: isSubmitDisabled,
     },
     descriptionField: {
       error: form.formState.errors.description,
       register: form.register("description"),
+      disabled: isSubmitDisabled,
     },
     dueDateField: {
       error: form.formState.errors.dueDate,
       register: form.register("dueDate"),
+      disabled: isSubmitDisabled,
     },
     checklistField: { ...checklistResult, serverError: checklistServerError },
     actions: {

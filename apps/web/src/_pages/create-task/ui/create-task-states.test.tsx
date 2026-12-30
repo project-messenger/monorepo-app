@@ -26,7 +26,6 @@ import {
   CHECKLIST_DRAFT_ARIA_LABEL,
   MEMBERS_LOAD_ERROR_TEXT,
   MEMBERS_LOADING_TEXT,
-  PROJECT_LOADER_LABEL,
   RETRY_LABEL,
   STATUSES_EMPTY_TEXT,
   STATUSES_LOADER_LABEL,
@@ -266,7 +265,7 @@ describe("CreateTaskPage состояния", () => {
     renderPage();
 
     expect(
-      await screen.findByRole("status", { name: PROJECT_LOADER_LABEL }),
+      await screen.findByRole("status", { name: "Загрузка проекта" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Создать задачу" })).toBeNull();
   });

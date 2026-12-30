@@ -16,7 +16,6 @@ import {
 import { API_URL, ROUTES } from "@/shared/config";
 
 import {
-  BREADCRUMBS_ARIA_LABEL,
   COLUMN_ASSIGNEE,
   COLUMN_DUE_DATE,
   COLUMN_STATUS,
@@ -25,14 +24,14 @@ import {
   EMPTY_TASKS_TEXT,
   NON_MEMBER_TEXT,
   PAGE_TITLE,
-  PROJECT_FORBIDDEN_MESSAGE,
   RETRY_LABEL,
   TASKS_LOADER_LABEL,
   TASKS_LOAD_ERROR_TEXT,
 } from "../config/project-tasks";
 import { ProjectTasksPage } from "./project-tasks-page";
 
-const { push, back } = vi.hoisted(() => ({
+const { push, back, search } = vi.hoisted(() => ({
+  search: new URLSearchParams(),
   push: vi.fn(),
   back: vi.fn(),
 }));
@@ -40,7 +39,7 @@ const { push, back } = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, back, replace: vi.fn() }),
   usePathname: () => "/",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => search,
 }));
 
 const workspaceId = "6f1c1c3e-1111-4111-8111-111111111111";
@@ -165,12 +164,29 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  search.delete("created");
   vi.clearAllMocks();
   tasksCountValue = 0;
   failTasks = false;
 });
 
 describe("ProjectTasksPage", () => {
+  it("выделяет и прокручивает к созданной задаче после загрузки", async () => {
+    mockApi();
+    search.set("created", taskTwoId);
+    const scroll = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      renderPage();
+      const row = (await screen.findByText(taskTwo.title)).closest("tr");
+      expect(row).toHaveAttribute("aria-current", "true");
+      expect(scroll.mock.contexts).toEqual([row]);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
   it("рендерит шапку, крошки, кнопку Создать задачу и 4 колонки таблицы", async () => {
     mockApi();
     renderPage();
@@ -180,7 +196,7 @@ describe("ProjectTasksPage", () => {
     await screen.findByRole("columnheader", { name: COLUMN_TASK });
 
     const breadcrumbs = screen.getByRole("navigation", {
-      name: BREADCRUMBS_ARIA_LABEL,
+      name: "Хлебные крошки",
     });
     expect(
       within(breadcrumbs).getByText("Тестовое пространство"),
@@ -315,7 +331,7 @@ describe("ProjectTasksPage", () => {
     );
     renderPage();
 
-    await screen.findByText(PROJECT_FORBIDDEN_MESSAGE);
+    await screen.findByText("Проект не найден или вы не состоите в нём.");
     expect(
       screen.getByRole("button", { name: RETRY_LABEL }),
     ).toBeInTheDocument();
