@@ -6,12 +6,13 @@
  */
 import * as zod from "zod";
 
-export const messageReactionCountMax = 9007199254740991;
+export const messageReactionUserIdsItemRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
 
 export const MessageReaction = zod.object({
   emoji: zod.enum(["👍", "❤️", "😂", "🎉", "👀", "✅"]),
-  count: zod.int().min(1).max(messageReactionCountMax),
-  reactedByMe: zod.boolean(),
+  userIds: zod.array(zod.uuid().regex(messageReactionUserIdsItemRegExp)).min(1),
 });
 
 export type MessageReaction = zod.input<typeof MessageReaction>;

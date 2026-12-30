@@ -24,7 +24,9 @@ export const pinnedMessageMessageUserIdRegExp = new RegExp(
 export const pinnedMessageMessageMentionsItemUserIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
-export const pinnedMessageMessageReactionsItemCountMax = 9007199254740991;
+export const pinnedMessageMessageReactionsItemUserIdsItemRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
 
 export const pinnedMessageMessageSavedFromOneConversationIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
@@ -82,8 +84,13 @@ export const PinnedMessage = zod.object({
     reactions: zod.array(
       zod.object({
         emoji: zod.enum(["👍", "❤️", "😂", "🎉", "👀", "✅"]),
-        count: zod.int().min(1).max(pinnedMessageMessageReactionsItemCountMax),
-        reactedByMe: zod.boolean(),
+        userIds: zod
+          .array(
+            zod
+              .uuid()
+              .regex(pinnedMessageMessageReactionsItemUserIdsItemRegExp),
+          )
+          .min(1),
       }),
     ),
     savedFrom: zod.union([

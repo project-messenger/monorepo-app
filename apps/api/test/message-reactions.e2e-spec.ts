@@ -4,7 +4,7 @@ import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
@@ -22,9 +22,9 @@ import {
 } from './../src/workspaces/workspaces.table.js';
 import { connectSocket, type TestSocket } from './socket-client.js';
 
-// Message reactions (KAN-151) end to end, on two backend instances with the
-// Redis adapter: add/remove, idempotency, access and message-state checks,
-// aggregates with per-viewer reactedByMe, history, sync, realtime events,
+// Message reactions (KAN-151, KAN-170) end to end, on two backend instances
+// with the Redis adapter: add/remove, idempotency, access and message-state
+// checks, shared reaction userIds, history, sync, identical realtime events,
 // edit preserving reactions and soft delete clearing them. Needs PostgreSQL
 // with migrations and Redis (`pnpm infra:up`, `pnpm --filter api db:migrate`).
 
@@ -46,8 +46,7 @@ interface TestUser {
 
 interface ReactionBody {
   emoji: ReactionEmoji;
-  count: number;
-  reactedByMe: boolean;
+  userIds: string[];
 }
 
 interface MessageBody {
@@ -298,7 +297,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
   }
 
   describe('add, remove, aggregation and realtime', () => {
-    it('aggregates two users’ reactions with per-viewer reactedByMe in HTTP, history, sync and events', async () => {
+    it('returns the same reaction userIds to every viewer in HTTP, history, sync and events', async () => {
       const dmId = await openDm(ann, bob);
       const annTab = await socketOf(ann, second);
       const annOtherTab = await socketOf(ann);
@@ -309,20 +308,14 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       expect(await bobTab.waitFor('message:new')).toEqual(original);
       expect(original.reactions).toEqual([]);
 
-      let annEvents = 0;
-      let bobEvents = 0;
-      async function expectUpdated(annView: MessageBody, bobView: MessageBody) {
-        annEvents += 1;
-        bobEvents += 1;
-        expect(await annTab.waitFor('message:updated', annEvents)).toEqual(
-          annView,
+      let events = 0;
+      async function expectUpdated(view: MessageBody) {
+        events += 1;
+        expect(await annTab.waitFor('message:updated', events)).toEqual(view);
+        expect(await annOtherTab.waitFor('message:updated', events)).toEqual(
+          view,
         );
-        expect(await annOtherTab.waitFor('message:updated', annEvents)).toEqual(
-          annView,
-        );
-        expect(await bobTab.waitFor('message:updated', bobEvents)).toEqual(
-          bobView,
-        );
+        expect(await bobTab.waitFor('message:updated', events)).toEqual(view);
       }
 
       const annLikes = (
@@ -334,16 +327,12 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         seq: original.seq,
         text: 'Hello',
         editedAt: null,
-        reactions: [{ emoji: '👍', count: 1, reactedByMe: true }],
+        reactions: [{ emoji: '👍', userIds: [ann.id] }],
       });
       expect(BigInt(annLikes.changeSeq)).toBeGreaterThan(
         BigInt(original.changeSeq),
       );
-      const annLikesForBob = {
-        ...annLikes,
-        reactions: [{ emoji: '👍', count: 1, reactedByMe: false }],
-      };
-      await expectUpdated(annLikes, annLikesForBob);
+      await expectUpdated(annLikes);
 
       // Repeating an existing reaction is idempotent: same changeSeq, current
       // state returned and emitted again.
@@ -351,52 +340,41 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         await addReaction(ann, dmId, original.id, '👍').expect(200)
       ).body as MessageBody;
       expect(repeatedAdd).toEqual(annLikes);
-      await expectUpdated(annLikes, annLikesForBob);
+      await expectUpdated(annLikes);
 
       const bobLikes = (
         await addReaction(bob, dmId, original.id, '👍').expect(200)
       ).body as MessageBody;
       expect(bobLikes.reactions).toEqual([
-        { emoji: '👍', count: 2, reactedByMe: true },
+        { emoji: '👍', userIds: [ann.id, bob.id] },
       ]);
       expect(BigInt(bobLikes.changeSeq)).toBeGreaterThan(
         BigInt(annLikes.changeSeq),
       );
-      const bobLikesForAnn = {
-        ...bobLikes,
-        reactions: [{ emoji: '👍', count: 2, reactedByMe: true }],
-      };
-      await expectUpdated(bobLikesForAnn, bobLikes);
+      await expectUpdated(bobLikes);
 
       // Palette order: 👍 comes before ❤️.
       const bobLoves = (
         await addReaction(bob, dmId, original.id, '❤️').expect(200)
       ).body as MessageBody;
       expect(bobLoves.reactions).toEqual([
-        { emoji: '👍', count: 2, reactedByMe: true },
-        { emoji: '❤️', count: 1, reactedByMe: true },
+        { emoji: '👍', userIds: [ann.id, bob.id] },
+        { emoji: '❤️', userIds: [bob.id] },
       ]);
-      const bobLovesForAnn = {
-        ...bobLoves,
-        reactions: [
-          { emoji: '👍', count: 2, reactedByMe: true },
-          { emoji: '❤️', count: 1, reactedByMe: false },
-        ],
-      };
-      await expectUpdated(bobLovesForAnn, bobLoves);
+      await expectUpdated(bobLoves);
 
       const annHistory = (await history(ann, dmId).expect(200)).body as {
         messages: MessageBody[];
         lastChangeSeq: string;
       };
-      expect(annHistory.messages).toEqual([bobLovesForAnn]);
+      expect(annHistory.messages).toEqual([bobLoves]);
       const bobHistory = (await history(bob, dmId).expect(200)).body as {
         messages: MessageBody[];
       };
       expect(bobHistory.messages).toEqual([bobLoves]);
 
-      // A reconnected client catches up reactions through message:sync with
-      // its own reactedByMe.
+      // A reconnected client catches up reactions through message:sync and
+      // gets the same userIds as everyone else.
       const reconnected = await socketOf(ann, second);
       expect(
         await reconnected.emitWithAck('message:sync', {
@@ -405,7 +383,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         }),
       ).toEqual({
         ok: true,
-        messages: [bobLovesForAnn],
+        messages: [bobLoves],
         hasMore: false,
         lastChangeSeq: bobLoves.changeSeq,
       });
@@ -414,20 +392,13 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         await removeReaction(bob, dmId, original.id, '👍').expect(200)
       ).body as MessageBody;
       expect(bobRemovesLike.reactions).toEqual([
-        { emoji: '👍', count: 1, reactedByMe: false },
-        { emoji: '❤️', count: 1, reactedByMe: true },
+        { emoji: '👍', userIds: [ann.id] },
+        { emoji: '❤️', userIds: [bob.id] },
       ]);
       expect(BigInt(bobRemovesLike.changeSeq)).toBeGreaterThan(
         BigInt(bobLoves.changeSeq),
       );
-      const bobRemovesLikeForAnn = {
-        ...bobRemovesLike,
-        reactions: [
-          { emoji: '👍', count: 1, reactedByMe: true },
-          { emoji: '❤️', count: 1, reactedByMe: false },
-        ],
-      };
-      await expectUpdated(bobRemovesLikeForAnn, bobRemovesLike);
+      await expectUpdated(bobRemovesLike);
 
       // Bob has no 👍 now, but Ann still does: a repeated remove by Bob is a
       // no-op and never deletes Ann's reaction.
@@ -435,7 +406,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         await removeReaction(bob, dmId, original.id, '👍').expect(200)
       ).body as MessageBody;
       expect(repeatedRemove).toEqual(bobRemovesLike);
-      await expectUpdated(bobRemovesLikeForAnn, bobRemovesLike);
+      await expectUpdated(bobRemovesLike);
       expect(
         await db
           .select({
@@ -455,12 +426,9 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         await removeReaction(ann, dmId, original.id, '👍').expect(200)
       ).body as MessageBody;
       expect(annRemovesLike.reactions).toEqual([
-        { emoji: '❤️', count: 1, reactedByMe: false },
+        { emoji: '❤️', userIds: [bob.id] },
       ]);
-      await expectUpdated(annRemovesLike, {
-        ...annRemovesLike,
-        reactions: [{ emoji: '❤️', count: 1, reactedByMe: true }],
-      });
+      await expectUpdated(annRemovesLike);
 
       const bobRemovesLove = (
         await removeReaction(bob, dmId, original.id, '❤️').expect(200)
@@ -469,13 +437,13 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       expect(BigInt(bobRemovesLove.changeSeq)).toBeGreaterThan(
         BigInt(annRemovesLike.changeSeq),
       );
-      await expectUpdated(bobRemovesLove, bobRemovesLove);
+      await expectUpdated(bobRemovesLove);
 
       const lastRemove = (
         await removeReaction(bob, dmId, original.id, '❤️').expect(200)
       ).body as MessageBody;
       expect(lastRemove).toEqual(bobRemovesLove);
-      await expectUpdated(bobRemovesLove, bobRemovesLove);
+      await expectUpdated(bobRemovesLove);
 
       await settle();
       expect(strangerTab.received('message:updated')).toEqual([]);
@@ -486,10 +454,73 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
           .where(eq(messageReactions.messageId, original.id)),
       ).toEqual([]);
     });
+
+    it('orders userIds by reaction creation time, then user id on equal timestamps', async () => {
+      const dmId = await openDm(ann, bob);
+      const annTab = await socketOf(ann);
+      const message = await sent(annTab, dmId, 'Ordering');
+      await addReaction(bob, dmId, message.id, '👍').expect(200);
+      await addReaction(ann, dmId, message.id, '👍').expect(200);
+      const reactionOf = (userId: string) =>
+        and(
+          eq(messageReactions.messageId, message.id),
+          eq(messageReactions.userId, userId),
+        );
+
+      // Bob reacted earlier even when his id sorts after Ann's: created_at wins.
+      await db
+        .update(messageReactions)
+        .set({ createdAt: new Date('2026-12-01T11:00:00Z') })
+        .where(reactionOf(bob.id));
+      await db
+        .update(messageReactions)
+        .set({ createdAt: new Date('2026-12-01T12:00:00Z') })
+        .where(reactionOf(ann.id));
+
+      const byCreation = [bob.id, ann.id];
+      const annHistory = (await history(ann, dmId).expect(200)).body as {
+        messages: MessageBody[];
+      };
+      expect(annHistory.messages[0].reactions).toEqual([
+        { emoji: '👍', userIds: byCreation },
+      ]);
+      expect(
+        await annTab.emitWithAck('message:sync', {
+          conversationId: dmId,
+          afterChangeSeq: message.changeSeq,
+        }),
+      ).toMatchObject({
+        ok: true,
+        messages: [
+          {
+            id: message.id,
+            reactions: [{ emoji: '👍', userIds: byCreation }],
+          },
+        ],
+      });
+      const bobHistory = (await history(bob, dmId).expect(200)).body as {
+        messages: MessageBody[];
+      };
+      expect(bobHistory.messages[0].reactions).toEqual([
+        { emoji: '👍', userIds: byCreation },
+      ]);
+
+      await db
+        .update(messageReactions)
+        .set({ createdAt: new Date('2026-12-01T12:00:00Z') })
+        .where(eq(messageReactions.messageId, message.id));
+      const byUserId = [ann.id, bob.id].sort();
+      const equalTimestamps = (await history(ann, dmId).expect(200)).body as {
+        messages: MessageBody[];
+      };
+      expect(equalTimestamps.messages[0].reactions).toEqual([
+        { emoji: '👍', userIds: byUserId },
+      ]);
+    });
   });
 
   describe('retry message:send', () => {
-    it('personalizes message:new for each recipient when the saved message already has reactions', async () => {
+    it('broadcasts message:new identically when the saved message already has reactions', async () => {
       const dmId = await openDm(ann, bob);
       const annTab = await socketOf(ann);
       const annOtherTab = await socketOf(ann, second);
@@ -511,9 +542,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       const liked = (
         await addReaction(bob, dmId, first.message.id, '👍').expect(200)
       ).body as MessageBody;
-      expect(liked.reactions).toEqual([
-        { emoji: '👍', count: 1, reactedByMe: true },
-      ]);
+      expect(liked.reactions).toEqual([{ emoji: '👍', userIds: [bob.id] }]);
 
       const retry = (await annTab.emitWithAck('message:send', payload)) as {
         ok: boolean;
@@ -523,12 +552,9 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       expect(retry.message).toEqual({
         ...first.message,
         changeSeq: liked.changeSeq,
-        reactions: [{ emoji: '👍', count: 1, reactedByMe: false }],
+        reactions: [{ emoji: '👍', userIds: [bob.id] }],
       });
-      expect(await bobTab.waitFor('message:new', 2)).toEqual({
-        ...retry.message,
-        reactions: [{ emoji: '👍', count: 1, reactedByMe: true }],
-      });
+      expect(await bobTab.waitFor('message:new', 2)).toEqual(retry.message);
       expect(await annOtherTab.waitFor('message:new', 2)).toEqual(
         retry.message,
       );
@@ -575,9 +601,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       const annLikes = (
         await addReaction(ann, channelId, secret.id, '👍').expect(200)
       ).body as MessageBody;
-      expect(annLikes.reactions).toEqual([
-        { emoji: '👍', count: 1, reactedByMe: true },
-      ]);
+      expect(annLikes.reactions).toEqual([{ emoji: '👍', userIds: [ann.id] }]);
       await addReaction(bob, channelId, secret.id, '👍').expect(404);
       await removeReaction(bob, channelId, secret.id, '👍').expect(404);
       await history(bob, channelId).expect(404);
@@ -674,9 +698,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       const liked = (
         await addReaction(ann, dmId, original.id, '👍').expect(200)
       ).body as MessageBody;
-      expect(liked.reactions).toEqual([
-        { emoji: '👍', count: 1, reactedByMe: true },
-      ]);
+      expect(liked.reactions).toEqual([{ emoji: '👍', userIds: [ann.id] }]);
       const removed = (
         await removeReaction(ann, dmId, original.id, '👍').expect(200)
       ).body as MessageBody;
@@ -721,24 +743,27 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         lastChangeSeq: latest.changeSeq,
       });
       expect(page.messages).toHaveLength(1);
+      const reactionRows = await db
+        .select({
+          userId: messageReactions.userId,
+          emoji: messageReactions.emoji,
+        })
+        .from(messageReactions)
+        .where(eq(messageReactions.messageId, original.id))
+        .orderBy(asc(messageReactions.createdAt), asc(messageReactions.userId));
+      expect(reactionRows).toHaveLength(3);
+      const expectedLikeUserIds = reactionRows
+        .filter((row) => row.emoji === '👍')
+        .map((row) => row.userId);
       expect(page.messages[0]).toMatchObject({
         id: original.id,
         seq: original.seq,
         text: 'Edited',
         reactions: [
-          { emoji: '👍', count: 2, reactedByMe: true },
-          { emoji: '❤️', count: 1, reactedByMe: false },
+          { emoji: '👍', userIds: expectedLikeUserIds },
+          { emoji: '❤️', userIds: [ann.id] },
         ],
       });
-      expect(
-        await db
-          .select({
-            userId: messageReactions.userId,
-            emoji: messageReactions.emoji,
-          })
-          .from(messageReactions)
-          .where(eq(messageReactions.messageId, original.id)),
-      ).toHaveLength(3);
 
       const events: MessageBody[] = [];
       for (let index = 1; index <= 4; index += 1) {
@@ -801,7 +826,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
   });
 
   describe('edit and delete', () => {
-    it('preserves reactions on edit with personalized events and clears them on soft delete', async () => {
+    it('preserves reaction userIds on edit with identical events and clears them on soft delete', async () => {
       const dmId = await openDm(ann, bob);
       const senderTab = await socketOf(ann);
       const message = await sent(senderTab, dmId, 'Original');
@@ -812,7 +837,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
       await senderTab.waitFor('message:updated', 2);
 
       // Sockets connected after the reactions see only the edit and delete
-      // events, with their own reactedByMe.
+      // events; both get the same message.
       const annTab = await socketOf(ann, second);
       const bobTab = await socketOf(bob);
       const edited = (await edit(ann, dmId, message.id, 'Edited').expect(200))
@@ -824,34 +849,20 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         editedAt: expect.any(String),
         deletedAt: null,
         reactions: [
-          { emoji: '👍', count: 1, reactedByMe: false },
-          { emoji: '❤️', count: 1, reactedByMe: true },
+          { emoji: '👍', userIds: [bob.id] },
+          { emoji: '❤️', userIds: [ann.id] },
         ],
       });
       expect(BigInt(edited.changeSeq)).toBeGreaterThan(
         BigInt(message.changeSeq),
       );
       expect(await annTab.waitFor('message:updated')).toEqual(edited);
-      expect(await bobTab.waitFor('message:updated')).toEqual({
-        ...edited,
-        reactions: [
-          { emoji: '👍', count: 1, reactedByMe: true },
-          { emoji: '❤️', count: 1, reactedByMe: false },
-        ],
-      });
+      expect(await bobTab.waitFor('message:updated')).toEqual(edited);
 
       const bobHistory = (await history(bob, dmId).expect(200)).body as {
         messages: MessageBody[];
       };
-      expect(bobHistory.messages).toEqual([
-        {
-          ...edited,
-          reactions: [
-            { emoji: '👍', count: 1, reactedByMe: true },
-            { emoji: '❤️', count: 1, reactedByMe: false },
-          ],
-        },
-      ]);
+      expect(bobHistory.messages).toEqual([edited]);
       expect(
         await bobTab.emitWithAck('message:sync', {
           conversationId: dmId,
@@ -859,7 +870,7 @@ describe('Message reactions (e2e, PostgreSQL, Redis)', () => {
         }),
       ).toEqual({
         ok: true,
-        messages: [bobHistory.messages[0]],
+        messages: [edited],
         hasMore: false,
         lastChangeSeq: edited.changeSeq,
       });

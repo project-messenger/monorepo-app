@@ -646,18 +646,16 @@ describe('RealtimeGateway', () => {
       );
     });
 
-    it('passes retry reactions to RealtimeRooms for per-recipient message:new', async () => {
+    it('broadcasts a retried message with reaction userIds without per-recipient reaction data', async () => {
       const socket = await connected();
-      const reactionUsersByEmoji = new Map([['👍', new Set(['user-2'])]]);
       const retried = {
         ...message,
-        reactions: [{ emoji: '👍', count: 1, reactedByMe: false }],
+        reactions: [{ emoji: '👍', userIds: ['user-2'] }],
       };
       sendWithKind.mockResolvedValue({
         ok: true,
         message: retried,
         conversationKind: 'dm',
-        reactionUsersByEmoji,
       });
       const emitNewMessage = vi.spyOn(rooms, 'emitNewMessage');
 
@@ -673,10 +671,17 @@ describe('RealtimeGateway', () => {
         {
           selfUserId: undefined,
           excludeSocketId: socket.id,
-          reactionUsersByEmoji,
+          threadStatesByUser: undefined,
         },
       );
-      expect(server.to).not.toHaveBeenCalled();
+      expect(server.to).toHaveBeenCalledWith([
+        `chat:${retried.conversationId}`,
+      ]);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith(
+        'message:new',
+        retried,
+      );
     });
 
     it('refuses a payload that does not match the schema', async () => {
