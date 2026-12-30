@@ -446,18 +446,25 @@ describe('Invitations (e2e)', () => {
         }
         const [first, second, unrelated] = sockets;
         const invitationId = await createInvitation();
+        const { body } = await signedIn(invitee).get(path).expect(200);
+        const notificationId = body[0].id as string;
         const tabs = [first, second];
         for (const tab of tabs) {
           expect(await tab.waitFor(event)).toEqual({
             kind: 'created',
+            type: 'workspace_invitation',
+            notificationId,
             invitationId,
           });
         }
-        const { body } = await signedIn(invitee).get(path).expect(200);
-        await signedIn(invitee).patch(`${path}/${body[0].id}/read`).expect(200);
+        await signedIn(invitee)
+          .patch(`${path}/${notificationId}/read`)
+          .expect(200);
         for (const tab of tabs) {
           expect(await tab.waitFor(event, 2)).toEqual({
             kind: 'read',
+            type: 'workspace_invitation',
+            notificationId,
             invitationId,
           });
         }
@@ -467,6 +474,8 @@ describe('Invitations (e2e)', () => {
         for (const tab of tabs) {
           expect(await tab.waitFor(event, 3)).toEqual({
             kind: 'removed',
+            type: 'workspace_invitation',
+            notificationId,
             invitationId,
           });
         }
@@ -490,6 +499,41 @@ describe('Invitations (e2e)', () => {
         await signedIn(invitee).get(path).expect(200, []);
       },
     );
+
+    it('emits removed with a null notification id when cancelling after late verification', async () => {
+      const late = await createUser('Late Verifier');
+      const created = await signedIn()
+        .post(invitationsPath)
+        .send({ email: late.email, role: 'member' })
+        .expect(201);
+      const invitationId = created.body.id as string;
+      await db
+        .update(users)
+        .set({ emailVerifiedAt: new Date() })
+        .where(eq(users.id, late.id));
+      await signedIn(late).get('/api/invitations').expect(200);
+      if (!app.getHttpServer().listening) await app.listen(0, '127.0.0.1');
+      const port = Number(new URL(await app.getUrl()).port);
+      const result = await connectSocket(port, {
+        cookie: late.cookie,
+        origin: 'http://localhost:3000',
+      });
+      if (!result.connected) throw new Error(result.error);
+      try {
+        await signedIn()
+          .delete(`${invitationsPath}/${invitationId}`)
+          .expect(204);
+        expect(await result.socket.waitFor('notification:changed')).toEqual({
+          kind: 'removed',
+          type: 'workspace_invitation',
+          notificationId: null,
+          invitationId,
+        });
+        await signedIn(late).get(path).expect(200, []);
+      } finally {
+        result.socket.close();
+      }
+    });
   });
 
   describe('the recipient, by id', () => {

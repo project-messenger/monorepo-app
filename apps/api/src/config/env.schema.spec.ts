@@ -14,6 +14,7 @@ describe('envSchema', () => {
       REDIS_HOST: '127.0.0.1',
       REDIS_PORT: 6379,
       REDIS_DB: 0,
+      REDIS_SOCKET_IO_KEY: 'socket.io',
       SMTP_HOST: '127.0.0.1',
       SMTP_PORT: 1025,
       SMTP_SECURE: false,
@@ -32,6 +33,12 @@ describe('envSchema', () => {
 
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.path).toEqual(['PORT']);
+  });
+
+  it('only enables the optional metrics listener on a valid port', () => {
+    expect(envSchema.parse({}).METRICS_PORT).toBeUndefined();
+    expect(envSchema.parse({ METRICS_PORT: '9091' }).METRICS_PORT).toBe(9091);
+    expect(envSchema.safeParse({ METRICS_PORT: '65536' }).success).toBe(false);
   });
 
   it('accepts CORS_ORIGIN as an origin', () => {
@@ -86,6 +93,7 @@ describe('envSchema', () => {
     'POSTGRES_USER',
     'POSTGRES_PASSWORD',
     'REDIS_HOST',
+    'REDIS_SOCKET_IO_KEY',
     'SMTP_HOST',
     'SMTP_USER',
     'SMTP_PASSWORD',

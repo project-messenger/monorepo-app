@@ -1,0 +1,40 @@
+# Only the shared Linux host supplies these mounts. Test stacks substitute fixtures.
+services:
+  node-exporter:
+    volumes:
+      - /:/host:ro,rslave
+    command:
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.vmstat
+      - --collector.diskstats
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-include=^/$$
+      - --collector.stat
+      - --collector.loadavg
+      - --collector.textfile
+      - --collector.textfile.directory=/textfile
+  cadvisor:
+    cgroup: host
+    volumes:
+      - /proc:/rootfs/proc:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/rootfs/var/lib/docker:ro
+      # Docker with the containerd snapshotter needs this socket. Keep it inaccessible by default.
+      - type: bind
+        source: ${CADVISOR_CONTAINERD_SOCKET:-/dev/null}
+        target: /run/containerd/containerd.sock
+        read_only: true
+        bind:
+          create_host_path: false
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=10s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --enable_metrics=cpu,memory,disk,diskIO,network

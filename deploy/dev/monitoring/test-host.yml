@@ -1,0 +1,6 @@
+# CI and developer machines do not expose host files or the Docker API to exporters.
+services:
+  node-exporter:
+    command: [--no-collector.netdev, --collector.textfile.directory=/textfile]
+  cadvisor:
+    command: [--housekeeping_interval=10s]

@@ -20,6 +20,12 @@ import {
 } from '../workspaces/workspace-locks.js';
 import { workspaceMembers } from '../workspaces/workspaces.table.js';
 import { ChannelsService } from './channels.service.js';
+import {
+  conversationLastReadSeqSubquery,
+  emptyReadState,
+  loadConversationReadStates,
+  type ConversationReadStateFields,
+} from './conversation-read.js';
 import type {
   CreateGroupRequest,
   Group,
@@ -130,7 +136,18 @@ export class GroupsService {
         tx,
         rows.map((row) => row.id),
       );
-      return rows.map((row) => toGroup(row, membersOf(members, row.id)));
+      const readStates = await loadConversationReadStates(
+        tx,
+        userId,
+        rows.map((row) => row.id),
+      );
+      return rows.map((row) =>
+        toGroup(
+          row,
+          membersOf(members, row.id),
+          readStates.get(row.id) ?? emptyReadState(),
+        ),
+      );
     }, SNAPSHOT);
   }
 
@@ -144,7 +161,11 @@ export class GroupsService {
       const row = await findGroupForMember(tx, userId, workspaceId, groupId);
       if (!row) throw groupNotFound();
       const members = await listGroupMembers(tx, [groupId]);
-      return toGroup(row, membersOf(members, groupId));
+      const readState =
+        (await loadConversationReadStates(tx, userId, [groupId])).get(
+          groupId,
+        ) ?? emptyReadState();
+      return toGroup(row, membersOf(members, groupId), readState);
     }, SNAPSHOT);
   }
 
@@ -207,7 +228,7 @@ export class GroupsService {
           joinedAt: member.createdAt.toISOString(),
         }))
         .sort(compareMembers);
-      return toGroup(row, members);
+      return toGroup(row, members, emptyReadState());
     });
     await Promise.all(
       participantIds.map((participantId) =>
@@ -234,7 +255,11 @@ export class GroupsService {
         .where(eq(conversations.id, groupId))
         .returning(groupColumns);
       const members = await listGroupMembers(tx, [groupId]);
-      return toGroup(row, membersOf(members, groupId));
+      const readState =
+        (await loadConversationReadStates(tx, userId, [groupId])).get(
+          groupId,
+        ) ?? emptyReadState();
+      return toGroup(row, membersOf(members, groupId), readState);
     });
   }
 
@@ -292,7 +317,11 @@ export class GroupsService {
         if (current.length >= GROUP_MAX_MEMBERS) throw groupMemberLimit();
         const [inserted] = await tx
           .insert(conversationMembers)
-          .values({ conversationId: groupId, userId: targetId })
+          .values({
+            conversationId: groupId,
+            userId: targetId,
+            lastReadSeq: conversationLastReadSeqSubquery(groupId),
+          })
           .returning({ createdAt: conversationMembers.createdAt });
         const systemMessage = await this.messages.addSystemMessage(
           tx,
@@ -630,7 +659,11 @@ function membersOf(
     .map(({ conversationId: _conversationId, ...member }) => member);
 }
 
-function toGroup(row: GroupRow, members: GroupMember[]): Group {
+function toGroup(
+  row: GroupRow,
+  members: GroupMember[],
+  readState: ConversationReadStateFields,
+): Group {
   if (row.ownerId === null) {
     throw new Error('Group row is missing its owner');
   }
@@ -641,6 +674,7 @@ function toGroup(row: GroupRow, members: GroupMember[]): Group {
     ownerId: row.ownerId,
     members,
     lastChangeSeq: row.lastSeq,
+    ...readState,
     lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };

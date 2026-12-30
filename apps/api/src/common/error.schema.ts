@@ -122,6 +122,28 @@ export const ErrorCodeSchema = z
     // 409 on manually linking a PR: it is already linked to this task
     // (ADR-0027).
     'github_pull_request_already_linked',
+    // 403 on editing or soft-deleting a message: only its author may do it
+    // (KAN-148, KAN-153).
+    'message_not_author',
+    // 409 on editing a message: it is deleted, system or integration; only a
+    // live user message can be edited (KAN-148).
+    'message_not_editable',
+    // 409 on soft-deleting a message: system and integration messages cannot
+    // be deleted through the API (KAN-153). Deleting an already deleted
+    // message by its author is an idempotent success.
+    'message_not_deletable',
+    // 409 on adding or removing a reaction: only a live user message can have
+    // reactions; system, integration and deleted messages cannot (KAN-151).
+    'message_not_reactable',
+    // 409 on listing, pinning or unpinning messages in a self chat: pins are
+    // supported in channels, DMs and groups only (KAN-152).
+    'pins_not_supported',
+    // 409 on pinning or unpinning a message: only a live user or integration
+    // message can be pinned; system and deleted messages cannot (KAN-152).
+    'message_not_pinnable',
+    // 409 on pinning: the conversation already has 100 pinned messages
+    // (KAN-152). Repeating a pin that already exists is an idempotent success.
+    'message_pin_limit',
   ])
   .meta({ id: 'ErrorCode' });
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

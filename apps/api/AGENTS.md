@@ -86,6 +86,13 @@ Read the relevant backend behavior before changing one of these areas:
 - [Rate limiting](./docs/domain-behavior.md#rate-limiting)
 - [GitHub integration](./docs/github.md)
 
+## Monitoring
+
+HTTP and incoming RealtimeGateway events are measured automatically (ADR-0032). Keep route templates,
+registered event names and bounded outcomes as labels. Never use raw URLs, payloads or IDs as labels.
+Use Nest Logger with a class context. Keep diagnostics static and safe even with a test logger.
+See [API diagnostics](./README.md#диагностика-api) for events without acknowledgements.
+
 ## Database
 
 Drizzle v1 RC (`1.0.0-rc.6`, pinned), `pg` driver, `@nestjs/drizzle`; conventions — [ADR-0012](../../docs/adr/0012-orm-drizzle.md).
@@ -95,7 +102,8 @@ The RC is newer than most training data: check the v1 docs (orm.drizzle.team) an
 - Tables: `src/<domain>/<domain>.table.ts`, explicit snake_case names; re-export each file from
   `src/database/schema.ts`, otherwise drizzle-kit doesn't see it.
 - Migrations: `db:generate` → read `migration.sql` → `db:migrate`; commit the whole folder, never edit it, never
-  `drizzle-kit push`. After merging main — `db:check`.
+  `drizzle-kit push`. Exception: a hand-written data backfill or trigger that `drizzle-kit` cannot generate, with a
+  comment in `migration.sql` explaining why; `db:check` still passes. After merging main — `db:check`.
 - Constraint violations — only `isUniqueViolation(err, constraint)` and `isForeignKeyViolation(err, constraint)` (`src/database/constraint-violation.ts`).
 - Deadlocks (`40P01`) — retry a transaction that can lock rows across workspaces or messages with
   `withDeadlockRetry()` (`src/database/deadlock-retry.ts`): a deadlock rolls the whole transaction back, so the

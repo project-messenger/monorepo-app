@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ConversationReadState } from './schemas/conversation.ts';
 import type { GithubPullRequestsUpdatedPayload } from './schemas/github.ts';
 import type {
   Message,
@@ -9,11 +10,16 @@ import type {
 } from './schemas/message.ts';
 import type { NotificationChanged } from './schemas/notification.ts';
 import type {
+  MessagePinnedPayload,
+  MessageUnpinnedPayload,
+} from './schemas/pin.ts';
+import type {
   BoardColumn,
   TaskCard,
   TaskDeletedPayload,
   TaskMoveResult,
 } from './schemas/task.ts';
+import type { ThreadStateUpdatedPayload } from './schemas/thread.ts';
 import type {
   TypingChangedPayload,
   TypingSetPayload,
@@ -69,10 +75,12 @@ export interface ClientToServerEvents {
     ack: (answer: SyncMessagesAck) => void,
   ) => void;
   /**
-   * Started or stopped typing in a conversation (KAN-142), fire-and-forget:
-   * no ack, accepted or rejected. Ephemeral: no database write, no counters,
-   * not in `message:sync`. The server checks access like `message:send` and
-   * sends `typing:changed` to the other sockets in the conversation room.
+   * Started or stopped typing in a conversation or in one of its threads
+   * (KAN-142, KAN-157), fire-and-forget: no ack, accepted or rejected.
+   * Ephemeral: no database write, no counters, not in `message:sync`. The
+   * server checks access like `message:send`, checks that `parentId` (when
+   * set) is a live root message of the conversation, and sends
+   * `typing:changed` to the other sockets in the conversation room.
    */
   'typing:set': (payload: TypingSetPayload) => void;
 }
@@ -89,8 +97,43 @@ export interface ServerToClientEvents {
    * `message:sync`. An older or repeated number is not a gap.
    */
   'message:new': (message: Message) => void;
-  /** A user started or stopped typing in a conversation (KAN-142). */
+  /**
+   * A message changed: edited or soft-deleted (KAN-148, KAN-153). The full
+   * current state is sent, with `editedAt` or `deletedAt` set and empty
+   * `text` for a deleted message. Sent after the HTTP mutation commits to the
+   * conversation room, including the author's other tabs.
+   */
+  'message:updated': (message: Message) => void;
+  /**
+   * A message was pinned in a conversation (KAN-152). Sent after the HTTP
+   * mutation commits to the conversation room, including the author's other
+   * tabs and other backend instances. Clients refetch the pinned list over
+   * HTTP; pin metadata is not part of `Message`.
+   */
+  'message:pinned': (payload: MessagePinnedPayload) => void;
+  /**
+   * A message was unpinned (KAN-152), including when soft deletion removed
+   * its pin. Clients refetch the pinned list over HTTP.
+   */
+  'message:unpinned': (payload: MessageUnpinnedPayload) => void;
+  /**
+   * A user started or stopped typing in a conversation's main feed
+   * (`parentId: null`) or in one thread (KAN-142, KAN-157).
+   */
   'typing:changed': (payload: TypingChangedPayload) => void;
+  /**
+   * The recipient's read state of a conversation changed (KAN-150). Sent
+   * only to the recipient's `user:<userId>` room, so every tab and every
+   * backend instance sees the same counters; it is never sent to the other
+   * participants.
+   */
+  'conversation:read_updated': (state: ConversationReadState) => void;
+  /**
+   * The current user's state of a thread changed (KAN-158): subscribed,
+   * unsubscribed, marked read, or its `unreadCount` changed because of a new
+   * or deleted reply. Sent only to the user's `user:<userId>` room.
+   */
+  'thread:state_updated': (payload: ThreadStateUpdatedPayload) => void;
   'notification:changed': (change: NotificationChanged) => void;
   /** A task was created in the project (KAN-121). */
   'task:created': (task: TaskCard) => void;

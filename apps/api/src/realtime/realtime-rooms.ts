@@ -1,15 +1,22 @@
 import type {
   BoardColumn,
+  ConversationReadState,
   GithubPullRequestsUpdatedPayload,
   Message,
+  MessagePinnedPayload,
+  MessageUnpinnedPayload,
   NotificationChanged,
   TaskCard,
   TaskDeletedPayload,
   TaskMoveResult,
+  ThreadState,
+  ThreadStateUpdatedPayload,
 } from '@app/shared';
-import { Injectable, Module } from '@nestjs/common';
+import { Injectable, Logger, Module } from '@nestjs/common';
 import { chatRoom, projectRoom, userRoom } from './rooms.js';
 import type { AppServer } from './socket.types.js';
+
+type ListedSocket = Awaited<ReturnType<AppServer['fetchSockets']>>[number];
 
 /**
  * Moves the sockets of a user into rooms and out of them, on every backend
@@ -26,6 +33,7 @@ import type { AppServer } from './socket.types.js';
  */
 @Injectable()
 export class RealtimeRooms {
+  private readonly logger = new Logger(RealtimeRooms.name);
   private server?: AppServer;
 
   /** Called by RealtimeGateway in `afterInit`. */
@@ -57,6 +65,51 @@ export class RealtimeRooms {
   }
 
   /**
+   * Sends `message:pinned` to every socket in the conversation room, here and
+   * on other instances (KAN-152). Clients refetch the pinned list over HTTP.
+   */
+  emitMessagePinned(payload: MessagePinnedPayload): void {
+    this.server
+      ?.to(chatRoom(payload.conversationId))
+      .emit('message:pinned', payload);
+  }
+
+  /**
+   * Sends `message:unpinned` to every socket in the conversation room, here
+   * and on other instances (KAN-152), including when soft deletion removed
+   * the pin.
+   */
+  emitMessageUnpinned(payload: MessageUnpinnedPayload): void {
+    this.server
+      ?.to(chatRoom(payload.conversationId))
+      .emit('message:unpinned', payload);
+  }
+
+  /**
+   * Sends the user's new read state of a conversation (KAN-150) only to
+   * their `user:<userId>` room: every tab and every instance, never to the
+   * other participants.
+   */
+  emitConversationReadUpdated(
+    userId: string,
+    state: ConversationReadState,
+  ): void {
+    this.server?.to(userRoom(userId)).emit('conversation:read_updated', state);
+  }
+
+  /**
+   * Sends the user's new state of a thread (KAN-158) only to their
+   * `user:<userId>` room: every tab and every instance, never to the other
+   * participants. There is no thread room (ADR-0011, ADR-0031).
+   */
+  emitThreadStateUpdated(
+    userId: string,
+    payload: ThreadStateUpdatedPayload,
+  ): void {
+    this.server?.to(userRoom(userId)).emit('thread:state_updated', payload);
+  }
+
+  /**
    * Takes every socket out of a room, here and on other instances. Used when
    * a project is deleted (KAN-121).
    */
@@ -68,12 +121,181 @@ export class RealtimeRooms {
 
   /**
    * Sends `message:new` to every socket in the conversation's room, here and
-   * on other instances. System messages have no sending socket to exclude, so
-   * services broadcast them with this after the commit (KAN-106).
+   * on other instances. System and integration messages have no sending socket
+   * to exclude, so their services call this with only the id and message
+   * (KAN-106). A user send passes the sending socket id to exclude it (it got
+   * the ack), the owner's id for a self chat, and — when a retry returns a
+   * root with thread subscribers — the subscribers' thread states, so each
+   * recipient gets its own `threadSubscribed` and `threadUnreadCount`
+   * (KAN-158). The message itself, including reactions with their user ids, is
+   * identical for every recipient (KAN-170).
    */
-  emitNewMessage(conversationId: string, message: Message): void {
+  emitNewMessage(
+    conversationId: string,
+    message: Message,
+    options: {
+      selfUserId?: string;
+      excludeSocketId?: string;
+      threadStatesByUser?: ReadonlyMap<string, ThreadState>;
+    } = {},
+  ): void {
     if (!this.server) return;
-    this.server.to(chatRoom(conversationId)).emit('message:new', message);
+    const rooms = [chatRoom(conversationId)];
+    if (options.selfUserId !== undefined)
+      rooms.push(userRoom(options.selfUserId));
+    const hasThreadStates =
+      options.threadStatesByUser !== undefined &&
+      options.threadStatesByUser.size > 0;
+    if (hasThreadStates) {
+      void this.emitPersonalizedMessage(
+        this.server,
+        'message:new',
+        rooms,
+        message,
+        options.threadStatesByUser,
+        options.excludeSocketId,
+      );
+      return;
+    }
+    const target = this.server.to(rooms);
+    const delivery =
+      options.excludeSocketId === undefined
+        ? target
+        : target.except(options.excludeSocketId);
+    delivery.emit('message:new', message);
+  }
+
+  /**
+   * Sends `message:updated` after an HTTP edit, soft delete or reaction
+   * change commits (KAN-148, KAN-153, KAN-151). Goes to every socket in the
+   * conversation room, including the author's other tabs. A self chat also
+   * sends to the owner's user room, like `message:new`, in case its room
+   * subscription was lost.
+   *
+   * Reactions carry only user ids and are the same for every recipient
+   * (KAN-170), so they no longer cause per-socket delivery. A root still
+   * carries viewer-dependent `threadSubscribed`/`threadUnreadCount` (KAN-158):
+   * when it has subscribers, services pass their states and RealtimeRooms
+   * delivers each socket its own `Message`; `fetchSockets()` finds sockets on
+   * every instance through the Redis adapter and returns their plain
+   * `data.userId`. Without subscribers there is nothing personal, so the plain
+   * room broadcast stays.
+   */
+  emitUpdatedMessage(
+    message: Message,
+    selfUserId?: string,
+    threadStatesByUser?: ReadonlyMap<string, ThreadState>,
+  ): void {
+    if (!this.server) return;
+    const rooms = [chatRoom(message.conversationId)];
+    if (selfUserId !== undefined) rooms.push(userRoom(selfUserId));
+    const hasThreadStates =
+      threadStatesByUser !== undefined && threadStatesByUser.size > 0;
+    if (!hasThreadStates) {
+      this.server.to(rooms).emit('message:updated', message);
+      return;
+    }
+    void this.emitPersonalizedMessage(
+      this.server,
+      'message:updated',
+      rooms,
+      message,
+      threadStatesByUser,
+    );
+  }
+
+  private async emitPersonalizedMessage(
+    server: AppServer,
+    event: 'message:new' | 'message:updated',
+    rooms: readonly string[],
+    message: Message,
+    threadStatesByUser: ReadonlyMap<string, ThreadState> | undefined,
+    excludeSocketId?: string,
+  ): Promise<void> {
+    const delivered = new Set<string>();
+    // Local sockets do not need the Redis adapter: deliver to them first, so
+    // a slow or failed inter-server lookup neither holds them up nor drops
+    // their events. Then fetch again across instances; already delivered
+    // local sockets are skipped by id.
+    try {
+      const localTarget = server.local.in([...rooms]);
+      const localSockets = await (
+        excludeSocketId === undefined
+          ? localTarget
+          : localTarget.except(excludeSocketId)
+      ).fetchSockets();
+      this.emitPersonalizedTo(
+        event,
+        localSockets,
+        delivered,
+        message,
+        threadStatesByUser,
+      );
+    } catch (err) {
+      this.logPersonalizedFailure(event, 'local', err);
+    }
+    try {
+      const target = server.in([...rooms]);
+      const sockets = await (
+        excludeSocketId === undefined ? target : target.except(excludeSocketId)
+      ).fetchSockets();
+      this.emitPersonalizedTo(
+        event,
+        sockets,
+        delivered,
+        message,
+        threadStatesByUser,
+      );
+    } catch (err) {
+      this.logPersonalizedFailure(event, 'remote', err);
+    }
+  }
+
+  private emitPersonalizedTo(
+    event: 'message:new' | 'message:updated',
+    sockets: readonly ListedSocket[],
+    delivered: Set<string>,
+    message: Message,
+    threadStatesByUser: ReadonlyMap<string, ThreadState> | undefined,
+  ): void {
+    const byViewer = new Map<string, Message>();
+    for (const socket of sockets) {
+      if (delivered.has(socket.id)) continue;
+      delivered.add(socket.id);
+      const viewerId = socket.data.userId;
+      let personalized = byViewer.get(viewerId);
+      if (personalized === undefined) {
+        const thread = threadStatesByUser?.get(viewerId);
+        personalized = {
+          ...message,
+          ...(threadStatesByUser === undefined
+            ? {}
+            : {
+                threadSubscribed: thread?.subscribed ?? false,
+                threadUnreadCount: thread?.unreadCount ?? 0,
+              }),
+        };
+        byViewer.set(viewerId, personalized);
+      }
+      if (event === 'message:new') {
+        socket.emit('message:new', personalized);
+      } else {
+        socket.emit('message:updated', personalized);
+      }
+    }
+  }
+
+  private logPersonalizedFailure(
+    event: 'message:new' | 'message:updated',
+    scope: 'local' | 'remote',
+    err: unknown,
+  ): void {
+    // The mutation is already committed; a failed delivery is recovered by
+    // `message:sync` on reconnect, so never turn it into an unhandled
+    // rejection or fail the HTTP response.
+    this.logger.warn(
+      `${event} ${scope} delivery failed: ${err instanceof Error ? err.name : 'unknown'}`,
+    );
   }
 
   /** Board and task events of a project go to `project:<projectId>`. */

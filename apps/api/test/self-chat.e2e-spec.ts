@@ -62,6 +62,8 @@ interface MessageBody {
   userId: string;
   text: string;
   savedFrom: { conversationId: string; messageId: string } | null;
+  editedAt: string | null;
+  deletedAt: string | null;
 }
 
 interface SavedFrom {
@@ -625,6 +627,108 @@ describe('Self chat (e2e, PostgreSQL, Redis)', () => {
         hasMore: false,
         lastChangeSeq: copy.changeSeq,
       });
+    });
+
+    it('keeps the copy and clears the link when the source message is soft-deleted', async () => {
+      const dm = await openDm(bob, ann);
+      const bobTab = await socketOf(bob, second);
+      const original = await sent(bobTab, dm.id, 'Original text');
+      const self = await openSelf(ann);
+      const annTab = await socketOf(ann);
+      const copy = await sent(annTab, self.id, 'Ignored client copy', {
+        conversationId: dm.id,
+        messageId: original.id,
+      });
+
+      const deleted = await http(bob)
+        .delete(`/api/conversations/${dm.id}/messages/${original.id}`)
+        .expect(200);
+      expect(deleted.body).toMatchObject({
+        id: original.id,
+        text: '',
+        deletedAt: expect.any(String),
+      });
+
+      const history = await http(ann)
+        .get(`/api/conversations/${self.id}/messages`)
+        .expect(200);
+      const [cleared] = history.body.messages as MessageBody[];
+      expect(cleared).toMatchObject({
+        id: copy.id,
+        text: 'Original text',
+        savedFrom: null,
+        editedAt: null,
+        deletedAt: null,
+      });
+      expect(BigInt(cleared.changeSeq)).toBeGreaterThan(BigInt(copy.changeSeq));
+      expect(
+        await annTab.emitWithAck('message:sync', {
+          conversationId: self.id,
+          afterChangeSeq: copy.changeSeq,
+        }),
+      ).toEqual({
+        ok: true,
+        messages: [cleared],
+        hasMore: false,
+        lastChangeSeq: cleared.changeSeq,
+      });
+      // A new copy from the deleted source is refused.
+      expect(
+        await send(annTab, self.id, 'Ignored client copy', {
+          conversationId: dm.id,
+          messageId: original.id,
+        }),
+      ).toEqual({ ok: false, error: 'not_found' });
+    });
+
+    it('does not copy a source that is soft-deleted concurrently', async () => {
+      const group = await createGroup(owner, [ann.id]);
+      const ownerTab = await socketOf(owner);
+      const original = await sent(ownerTab, group.id, 'Source');
+      const self = await openSelf(ann);
+      const annTab = await socketOf(ann);
+
+      let sourceLocked!: (pid: number) => void;
+      let allowDelete!: () => void;
+      const locked = new Promise<number>((resolve) => {
+        sourceLocked = resolve;
+      });
+      const mayDelete = new Promise<void>((resolve) => {
+        allowDelete = resolve;
+      });
+      const deleting = db.transaction(async (tx) => {
+        const rows = (await tx.execute(
+          sql`select pg_backend_pid() as pid`,
+          'objects',
+        )) as { pid: number }[];
+        await tx
+          .update(messages)
+          .set({ text: '', deletedAt: sql`clock_timestamp()` })
+          .where(eq(messages.id, original.id));
+        sourceLocked(rows[0].pid);
+        await mayDelete;
+      });
+      const pid = await locked;
+
+      const sending = annTab.emitWithAck('message:send', {
+        conversationId: self.id,
+        clientId: randomUUID(),
+        text: 'Ignored client copy',
+        savedFrom: { conversationId: group.id, messageId: original.id },
+      });
+      try {
+        // FOR SHARE makes the copy wait for the soft delete to finish.
+        await waitForBlockedBy(pid);
+      } finally {
+        allowDelete();
+      }
+      const [ack] = await Promise.all([sending, deleting]);
+      expect(ack).toEqual({ ok: false, error: 'not_found' });
+      const copies = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.conversationId, self.id));
+      expect(copies).toEqual([]);
     });
 
     it('waits for a concurrent source deletion instead of deadlocking', async () => {

@@ -1,3 +1,4 @@
+import { MetricsService } from '../monitoring/metrics.service.js';
 import type { MockInstance } from 'vitest';
 import { Logger } from '@nestjs/common';
 import type { WsAuthenticator } from '@nestjs/authentication';
@@ -15,6 +16,7 @@ import {
   RealtimeGateway,
   RETRY_CHECK_MS,
 } from './realtime.gateway.js';
+import { MAX_TYPING_BUCKETS_PER_SOCKET } from './socket-rate-limit.js';
 import type { AppServer, AppSocket } from './socket.types.js';
 
 // socket.io, the package and the database are fakes: a real handshake,
@@ -36,25 +38,40 @@ describe('RealtimeGateway', () => {
   let attach: MockInstance<RealtimeRooms['attach']>;
   let endings: SessionEndings;
   let gateway: RealtimeGateway;
+  let metrics: MetricsService;
   let server: ReturnType<typeof fakeServer>;
   let warn: ReturnType<typeof vi.spyOn<Logger, 'warn'>>;
+
+  type FakeMiddleware = (
+    event: [string, ...unknown[]],
+    next: (err?: Error) => void,
+  ) => void;
 
   function fakeServer() {
     const disconnectSockets = vi.fn();
     const disconnectLocalSockets = vi.fn();
+    const broadcast = {
+      disconnectSockets,
+      emit: vi.fn(),
+      except: vi.fn(),
+      fetchSockets: vi.fn(() => Promise.resolve([])),
+    };
+    broadcast.except.mockImplementation(() => broadcast);
     const fake = {
       middleware: undefined as
         ((socket: AppSocket, next: (err?: Error) => void) => void) | undefined,
       use: vi.fn((fn: typeof fake.middleware) => {
         fake.middleware = fn;
       }),
-      in: vi.fn(() => ({ disconnectSockets })),
+      in: vi.fn(() => broadcast),
+      to: vi.fn(() => broadcast),
       /** This instance only, without Redis. */
       local: {
         in: vi.fn(() => ({ disconnectSockets: disconnectLocalSockets })),
       },
       disconnectSockets,
       disconnectLocalSockets,
+      broadcast,
     };
     return fake;
   }
@@ -71,11 +88,45 @@ describe('RealtimeGateway', () => {
       disconnect: vi.fn(() => {
         socket.connected = false;
       }),
+      use: vi.fn((_fn: FakeMiddleware) => undefined),
       /** `socket.to(room).emit()`: everyone in the room except this socket. */
       to: vi.fn(() => ({ emit })),
       emit,
     };
     return socket;
+  }
+
+  function runMiddleware(
+    socket: ReturnType<typeof fakeSocket>,
+    event: [string, ...unknown[]],
+  ) {
+    const middleware = socket.use.mock.calls[0]?.[0];
+    if (!middleware) throw new Error('No socket middleware installed');
+    const next = vi.fn<(err?: Error) => void>();
+    middleware(event, next);
+    return next;
+  }
+
+  async function deliverMessage(
+    socket: ReturnType<typeof fakeSocket>,
+    payload: unknown,
+  ) {
+    const ack = vi.fn<(answer: unknown) => void>();
+    const next = runMiddleware(socket, ['message:send', payload, ack]);
+    if (next.mock.calls.length > 0) {
+      return gateway.sendMessage(socket as unknown as AppSocket, payload);
+    }
+    return ack.mock.calls[0]?.[0];
+  }
+
+  async function deliverTyping(
+    socket: ReturnType<typeof fakeSocket>,
+    payload: unknown,
+  ): Promise<void> {
+    const next = runMiddleware(socket, ['typing:set', payload]);
+    if (next.mock.calls.length > 0) {
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+    }
   }
 
   /** A session that runs out (idle timeout) `ms` from now. */
@@ -100,6 +151,7 @@ describe('RealtimeGateway', () => {
     leaveChannelRooms.mockResolvedValue(undefined);
     endings = new SessionEndings();
     rooms = new RealtimeRooms();
+    metrics = new MetricsService();
     attach = vi.spyOn(rooms, 'attach');
     gateway = new RealtimeGateway(
       { authenticateConnection } as unknown as WsAuthenticator,
@@ -113,6 +165,7 @@ describe('RealtimeGateway', () => {
       { accessibleIds } as unknown as ConversationsService,
       { leaveChannelRooms } as unknown as ChannelsService,
       { sendWithKind, sync, checkTypingAccess } as unknown as MessagesService,
+      metrics,
     );
     server = fakeServer();
     gateway.afterInit(server as unknown as AppServer);
@@ -478,6 +531,8 @@ describe('RealtimeGateway', () => {
       userId: 'user-1',
       kind: 'user',
       savedFrom: null,
+      editedAt: null,
+      deletedAt: null,
       parentId: null,
       replyCount: 0,
       lastReplyAt: null,
@@ -508,11 +563,15 @@ describe('RealtimeGateway', () => {
       expect(ack).toEqual({ ok: true, message });
       expect(sendWithKind).toHaveBeenCalledWith('user-1', payload);
       expect(sendWithKind).toHaveBeenCalledTimes(1);
-      expect(socket.to).toHaveBeenCalledWith([
+      expect(server.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
         'user:user-1',
       ]);
-      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith(
+        'message:new',
+        message,
+      );
     });
 
     it('sends a reply in the same conversation room with its parentId', async () => {
@@ -532,10 +591,11 @@ describe('RealtimeGateway', () => {
 
       expect(ack).toEqual({ ok: true, message: reply });
       expect(sendWithKind).toHaveBeenCalledWith('user-1', replyPayload);
-      expect(socket.to).toHaveBeenCalledWith([
+      expect(server.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
       ]);
-      expect(socket.emit).toHaveBeenCalledWith('message:new', reply);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith('message:new', reply);
     });
 
     it('sends a message of another conversation kind only to the conversation room', async () => {
@@ -552,10 +612,14 @@ describe('RealtimeGateway', () => {
       );
 
       expect(ack).toEqual({ ok: true, message });
-      expect(socket.to).toHaveBeenCalledWith([
+      expect(server.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
       ]);
-      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith(
+        'message:new',
+        message,
+      );
     });
 
     it('uses the conversation room alone when the kind could not be read', async () => {
@@ -572,10 +636,52 @@ describe('RealtimeGateway', () => {
       );
 
       expect(ack).toEqual({ ok: true, message });
-      expect(socket.to).toHaveBeenCalledWith([
+      expect(server.to).toHaveBeenCalledWith([
         `chat:${payload.conversationId}`,
       ]);
-      expect(socket.emit).toHaveBeenCalledWith('message:new', message);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith(
+        'message:new',
+        message,
+      );
+    });
+
+    it('broadcasts a retried message with reaction userIds without per-recipient reaction data', async () => {
+      const socket = await connected();
+      const retried = {
+        ...message,
+        reactions: [{ emoji: '👍', userIds: ['user-2'] }],
+      };
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message: retried,
+        conversationKind: 'dm',
+      });
+      const emitNewMessage = vi.spyOn(rooms, 'emitNewMessage');
+
+      const ack = await gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+
+      expect(ack).toEqual({ ok: true, message: retried });
+      expect(emitNewMessage).toHaveBeenCalledWith(
+        retried.conversationId,
+        retried,
+        {
+          selfUserId: undefined,
+          excludeSocketId: socket.id,
+          threadStatesByUser: undefined,
+        },
+      );
+      expect(server.to).toHaveBeenCalledWith([
+        `chat:${retried.conversationId}`,
+      ]);
+      expect(server.broadcast.except).toHaveBeenCalledWith(socket.id);
+      expect(server.broadcast.emit).toHaveBeenCalledWith(
+        'message:new',
+        retried,
+      );
     });
 
     it('refuses a payload that does not match the schema', async () => {
@@ -644,6 +750,237 @@ describe('RealtimeGateway', () => {
       await connecting;
       expect(await sending).toEqual({ ok: true, message });
     });
+
+    it('answers unavailable when the socket disconnects while waiting for readiness', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const sending = gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      socket.connected = false;
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      answer([payload.conversationId]);
+      await connecting;
+
+      expect(await sending).toEqual({ ok: false, error: 'unavailable' });
+      expect(sendWithKind).not.toHaveBeenCalled();
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+      };
+      expect(limits.messageLimits.size).toBe(0);
+    });
+
+    it('answers unavailable when the module is destroyed while waiting for readiness', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const sending = gateway.sendMessage(
+        socket as unknown as AppSocket,
+        payload,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      gateway.onModuleDestroy();
+      answer([payload.conversationId]);
+      await connecting;
+
+      expect(await sending).toEqual({ ok: false, error: 'unavailable' });
+      expect(sendWithKind).not.toHaveBeenCalled();
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+      };
+      expect(limits.messageLimits.size).toBe(0);
+    });
+
+    it('limits message:send to a burst of 10 per socket, then one per second in the event middleware', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+
+      for (let i = 0; i < 10; i += 1) {
+        expect(await deliverMessage(socket, payload)).toEqual({
+          ok: true,
+          message,
+        });
+      }
+      expect(sendWithKind).toHaveBeenCalledTimes(10);
+
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: false,
+        error: 'rate_limited',
+        retryAfterMs: 1_000,
+      });
+      expect(sendWithKind).toHaveBeenCalledTimes(10);
+      expect(await metrics.registry.metrics()).toContain(
+        'websocket_events_total{event="message:send",result="rejected"} 1',
+      );
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: true,
+        message,
+      });
+      expect(sendWithKind).toHaveBeenCalledTimes(11);
+    });
+
+    it('does not spend the message limit on an invalid payload or another socket', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      for (let i = 0; i < 11; i += 1) {
+        expect(
+          await deliverMessage(socket, {
+            ...payload,
+            text: '   ',
+          }),
+        ).toEqual({ ok: false, error: 'invalid_payload' });
+      }
+      expect(sendWithKind).not.toHaveBeenCalled();
+
+      for (let i = 0; i < 10; i += 1) {
+        await deliverMessage(socket, payload);
+      }
+      expect(
+        await deliverMessage(socket, {
+          ...payload,
+          text: '   ',
+        }),
+      ).toEqual({ ok: false, error: 'invalid_payload' });
+
+      const other = fakeSocket();
+      other.id = 'socket-2';
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      await gateway.handleConnection(other as unknown as AppSocket);
+      expect(await deliverMessage(other, payload)).toEqual({
+        ok: true,
+        message,
+      });
+      expect(sendWithKind).toHaveBeenCalledTimes(11);
+    });
+
+    it('drops the message limit when the socket disconnects', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      for (let i = 0; i < 10; i += 1) {
+        await deliverMessage(socket, payload);
+      }
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: false,
+        error: 'rate_limited',
+        retryAfterMs: 1_000,
+      });
+
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+      };
+      expect(limits.messageLimits.size).toBe(0);
+
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: true,
+        message,
+      });
+    });
+
+    it('does not create buckets for events of a disconnected socket', async () => {
+      const socket = await connected();
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      socket.connected = false;
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+        typingLimits: Map<string, unknown>;
+      };
+
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: false,
+        error: 'unavailable',
+      });
+      await deliverTyping(socket, {
+        conversationId: payload.conversationId,
+        isTyping: true,
+      });
+
+      expect(limits.messageLimits.size).toBe(0);
+      expect(limits.typingLimits.size).toBe(0);
+      expect(sendWithKind).not.toHaveBeenCalled();
+      expect(checkTypingAccess).not.toHaveBeenCalled();
+      expect(await metrics.registry.metrics()).toContain(
+        'websocket_events_total{event="message:send",result="error"} 1',
+      );
+    });
+
+    it('clears message limits and refuses sends when the module is destroyed', async () => {
+      const socket = await connected();
+      sendWithKind.mockResolvedValue({
+        ok: true,
+        message,
+        conversationKind: 'dm',
+      });
+      for (let i = 0; i < 10; i += 1) {
+        await deliverMessage(socket, payload);
+      }
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: false,
+        error: 'rate_limited',
+        retryAfterMs: 1_000,
+      });
+
+      gateway.onModuleDestroy();
+      const limits = gateway as unknown as {
+        messageLimits: Map<string, unknown>;
+      };
+      expect(limits.messageLimits.size).toBe(0);
+
+      expect(await deliverMessage(socket, payload)).toEqual({
+        ok: false,
+        error: 'unavailable',
+      });
+      expect(
+        await gateway.sendMessage(socket as unknown as AppSocket, payload),
+      ).toEqual({ ok: false, error: 'unavailable' });
+      expect(sendWithKind).toHaveBeenCalledTimes(10);
+      expect(limits.messageLimits.size).toBe(0);
+    });
   });
 
   describe('typing:set', () => {
@@ -668,12 +1005,37 @@ describe('RealtimeGateway', () => {
       expect(checkTypingAccess).toHaveBeenCalledWith(
         'user-1',
         payload.conversationId,
+        null,
       );
       expect(socket.to).toHaveBeenCalledWith(`chat:${payload.conversationId}`);
       expect(socket.emit).toHaveBeenCalledWith('typing:changed', {
         conversationId: payload.conversationId,
         userId: 'user-1',
         isTyping: true,
+        parentId: null,
+      });
+    });
+
+    it('broadcasts thread typing with the root id and treats omitted parentId as the main feed', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const rootId = '42';
+
+      await gateway.setTyping(socket as unknown as AppSocket, {
+        ...payload,
+        parentId: rootId,
+      });
+
+      expect(checkTypingAccess).toHaveBeenCalledWith(
+        'user-1',
+        payload.conversationId,
+        rootId,
+      );
+      expect(socket.emit).toHaveBeenCalledWith('typing:changed', {
+        conversationId: payload.conversationId,
+        userId: 'user-1',
+        isTyping: true,
+        parentId: rootId,
       });
     });
 
@@ -684,22 +1046,26 @@ describe('RealtimeGateway', () => {
       await gateway.setTyping(socket as unknown as AppSocket, {
         ...payload,
         isTyping: false,
+        parentId: null,
       });
 
       expect(socket.emit).toHaveBeenCalledWith('typing:changed', {
-        ...payload,
-        isTyping: false,
+        conversationId: payload.conversationId,
         userId: 'user-1',
+        isTyping: false,
+        parentId: null,
       });
     });
 
     it('ignores a payload that does not match the schema', async () => {
       const socket = await connected();
 
-      await gateway.setTyping(socket as unknown as AppSocket, {
-        ...payload,
-        isTyping: 'yes',
-      });
+      for (const invalid of [
+        { ...payload, isTyping: 'yes' },
+        { ...payload, parentId: '0' },
+      ]) {
+        await gateway.setTyping(socket as unknown as AppSocket, invalid);
+      }
 
       expect(checkTypingAccess).not.toHaveBeenCalled();
       expect(socket.to).not.toHaveBeenCalled();
@@ -763,6 +1129,305 @@ describe('RealtimeGateway', () => {
       await connecting;
       await setting;
       expect(checkTypingAccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('caps typing buckets per socket and drops new conversations beyond it', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const conversationId = (index: number) =>
+        `6f1c1c3e-0000-4000-8000-${String(index).padStart(12, '0')}`;
+
+      for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
+        await deliverTyping(socket, {
+          ...payload,
+          conversationId: conversationId(i),
+        });
+      }
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET,
+      );
+
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET,
+      );
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, Map<string, unknown>>;
+      };
+      expect(limits.typingLimits.get(socket.id)?.size).toBe(
+        MAX_TYPING_BUCKETS_PER_SOCKET,
+      );
+
+      // Existing conversations keep their own limits.
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 1,
+      );
+    });
+
+    it('evicts fully refilled typing buckets to admit new conversations', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const conversationId = (index: number) =>
+        `6f1c1c3e-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, Map<string, unknown>>;
+      };
+
+      for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
+        await deliverTyping(socket, {
+          ...payload,
+          conversationId: conversationId(i),
+        });
+      }
+
+      // Active buckets still have tokens to refill: the cap keeps blocking.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET,
+      );
+
+      // Once the old buckets are full again, they can be dropped for a new one.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 1,
+      );
+      expect(limits.typingLimits.get(socket.id)?.size).toBe(1);
+      expect(
+        limits.typingLimits
+          .get(socket.id)
+          ?.has(conversationId(MAX_TYPING_BUCKETS_PER_SOCKET)),
+      ).toBe(true);
+    });
+
+    it('keeps evicted typing limits on monotonic time after a system clock rollback', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const conversationId = (index: number) =>
+        `6f1c1c3e-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, Map<string, unknown>>;
+      };
+
+      for (let i = 0; i < MAX_TYPING_BUCKETS_PER_SOCKET; i += 1) {
+        await deliverTyping(socket, {
+          ...payload,
+          conversationId: conversationId(i),
+        });
+      }
+      await vi.advanceTimersByTimeAsync(2_000);
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(MAX_TYPING_BUCKETS_PER_SOCKET),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 1,
+      );
+      expect(limits.typingLimits.get(socket.id)?.size).toBe(1);
+
+      // The map now holds only the new conversation. Roll the system clock
+      // back before recreating an evicted conversation: it gets its normal
+      // two-event burst, but no credit from the clock change.
+      vi.setSystemTime(now);
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 3,
+      );
+
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 3,
+      );
+
+      // Jumping the wall clock forward does not refill the monotonic bucket.
+      vi.setSystemTime(new Date(now.getTime() + 10_000));
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 3,
+      );
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: conversationId(0),
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(
+        MAX_TYPING_BUCKETS_PER_SOCKET + 4,
+      );
+    });
+
+    it('does not create typing buckets when the socket disconnects while waiting for readiness', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      checkTypingAccess.mockResolvedValue(true);
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const setting = deliverTyping(socket, payload);
+      await vi.advanceTimersByTimeAsync(0);
+      socket.connected = false;
+      gateway.handleDisconnect(socket as unknown as AppSocket);
+      answer([payload.conversationId]);
+      await connecting;
+      await setting;
+
+      expect(checkTypingAccess).not.toHaveBeenCalled();
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, unknown>;
+      };
+      expect(limits.typingLimits.size).toBe(0);
+    });
+
+    it('does not create typing buckets when the module is destroyed while waiting for readiness', async () => {
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      let answer!: (ids: string[]) => void;
+      accessibleIds.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      checkTypingAccess.mockResolvedValue(true);
+      const socket = fakeSocket();
+      const connecting = gateway.handleConnection(
+        socket as unknown as AppSocket,
+      );
+
+      const setting = deliverTyping(socket, payload);
+      await vi.advanceTimersByTimeAsync(0);
+      gateway.onModuleDestroy();
+      answer([payload.conversationId]);
+      await connecting;
+      await setting;
+
+      expect(checkTypingAccess).not.toHaveBeenCalled();
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, unknown>;
+      };
+      expect(limits.typingLimits.size).toBe(0);
+    });
+
+    it('clears typing limits and stops handling typing:set when the module is destroyed', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      await deliverTyping(socket, payload);
+      const limits = gateway as unknown as {
+        typingLimits: Map<string, Map<string, unknown>>;
+      };
+      expect(limits.typingLimits.get(socket.id)?.size).toBe(1);
+
+      gateway.onModuleDestroy();
+      expect(limits.typingLimits.size).toBe(0);
+      const next = runMiddleware(socket, ['typing:set', payload]);
+      expect(next).not.toHaveBeenCalled();
+
+      await gateway.setTyping(socket as unknown as AppSocket, payload);
+      expect(checkTypingAccess).toHaveBeenCalledTimes(1);
+      expect(socket.to).toHaveBeenCalledTimes(1);
+      expect(limits.typingLimits.size).toBe(0);
+      expect(await metrics.registry.metrics()).toContain(
+        'websocket_events_total{event="typing:set",result="rejected"} 1',
+      );
+    });
+
+    it('silently drops typing:set beyond a burst of 2 per socket and conversation', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+
+      expect(checkTypingAccess).toHaveBeenCalledTimes(2);
+      expect(socket.to).toHaveBeenCalledTimes(2);
+      expect(socket.emit).toHaveBeenCalledTimes(2);
+      expect(await metrics.registry.metrics()).toContain(
+        'websocket_events_total{event="typing:set",result="rejected"} 1',
+      );
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      await deliverTyping(socket, payload);
+
+      expect(checkTypingAccess).toHaveBeenCalledTimes(3);
+      expect(socket.to).toHaveBeenCalledTimes(3);
+      expect(socket.emit).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps typing limits separate per conversation and per socket', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+      const otherConversation = '3c1d0a4f-7b63-4b9f-8a54-3d2c1a9e8e22';
+
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, {
+        ...payload,
+        conversationId: otherConversation,
+      });
+      expect(checkTypingAccess).toHaveBeenCalledTimes(3);
+
+      const other = fakeSocket();
+      other.id = 'socket-2';
+      getSession.mockResolvedValue(sessionEndingIn(HOUR));
+      await gateway.handleConnection(other as unknown as AppSocket);
+      await deliverTyping(other, payload);
+      expect(checkTypingAccess).toHaveBeenCalledTimes(4);
+    });
+
+    it('does not spend typing tokens on an invalid payload', async () => {
+      const socket = await connected();
+      checkTypingAccess.mockResolvedValue(true);
+
+      for (let i = 0; i < 5; i += 1) {
+        await deliverTyping(socket, {
+          ...payload,
+          isTyping: 'yes',
+        });
+      }
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+      await deliverTyping(socket, payload);
+
+      expect(checkTypingAccess).toHaveBeenCalledTimes(2);
+      expect(socket.to).toHaveBeenCalledTimes(2);
     });
   });
 

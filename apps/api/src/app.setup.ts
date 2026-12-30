@@ -1,3 +1,8 @@
+import { MetricsService } from './monitoring/metrics.service.js';
+import {
+  monitorHttp,
+  HttpMonitoringInterceptor,
+} from './monitoring/http-monitoring.js';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NextFunction, Request, Response } from 'express';
@@ -83,6 +88,9 @@ export function setupApp(app: INestApplication): void {
     .getInstance();
   expressApp.set('trust proxy', trustProxy);
 
+  app.use(monitorHttp(app.get(MetricsService), trustProxy));
+  app.useGlobalInterceptors(new HttpMonitoringInterceptor());
+
   // An array (not a string) makes the server answer only to a matching Origin;
   // other origins get no Access-Control-Allow-Origin header. `credentials` lets
   // the frontend (another origin: :3000 → :3001) send and receive the session
@@ -93,7 +101,7 @@ export function setupApp(app: INestApplication): void {
   app.enableCors({
     origin: [frontendOrigin],
     credentials: true,
-    exposedHeaders: [...RATE_LIMIT_EXPOSED_HEADERS],
+    exposedHeaders: [...RATE_LIMIT_EXPOSED_HEADERS, 'X-Request-ID'],
   });
 
   // CSRF: CORS alone does not stop a foreign site — the browser still sends its
@@ -157,6 +165,7 @@ export async function connectWebSockets(app: INestApplication): Promise<void> {
     host: config.get('REDIS_HOST', { infer: true }),
     port: config.get('REDIS_PORT', { infer: true }),
     db: config.get('REDIS_DB', { infer: true }),
+    key: config.get('REDIS_SOCKET_IO_KEY', { infer: true }),
   });
   await adapter.connectToRedis();
   app.useWebSocketAdapter(adapter);

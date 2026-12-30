@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-import { ApiError, useWorkspacesControllerFindMine } from "@/shared/api";
+import { useWorkspacesControllerFindMine } from "@/shared/api";
 import { Typography } from "@/shared/ui/typography";
 
 import { PAGE_TITLE } from "../config/page-title";
@@ -10,9 +10,10 @@ import { DIRECT_MESSAGE_UNAVAILABLE_MESSAGE } from "../model/errors/error-messag
 import { useDirectMessage } from "../model/queries/use-direct-message";
 import { DirectMessageHeader } from "./header/direct-message-header";
 import { DirectMessageBody } from "./body/direct-message-body";
-import { DirectMessagePanel } from "./body/direct-message-panel";
+import { DirectMessageConversation } from "./direct-message-conversation";
 import { DirectMessageQueryError } from "./errors/direct-message-query-error";
 import { useAvailableHeight } from "../model/layout/use-available-height";
+import { isConversationAccessError } from "@/entities/conversation";
 
 type DirectMessageContentProps = {
   workspaceId: string;
@@ -26,10 +27,7 @@ function DirectMessageContent(props: DirectMessageContentProps) {
   const conversationQuery = useDirectMessage(workspaceId, conversationId);
   const conversation = conversationQuery.data;
 
-  const hasAccessError =
-    conversationQuery.error instanceof ApiError &&
-    (conversationQuery.error.status === 401 ||
-      conversationQuery.error.status === 404);
+  const hasAccessError = isConversationAccessError(conversationQuery.error);
 
   const canShowConversation = !!conversation && !hasAccessError;
 
@@ -81,13 +79,12 @@ function DirectMessageContent(props: DirectMessageContentProps) {
             otherUser={conversation.otherUser}
           />
 
-          <DirectMessageBody>
-            <DirectMessagePanel
-              key={conversation.id}
-              conversationId={conversation.id}
-              otherUser={conversation.otherUser}
-            />
-          </DirectMessageBody>
+          <DirectMessageConversation
+            workspaceId={workspaceId}
+            key={conversation.id}
+            conversationId={conversation.id}
+            otherUser={conversation.otherUser}
+          />
         </>
       ) : (
         <>

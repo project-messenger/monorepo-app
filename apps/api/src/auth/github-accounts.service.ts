@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import type { Database, Transaction } from '../database/database.js';
 import { isUniqueViolation } from '../database/constraint-violation.js';
 import { users } from '../users/users.table.js';
@@ -9,9 +9,15 @@ import type { GithubIdentity } from './github-oauth.js';
 import type { GithubStoredTokenColumns } from './github-token-cipher.js';
 import { userGithubAccounts } from './user-github-accounts.table.js';
 
-/** The GitHub account cannot be attached to this user (another one is linked). */
+export type GithubAccountLinkErrorReason =
+  'account_linked_elsewhere' | 'another_account_linked' | 'link_failed';
+
+/** The GitHub account cannot be attached to this user. */
 export class GithubAccountLinkError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly reason: GithubAccountLinkErrorReason = 'link_failed',
+  ) {
     super(message);
     this.name = 'GithubAccountLinkError';
   }
@@ -39,13 +45,21 @@ export class GithubAccountsService {
   ): Promise<{ id: string }> {
     const linked = await this.findByGithubId(this.db, identity.githubId);
     if (linked) {
-      if (tokenColumns) {
-        await this.db
-          .update(userGithubAccounts)
-          .set({ login: identity.login, ...tokenColumns })
-          .where(eq(userGithubAccounts.userId, linked.id));
-      }
-      return linked;
+      if (!tokenColumns) return linked;
+      // The row might have been unlinked or replaced between the read and
+      // the update: only update the exact pair we saw, otherwise fall through
+      // to the transaction and resolve the new state there.
+      const [updated] = await this.db
+        .update(userGithubAccounts)
+        .set({ login: identity.login, ...tokenColumns })
+        .where(
+          and(
+            eq(userGithubAccounts.userId, linked.id),
+            eq(userGithubAccounts.githubId, identity.githubId),
+          ),
+        )
+        .returning({ userId: userGithubAccounts.userId });
+      if (updated) return linked;
     }
 
     try {
@@ -104,6 +118,7 @@ export class GithubAccountsService {
         }
         throw new GithubAccountLinkError(
           'This user already has another GitHub account linked',
+          'another_account_linked',
         );
       });
     } catch (error) {
@@ -135,12 +150,10 @@ export class GithubAccountsService {
         if (byUser.githubId !== identity.githubId) {
           throw new GithubAccountLinkError(
             'This user already has another GitHub account linked',
+            'another_account_linked',
           );
         }
-        await this.db
-          .update(userGithubAccounts)
-          .set({ login: identity.login, ...tokenColumns })
-          .where(eq(userGithubAccounts.userId, userId));
+        await this.updateLinkedAccount(userId, identity, tokenColumns);
         return;
       }
       const [byGithub] = await this.db
@@ -149,8 +162,15 @@ export class GithubAccountsService {
         .where(eq(userGithubAccounts.githubId, identity.githubId))
         .limit(1);
       if (byGithub) {
+        if (byGithub.userId === userId) {
+          // A concurrent callback for the same user and GitHub account won
+          // the insert between our two reads.
+          await this.updateLinkedAccount(userId, identity, tokenColumns);
+          return;
+        }
         throw new GithubAccountLinkError(
           'This GitHub account is already linked to another user',
+          'account_linked_elsewhere',
         );
       }
       await this.db.insert(userGithubAccounts).values({
@@ -165,10 +185,86 @@ export class GithubAccountsService {
         isUniqueViolation(error, 'user_github_accounts_user_id_unique') ||
         isUniqueViolation(error, 'user_github_accounts_github_id_unique')
       ) {
-        throw new GithubAccountLinkError('GitHub account could not be linked');
+        await this.resolveLinkConflict(userId, identity, tokenColumns);
+        return;
       }
       throw error;
     }
+  }
+
+  private async updateLinkedAccount(
+    userId: string,
+    identity: Pick<GithubIdentity, 'githubId' | 'login'>,
+    tokenColumns: GithubStoredTokenColumns,
+  ): Promise<void> {
+    const [updated] = await this.db
+      .update(userGithubAccounts)
+      .set({ login: identity.login, ...tokenColumns })
+      .where(
+        and(
+          eq(userGithubAccounts.userId, userId),
+          eq(userGithubAccounts.githubId, identity.githubId),
+        ),
+      )
+      .returning({ userId: userGithubAccounts.userId });
+    if (!updated) {
+      throw new GithubAccountLinkError(
+        'The GitHub account link changed while it was being updated',
+      );
+    }
+  }
+
+  /**
+   * A unique violation on INSERT may come from two concurrent callbacks for
+   * the same user and GitHub account, not from a real conflict: check the
+   * stored rows before choosing the reason.
+   */
+  private async resolveLinkConflict(
+    userId: string,
+    identity: Pick<GithubIdentity, 'githubId' | 'login'>,
+    tokenColumns: GithubStoredTokenColumns,
+  ): Promise<void> {
+    const rows = await this.db
+      .select({
+        userId: userGithubAccounts.userId,
+        githubId: userGithubAccounts.githubId,
+      })
+      .from(userGithubAccounts)
+      .where(
+        or(
+          eq(userGithubAccounts.userId, userId),
+          eq(userGithubAccounts.githubId, identity.githubId),
+        ),
+      );
+    const byUser = rows.find((row) => row.userId === userId);
+    if (byUser) {
+      if (byUser.githubId !== identity.githubId) {
+        throw new GithubAccountLinkError(
+          'This user already has another GitHub account linked',
+          'another_account_linked',
+        );
+      }
+      await this.updateLinkedAccount(userId, identity, tokenColumns);
+      return;
+    }
+    if (rows.some((row) => row.githubId === identity.githubId)) {
+      throw new GithubAccountLinkError(
+        'This GitHub account is already linked to another user',
+        'account_linked_elsewhere',
+      );
+    }
+    throw new GithubAccountLinkError('GitHub account could not be linked');
+  }
+
+  /**
+   * Removes the user's GitHub link with its stored tokens (KAN-156). The
+   * GitHub account becomes free to link to another user; repeating the call
+   * when there is no link does nothing.
+   */
+  async unlinkFromUser(userId: string): Promise<void> {
+    await this.db
+      .delete(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, userId));
   }
 
   private async findByGithubId(

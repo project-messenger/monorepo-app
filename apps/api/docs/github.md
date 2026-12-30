@@ -46,7 +46,13 @@ Implementation rules for KAN-139/140 (including `src/auth/github-*`). Decisions 
   (otherwise `/api/auth/github*` redirects with `oauth_failed`) and stores tokens when encryption is configured.
   Account linking (`/api/auth/github/link*`) requires a session, uses `scope=offline_access`, a user-bound one-time
   Redis state and a separate `httpOnly` state cookie, keeps the same session, and rejects a GitHub account or user
-  already linked differently (`oauth_failed`).
+  already linked differently with `github=account_linked_elsewhere` / `github=another_account_linked` (other link
+  failures stay `github=oauth_failed`; the sign-in flow keeps `error=oauth_failed`).
+  `DELETE /api/auth/github/link` (KAN-156) removes only the current user's `user_github_accounts` row and its tokens,
+  is idempotent (`204`), keeps the session and does not touch `github_connections` or webhooks. Tokens are deleted
+  locally and not revoked in GitHub; passwordless users may unlink too. In project settings `viewer.githubLinked`
+  reports whether a link row exists even after its tokens expired or were cleared, while `viewer.githubLogin` stays
+  `null` without usable tokens; the UI offers unlinking in both cases.
 - `GithubAppClient` signs the app RS256 JWT and obtains one-hour installation tokens only server-side, scoped to
   `repository_ids: [repositoryId]`; installation tokens are never stored.
 - `GithubIntegrationConfig` gates integration on all required env vars (see [API README](../README.md#переменные-окружения)):

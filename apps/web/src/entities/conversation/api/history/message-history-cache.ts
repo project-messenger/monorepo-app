@@ -1,11 +1,23 @@
-import type { Message } from "@app/shared";
+import type { Message, Seq } from "@app/shared";
 import type { InfiniteData, Query, QueryClient } from "@tanstack/react-query";
 
-import { ApiError, type MessagePage } from "@/shared/api";
+import { type MessagePage } from "@/shared/api";
 
-import { getMessageHistoryQueryKey } from "./message-history-query-key";
+import {
+  getMessageHistoryQueryKey,
+  getThreadHistoryQueryKey,
+} from "./message-history-query-key";
+import type { ThreadSummaryState } from "./thread-summary/thread-summary";
+import { updateThreadSummaries } from "./thread-summary/thread-summary-history";
+import { isConversationAccessError } from "../errors/conversation-access-error";
 
-type MessageHistoryData = InfiniteData<MessagePage, string | null>;
+type MessageHistoryPage = MessagePage & {
+  threadSummaryStates?: Record<string, ThreadSummaryState | null>;
+  threadSummaryNeedsRefresh?: boolean;
+  pendingThreadSummaryParents?: Record<string, Seq>;
+};
+
+type MessageHistoryData = InfiniteData<MessageHistoryPage, string | null>;
 
 type PendingHistoryBatch = {
   messages: Message[];
@@ -104,26 +116,35 @@ function mergeHistoryMessages(
   return hasChanges ? { ...history, pages } : history;
 }
 
-/** Обновляет кэш истории переписки с учётом выполняющихся HTTP-запросов. */
-function updateMessageHistory(
+/** Обновляет кэш выбранной истории с учётом выполняющихся HTTP-запросов. */
+function updateMessageHistoryScope(
   queryClient: QueryClient,
   conversationId: string,
+  parentId: string | null,
   incomingMessages: readonly Message[],
   isCurrent: () => boolean = () => true,
 ): Promise<boolean> {
   if (!isCurrent()) {
     return Promise.resolve(false);
   }
+
   const messages = incomingMessages.filter(
-    (message) => message.conversationId === conversationId,
+    (message) =>
+      message.conversationId === conversationId &&
+      (parentId === null || message.parentId === parentId),
   );
 
   if (incomingMessages.length > 0 && messages.length === 0) {
     return Promise.resolve(false);
   }
 
-  const queryKey = getMessageHistoryQueryKey(conversationId);
+  const queryKey =
+    parentId === null
+      ? getMessageHistoryQueryKey(conversationId)
+      : getThreadHistoryQueryKey(conversationId, parentId);
+
   const queryCache = queryClient.getQueryCache();
+
   const query = queryCache.find({ queryKey, exact: true });
 
   if (!query) {
@@ -137,26 +158,65 @@ function updateMessageHistory(
 
     const error = query?.state.error;
 
+    const rootHistoryError = queryClient.getQueryState(
+      getMessageHistoryQueryKey(conversationId),
+    )?.error;
+
     if (
-      error instanceof ApiError &&
-      (error.status === 401 || error.status === 404)
+      isConversationAccessError(error) ||
+      isConversationAccessError(rootHistoryError)
     ) {
       return false;
     }
 
     let applied = false;
+    let needsSummaryRefresh = false;
 
     queryClient.setQueryData<MessageHistoryData>(queryKey, (history) => {
       if (!history || history.pages.length === 0) {
         return undefined;
       }
 
-      const updatedHistory = mergeHistoryMessages(history, messagesToApply);
+      const historyMessages =
+        parentId === null
+          ? messagesToApply.filter((message) => message.parentId === null)
+          : messagesToApply;
+
+      const mergedHistory = mergeHistoryMessages(history, historyMessages);
+
+      const updatedHistory =
+        parentId === null
+          ? updateThreadSummaries(history, mergedHistory, messagesToApply)
+          : mergedHistory;
+
+      needsSummaryRefresh =
+        parentId === null &&
+        updatedHistory.pages.some(
+          (page) => page.threadSummaryNeedsRefresh === true,
+        );
 
       applied = true;
 
       return updatedHistory === history ? undefined : updatedHistory;
     });
+
+    if (
+      needsSummaryRefresh &&
+      query !== undefined &&
+      !query.state.isInvalidated &&
+      queryCache.find({ queryKey, exact: true }) === query
+    ) {
+      void queryClient.invalidateQueries(
+        {
+          queryKey,
+          exact: true,
+          refetchType: "active",
+        },
+        {
+          cancelRefetch: false,
+        },
+      );
+    }
 
     return applied;
   }
@@ -222,5 +282,5 @@ function updateMessageHistory(
   return promise;
 }
 
-export { mergeHistoryMessages, updateMessageHistory };
+export { mergeHistoryMessages, updateMessageHistoryScope };
 export type { MessageHistoryData };

@@ -15,9 +15,14 @@ async function startWorker() {
   }
 }
 
-export function createMswLoader(...scenarioHandlers: RequestHandler[]) {
+type MswScenario = RequestHandler | (() => RequestHandler[]);
+
+export function createMswLoader(...scenario: MswScenario[]) {
   return createWorkerLoader(startWorker, () => {
     worker.resetHandlers();
+    const scenarioHandlers = scenario.flatMap((item) =>
+      typeof item === "function" ? item() : [item],
+    );
     if (scenarioHandlers.length > 0) {
       worker.use(...scenarioHandlers);
     }

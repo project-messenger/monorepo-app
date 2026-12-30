@@ -64,16 +64,24 @@ function createMessage(seq: string): Message {
     kind: "user",
     userId: "6f1c1c3e-0000-4000-8000-000000000003",
     text: `Сообщение ${seq}`,
+    mentions: [],
+    reactions: [],
     savedFrom: null,
+    editedAt: null,
+    deletedAt: null,
     parentId: null,
+    replyToMessageId: null,
+    replyTo: null,
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],
+    threadSubscribed: false,
+    threadUnreadCount: 0,
     createdAt: "2026-12-19T10:00:00.000Z",
   };
 }
 
-function emitSocketEvent(
+async function emitSocketEvent(
   event: "connect" | "disconnect" | "message:new",
   ...args: unknown[]
 ) {
@@ -83,7 +91,7 @@ function emitSocketEvent(
 
   expect(handler).toBeDefined();
 
-  act(() => {
+  await act(async () => {
     if (event === "connect") {
       socketMock.connected = true;
       socketMock.active = true;
@@ -177,7 +185,7 @@ describe("RealtimeConnection: синхронизация сообщений", ()
 
       expect(socketMock.connect).toHaveBeenCalledOnce();
 
-      emitSocketEvent("connect");
+      await emitSocketEvent("connect");
 
       await waitFor(() => {
         expect(getSequences()).toEqual(["5", "6"]);
@@ -192,15 +200,15 @@ describe("RealtimeConnection: синхронизация сообщений", ()
         },
       );
 
-      emitSocketEvent("message:new", createMessage("7"));
+      await emitSocketEvent("message:new", createMessage("7"));
 
       expect(getSequences()).toEqual(["5", "6", "7"]);
 
-      emitSocketEvent("disconnect", "transport close");
+      await emitSocketEvent("disconnect", "transport close");
 
       expect(useConnectionStore.getState().status).toBe("reconnecting");
 
-      emitSocketEvent("connect");
+      await emitSocketEvent("connect");
 
       await waitFor(() => {
         expect(getSequences()).toEqual(["5", "6", "7", "8"]);

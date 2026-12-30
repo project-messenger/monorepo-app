@@ -1,7 +1,8 @@
 import type { Message } from "@app/shared";
 import type { Query, QueryClient } from "@tanstack/react-query";
 
-import { ApiError, type DirectMessage } from "@/shared/api";
+import { type DirectMessage } from "@/shared/api";
+import { isConversationAccessError } from "../errors/conversation-access-error";
 
 const pendingRefreshes = new WeakMap<Query, () => boolean>();
 
@@ -15,11 +16,7 @@ function getDirectMessagesQueries(queryClient: QueryClient) {
 
 /** Проверяет наличие ошибки доступа к списку. */
 function hasAccessError(query: Query): boolean {
-  const error = query.state.error;
-
-  return (
-    error instanceof ApiError && (error.status === 401 || error.status === 404)
-  );
+  return isConversationAccessError(query.state.error);
 }
 
 /** Сортирует переписки согласно порядку бэкенда. */
@@ -108,11 +105,20 @@ function refreshDirectMessagesLists(
   }
 }
 
+type UpdateDirectMessagesOptions = {
+  /**
+   * Правка и удаление не меняют время последнего сообщения в переписке:
+   * `lastMessageAt` остаётся прежним, обновляется только `lastChangeSeq`.
+   */
+  preserveLastMessageAt?: boolean;
+};
+
 /** Обновляет список переписок при получении сообщения. */
 function updateDirectMessagesCache(
   queryClient: QueryClient,
   message: Message,
   isCurrent: () => boolean,
+  { preserveLastMessageAt = false }: UpdateDirectMessagesOptions = {},
 ): void {
   if (!isCurrent()) {
     return;
@@ -141,10 +147,24 @@ function updateDirectMessagesCache(
 
     found = true;
 
-    if (
-      hasAccessError(query) ||
-      BigInt(message.changeSeq) <= BigInt(conversation.lastChangeSeq)
-    ) {
+    const changeSeq = BigInt(message.changeSeq);
+    const lastChangeSeq = BigInt(conversation.lastChangeSeq);
+    const isGap = changeSeq > lastChangeSeq + BigInt(1);
+    // Повтор старого сообщения приходит как message:new с актуальным
+    // changeSeq (после правки или удаления); это не новое сообщение, поэтому
+    // время последнего сообщения переписки не перезаписывается.
+    const keepsLastMessageAt =
+      preserveLastMessageAt || message.seq !== message.changeSeq;
+
+    if (hasAccessError(query) || changeSeq <= lastChangeSeq) {
+      continue;
+    }
+
+    // Правка или удаление с пропущенным номером: между изменениями могло
+    // прийти новое сообщение, изменившее lastMessageAt. Перечитываем список,
+    // а не продвигаем кэш со старым временем.
+    if (keepsLastMessageAt && isGap) {
+      refreshDirectMessagesQuery(queryClient, query, isCurrent);
       continue;
     }
 
@@ -159,7 +179,9 @@ function updateDirectMessagesCache(
           ? {
               ...item,
               lastChangeSeq: message.changeSeq,
-              lastMessageAt: message.createdAt,
+              lastMessageAt: keepsLastMessageAt
+                ? item.lastMessageAt
+                : message.createdAt,
             }
           : item,
       )
@@ -177,4 +199,50 @@ function updateDirectMessagesCache(
   }
 }
 
-export { updateDirectMessagesCache, refreshDirectMessagesLists };
+/** Удаляет истории переписок, к которым больше нет доступа. */
+function reconcileDirectMessagesAccess(
+  queryClient: QueryClient,
+  query: Query,
+): void {
+  const workspaceId = query.meta?.directMessagesWorkspaceId;
+
+  if (typeof workspaceId !== "string") {
+    return;
+  }
+
+  const accessDenied = isConversationAccessError(query.state.error);
+
+  const conversations = queryClient.getQueryData<DirectMessage[]>(
+    query.queryKey,
+  );
+
+  if (!accessDenied && (query.state.status !== "success" || !conversations)) {
+    return;
+  }
+
+  const accessibleIds = new Set(
+    accessDenied ? [] : (conversations ?? []).map((item) => item.id),
+  );
+
+  queryClient.removeQueries({
+    predicate: (historyQuery) => {
+      if (historyQuery.meta?.historyWorkspaceId !== workspaceId) {
+        return false;
+      }
+
+      const conversationId =
+        historyQuery.meta?.messageHistoryConversationId ??
+        historyQuery.meta?.threadHistoryConversationId;
+
+      return (
+        typeof conversationId === "string" && !accessibleIds.has(conversationId)
+      );
+    },
+  });
+}
+
+export {
+  updateDirectMessagesCache,
+  refreshDirectMessagesLists,
+  reconcileDirectMessagesAccess,
+};

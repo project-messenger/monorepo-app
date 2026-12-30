@@ -37,6 +37,7 @@ function is32ByteBase64Key(value: string): boolean {
  */
 const envObject = z.object({
   // Values in the environment are strings, so numbers are coerced.
+  METRICS_PORT: z.coerce.number().int().min(1).max(65535).optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   // The frontend address allowed by CORS. The browser sends it in the `Origin`
   // header without a path or trailing slash, so anything else would never match.
@@ -55,6 +56,9 @@ const envObject = z.object({
   REDIS_HOST: z.string().trim().min(1).default('127.0.0.1'),
   REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
   REDIS_DB: z.coerce.number().int().min(0).default(0),
+  // Socket.IO Redis adapter pub/sub key prefix. Instances of one deployment
+  // share it; separate logical deployments sharing a Redis need different keys.
+  REDIS_SOCKET_IO_KEY: z.string().trim().min(1).default('socket.io'),
   // Outgoing mail over SMTP (ADR-0015). The defaults point at the local Mailpit
   // from `pnpm infra:up`: it takes mail on port 1025 without TLS or a login.
   SMTP_HOST: z.string().trim().min(1).default('127.0.0.1'),

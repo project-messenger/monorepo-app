@@ -57,6 +57,7 @@ compose() {
 }
 compose config --quiet
 compose up -d --wait --wait-timeout 180 postgres redis
+bash "$target/deploy/dev/monitoring/prepare-postgres.sh" "$(compose ps -q postgres)"
 compose run --rm migrate
 compose up -d --wait --wait-timeout 180
 # Re-run the image's template rendering when only a mounted template changed.

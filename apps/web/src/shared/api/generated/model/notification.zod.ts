@@ -6,40 +6,182 @@
  */
 import * as zod from "zod";
 
-export const notificationIdRegExp = new RegExp(
+export const notificationOneIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
-export const notificationDataInvitationIdRegExp = new RegExp(
-  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-);
-export const notificationDataWorkspaceIdRegExp = new RegExp(
-  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-);
-export const notificationCreatedAtRegExp = new RegExp(
+export const notificationOneCreatedAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
-export const notificationReadAtRegExp = new RegExp(
+export const notificationOneReadAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationOneDataInvitationIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationOneDataWorkspaceIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationTwoIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationTwoCreatedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationTwoReadAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationTwoDataConversationIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationTwoDataMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const notificationTwoDataRootMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const notificationTwoDataAuthorIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationThreeIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationThreeCreatedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationThreeReadAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationThreeDataConversationIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationThreeDataMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const notificationThreeDataRootMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const notificationThreeDataAuthorIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationFourIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationFourCreatedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationFourReadAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
+export const notificationFourDataConversationIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const notificationFourDataMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const notificationFourDataRootMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const notificationFourDataAuthorIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
 
-export const Notification = zod.object({
-  id: zod.uuid().regex(notificationIdRegExp),
-  type: zod.enum(["workspace_invitation"]),
-  data: zod.object({
-    invitationId: zod.uuid().regex(notificationDataInvitationIdRegExp),
-    workspace: zod.object({
-      id: zod.uuid().regex(notificationDataWorkspaceIdRegExp),
-      name: zod.string(),
+export const Notification = zod.union([
+  zod.object({
+    id: zod.uuid().regex(notificationOneIdRegExp),
+    createdAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationOneCreatedAtRegExp),
+    readAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationOneReadAtRegExp)
+      .nullable(),
+    type: zod.enum(["workspace_invitation"]),
+    data: zod.object({
+      invitationId: zod.uuid().regex(notificationOneDataInvitationIdRegExp),
+      workspace: zod.object({
+        id: zod.uuid().regex(notificationOneDataWorkspaceIdRegExp),
+        name: zod.string(),
+      }),
     }),
   }),
-  createdAt: zod.iso
-    .datetime({ offset: true })
-    .regex(notificationCreatedAtRegExp),
-  readAt: zod.iso
-    .datetime({ offset: true })
-    .regex(notificationReadAtRegExp)
-    .nullable(),
-});
+  zod.object({
+    id: zod.uuid().regex(notificationTwoIdRegExp),
+    createdAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationTwoCreatedAtRegExp),
+    readAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationTwoReadAtRegExp)
+      .nullable(),
+    type: zod.enum(["mention"]),
+    data: zod.object({
+      conversationId: zod.uuid().regex(notificationTwoDataConversationIdRegExp),
+      messageId: zod.string().regex(notificationTwoDataMessageIdRegExp),
+      rootMessageId: zod
+        .string()
+        .regex(notificationTwoDataRootMessageIdRegExp)
+        .nullable(),
+      author: zod.object({
+        id: zod.uuid().regex(notificationTwoDataAuthorIdRegExp),
+        name: zod.string(),
+      }),
+    }),
+  }),
+  zod.object({
+    id: zod.uuid().regex(notificationThreeIdRegExp),
+    createdAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationThreeCreatedAtRegExp),
+    readAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationThreeReadAtRegExp)
+      .nullable(),
+    type: zod.enum(["reply"]),
+    data: zod.object({
+      conversationId: zod
+        .uuid()
+        .regex(notificationThreeDataConversationIdRegExp),
+      messageId: zod.string().regex(notificationThreeDataMessageIdRegExp),
+      rootMessageId: zod
+        .string()
+        .regex(notificationThreeDataRootMessageIdRegExp)
+        .nullable(),
+      author: zod.object({
+        id: zod.uuid().regex(notificationThreeDataAuthorIdRegExp),
+        name: zod.string(),
+      }),
+    }),
+  }),
+  zod.object({
+    id: zod.uuid().regex(notificationFourIdRegExp),
+    createdAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationFourCreatedAtRegExp),
+    readAt: zod.iso
+      .datetime({ offset: true })
+      .regex(notificationFourReadAtRegExp)
+      .nullable(),
+    type: zod.enum(["thread_reply"]),
+    data: zod.object({
+      conversationId: zod
+        .uuid()
+        .regex(notificationFourDataConversationIdRegExp),
+      messageId: zod.string().regex(notificationFourDataMessageIdRegExp),
+      rootMessageId: zod
+        .string()
+        .regex(notificationFourDataRootMessageIdRegExp),
+      author: zod
+        .object({
+          id: zod.uuid().regex(notificationFourDataAuthorIdRegExp),
+          name: zod.string(),
+        })
+        .nullable()
+        .describe(
+          "The reply author; `null` for a GitHub integration reply with no user author.",
+        ),
+    }),
+  }),
+]);
 
 export type Notification = zod.input<typeof Notification>;
 export type NotificationOutput = zod.output<typeof Notification>;
