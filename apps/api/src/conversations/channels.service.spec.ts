@@ -1408,6 +1408,65 @@ describe('ChannelsService', () => {
       }
     });
 
+    it('reconciles sockets when the deadline rejects after the transaction prepared discussions', async () => {
+      vi.useFakeTimers();
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const taskId = 'task-1';
+      const discussionId = 'task-discussion-1';
+      const fake = fakeDatabase([
+        [{ workspaceId }],
+        [],
+        [workspace],
+        [{ id: taskId, projectId }],
+        [{ id: discussionId }],
+        [],
+        [{ projectId, userId: me }],
+        // The reconciliation re-check after the rejected commit: accessible
+        // ids, then the two project membership checks around the room join.
+        [{ id: discussionId }],
+        [{ id: discussionId }],
+        [{ id: discussionId }],
+      ]);
+      const originalTransaction = fake.db.transaction.bind(fake.db);
+      let transactions = 0;
+      Object.assign(fake.db, {
+        transaction: async (
+          run: (tx: Database) => Promise<unknown>,
+          options?: Record<string, string>,
+        ) => {
+          transactions += 1;
+          const result = await originalTransaction(run, options);
+          // The rows are prepared (COMMIT may still succeed on the server),
+          // but the client deadline rejects the awaited transaction.
+          if (transactions === 2) {
+            throw new Error('Startup backfill budget is exhausted');
+          }
+          return result;
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      try {
+        await channels.backfillTaskDiscussions();
+        expect(String(error.mock.calls[0][0])).toContain(workspaceId);
+        expect(rooms.join).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(ROOM_RECONCILE_RETRY_MS);
+
+        expect(rooms.join).toHaveBeenCalledWith([me], [`chat:${discussionId}`]);
+      } finally {
+        channels.onModuleDestroy();
+        error.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
     it('creates the default open channel with all the given members', async () => {
       const channels = service([[{ id: channelId }], []]);
 

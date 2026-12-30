@@ -965,6 +965,15 @@ export class ChannelsService implements OnModuleDestroy {
           );
           break;
         }
+        // Remember the discussions as soon as the transaction callback has
+        // prepared them: if the client deadline rejects while COMMIT still
+        // succeeds on the server, a background retry finds no missing rows,
+        // so their sockets must go through reconciliation instead.
+        let attempted: {
+          projectId: string;
+          conversationId: string;
+          userIds: string[];
+        }[] = [];
         try {
           const created = await this.withTimeoutTransaction(
             deadline,
@@ -1075,12 +1084,15 @@ export class ChannelsService implements OnModuleDestroy {
                 userIds.push(member.userId);
                 membersByProject.set(member.projectId, userIds);
               }
-              return created.map((item) => ({
+              const result = created.map((item) => ({
                 ...item,
                 userIds: membersByProject.get(item.projectId) ?? [],
               }));
+              attempted = result;
+              return result;
             },
           );
+          attempted = [];
           for (const item of created) {
             await this.joinProjectChannelRooms(
               item.projectId,
@@ -1091,6 +1103,11 @@ export class ChannelsService implements OnModuleDestroy {
           }
         } catch (err) {
           failed = true;
+          for (const item of attempted) {
+            for (const userId of item.userIds) {
+              this.queueRoomReconciliation(userId, [item.conversationId]);
+            }
+          }
           this.logger.error(
             `Could not backfill task discussions of workspace ${workspaceId}: ${describeDatabaseError(err)}`,
           );
