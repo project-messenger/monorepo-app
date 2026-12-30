@@ -1,5 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import { fakeDatabase, type FakeQuery } from '../../test/fake-database.js';
+import type { ChannelsService } from '../conversations/channels.service.js';
 import type { ProjectRole } from '../projects/projects.schema.js';
 import type { WorkspaceRole } from '../workspaces/workspaces.schema.js';
 import type { ProjectRoomsService } from '../realtime/project-rooms.js';
@@ -16,6 +17,7 @@ describe('TasksService', () => {
   const status1 = { id: 'status-1', name: 'Нужно сделать' };
   const status2 = { id: 'status-2', name: 'В работе' };
   const conversationId = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
+  const discussionId = '7a2e3d4c-5b6f-4a71-9c8d-0e1f2a3b4c5d';
 
   const access = (
     workspaceRole: WorkspaceRole = 'member',
@@ -28,6 +30,7 @@ describe('TasksService', () => {
       projectId: project.id,
       projectKey: project.key,
       number: 1,
+      discussionConversationId: discussionId,
       title: 'Task',
       description: '',
       statusId: status1.id,
@@ -77,6 +80,10 @@ describe('TasksService', () => {
     emitTaskDeleted: vi.fn(),
     emitTaskMoved: vi.fn(),
   };
+  const channels = {
+    joinProjectChannelRooms: vi.fn(() => Promise.resolve()),
+    clearConversationRoom: vi.fn(),
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -89,6 +96,7 @@ describe('TasksService', () => {
     return new TasksService(
       fake.db,
       projectRooms as unknown as ProjectRoomsService,
+      channels as unknown as ChannelsService,
     );
   }
   const writes = () => queries.filter((query) => query.kind !== 'select');
@@ -160,6 +168,7 @@ describe('TasksService', () => {
           key: 'SITE-1',
           number: 1,
           projectId: project.id,
+          discussionConversationId: discussionId,
           title: 'Task',
           status: { id: status1.id, name: status1.name },
           priority: 'medium',
@@ -253,7 +262,10 @@ describe('TasksService', () => {
         [{ next: 6 }],
         [{ max: '2048' }],
         [{ id: 'task-1' }],
-        [],
+        [{ id: discussionId }],
+        [{ userId: me }, { userId: other }],
+        [{ id: 'row-1' }, { id: 'row-2' }],
+        [{ id: 'item-1' }],
         [
           taskRow({
             number: 5,
@@ -266,6 +278,7 @@ describe('TasksService', () => {
             position: '3072',
             sourceConversationId: conversationId,
             sourceMessageId: '9001',
+            discussionConversationId: discussionId,
           }),
         ],
         [
@@ -301,7 +314,7 @@ describe('TasksService', () => {
           { id: 'item-2', text: 'Second', position: '2048' },
         ],
       });
-      // Counter update, task insert, checklist insert.
+      // Counter update, task insert, discussion and its members, checklist.
       expect(writes()[0].kind).toBe('update');
       expect(writes()[1].kind).toBe('insert');
       expect(writes()[1].args.values).toEqual({
@@ -319,7 +332,17 @@ describe('TasksService', () => {
         sourceConversationId: conversationId,
         sourceMessageId: '9001',
       });
-      expect(writes()[2].args.values).toEqual([
+      expect(writes()[2].args.values).toEqual({
+        workspaceId: workspace.id,
+        kind: 'task',
+        projectId: project.id,
+        taskId: 'task-1',
+      });
+      expect(writes()[3].args.values).toEqual([
+        { conversationId: discussionId, userId: me },
+        { conversationId: discussionId, userId: other },
+      ]);
+      expect(writes()[4].args.values).toEqual([
         {
           taskId: 'task-1',
           text: 'First',
@@ -333,6 +356,11 @@ describe('TasksService', () => {
           position: '2048',
         },
       ]);
+      expect(channels.joinProjectChannelRooms).toHaveBeenCalledWith(
+        project.id,
+        discussionId,
+        [me, other],
+      );
     });
 
     it('uses the first status, medium priority, empty description and the first position by default', async () => {
@@ -342,7 +370,10 @@ describe('TasksService', () => {
         [{ next: 2 }],
         [{ max: null }],
         [{ id: 'task-1' }],
-        [taskRow()],
+        [{ id: discussionId }],
+        [{ userId: me }],
+        [{ id: 'row-1' }],
+        [taskRow({ discussionConversationId: discussionId })],
         [],
       ]);
 
@@ -372,8 +403,13 @@ describe('TasksService', () => {
         sourceConversationId: null,
         sourceMessageId: null,
       });
-      // Only one task insert, no checklist insert.
-      expect(writes().map((query) => query.kind)).toEqual(['update', 'insert']);
+      // No checklist insert: task, discussion and member row only.
+      expect(writes().map((query) => query.kind)).toEqual([
+        'update',
+        'insert',
+        'insert',
+        'insert',
+      ]);
     });
 
     it('answers 400 when statusId is not a status of the project, before taking a number', async () => {
@@ -771,6 +807,10 @@ describe('TasksService', () => {
 
       await tasks.remove(me, workspace.id, project.id, 'task-1');
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
+      expect(channels.clearConversationRoom).toHaveBeenCalledWith(discussionId);
+      expect(projectRooms.emitTaskDeleted).toHaveBeenCalledWith(project.id, {
+        taskId: 'task-1',
+      });
 
       const missing = service([...locked, []]);
       expect(

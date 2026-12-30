@@ -1,6 +1,7 @@
 import { MessageKindSchema, MessageReactionEmojiSchema } from '@app/shared';
 import { sql } from 'drizzle-orm';
 import {
+  type PgTableExtraConfigValue,
   bigint,
   boolean,
   check,
@@ -16,20 +17,12 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { projects } from '../projects/projects.table.js';
+import { tasks } from '../tasks/tasks.table.js';
 import { users } from '../users/users.table.js';
 import { workspaces } from '../workspaces/workspaces.table.js';
-import { ConversationKindSchema } from './conversations.schema.js';
+import { conversationKind } from './conversation-kind.js';
 
-/**
- * What a conversation is. One table for every kind (ADR-0019): messages,
- * their counter and later threads and reactions refer to one place. `dm`,
- * project channels (`channel`), groups (`group`) and personal self chats
- * (`self`, "Избранное", KAN-108).
- */
-export const conversationKind = pgEnum(
-  'conversation_kind',
-  ConversationKindSchema.enum,
-);
+export { conversationKind };
 
 /** Who wrote a message: a user, or the server (KAN-106). */
 export const messageKind = pgEnum('message_kind', MessageKindSchema.enum);
@@ -41,10 +34,10 @@ export const messageReactionEmoji = pgEnum(
 );
 
 /**
- * A conversation of a workspace: a direct message, project channel, group or
- * self chat (KAN-96, KAN-106, KAN-107, KAN-108). Who is in it —
- * conversation_members. ConversationsService, ChannelsService, GroupsService
- * and MessagesService change it.
+ * A conversation of a workspace: a direct message, project channel, group,
+ * self chat or task discussion (KAN-96, KAN-106, KAN-107, KAN-108, KAN-174).
+ * Who is in it — conversation_members. ConversationsService, ChannelsService,
+ * GroupsService and MessagesService change it.
  */
 export const conversations = pgTable(
   'conversations',
@@ -52,8 +45,13 @@ export const conversations = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     workspaceId: uuid('workspace_id').notNull(),
     kind: conversationKind('kind').notNull(),
-    // The project of a channel; null for every other kind (ADR-0019).
+    // The project of a channel or task discussion; null for every other kind
+    // (ADR-0019, ADR-0036).
     projectId: uuid('project_id'),
+    // The task of a task discussion; null for every other kind (KAN-174,
+    // ADR-0036). Unique: one discussion per task. Access follows project
+    // membership, like an open channel; deleting the task cascades.
+    taskId: uuid('task_id'),
     // A channel's name (1–100 after trim), unique in its project without
     // regard to case across public and private channels; or a group's optional
     // name (0–100, no uniqueness). Null for other kinds and unnamed groups.
@@ -81,7 +79,7 @@ export const conversations = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [
+  (t): PgTableExtraConfigValue[] => [
     // Deleting a workspace deletes its conversations and, by their cascade,
     // the messages.
     foreignKey({
@@ -96,6 +94,15 @@ export const conversations = pgTable(
       name: 'conversations_project_fk',
       columns: [t.projectId, t.workspaceId],
       foreignColumns: [projects.id, projects.workspaceId],
+    }).onDelete('cascade'),
+    // Deleting a task deletes its discussion (and, by its cascade, the
+    // messages). The pair with `project_id` keeps a task discussion in its
+    // task's project; with a NULL `task_id` (every other kind) PostgreSQL
+    // skips the check.
+    foreignKey({
+      name: 'conversations_task_fk',
+      columns: [t.taskId, t.projectId],
+      foreignColumns: [tasks.id, tasks.projectId],
     }).onDelete('cascade'),
     foreignKey({
       name: 'conversations_dm_user_a_fk',
@@ -123,16 +130,25 @@ export const conversations = pgTable(
           AND ${t.dmUserA} < ${t.dmUserB})
         OR (${t.kind} <> 'dm' AND ${t.dmUserA} IS NULL AND ${t.dmUserB} IS NULL)`,
     ),
-    // A channel belongs to a project and has a name and a visibility; other
-    // kinds have none of these. A group has no project, visibility or DM pair,
-    // but may have a name and has an owner. `kind::text` keeps comparisons
-    // independent of the enum type (the migration rebuilds that type).
+    // A channel belongs to a project and has a name and a visibility; a task
+    // discussion belongs to a project too but has neither a name nor a
+    // visibility; other kinds have no project. A group has no project,
+    // visibility or DM pair, but may have a name and has an owner.
+    // `kind::text` keeps comparisons independent of the enum type (the
+    // migration rebuilds that type).
     check(
       'conversations_channel_fields',
       sql`(${t.kind}::text = 'channel' AND ${t.projectId} IS NOT NULL
           AND ${t.name} IS NOT NULL AND ${t.isPrivate} IS NOT NULL)
-        OR (${t.kind}::text <> 'channel' AND ${t.projectId} IS NULL
+        OR (${t.kind}::text = 'task' AND ${t.projectId} IS NOT NULL
+          AND ${t.name} IS NULL AND ${t.isPrivate} IS NULL)
+        OR (${t.kind}::text NOT IN ('channel', 'task') AND ${t.projectId} IS NULL
           AND ${t.isPrivate} IS NULL)`,
+    ),
+    check(
+      'conversations_task_fields',
+      sql`(${t.kind}::text = 'task' AND ${t.taskId} IS NOT NULL)
+        OR (${t.kind}::text <> 'task' AND ${t.taskId} IS NULL)`,
     ),
     check(
       'conversations_owner_fields',
@@ -171,6 +187,8 @@ export const conversations = pgTable(
     ),
     // "Channels of a project", the list.
     index('conversations_project_id_idx').on(t.projectId),
+    // One task discussion per task; NULLs are distinct for other kinds.
+    unique('conversations_task_id_unique').on(t.taskId),
     // A task's source points at one channel conversation with its kind, so
     // PostgreSQL needs the pair to be unique (KAN-122).
     unique('conversations_id_kind_unique').on(t.id, t.kind),

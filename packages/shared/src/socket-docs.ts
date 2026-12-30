@@ -490,6 +490,8 @@ export const serverToClientEventDocs = {
         key: "Ключ задачи `<project.key>-<number>`.",
         number: "Номер задачи в проекте.",
         projectId: "Id проекта.",
+        discussionConversationId:
+          "Id переписки обсуждения задачи (KAN-174); читать и писать в неё можно по обычным эндпоинтам и комнате `chat:<conversationId>`.",
         title: "Заголовок.",
         status: "Статус (колонка) задачи `{ id, name }` на момент события.",
         priority: "Приоритет: `low`, `medium`, `high` или `urgent`.",
@@ -524,6 +526,8 @@ export const serverToClientEventDocs = {
         key: "Ключ задачи `<project.key>-<number>`.",
         number: "Номер задачи в проекте.",
         projectId: "Id проекта.",
+        discussionConversationId:
+          "Id переписки обсуждения задачи (KAN-174); читать и писать в неё можно по обычным эндпоинтам и комнате `chat:<conversationId>`.",
         title: "Заголовок.",
         status: "Статус (колонка) задачи `{ id, name }`.",
         priority: "Приоритет: `low`, `medium`, `high` или `urgent`.",
@@ -557,6 +561,8 @@ export const serverToClientEventDocs = {
         key: "Ключ задачи `<project.key>-<number>`.",
         number: "Номер задачи в проекте.",
         projectId: "Id проекта.",
+        discussionConversationId:
+          "Id переписки обсуждения задачи (KAN-174); читать и писать в неё можно по обычным эндпоинтам и комнате `chat:<conversationId>`.",
         title: "Заголовок.",
         status: "Статус (колонка) задачи `{ id, name }`.",
         priority: "Приоритет: `low`, `medium`, `high` или `urgent`.",
@@ -587,6 +593,8 @@ export const serverToClientEventDocs = {
         key: "Ключ задачи `<project.key>-<number>`.",
         number: "Номер задачи в проекте.",
         projectId: "Id проекта.",
+        discussionConversationId:
+          "Id переписки обсуждения задачи (KAN-174); читать и писать в неё можно по обычным эндпоинтам и комнате `chat:<conversationId>`.",
         title: "Заголовок.",
         status: "Статус (колонка) задачи `{ id, name }`.",
         priority: "Приоритет: `low`, `medium`, `high` или `urgent`.",

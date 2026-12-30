@@ -423,17 +423,18 @@ export class ConversationsService {
         if (locked) {
           previous = locked.lastReadSeq;
         } else {
-          // Open channels follow project membership, not conversation_members:
-          // a legacy member may not have a row yet (the startup backfill adds
-          // it). Only such a member may get a new row here; for every other
-          // kind the missing row means access was lost. Its implicit read state
-          // is everything up to the current lastSeq, so persisting that mark
-          // does not make old history unread and is not a mark growth.
-          if (
-            conversation.kind !== 'channel' ||
-            conversation.isPrivate !== false ||
-            conversation.projectId === null
-          ) {
+          // Open channels and task discussions follow project membership, not
+          // conversation_members: a legacy member may not have a row yet (the
+          // startup backfill adds channel rows). Only such a member may get a
+          // new row here; for every other kind the missing row means access
+          // was lost. Its implicit read state is everything up to the current
+          // lastSeq, so persisting that mark does not make old history unread
+          // and is not a mark growth.
+          const followsProject =
+            conversation.kind === 'task' ||
+            (conversation.kind === 'channel' &&
+              conversation.isPrivate === false);
+          if (!followsProject || conversation.projectId === null) {
             throw conversationNotFound();
           }
           // Lock the project membership row shared, so a concurrent removal

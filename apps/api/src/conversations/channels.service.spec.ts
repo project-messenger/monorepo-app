@@ -65,6 +65,7 @@ describe('ChannelsService', () => {
     join: vi.fn(),
     leave: vi.fn(),
     emitNewMessage: vi.fn(),
+    clearRoom: vi.fn(),
   };
 
   let queries: FakeQuery[];
@@ -1359,6 +1360,14 @@ describe('ChannelsService', () => {
 
       expect(ids).toEqual(['ch-1', 'ch-2']);
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
+    });
+
+    it('takes every socket out of a deleted task discussion room', () => {
+      const channels = service([]);
+
+      channels.clearConversationRoom('task-conversation-1');
+
+      expect(rooms.clearRoom).toHaveBeenCalledWith('chat:task-conversation-1');
     });
 
     it('removes a user from every channel of a workspace', async () => {

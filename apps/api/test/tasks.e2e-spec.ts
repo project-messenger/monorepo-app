@@ -545,6 +545,7 @@ describe('Tasks (e2e)', () => {
         key: 'SITE-1',
         number: 1,
         projectId,
+        discussionConversationId: expect.any(String),
         title: 'Fix login',
         description: '',
         status: {

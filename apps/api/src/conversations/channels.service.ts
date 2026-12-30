@@ -875,9 +875,10 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   /**
-   * Adds a new project member to every open channel of the project inside
-   * the caller's transaction; returns those channel ids so their sockets can
-   * join the rooms after the commit.
+   * Adds a new project member to every open channel of the project and every
+   * task discussion of the project inside the caller's transaction; returns
+   * those conversation ids so their sockets can join the rooms after the
+   * commit (KAN-174: task discussions follow project membership too).
    */
   async addToPublicChannels(
     tx: Transaction,
@@ -890,12 +891,17 @@ export class ChannelsService implements OnModuleDestroy {
       .where(
         and(
           eq(conversations.projectId, projectId),
-          eq(conversations.kind, 'channel'),
-          eq(conversations.isPrivate, false),
+          or(
+            and(
+              eq(conversations.kind, 'channel'),
+              eq(conversations.isPrivate, false),
+            ),
+            eq(conversations.kind, 'task'),
+          ),
         ),
       )
-      // Each insert locks its channel row while reading last_seq; keep the
-      // lock order deterministic (KAN-150).
+      // Each insert locks its conversation row while reading last_seq; keep
+      // the lock order deterministic (KAN-150).
       .orderBy(asc(conversations.id));
     if (channels.length === 0) return [];
     await tx
@@ -912,11 +918,13 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   /**
-   * Removes the user from every channel of the project inside the caller's
-   * transaction; returns every channel whose room they could be in: all open
-   * channels of the project and the closed ones they are a member of. Open
-   * channels follow project membership, not conversation_members rows: a
-   * member added by the old API after the migration may have no row there.
+   * Removes the user from every channel of the project and every task
+   * discussion of the project inside the caller's transaction; returns every
+   * conversation whose room they could be in: all open channels and task
+   * discussions of the project and the closed channels they are a member of.
+   * Open channels and task discussions follow project membership, not
+   * conversation_members rows: a member added by the old API after the
+   * migration may have no row there.
    */
   async removeFromProjectChannels(
     tx: Transaction,
@@ -936,10 +944,15 @@ export class ChannelsService implements OnModuleDestroy {
       .where(
         and(
           eq(conversations.projectId, projectId),
-          eq(conversations.kind, 'channel'),
           or(
-            eq(conversations.isPrivate, false),
-            isNotNull(conversationMembers.userId),
+            and(
+              eq(conversations.kind, 'channel'),
+              or(
+                eq(conversations.isPrivate, false),
+                isNotNull(conversationMembers.userId),
+              ),
+            ),
+            eq(conversations.kind, 'task'),
           ),
         ),
       );
@@ -958,11 +971,13 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   /**
-   * Removes the user from every channel of the workspace inside the caller's
-   * transaction; returns every channel whose room they could be in: all open
-   * channels of their projects and the closed ones they are a member of. Call
-   * it before deleting the workspace membership: project_members still has
-   * their projects then (it cascades with workspace_members).
+   * Removes the user from every channel of the workspace and every task
+   * discussion of their projects inside the caller's transaction; returns
+   * every conversation whose room they could be in: all open channels and
+   * task discussions of their projects and the closed channels they are a
+   * member of. Call it before deleting the workspace membership:
+   * project_members still has their projects then (it cascades with
+   * workspace_members).
    */
   async removeFromWorkspaceChannels(
     tx: Transaction,
@@ -990,13 +1005,24 @@ export class ChannelsService implements OnModuleDestroy {
       .where(
         and(
           eq(conversations.workspaceId, workspaceId),
-          eq(conversations.kind, 'channel'),
           or(
             and(
-              eq(conversations.isPrivate, false),
-              isNotNull(projectMembers.userId),
+              eq(conversations.kind, 'channel'),
+              or(
+                and(
+                  eq(conversations.isPrivate, false),
+                  isNotNull(projectMembers.userId),
+                ),
+                isNotNull(conversationMembers.userId),
+              ),
             ),
-            isNotNull(conversationMembers.userId),
+            and(
+              eq(conversations.kind, 'task'),
+              or(
+                isNotNull(projectMembers.userId),
+                isNotNull(conversationMembers.userId),
+              ),
+            ),
           ),
         ),
       );
@@ -1095,10 +1121,19 @@ export class ChannelsService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Takes every socket out of a conversation room on every instance. Used
+   * when a task and its discussion are deleted (KAN-174): the conversation
+   * row no longer exists, so no room membership is valid.
+   */
+  clearConversationRoom(conversationId: string): void {
+    this.rooms.clearRoom(chatRoom(conversationId));
+  }
+
   // Internals.
 
   /**
-   * Puts the sockets of these project members into a channel's room only
+   * Puts the sockets of these project members into a conversation's room only
    * after a fresh membership check, then checks again and takes out the ones
    * removed in the meantime (ADR-0020). The compensating leave goes through
    * `leaveChannelRooms()` so a membership restored meanwhile keeps its room.

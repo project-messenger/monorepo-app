@@ -95,21 +95,40 @@ deterministic keys for existing projects and inserts the four default statuses f
 `20261221140531_familiar_mikhail_rasputin` adds `tasks.blocked_reason` (with its length CHECK), the `blocked`
 task history field and the board column position index.
 
+A task has its own discussion conversation (KAN-174, [ADR-0036](../../../docs/adr/0036-task-discussion-thread.md)):
+`conversations.kind = 'task'` with nullable `task_id`, unique per task, and composite FK
+`(task_id, project_id) → tasks(id, project_id) ON DELETE CASCADE` (target `tasks_id_project_id_unique`); there is no
+reverse FK, `discussionConversationId` is joined in `task-rows.ts` and carried by `TaskCard`/`Task` and every `task:*`
+event (`task:deleted` stays `{ taskId }`). `CHECK conversations_channel_fields` allows a project with no name or
+visibility for `task`, `conversations_task_fields` requires `task_id` only for `task`. Creating a task inserts the
+discussion (no system message) and `conversation_members` rows for all current project members in the same
+transaction, then joins their sockets to `chat:<discussionId>` after commit. Deleting a task cascades the conversation,
+its messages, pins and notifications and clears its room (`ChannelsService.clearConversationRoom()`); archiving and
+restoring do not change access or writing to the discussion. Task discussions follow project membership like an open
+channel (`accessibilityFilter`) and do not depend on access to the source channel: a task from a closed channel shows
+other project members only `source` with ids, not the closed message or its channel. Project/workspace membership hooks
+sync `conversation_members` and rooms for `task` conversations; `markRead` lazily creates a missing row for `task` as
+for an open channel. Migration `20261230154219_task_discussion_thread` rebuilds `conversation_kind` with `task` (also
+changing `tasks.source_conversation_kind` and recreating its CHECK/FK/default) and backfills a discussion and member
+rows for every existing task.
+
 ## Conversations and channels
 
-Conversations (KAN-96, KAN-106, KAN-107, KAN-108, `src/conversations/`, [ADR-0019](../../../docs/adr/0019-direct-messages.md),
-[ADR-0025](../../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
-(`dm`, `channel`, `group`, `self`), `conversation_members`, `messages` (`kind` user/system/integration, nullable
+Conversations (KAN-96, KAN-106, KAN-107, KAN-108, KAN-174, `src/conversations/`,
+[ADR-0019](../../../docs/adr/0019-direct-messages.md),
+[ADR-0025](../../../docs/adr/0025-project-channels-and-conversation-kinds.md),
+[ADR-0036](../../../docs/adr/0036-task-discussion-thread.md)): one `conversations` table with `kind`
+(`dm`, `channel`, `group`, `self`, `task`), `conversation_members`, `messages` (`kind` user/system/integration, nullable
 author for system and integration messages; nullable `saved_from_conversation_id` and `saved_from_message_id` for a
 saved copy, `edited_at` and `deleted_at` for edits and soft deletes). Read or write a
 conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the
 user is still in its workspace and either in `conversation_members` for a dm or group, in the project of an open
-channel, both in the project and in `conversation_members` for a closed channel, or its owner (and in
-`conversation_members`) for a self chat; otherwise answer
+channel or task discussion, both in the project and in `conversation_members` for a closed channel, or its owner (and
+in `conversation_members`) for a self chat; otherwise answer
 `conversationNotFound()` (404 / `not_found`). Direct-message membership rows stay
-after a user leaves; group membership is removed when a user leaves or is removed from their workspace; channel
-membership follows project and workspace membership (`ChannelsService`/`GroupsService` hooks called in the same
-transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
+after a user leaves; group membership is removed when a user leaves or is removed from their workspace; channel and
+task discussion membership follows project and workspace membership (`ChannelsService`/`GroupsService` hooks called in
+the same transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
 «Обсуждения» is created with a project; `ChannelsService.backfillDefaultChannels()` runs at API startup (after
 `app.init()` attaches the WebSocket server, before listening) for projects and members the previous API created after
 the migration, so `GET` stays read-only, and subscribes open sockets of a restored channel's project members. The
