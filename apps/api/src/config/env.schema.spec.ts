@@ -35,6 +35,12 @@ describe('envSchema', () => {
     expect(result.error?.issues[0]?.path).toEqual(['PORT']);
   });
 
+  it('only enables the optional metrics listener on a valid port', () => {
+    expect(envSchema.parse({}).METRICS_PORT).toBeUndefined();
+    expect(envSchema.parse({ METRICS_PORT: '9091' }).METRICS_PORT).toBe(9091);
+    expect(envSchema.safeParse({ METRICS_PORT: '65536' }).success).toBe(false);
+  });
+
   it('accepts CORS_ORIGIN as an origin', () => {
     expect(
       envSchema.parse({ CORS_ORIGIN: 'https://app.example.com' }).CORS_ORIGIN,

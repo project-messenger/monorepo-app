@@ -1,3 +1,5 @@
+import { ApplicationLogger } from './monitoring/application-logger.js';
+import { MonitoringModule } from './monitoring/monitoring.module.js';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -11,7 +13,9 @@ import { describeDatabaseError } from './database/database-error.js';
 import type { Database } from './database/database.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    logger: new ApplicationLogger(),
+  });
   setupApp(app);
   // `true` tells ConfigService the values were validated, so `get` never returns undefined.
   const config = app.get<ConfigService<Env, true>>(ConfigService);
@@ -36,6 +40,9 @@ async function bootstrap() {
       'Bootstrap',
     );
   }
+  const metricsPort = config.get('METRICS_PORT', { infer: true });
+  if (metricsPort !== undefined)
+    await app.get(MonitoringModule).listen(metricsPort);
   await app.listen(config.get('PORT', { infer: true }));
 }
 await bootstrap();

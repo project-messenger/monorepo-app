@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   clientToServerEventDocs,
   messageErrorDescriptions,
+  sendMessageErrorDescriptions,
   serverToClientEventDocs,
   syncMessageErrorDescriptions,
 } from '../src/socket-docs.ts';
@@ -43,6 +44,10 @@ test('describes every message error code', () => {
   for (const [code, description] of Object.entries(messageErrorDescriptions)) {
     assert.ok(markdown.includes(`\`${code}\``), `missing error code ${code}`);
     assert.ok(markdown.includes(description), `missing description of ${code}`);
+  }
+  for (const [code, description] of Object.entries(sendMessageErrorDescriptions)) {
+    assert.ok(markdown.includes(`\`${code}\``), `missing send error code ${code}`);
+    assert.ok(markdown.includes(description), `missing send description of ${code}`);
   }
   for (const [code, description] of Object.entries(syncMessageErrorDescriptions)) {
     assert.ok(markdown.includes(`\`${code}\``), `missing sync error code ${code}`);

@@ -1,7 +1,7 @@
 import type {
   Message,
-  MessageError,
   SendMessageAck,
+  SendMessageError,
   SendMessagePayload,
 } from "@app/shared";
 import { sessionQueryKey, type User } from "@/shared/api";
@@ -21,11 +21,15 @@ type SendMessageResult =
   | { status: "cancelled" }
   | {
       status: "retry";
-      reason: "connection_unavailable" | "ack_failed" | "unavailable";
+      reason:
+        | "connection_unavailable"
+        | "ack_failed"
+        | "unavailable"
+        | "rate_limited";
     }
   | {
       status: "failed";
-      reason: Exclude<MessageError, "unavailable">;
+      reason: Exclude<SendMessageError, "unavailable" | "rate_limited">;
     };
 
 /** Отправляет сообщение через активное WebSocket-соединение. */
@@ -59,10 +63,10 @@ async function sendMessage(
   }
 
   if (!ack.ok) {
-    if (ack.error === "unavailable") {
+    if (ack.error === "unavailable" || ack.error === "rate_limited") {
       return {
         status: "retry",
-        reason: "unavailable",
+        reason: ack.error,
       };
     }
 

@@ -150,11 +150,13 @@ describe("useDirectMessageComposer — повторная отправка", () 
   });
 
   it.each([
-    { name: "основной переписки", parentId: undefined },
-    { name: "ветки", parentId: "101" },
-  ])(
-    "повторяет исходный payload $name и сохраняет изменённый черновик",
-    async ({ parentId }) => {
+    { name: "основной переписки", parentId: undefined, reason: "ack_failed" },
+    { name: "ветки", parentId: "101", reason: "ack_failed" },
+    { name: "основной переписки", parentId: undefined, reason: "rate_limited" },
+    { name: "ветки", parentId: "101", reason: "rate_limited" },
+  ] as const)(
+    "повторяет исходный payload $name при $reason и сохраняет изменённый черновик",
+    async ({ parentId, reason }) => {
       const scopedPayload: SendMessagePayload = {
         ...payload,
         ...(parentId !== undefined ? { parentId } : {}),
@@ -169,7 +171,7 @@ describe("useDirectMessageComposer — повторная отправка", () 
       sendMessageMock
         .mockResolvedValueOnce({
           status: "retry",
-          reason: "ack_failed",
+          reason,
         })
         .mockResolvedValueOnce({
           ...sentResult,
@@ -185,6 +187,11 @@ describe("useDirectMessageComposer — повторная отправка", () 
         await result.current.handleSend();
       });
 
+      expect(result.current.pendingMessage?.payload).toEqual(scopedPayload);
+      expect(result.current.sendState).toEqual({
+        status: "retry",
+        reason,
+      });
       expect(result.current.canRetry).toBe(true);
       expect(result.current.canSend).toBe(false);
 

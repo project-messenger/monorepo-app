@@ -201,6 +201,17 @@ describe("sendMessage", () => {
         reason: error,
       });
     }
+
+    socketMock.emitWithAck.mockResolvedValueOnce({
+      ok: false,
+      error: "rate_limited",
+      retryAfterMs: 500,
+    });
+
+    expect(await sendMessage(queryClient, payload)).toEqual({
+      status: "retry",
+      reason: "rate_limited",
+    });
   });
 
   it.each([

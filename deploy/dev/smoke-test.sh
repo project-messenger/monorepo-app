@@ -10,7 +10,7 @@ https_port=${KAN47_TEST_HTTPS_PORT:-18443}
 
 stack() {
   docker compose --project-name "$project" --env-file "$scratch/stack.env" \
-    -f deploy/dev/compose.yml "$@"
+    -f deploy/dev/compose.yml -f "$scratch/smoke.yml" "$@"
 }
 
 cleanup() {
@@ -24,7 +24,25 @@ cleanup() {
   exit "$result"
 }
 
-mkdir "$scratch/tls" "$scratch/acme"
+mkdir "$scratch/textfile" "$scratch/tls" "$scratch/acme"
+# Without the Docker socket cAdvisor sees its own cgroup but no Compose labels.
+# Supply only those labels and exercise the shared stack's actual relabeling rules.
+shared_project=$(awk '/^name:/ {print $2}' deploy/dev/compose.yml)
+awk -v project="$shared_project" '
+  { print }
+  /targets: \[cadvisor:8080\]/ {
+    print "        labels:"
+    print "          container_label_com_docker_compose_project: " project
+    print "          container_label_com_docker_compose_service: smoke-cadvisor"
+  }
+' deploy/dev/monitoring/prometheus.yml > "$scratch/prometheus.yml"
+chmod 644 "$scratch/prometheus.yml"
+cat > "$scratch/smoke.yml" <<EOF
+services:
+  prometheus:
+    volumes:
+      - $scratch/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+EOF
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -keyout "$scratch/tls/privkey.pem" -out "$scratch/tls/fullchain.pem" \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost >/dev/null 2>&1
@@ -45,6 +63,9 @@ MAIL_AUTH_FILE=$scratch/mail.htpasswd
 GRAFANA_ADMIN_PASSWORD_FILE=$scratch/grafana-admin-password
 GRAFANA_PUBLIC_PORT=:$https_port
 COMPOSE_PROJECT_NAME=$project
+METRICS_HOST_FILE=./monitoring/test-host.yml
+METRICS_TEXTFILE_DIR=$scratch/textfile
+METRICS_PASSWORD_FILE=$scratch/metrics-password
 EOF
 chmod 600 "$scratch/stack.env"
 printf '%s\n' 'GITHUB_WEBHOOK_SECRET=smoke-webhook-secret' > "$scratch/api.env"
@@ -57,6 +78,8 @@ printf '%s\n' "$password" > "$scratch/grafana-admin-password"
 chmod 644 "$scratch/grafana-admin-password"
 printf 'user = "admin:%s"\n' "$password" > "$scratch/grafana-curl.conf"
 chmod 600 "$scratch/grafana-curl.conf"
+openssl rand -hex 32 > "$scratch/metrics-password"
+chmod 644 "$scratch/metrics-password"
 trap cleanup EXIT
 
 stack config --quiet
@@ -64,10 +87,15 @@ printf acme-ok > "$scratch/acme/probe"
 mkdir -p "$scratch/acme/.well-known/acme-challenge"
 mv "$scratch/acme/probe" "$scratch/acme/.well-known/acme-challenge/probe"
 stack up -d --wait --wait-timeout 180 postgres redis
+bash deploy/dev/monitoring/prepare-postgres.sh "$(stack ps -q postgres)" "$scratch/metrics-password"
 stack run --rm migrate
 stack run --rm migrate
 stack up -d --wait --wait-timeout 180
 stack exec -T nginx nginx -t
+printf 'headers\nheaders\n  test0: 123 0 0 0 0 0 0 0 456 0 0 0 0 0 0 0\n' > "$scratch/net-dev"
+bash deploy/dev/monitoring/collect-host.sh "$project" "$scratch/textfile" "$scratch/net-dev"
+grep -Fq 'messenger_container_state{service="api",state="running",health="healthy"} 1' "$scratch/textfile/docker.prom"
+grep -Fq 'node_network_transmit_bytes_total{device="test0"} 456' "$scratch/textfile/docker.prom"
 stack exec -T api node --input-type=module - < deploy/dev/verify-api.mjs
 
 health() {
@@ -75,9 +103,20 @@ health() {
     "https://localhost:$https_port/api/health"
 }
 test "$(health)" = '{"status":"ok"}'
+for path in workspaces workspaces/smoke; do
+  test "$(curl --silent --show-error --cacert "$scratch/tls/fullchain.pem" -o /dev/null -w '%{http_code}' \
+    "https://localhost:$https_port/api/$path")" = 401
+done
 headers=$(curl --fail --silent --show-error --cacert "$scratch/tls/fullchain.pem" \
-  -H 'Origin: http://localhost:3000' -D - -o /dev/null \
+  -H 'Origin: http://localhost:3000' -H 'X-Request-ID: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' -D - -o /dev/null \
   "https://localhost:$https_port/api/health")
+request_id=$(printf '%s\n' "$headers" | awk 'tolower($1) == "x-request-id:" {print $2}' | tr -d '\r')
+[[ "$request_id" =~ ^[0-9a-f]{32}$ && "$request_id" != aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ]]
+[[ "$(stack logs nginx)" == *"$request_id GET /api/health 200"* ]]
+[[ "$(stack logs api)" == *"\"requestId\":\"$request_id\""* ]]
+test "$(curl --silent --show-error --cacert "$scratch/tls/fullchain.pem" -o /dev/null -w '%{http_code}' \
+  "https://localhost:$https_port/metrics")" = 404
+echo 'PASS: Nginx and API share a generated request ID, metrics are internal'
 # HTTP header names are case-insensitive; require the exact allowed origin.
 printf '%s\n' "$headers" | grep -Eiq '^access-control-allow-origin: http://localhost:3000[[:space:]]*$'
 headers=$(curl --silent --show-error -D - -o /dev/null "http://localhost:$http_port/api/health")
@@ -117,6 +156,41 @@ monitor_probe="KAN50-$(date +%s)-$$"
 bash deploy/dev/monitoring-smoke.sh "$scratch/tls/fullchain.pem" \
   "https://localhost:$https_port" "$scratch/grafana-curl.conf" "$monitor_probe"
 
+# Verify actual data via the provisioned datasource, including restricted PostgreSQL access.
+metrics() {
+  curl --fail --silent --show-error --config "$scratch/grafana-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
+    --get --data-urlencode "query=$1" --data-urlencode "time=$2" \
+    "https://localhost:$https_port/grafana/api/datasources/proxy/uid/prometheus/api/v1/query" |
+    node -e 'let raw=""; for await(const chunk of process.stdin) raw+=chunk;
+      const response=JSON.parse(raw);
+      if(response.status!=="success" || response.data.result[0]?.value[1]!=="1") process.exit(1)'
+}
+query='(count(up == 1) == 6) / 6
+  and on() http_requests_total{job="api",route="/api/health",status_class="2xx"}
+  and on() websocket_connections_active{job="api"} and on() (pg_up == 1) and on() (redis_up == 1)
+  and on() pg_stat_statements_seconds_total and on() pg_locks_count and on() redis_memory_used_bytes
+  and on() messenger_container_restarts_total{service="api"} and on() node_cpu_seconds_total
+  and on() container_memory_working_set_bytes{job="cadvisor",service="smoke-cadvisor"}
+  and on() container_cpu_usage_seconds_total{job="cadvisor",service="smoke-cadvisor"}
+  and on() (node_network_receive_bytes_total{device="test0"} == 123)
+  unless on() pg_stat_statements_query_id{query!=""}'
+for attempt in {1..35}; do
+  snapshot=$(date +%s)
+  if metrics "$query" "$snapshot"; then break; fi
+  sleep 2
+done
+metrics "$query" "$snapshot"
+echo 'PASS: Grafana queries Prometheus, all exporters, host snapshot and SQL statistics without query text'
+
+grafana() {
+  curl --fail --silent --show-error --config "$scratch/grafana-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
+    "https://localhost:$https_port/grafana/api/$1" "${@:2}"
+}
+grafana dashboards/db -H 'Content-Type: application/json' \
+  -d '{"dashboard":{"uid":"manual-probe","title":"Manual probe","panels":[]}}' >/dev/null
+node deploy/dev/dashboard-smoke.mts "$scratch" "$https_port" "$request_id" | stack exec -T prometheus promtool test rules /dev/stdin
+echo 'PASS: dashboard queries, request correlation, panel links, local-only alert thresholds and low traffic'
+
 for dependency in postgres redis; do
   stack stop "$dependency"
   test "$(curl --silent --show-error --max-time 5 --cacert "$scratch/tls/fullchain.pem" \
@@ -128,7 +202,7 @@ for dependency in postgres redis; do
 done
 echo 'PASS: readiness detects PostgreSQL/Redis outages and recovery while liveness stays up'
 
-for service in postgres redis api mailpit grafana loki alloy; do
+for service in postgres redis api mailpit grafana loki alloy prometheus node-exporter cadvisor postgres-exporter redis-exporter; do
   bindings=$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$(stack ps -q "$service")")
   [[ "$bindings" == '{}' || "$bindings" == 'null' ]]
 done
@@ -147,7 +221,7 @@ stack exec -T api node --input-type=module -e '
   }
 '
 echo 'PASS: internal ports unpublished, non-root runtime, compiled shared, no API sources/dev tools/env'
-for service in postgres redis api nginx mailpit grafana loki alloy; do
+for service in postgres redis api nginx mailpit grafana loki alloy prometheus node-exporter cadvisor postgres-exporter redis-exporter; do
   logging=$(docker inspect --format '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' "$(stack ps -q "$service")")
   test "$logging" = 'local 10m 3'
 done
@@ -236,11 +310,20 @@ test "$(stack exec -T redis redis-cli GET kan47:probe)" = persisted
 test "$(health)" = '{"status":"ok"}'
 bash deploy/dev/monitoring-smoke.sh "$scratch/tls/fullchain.pem" \
   "https://localhost:$https_port" "$scratch/grafana-curl.conf" "$monitor_probe" search-only
+metrics "$query" "$snapshot"
+grafana dashboards/uid/manual-probe | node -e '
+  const result = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (result.meta.provisioned || result.dashboard.title !== "Manual probe") process.exit(1)'
+grafana 'search?tag=messenger-dev' | node -e '
+  if (JSON.parse(require("fs").readFileSync(0, "utf8")).length !== 5) process.exit(1)'
+echo 'PASS: manual dashboard and five provisioned dashboards survive restart'
+echo 'PASS: Prometheus retains the pre-restart snapshot'
 echo 'PASS: Grafana credentials and collected Loki logs survive down/up'
 test "$(curl --fail --silent --config "$scratch/mail-curl.conf" --cacert "$scratch/tls/fullchain.pem" \
   "https://localhost:$https_port/mail/api/v1/messages" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).total')" = "$mail_count"
 logs=$(stack logs --no-color)
 [[ "$logs" != *"$password"* ]]
+[[ "$logs" != *"$(cat "$scratch/metrics-password")"* ]]
 echo 'PASS: PostgreSQL/Redis/Mailpit data survives down/up; generated password absent from service logs'
 
 # Invitation URLs contain a secret in the path. Exercise both access and upstream error logging.

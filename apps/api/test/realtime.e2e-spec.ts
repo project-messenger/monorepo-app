@@ -7,6 +7,9 @@ import { Test } from '@nestjs/testing';
 import { eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import type { Server } from 'node:http';
+import { MessagesService } from '../src/conversations/messages.service.js';
+import { ApplicationLogger } from '../src/monitoring/application-logger.js';
+import { MetricsService } from '../src/monitoring/metrics.service.js';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
 import { sessions } from './../src/auth/sessions.table.js';
@@ -112,6 +115,71 @@ describe('WebSocket (e2e, PostgreSQL, Redis)', () => {
     return { userId, issued, socket };
   }
 
+  it('counts incoming events with and without ack on the serving instance', async () => {
+    const metrics = first.app.get(MetricsService);
+    const { socket } = await signedInSocket();
+    expect((await metrics.sockets.get()).values[0].value).toBe(1);
+    await socket.emitWithAck('message:send', { text: 'private-value' });
+    socket.emit('typing:set', {});
+    await vi.waitFor(async () => {
+      const text = await metrics.registry.metrics();
+      expect(text).toContain(
+        'websocket_events_total{event="message:send",result="rejected"} 1',
+      );
+      expect(text).toContain(
+        'websocket_events_total{event="typing:set",result="rejected"} 1',
+      );
+      expect(text).toContain(
+        'websocket_event_duration_seconds_count{event="typing:set"} 1',
+      );
+      expect(text).not.toContain('private-value');
+    });
+    socket.close();
+    await vi.waitFor(async () => {
+      expect((await metrics.sockets.get()).values[0].value).toBe(0);
+      expect((await metrics.disconnections.get()).values[0].value).toBe(1);
+    });
+    expect(
+      (await second.app.get(MetricsService).connections.get()).values[0].value,
+    ).toBe(0);
+  });
+
+  it('links a caught failure without ack to the event and keeps private data out', async () => {
+    const { socket } = await signedInSocket();
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    first.app.useLogger(new ApplicationLogger());
+    const check = vi
+      .spyOn(first.app.get(MessagesService), 'checkTypingAccess')
+      .mockRejectedValueOnce(new Error('private data'));
+    try {
+      socket.emit('typing:set', {
+        conversationId: randomUUID(),
+        isTyping: true,
+      });
+      await vi.waitFor(async () => {
+        expect(
+          await first.app.get(MetricsService).registry.metrics(),
+        ).toContain(
+          'websocket_events_total{event="typing:set",result="error"} 1',
+        );
+      });
+      const lines = output.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes('"operation":"typing:set"'));
+      expect(lines).toHaveLength(2);
+      expect(lines.join('')).not.toContain('private data');
+      const [warning, completion] = lines.map(
+        (line) => JSON.parse(line) as { requestId: string },
+      );
+      expect(warning.requestId).toMatch(/^[a-f0-9]{32}$/);
+      expect(completion.requestId).toBe(warning.requestId);
+    } finally {
+      check.mockRestore();
+      output.mockRestore();
+      first.app.useLogger(false);
+    }
+  });
+
   describe('handshake', () => {
     it('lets in a socket with a live session cookie', async () => {
       const { socket } = await signedInSocket();
@@ -123,6 +191,9 @@ describe('WebSocket (e2e, PostgreSQL, Redis)', () => {
       await expect(
         connectSocket(first.port, { origin }),
       ).resolves.toStrictEqual({ connected: false, error: 'unauthorized' });
+      expect(await first.app.get(MetricsService).registry.metrics()).toContain(
+        'websocket_handshake_errors_total{reason="unauthorized"} 1',
+      );
     });
 
     it('refuses a cookie sent from another origin (ADR-0013)', async () => {

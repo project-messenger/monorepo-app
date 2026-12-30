@@ -107,6 +107,9 @@ function getMessageSendError(
 
     case "read_only":
       return "Переписка доступна только для чтения";
+
+    case "rate_limited":
+      return "Слишком частые сообщения, попробуйте позже";
   }
 }
 

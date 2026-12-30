@@ -13,6 +13,7 @@ import { sessions } from './../src/auth/sessions.table.js';
 import { messages } from './../src/conversations/conversations.table.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
+import { UsersService } from './../src/users/users.service.js';
 import {
   workspaceMembers,
   workspaces,
@@ -422,6 +423,56 @@ describe('Direct messages (e2e, PostgreSQL, Redis)', () => {
       expect(acks.map((ack) => [ack.message.seq, ack.message.text])).toEqual(
         texts.map((text) => [text, text]),
       );
+    });
+
+    it('allows a burst of 10 messages per socket, then answers rate_limited without saving or reading the database', async () => {
+      const dm = await openDm(ann, bob);
+      const socket = await socketOf(ann);
+      const validateSession = vi.spyOn(
+        first.app.get(SessionService),
+        'validate',
+      );
+      const findUser = vi.spyOn(first.app.get(UsersService), 'findById');
+      const monotonicNow = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+      const acks: unknown[] = [];
+
+      try {
+        for (let i = 0; i < 10; i += 1) {
+          acks.push(await send(socket, dm.id, `Message ${i}`));
+        }
+        // The allowed events go through the global guard. Freeze the bucket
+        // time so a slow CI run cannot refill a token during the burst.
+        validateSession.mockClear();
+        findUser.mockClear();
+        acks.push(await send(socket, dm.id, 'Message 10'));
+      } finally {
+        monotonicNow.mockRestore();
+      }
+
+      expect(validateSession).not.toHaveBeenCalled();
+      expect(findUser).not.toHaveBeenCalled();
+      expect(acks.slice(0, 10)).toEqual(
+        Array.from({ length: 10 }, (_, i) =>
+          expect.objectContaining({
+            ok: true,
+            message: expect.objectContaining({ text: `Message ${i}` }),
+          }),
+        ),
+      );
+      const limited = acks[10] as {
+        ok: boolean;
+        error: string;
+        retryAfterMs: number;
+      };
+      expect(limited).toMatchObject({ ok: false, error: 'rate_limited' });
+      expect(Number.isInteger(limited.retryAfterMs)).toBe(true);
+      expect(limited.retryAfterMs).toBeGreaterThan(0);
+      expect(limited.retryAfterMs).toBeLessThanOrEqual(1000);
+      const rows = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.conversationId, dm.id));
+      expect(rows).toHaveLength(10);
     });
 
     it('answers invalid_payload to a payload that fails the schema', async () => {

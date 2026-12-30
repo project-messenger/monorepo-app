@@ -66,18 +66,15 @@ export const SYNC_PAGE_SIZE = 100;
  * The result of saving a message for the gateway: the usual ack plus the kind
  * of the target conversation read while saving. The gateway uses the kind to
  * choose delivery rooms without another read after the commit (KAN-108).
- * A retry of a message that already has reactions also carries the reactor
- * ids per emoji, so `message:new` can be personalized per socket (KAN-151).
+ * A retry of a root message whose thread has subscribers also carries their
+ * states, so `threadSubscribed`/`threadUnreadCount` can be personalized per
+ * socket (KAN-158).
  */
 export type SendMessageResult =
   | {
       ok: true;
       message: Message;
       conversationKind: ConversationKind | null;
-      reactionUsersByEmoji?: ReadonlyMap<
-        MessageReactionEmoji,
-        ReadonlySet<string>
-      >;
       threadStatesByUser?: ReadonlyMap<string, ThreadState>;
     }
   | { ok: false; error: MessageError };
@@ -152,7 +149,7 @@ interface ResolvedMention {
   name: string;
 }
 
-/** One stored reaction row, before grouping by emoji for a viewer. */
+/** One stored reaction row, before grouping by emoji into shared userIds. */
 interface ReactionRow {
   messageId: string;
   userId: string;
@@ -533,7 +530,6 @@ export class MessagesService {
           message:
             details.messages[0] ??
             toMessage(row, EMPTY_THREAD_SUMMARY, mentionList),
-          reactionRows: details.reactionRowsByMessage.get(row.id) ?? [],
           conversationKind: conversation.kind,
           threadStatesByUser,
         };
@@ -543,7 +539,6 @@ export class MessagesService {
       userId,
       result.conversationKind,
       result.message,
-      result.reactionRows,
       result.threadStatesByUser,
     );
     this.emitNotificationChanges(notificationChanges);
@@ -595,7 +590,6 @@ export class MessagesService {
         if (current.deletedAt !== null) {
           return {
             message: await this.withThreadSummary(tx, current, userId, []),
-            reactionRows: [] as ReactionRow[],
             conversationKind: conversation.kind,
             unpinned: false,
             threadStatesByUser: isThreadRootMessage(current)
@@ -765,7 +759,6 @@ export class MessagesService {
 
         return {
           message: await this.withThreadSummary(tx, row, userId, []),
-          reactionRows: [] as ReactionRow[],
           conversationKind: conversation.kind,
           unpinned: removedPins.length > 0,
           threadStatesByUser: isThreadRootMessage(row)
@@ -778,7 +771,6 @@ export class MessagesService {
       userId,
       result.conversationKind,
       result.message,
-      result.reactionRows,
       result.threadStatesByUser,
     );
     if (result.unpinned) {
@@ -1040,10 +1032,10 @@ export class MessagesService {
 
   /**
    * Adds the current user's reaction to a live user message (KAN-151,
-   * ADR-0028). Idempotent: repeating an existing reaction changes nothing,
-   * keeps `changeSeq` and re-emits the current message. Access, message kind
-   * and deletion state are checked under the conversation row lock so that
-   * a concurrent edit, delete or reaction gets consecutive `changeSeq`
+   * ADR-0028, ADR-0034). Idempotent: repeating an existing reaction changes
+   * nothing, keeps `changeSeq` and re-emits the current message. Access,
+   * message kind and deletion state are checked under the conversation row
+   * lock so that a concurrent edit, delete or reaction gets consecutive `changeSeq`
    * numbers. `seq`, `text` and `editedAt` stay; only `reactions` and
    * `changeSeq` move.
    */
@@ -1058,10 +1050,10 @@ export class MessagesService {
 
   /**
    * Removes the current user's own reaction from a live user message
-   * (KAN-151, ADR-0028). Idempotent: if the user has no such reaction (even
-   * when other users have the same emoji), nothing changes, `changeSeq`
-   * stays and the current message is re-emitted. Another user's reaction can
-   * never be deleted because the row is matched by `userId`.
+   * (KAN-151, ADR-0028, ADR-0034). Idempotent: if the user has no such
+   * reaction (even when other users have the same emoji), nothing changes,
+   * `changeSeq` stays and the current message is re-emitted. Another user's
+   * reaction can never be deleted because the row is matched by `userId`.
    */
   async removeReaction(
     userId: string,
@@ -1158,7 +1150,6 @@ export class MessagesService {
           : undefined;
         return {
           message: details.messages[0] ?? toMessage(row),
-          reactionRows: details.reactionRowsByMessage.get(messageId) ?? [],
           conversationKind: conversation.kind,
           threadStatesByUser,
         };
@@ -1168,7 +1159,6 @@ export class MessagesService {
       userId,
       result.conversationKind,
       result.message,
-      result.reactionRows,
       result.threadStatesByUser,
     );
     return result.message;
@@ -2209,7 +2199,6 @@ export class MessagesService {
       userId,
     );
     const message = details.messages[0] ?? toMessage(existing);
-    const reactionRows = details.reactionRowsByMessage.get(existing.id) ?? [];
     const threadStatesByUser = isThreadRootMessage(existing)
       ? await this.loadRootThreadStatesByUser(
           db,
@@ -2221,9 +2210,6 @@ export class MessagesService {
       ok: true,
       message,
       conversationKind,
-      ...(message.reactions.length > 0 && reactionRows.length > 0
-        ? { reactionUsersByEmoji: reactionUsersByEmoji(reactionRows) }
-        : {}),
       ...(threadStatesByUser !== undefined && threadStatesByUser.size > 0
         ? { threadStatesByUser }
         : {}),
@@ -2231,50 +2217,28 @@ export class MessagesService {
   }
 
   /**
-   * Sends `message:updated` after an edit, delete or reaction change. When
-   * the message has reactions, their `reactedByMe` differs per recipient, so
-   * RealtimeRooms gets the reactor ids per emoji and personalizes every
-   * socket in the room; otherwise the plain broadcast is enough.
+   * Sends `message:updated` after an edit, delete or reaction change. The
+   * message (including reactions with their user ids) is the same for every
+   * recipient; only viewer-dependent thread fields need per-socket delivery
+   * when a root has subscribers (KAN-158). Otherwise the plain broadcast is
+   * enough.
    */
   private emitUpdatedMessage(
     userId: string,
     conversationKind: ConversationKind,
     message: Message,
-    reactionRows: readonly ReactionRow[],
     threadStatesByUser?: ReadonlyMap<string, ThreadState>,
   ): void {
     const selfUserId = conversationKind === 'self' ? userId : undefined;
-    const reactorIds =
-      message.reactions.length > 0 && reactionRows.length > 0
-        ? reactionUsersByEmoji(reactionRows)
-        : undefined;
     const threadStates =
       threadStatesByUser !== undefined && threadStatesByUser.size > 0
         ? threadStatesByUser
         : undefined;
-    if (reactorIds !== undefined && threadStates !== undefined) {
-      this.rooms.emitUpdatedMessage(
-        message,
-        selfUserId,
-        reactorIds,
-        threadStates,
-      );
+    if (threadStates === undefined) {
+      this.rooms.emitUpdatedMessage(message, selfUserId);
       return;
     }
-    if (reactorIds !== undefined) {
-      this.rooms.emitUpdatedMessage(message, selfUserId, reactorIds);
-      return;
-    }
-    if (threadStates !== undefined) {
-      this.rooms.emitUpdatedMessage(
-        message,
-        selfUserId,
-        undefined,
-        threadStates,
-      );
-      return;
-    }
-    this.rooms.emitUpdatedMessage(message, selfUserId);
+    this.rooms.emitUpdatedMessage(message, selfUserId, threadStates);
   }
 
   private emitNotificationChanges(
@@ -2436,9 +2400,10 @@ export class MessagesService {
 
   /**
    * Current reactions of a page of live user messages, keyed by message id:
-   * one batched query to `message_reactions` in the caller's snapshot.
-   * System, integration and deleted messages are skipped: they never have
-   * reactions in the contract.
+   * one batched query to `message_reactions` in the caller's snapshot, ordered
+   * by reaction creation time then user id so each `userIds` list is
+   * deterministic (KAN-170). System, integration and deleted messages are
+   * skipped: they never have reactions in the contract.
    */
   private async loadReactionRows(
     db: Database | Transaction,
@@ -2460,7 +2425,8 @@ export class MessagesService {
         inArray(messageReactions.messageId, [
           ...new Set(candidates.map((row) => row.id)),
         ]),
-      );
+      )
+      .orderBy(asc(messageReactions.createdAt), asc(messageReactions.userId));
     for (const row of reactionRows) {
       const list = result.get(row.messageId) ?? [];
       list.push(row);
@@ -2518,18 +2484,12 @@ export class MessagesService {
     rows: MessageRow[],
     viewerId: string,
     providedMentions?: Map<string, MessageMention[]>,
-  ): Promise<{
-    messages: Message[];
-    reactionRowsByMessage: Map<string, ReactionRow[]>;
-  }> {
+  ): Promise<{ messages: Message[] }> {
     const mentions = providedMentions ?? (await this.loadMentions(db, rows));
     const reactionRowsByMessage = await this.loadReactionRows(db, rows);
     const reactionsOf = (row: MessageRow): MessageReaction[] =>
       row.kind === 'user' && row.deletedAt === null
-        ? toReactionAggregates(
-            reactionRowsByMessage.get(row.id) ?? [],
-            viewerId,
-          )
+        ? toReactions(reactionRowsByMessage.get(row.id) ?? [])
         : [];
     const rootIds = [
       ...new Set(rows.filter(isThreadRootMessage).map((row) => row.id)),
@@ -2544,7 +2504,6 @@ export class MessagesService {
             reactionsOf(row),
           ),
         ),
-        reactionRowsByMessage,
       };
     }
 
@@ -2651,7 +2610,6 @@ export class MessagesService {
               reactionsOf(row),
             ),
       ),
-      reactionRowsByMessage,
     };
   }
 }
@@ -2750,43 +2708,24 @@ function isPinnableMessage(row: MessageRow): boolean {
   );
 }
 
-/** Groups reaction rows by emoji in palette order for one viewer. */
-function toReactionAggregates(
-  rows: readonly ReactionRow[],
-  viewerId: string,
-): MessageReaction[] {
-  const byEmoji = new Map<
-    MessageReactionEmoji,
-    { count: number; reactedByMe: boolean }
-  >();
+/**
+ * Groups reaction rows by emoji in palette order. Rows arrive ordered by
+ * `created_at`, then `user_id` (see `loadReactionRows`), so each `userIds`
+ * list has a stable order independent of the viewer (KAN-170).
+ */
+function toReactions(rows: readonly ReactionRow[]): MessageReaction[] {
+  const byEmoji = new Map<MessageReactionEmoji, string[]>();
   for (const row of rows) {
-    const entry = byEmoji.get(row.emoji) ?? {
-      count: 0,
-      reactedByMe: false,
-    };
-    entry.count += 1;
-    if (row.userId === viewerId) entry.reactedByMe = true;
-    byEmoji.set(row.emoji, entry);
+    const users = byEmoji.get(row.emoji) ?? [];
+    users.push(row.userId);
+    byEmoji.set(row.emoji, users);
   }
   const reactions: MessageReaction[] = [];
   for (const emoji of MESSAGE_REACTION_EMOJIS) {
-    const entry = byEmoji.get(emoji);
-    if (entry !== undefined) reactions.push({ emoji, ...entry });
+    const userIds = byEmoji.get(emoji);
+    if (userIds !== undefined) reactions.push({ emoji, userIds });
   }
   return reactions;
-}
-
-/** User ids per emoji, for per-socket `reactedByMe` in `message:updated`. */
-function reactionUsersByEmoji(
-  rows: readonly ReactionRow[],
-): Map<MessageReactionEmoji, Set<string>> {
-  const byEmoji = new Map<MessageReactionEmoji, Set<string>>();
-  for (const row of rows) {
-    const users = byEmoji.get(row.emoji) ?? new Set<string>();
-    users.add(row.userId);
-    byEmoji.set(row.emoji, users);
-  }
-  return byEmoji;
 }
 
 function invalidMentionsError() {
