@@ -281,8 +281,11 @@ notifications have `data.author: null`. Integration replies create the same `thr
 `thread:state_updated` events as user replies (the webhook transaction carries them out to `RealtimeRooms` after
 commit). `mention` notifications and `notification:changed` carry `rootMessageId` (the reply's `parent_id`, or `null`
 for a root message); a mention in a reply never subscribes anyone and never creates a duplicate `thread_reply`.
-Editing a reply creates/removes only `mention` notifications; soft-deleting a reply deletes its `mention`, `reply`
-and `thread_reply` notifications and emits `notification:changed` (`removed`) with `rootMessageId`.
+Editing a reply recalculates `mention` notifications; if an edit adds a `mention` for a recipient who already has
+`reply` or `thread_reply` for this message, that lower-priority notification is deleted with `notification:changed`
+(`removed`) and replaced by `mention` (one notification per recipient and message). Removing a `mention` does not
+restore `reply`/`thread_reply`. Soft-deleting a reply always deletes its `mention`, `reply` and `thread_reply`
+notifications by `message_id` and emits `notification:changed` (`removed`) with `rootMessageId`.
 `NotificationChanged` is a discriminated union of `workspace_invitation`, `mention`, `reply` and `thread_reply`;
 `Notification` likewise has `reply` and `thread_reply` variants with `conversationId`, `messageId`, `rootMessageId`
 and `author` (`null` only for `thread_reply` of an integration reply; `reply` always has an author).
@@ -333,9 +336,11 @@ author), `conversation_id`, `message_id` (the new reply), `actor_id` (reply auth
 `notifications_type_fields` covers the type, and partial unique index `notifications_reply_unique (recipient_id,
 message_id) WHERE type = 'reply'`. `Notification`/`notification:changed` `reply` carries `conversationId`,
 `messageId` (the new reply), `rootMessageId` (the reply's thread root or `null` for the main feed) and `author`
-(reply author). Editing a message keeps its `reply` notification (edit changes only text, not the quoted target, and
-recalculates only `mention` notifications); soft-deleting the reply deletes its `mention`, `reply` and `thread_reply`
-notifications and emits `notification:changed` (`removed`) with the same `rootMessageId`.
+(reply author). Editing a message keeps its `reply` notification while the recipient is not mentioned; if the edit
+adds a `mention` for that recipient, `reply`/`thread_reply` is removed (`notification:changed` `removed`) and only
+`mention` remains (one notification per recipient and message, priority `mention` > `reply` > `thread_reply`);
+removing a `mention` does not restore `reply`/`thread_reply`. Soft-deleting the reply always deletes its `mention`,
+`reply` and `thread_reply` notifications and emits `notification:changed` (`removed`) with the same `rootMessageId`.
 
 ## Typing indicator in threads (KAN-142, KAN-157)
 
@@ -505,8 +510,11 @@ described in the thread subscriptions section above. Mention notifications are i
 new message or the edited mention set, only for recipients other than the author; `edit` diffs the old and new
 mention ids (against stored `message_mentions` rows, the source of truth; legacy rows missing for old tokens are
 inserted on edit), deletes mention rows/notifications for gone users and inserts ones for added users; `remove`
-deletes all message mentions and `mention`, `reply` and `thread_reply` notifications of the message; no duplicate
-notification is created. After commit, recipients get `notification:changed` (`kind: created|removed`, `type:
+deletes all message mentions and `mention`, `reply` and `thread_reply` notifications of the message always by `message_id` (even if the current text
+and `parent_id`/`reply_to_message_id` are empty, e.g. after a physical deletion cleared the quote link); an edit that
+adds `mention` for a recipient with an existing `reply`/`thread_reply` removes the lower-priority notification and
+replaces it with `mention`, while removing a `mention` does not restore them. No duplicate notification is created.
+After commit, recipients get `notification:changed` (`kind: created|removed`, `type:
 mention|reply|thread_reply`, `notificationId`, `conversationId`, `messageId`, and `rootMessageId`: the reply's root or
 `null` for a root message) via `RealtimeRooms.emitNotificationChanged()`; a `removed` event is skipped for a recipient
 who no longer has access to the conversation (their notification is already hidden from `GET`).

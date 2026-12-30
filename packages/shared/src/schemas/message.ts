@@ -208,6 +208,10 @@ export const SavedFromSchema = z
   .meta({ id: "SavedFrom" });
 export type SavedFrom = z.infer<typeof SavedFromSchema>;
 
+/** A quote can target only a user or an integration message (KAN-168). */
+export const ReplyToKindSchema = z.enum(["user", "integration"]);
+export type ReplyToKind = z.infer<typeof ReplyToKindSchema>;
+
 /**
  * The quoted message embedded in `Message.replyTo` (KAN-168, ADR-0035). It is
  * the current state of the target: `text` reflects edits, and a soft-deleted
@@ -218,7 +222,7 @@ export const ReplyToSchema = z
   .object({
     id: MessageIdSchema,
     userId: z.uuid().nullable(),
-    kind: MessageKindSchema,
+    kind: ReplyToKindSchema,
     text: z.string(),
     deletedAt: z.iso.datetime().nullable(),
   })

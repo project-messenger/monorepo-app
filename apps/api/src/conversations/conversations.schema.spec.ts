@@ -4,6 +4,7 @@ import {
   MessageReactionSchema,
   MessageSchema,
   MessageUnpinnedPayloadSchema,
+  ReplyToSchema,
   SendMessagePayloadSchema,
   SeqSchema,
   SyncMessagesPayloadSchema,
@@ -510,6 +511,27 @@ describe('MessageSchema', () => {
         ...message,
         replyToMessageId: '0',
         replyTo: quoted,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('quotes only a user or integration message, never a system one', () => {
+    const quoted = {
+      id: '42',
+      userId: null,
+      kind: 'integration',
+      text: 'Original',
+      deletedAt: null,
+    };
+    expect(ReplyToSchema.safeParse(quoted).success).toBe(true);
+    expect(ReplyToSchema.safeParse({ ...quoted, kind: 'system' }).success).toBe(
+      false,
+    );
+    expect(
+      MessageSchema.safeParse({
+        ...message,
+        replyToMessageId: '42',
+        replyTo: { ...quoted, kind: 'system' },
       }).success,
     ).toBe(false);
   });

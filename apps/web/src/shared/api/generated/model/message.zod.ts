@@ -108,7 +108,7 @@ export const Message = zod.object({
     zod.object({
       id: zod.string().regex(messageReplyToOneIdRegExp),
       userId: zod.uuid().regex(messageReplyToOneUserIdRegExp).nullable(),
-      kind: zod.enum(["user", "system", "integration"]),
+      kind: zod.enum(["user", "integration"]),
       text: zod.string(),
       deletedAt: zod.iso
         .datetime({ offset: true })

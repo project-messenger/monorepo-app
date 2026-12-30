@@ -136,7 +136,7 @@ export const PinnedMessage = zod.object({
           .uuid()
           .regex(pinnedMessageMessageReplyToOneUserIdRegExp)
           .nullable(),
-        kind: zod.enum(["user", "system", "integration"]),
+        kind: zod.enum(["user", "integration"]),
         text: zod.string(),
         deletedAt: zod.iso
           .datetime({ offset: true })

@@ -11,6 +11,7 @@ import {
   type MessageReactionEmoji,
   type NotificationChanged,
   type ReplyTo,
+  type ReplyToKind,
   type SendMessageAck,
   type SendMessagePayload,
   type SyncMessagesAck,
@@ -120,7 +121,7 @@ type MessageRow = {
 type ReplyTargetRow = {
   id: string;
   userId: string | null;
-  kind: MessageKind;
+  kind: ReplyToKind;
   text: string;
   deletedAt: Date | null;
 };
@@ -339,8 +340,12 @@ export class MessagesService {
    * without re-checking access and never notifies). Removed mentions
    * delete their notifications, new mentions create notifications, and both
    * emit `notification:changed` after commit (removed only to recipients who
-   * still have access). A `reply` notification is kept: editing does not
-   * change the quoted target of the message.
+   * still have access). A `reply` or `thread_reply` notification is kept
+   * while the recipient is not mentioned; if the edit adds a mention for a
+   * recipient who already has one, it is deleted with `removed` and `mention`
+   * replaces it (`mention` > `reply` > `thread_reply`, one notification per
+   * recipient and message). Removing a mention does not restore `reply` or
+   * `thread_reply`: they are created only when the message is sent.
    */
   async edit(
     userId: string,
@@ -503,6 +508,53 @@ export class MessagesService {
           }
           const addedRecipients = addedMentionIds.filter((id) => id !== userId);
           if (addedRecipients.length > 0) {
+            // One notification per recipient and message (KAN-168): an added
+            // mention supersedes an earlier reply or thread_reply for this
+            // message. Removing the mention later does not restore them.
+            const supersededNotifications = await tx
+              .delete(notifications)
+              .where(
+                and(
+                  eq(notifications.messageId, messageId),
+                  inArray(notifications.recipientId, addedRecipients),
+                  inArray(notifications.type, ['reply', 'thread_reply']),
+                ),
+              )
+              .returning({
+                id: notifications.id,
+                recipientId: notifications.recipientId,
+                type: notifications.type,
+              });
+            for (const notification of supersededNotifications) {
+              if (notification.type === 'reply') {
+                notificationChanges.push({
+                  userId: notification.recipientId,
+                  change: {
+                    kind: 'removed',
+                    type: 'reply',
+                    notificationId: notification.id,
+                    conversationId,
+                    messageId,
+                    rootMessageId: current.parentId,
+                  },
+                });
+              } else if (
+                notification.type === 'thread_reply' &&
+                current.parentId !== null
+              ) {
+                notificationChanges.push({
+                  userId: notification.recipientId,
+                  change: {
+                    kind: 'removed',
+                    type: 'thread_reply',
+                    notificationId: notification.id,
+                    conversationId,
+                    messageId,
+                    rootMessageId: current.parentId,
+                  },
+                });
+              }
+            }
             const createdNotifications = await tx
               .insert(notifications)
               .values(
@@ -675,79 +727,71 @@ export class MessagesService {
             ),
           )
           .returning({ messageId: messagePins.messageId });
-        // Only a message with mentions, a thread reply or a quote can have
-        // notifications: mention and reply notifications point at the message
-        // itself (a reply-quote notification is for the author of the quoted
-        // message), thread_reply at a reply in a subscribed thread.
-        const hadMentions = extractMentionUserIds(current.text).length > 0;
-        if (
-          hadMentions ||
-          current.parentId !== null ||
-          current.replyToMessageId !== null
-        ) {
-          await tx
-            .delete(messageMentions)
-            .where(eq(messageMentions.messageId, messageId));
-          const removedNotifications = await tx
-            .delete(notifications)
-            .where(
-              and(
-                eq(notifications.messageId, messageId),
-                inArray(notifications.type, [
-                  'mention',
-                  'reply',
-                  'thread_reply',
-                ]),
-              ),
-            )
-            .returning({
-              id: notifications.id,
-              recipientId: notifications.recipientId,
-              type: notifications.type,
-            });
-          if (removedNotifications.length > 0) {
-            // Recipients who lost access to the conversation get no removed
-            // event: the notification is already hidden from them.
-            const accessibleRecipients = await this.accessibleRecipients(
-              tx,
-              conversationId,
-              removedNotifications.map(
-                (notification) => notification.recipientId,
-              ),
-            );
-            for (const notification of removedNotifications) {
-              if (!accessibleRecipients.has(notification.recipientId)) continue;
-              if (
-                notification.type === 'mention' ||
-                notification.type === 'reply'
-              ) {
-                notificationChanges.push({
-                  userId: notification.recipientId,
-                  change: {
-                    kind: 'removed',
-                    type: notification.type,
-                    notificationId: notification.id,
-                    conversationId,
-                    messageId,
-                    rootMessageId: current.parentId,
-                  },
-                });
-              } else if (
-                notification.type === 'thread_reply' &&
-                current.parentId !== null
-              ) {
-                notificationChanges.push({
-                  userId: notification.recipientId,
-                  change: {
-                    kind: 'removed',
-                    type: 'thread_reply',
-                    notificationId: notification.id,
-                    conversationId,
-                    messageId,
-                    rootMessageId: current.parentId,
-                  },
-                });
-              }
+        // Delete message-linked rows by message_id for every message: mention
+        // and reply notifications point at the message itself (a reply-quote
+        // notification is for the author of the quoted message), thread_reply
+        // at a reply in a subscribed thread. Do not gate this on the current
+        // text or columns: a physical delete of a quoted target clears
+        // `reply_to_message_id` through the FK while its `reply` notification
+        // still belongs to this message.
+        await tx
+          .delete(messageMentions)
+          .where(eq(messageMentions.messageId, messageId));
+        const removedNotifications = await tx
+          .delete(notifications)
+          .where(
+            and(
+              eq(notifications.messageId, messageId),
+              inArray(notifications.type, ['mention', 'reply', 'thread_reply']),
+            ),
+          )
+          .returning({
+            id: notifications.id,
+            recipientId: notifications.recipientId,
+            type: notifications.type,
+          });
+        if (removedNotifications.length > 0) {
+          // Recipients who lost access to the conversation get no removed
+          // event: the notification is already hidden from them.
+          const accessibleRecipients = await this.accessibleRecipients(
+            tx,
+            conversationId,
+            removedNotifications.map(
+              (notification) => notification.recipientId,
+            ),
+          );
+          for (const notification of removedNotifications) {
+            if (!accessibleRecipients.has(notification.recipientId)) continue;
+            if (
+              notification.type === 'mention' ||
+              notification.type === 'reply'
+            ) {
+              notificationChanges.push({
+                userId: notification.recipientId,
+                change: {
+                  kind: 'removed',
+                  type: notification.type,
+                  notificationId: notification.id,
+                  conversationId,
+                  messageId,
+                  rootMessageId: current.parentId,
+                },
+              });
+            } else if (
+              notification.type === 'thread_reply' &&
+              current.parentId !== null
+            ) {
+              notificationChanges.push({
+                userId: notification.recipientId,
+                change: {
+                  kind: 'removed',
+                  type: 'thread_reply',
+                  notificationId: notification.id,
+                  conversationId,
+                  messageId,
+                  rootMessageId: current.parentId,
+                },
+              });
             }
           }
         }
@@ -2020,8 +2064,13 @@ export class MessagesService {
           ),
         )
         .limit(1);
-      if (!target) return { ok: false, error: 'invalid_payload' };
-      replyTarget = target;
+      if (
+        !target ||
+        (target.kind !== 'user' && target.kind !== 'integration')
+      ) {
+        return { ok: false, error: 'invalid_payload' };
+      }
+      replyTarget = { ...target, kind: target.kind };
     }
 
     // A direct conversation is read-only once the other person has left the
@@ -2597,9 +2646,13 @@ export class MessagesService {
         and(
           eq(messages.conversationId, conversationId),
           inArray(messages.id, targetIds),
+          inArray(messages.kind, ['user', 'integration']),
         ),
       );
-    for (const target of targets) result.set(target.id, toReplyTo(target));
+    for (const target of targets) {
+      if (target.kind !== 'user' && target.kind !== 'integration') continue;
+      result.set(target.id, toReplyTo({ ...target, kind: target.kind }));
+    }
     return result;
   }
 

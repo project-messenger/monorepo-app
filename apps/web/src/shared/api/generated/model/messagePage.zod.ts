@@ -142,7 +142,7 @@ export const MessagePage = zod.object({
             .uuid()
             .regex(messagePageMessagesItemReplyToOneUserIdRegExp)
             .nullable(),
-          kind: zod.enum(["user", "system", "integration"]),
+          kind: zod.enum(["user", "integration"]),
           text: zod.string(),
           deletedAt: zod.iso
             .datetime({ offset: true })

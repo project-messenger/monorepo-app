@@ -17,7 +17,7 @@ export const replyToDeletedAtRegExp = new RegExp(
 export const ReplyTo = zod.object({
   id: zod.string().regex(replyToIdRegExp),
   userId: zod.uuid().regex(replyToUserIdRegExp).nullable(),
-  kind: zod.enum(["user", "system", "integration"]),
+  kind: zod.enum(["user", "integration"]),
   text: zod.string(),
   deletedAt: zod.iso
     .datetime({ offset: true })

@@ -4,11 +4,12 @@ import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
+import { messages } from './../src/conversations/conversations.table.js';
 import { MessagesService } from './../src/conversations/messages.service.js';
 import type { Database } from './../src/database/database.js';
 import { users } from './../src/users/users.table.js';
@@ -105,6 +106,7 @@ describe('Message replies and reply notifications (e2e, PostgreSQL, Redis)', () 
   let bob: TestUser;
   let stranger: TestUser;
   let workspaceId: string;
+  let nextProjectKey = 0;
 
   async function startInstance(): Promise<Instance> {
     const moduleRef = await Test.createTestingModule({
@@ -219,6 +221,33 @@ describe('Message replies and reply notifications (e2e, PostgreSQL, Redis)', () 
       .send({ userId: other.id })
       .expect(200);
     return response.body.id as string;
+  }
+
+  async function createPrivateChannelWithAnn(): Promise<{
+    projectId: string;
+    channelId: string;
+  }> {
+    nextProjectKey += 1;
+    const project = await http(owner)
+      .post(`/api/workspaces/${workspaceId}/projects`)
+      .send({
+        key: `R${nextProjectKey}`,
+        name: `Replies ${nextProjectKey}`,
+        members: [{ userId: ann.id, role: 'developer' }],
+      })
+      .expect(201);
+    const projectId = project.body.id as string;
+    const channelsPath = `/api/workspaces/${workspaceId}/projects/${projectId}/channels`;
+    const channel = await http(owner)
+      .post(channelsPath)
+      .send({ name: 'Secret', isPrivate: true })
+      .expect(201);
+    const channelId = channel.body.id as string;
+    await http(owner)
+      .post(`${channelsPath}/${channelId}/members`)
+      .send({ userId: ann.id })
+      .expect(201);
+    return { projectId, channelId };
   }
 
   function send(
@@ -845,6 +874,283 @@ describe('Message replies and reply notifications (e2e, PostgreSQL, Redis)', () 
     });
   });
 
+  it('replaces reply and thread_reply with mention on edit, keeps one notification for all three triggers, and does not restore them when the mention is removed', async () => {
+    const groupId = await createGroup([ann.id, bob.id]);
+    const ownerTab = await socketOf(owner, second);
+    const annTab = await socketOf(ann);
+    const bobTab = await socketOf(bob);
+
+    const root = await sent(ownerTab, groupId, 'Root');
+    expect(await annTab.waitFor('message:new', 1)).toEqual(root);
+    expect(await bobTab.waitFor('message:new', 1)).toEqual(root);
+    const annTarget = await sent(annTab, groupId, 'Ann target');
+    await subscribe(ann, groupId, root.id).expect(200);
+    await subscribe(owner, groupId, root.id).expect(200);
+
+    // Ann is the quoted author (reply); Owner is a thread subscriber
+    // (thread_reply).
+    const bobReply = await sent(bobTab, groupId, 'Bob reply', {
+      parentId: root.id,
+      replyToMessageId: annTarget.id,
+    });
+    const annReplyCreated = (await annTab.waitFor(
+      'notification:changed',
+    )) as NotificationChangedBody;
+    const ownerThreadCreated = (await ownerTab.waitFor(
+      'notification:changed',
+    )) as NotificationChangedBody;
+    expect(annReplyCreated).toEqual({
+      kind: 'created',
+      type: 'reply',
+      notificationId: expect.any(String),
+      conversationId: groupId,
+      messageId: bobReply.id,
+      rootMessageId: root.id,
+    });
+    expect(ownerThreadCreated).toEqual({
+      kind: 'created',
+      type: 'thread_reply',
+      notificationId: expect.any(String),
+      conversationId: groupId,
+      messageId: bobReply.id,
+      rootMessageId: root.id,
+    });
+
+    // Adding mentions for both replaces their lower-priority notifications:
+    // removed first, then mention created; one notification per recipient.
+    await edit(
+      bob,
+      groupId,
+      bobReply.id,
+      `Edited <@${ann.id}> <@${owner.id}>`,
+    ).expect(200);
+    expect(await annTab.waitFor('notification:changed', 2)).toEqual({
+      kind: 'removed',
+      type: 'reply',
+      notificationId: annReplyCreated.notificationId,
+      conversationId: groupId,
+      messageId: bobReply.id,
+      rootMessageId: root.id,
+    });
+    expect(await ownerTab.waitFor('notification:changed', 2)).toEqual({
+      kind: 'removed',
+      type: 'thread_reply',
+      notificationId: ownerThreadCreated.notificationId,
+      conversationId: groupId,
+      messageId: bobReply.id,
+      rootMessageId: root.id,
+    });
+    const annMentionCreated = (await annTab.waitFor(
+      'notification:changed',
+      3,
+    )) as NotificationChangedBody;
+    const ownerMentionCreated = (await ownerTab.waitFor(
+      'notification:changed',
+      3,
+    )) as NotificationChangedBody;
+    expect(annMentionCreated).toEqual({
+      kind: 'created',
+      type: 'mention',
+      notificationId: expect.any(String),
+      conversationId: groupId,
+      messageId: bobReply.id,
+      rootMessageId: root.id,
+    });
+    expect(ownerMentionCreated).toEqual({
+      kind: 'created',
+      type: 'mention',
+      notificationId: expect.any(String),
+      conversationId: groupId,
+      messageId: bobReply.id,
+      rootMessageId: root.id,
+    });
+    expect((await notifications(ann).expect(200)).body).toEqual([
+      expect.objectContaining({
+        id: annMentionCreated.notificationId,
+        type: 'mention',
+      }),
+    ]);
+    expect((await notifications(owner).expect(200)).body).toEqual([
+      expect.objectContaining({
+        id: ownerMentionCreated.notificationId,
+        type: 'mention',
+      }),
+    ]);
+
+    // Removing the mentions deletes mention notifications and does not
+    // restore reply or thread_reply.
+    await edit(bob, groupId, bobReply.id, 'Plain edit').expect(200);
+    expect(await annTab.waitFor('notification:changed', 4)).toEqual({
+      kind: 'removed',
+      type: 'mention',
+      notificationId: annMentionCreated.notificationId,
+      conversationId: groupId,
+      messageId: bobReply.id,
+      rootMessageId: root.id,
+    });
+    expect(await ownerTab.waitFor('notification:changed', 4)).toEqual({
+      kind: 'removed',
+      type: 'mention',
+      notificationId: ownerMentionCreated.notificationId,
+      conversationId: groupId,
+      messageId: bobReply.id,
+      rootMessageId: root.id,
+    });
+    await notifications(ann).expect(200, []);
+    await notifications(owner).expect(200, []);
+
+    // A thread reply can trigger mention, reply and thread_reply for Ann at
+    // once (subscriber, quoted author, mentioned): she gets only mention.
+    const allThree = await sent(bobTab, groupId, `All three <@${ann.id}>`, {
+      parentId: root.id,
+      replyToMessageId: annTarget.id,
+    });
+    const annAll = (await annTab.waitFor(
+      'notification:changed',
+      5,
+    )) as NotificationChangedBody;
+    expect(annAll).toEqual({
+      kind: 'created',
+      type: 'mention',
+      notificationId: expect.any(String),
+      conversationId: groupId,
+      messageId: allThree.id,
+      rootMessageId: root.id,
+    });
+    const ownerAll = (await ownerTab.waitFor(
+      'notification:changed',
+      5,
+    )) as NotificationChangedBody;
+    expect(ownerAll).toEqual({
+      kind: 'created',
+      type: 'thread_reply',
+      notificationId: expect.any(String),
+      conversationId: groupId,
+      messageId: allThree.id,
+      rootMessageId: root.id,
+    });
+    await settle();
+    expect(annTab.received('notification:changed')).toHaveLength(5);
+    expect((await notifications(ann).expect(200)).body).toEqual([
+      expect.objectContaining({ id: annAll.notificationId, type: 'mention' }),
+    ]);
+  });
+
+  it('hides a reply notification after losing access, allows marking it read and sends no removed event', async () => {
+    const { projectId, channelId } = await createPrivateChannelWithAnn();
+    const channelsPath = `/api/workspaces/${workspaceId}/projects/${projectId}/channels`;
+    const ownerTab = await socketOf(owner, second);
+    const annTab = await socketOf(ann);
+
+    const annTarget = await sent(annTab, channelId, 'Secret target');
+    const ownerReply = await sent(ownerTab, channelId, 'Secret answer', {
+      replyToMessageId: annTarget.id,
+    });
+    const created = (await annTab.waitFor(
+      'notification:changed',
+    )) as NotificationChangedBody;
+    expect(created).toEqual({
+      kind: 'created',
+      type: 'reply',
+      notificationId: expect.any(String),
+      conversationId: channelId,
+      messageId: ownerReply.id,
+      rootMessageId: null,
+    });
+    expect((await notifications(ann).expect(200)).body).toEqual([
+      expect.objectContaining({
+        id: created.notificationId,
+        type: 'reply',
+      }),
+    ]);
+
+    await http(owner)
+      .delete(`${channelsPath}/${channelId}/members/${ann.id}`)
+      .expect(204);
+    await history(ann, channelId).expect(404);
+    await notifications(ann).expect(200, []);
+
+    // Marking the hidden notification read still works for its owner and
+    // keeps it hidden from the list.
+    const read = await http(ann)
+      .patch(`/api/notifications/${created.notificationId}/read`)
+      .expect(200);
+    expect(read.body).toEqual({
+      id: created.notificationId,
+      readAt: expect.any(String),
+    });
+    expect(await annTab.waitFor('notification:changed', 2)).toEqual({
+      kind: 'read',
+      type: 'reply',
+      notificationId: created.notificationId,
+      conversationId: channelId,
+      messageId: ownerReply.id,
+      rootMessageId: null,
+    });
+    await notifications(ann).expect(200, []);
+
+    // Removing the message deletes the notification without telling the
+    // recipient who can no longer read the channel.
+    await remove(owner, channelId, ownerReply.id).expect(200);
+    await settle();
+    expect(annTab.received('notification:changed')).toHaveLength(2);
+    await notifications(ann).expect(200, []);
+    await notifications(owner).expect(200, []);
+  });
+
+  it('clears the quote link on physical target deletion and removes the reply notification by message id even once more on repeat delete', async () => {
+    const groupId = await createGroup([ann.id, bob.id]);
+    const ownerTab = await socketOf(owner, second);
+    const bobTab = await socketOf(bob);
+
+    const target = await sent(ownerTab, groupId, 'Target');
+    const reply = await sent(bobTab, groupId, 'Answer', {
+      replyToMessageId: target.id,
+    });
+    const created = (await ownerTab.waitFor(
+      'notification:changed',
+    )) as NotificationChangedBody;
+    expect(created).toMatchObject({
+      kind: 'created',
+      type: 'reply',
+      conversationId: groupId,
+      messageId: reply.id,
+      rootMessageId: null,
+    });
+
+    await db.delete(messages).where(eq(messages.id, target.id));
+    const after = (await history(bob, groupId).expect(200)).body as PageBody;
+    expect(after.messages.some((message) => message.id === target.id)).toBe(
+      false,
+    );
+    expect(pageMessage(after, reply.id)).toMatchObject({
+      replyToMessageId: null,
+      replyTo: null,
+    });
+    const [stored] = await db
+      .select({ replyToMessageId: messages.replyToMessageId })
+      .from(messages)
+      .where(eq(messages.id, reply.id));
+    expect(stored?.replyToMessageId).toBeNull();
+
+    // The quote link is now null, but the reply notification still belongs
+    // to the message and is deleted with it.
+    await remove(bob, groupId, reply.id).expect(200);
+    expect(await ownerTab.waitFor('notification:changed', 2)).toEqual({
+      kind: 'removed',
+      type: 'reply',
+      notificationId: created.notificationId,
+      conversationId: groupId,
+      messageId: reply.id,
+      rootMessageId: null,
+    });
+    await notifications(owner).expect(200, []);
+
+    await remove(bob, groupId, reply.id).expect(200);
+    await settle();
+    expect(ownerTab.received('notification:changed')).toHaveLength(2);
+  });
+
   it('rejects deleted, system, foreign and missing targets, accepts integration targets and answers read_only in a read-only DM', async () => {
     const groupId = await createGroup([ann.id, bob.id]);
     const ownerTab = await socketOf(owner, second);
@@ -950,6 +1256,14 @@ describe('Message replies and reply notifications (e2e, PostgreSQL, Redis)', () 
     await http(owner)
       .delete(`/api/workspaces/${workspaceId}/members/${ann.id}`)
       .expect(204);
+    // A bad quote is still invalid_payload before read_only; a valid quote
+    // answers read_only.
+    expect(
+      await send(ownerTab, dmId, {
+        text: 'Read-only bad quote',
+        replyToMessageId: '999999999999',
+      }),
+    ).toEqual({ ok: false, error: 'invalid_payload' });
     expect(
       await send(ownerTab, dmId, {
         text: 'Read-only reply',
