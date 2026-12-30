@@ -2744,7 +2744,7 @@
         },
         "responses": {
           "200": {
-            "description": "The current user’s reaction was added to a live user message (KAN-151). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.",
+            "description": "The current user’s reaction was added to a live user message (KAN-151, KAN-170). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. `reactions` lists each emoji’s `userIds` ordered by reaction creation time then user id and is the same for every recipient; after commit `message:updated` is broadcast to the conversation room (thread fields remain per viewer when the root has subscribers).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2843,7 +2843,7 @@
         },
         "responses": {
           "200": {
-            "description": "The current user’s own reaction was removed from a live user message (KAN-151). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.",
+            "description": "The current user’s own reaction was removed from a live user message (KAN-151, KAN-170). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. `reactions` lists each emoji’s `userIds` ordered by reaction creation time then user id and is the same for every recipient; after commit `message:updated` is broadcast to the conversation room (thread fields remain per viewer when the root has subscribers).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9540,19 +9540,19 @@
           "emoji": {
             "$ref": "#/components/schemas/MessageReactionEmoji"
           },
-          "count": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 9007199254740991
-          },
-          "reactedByMe": {
-            "type": "boolean"
+          "userIds": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
           }
         },
         "required": [
           "emoji",
-          "count",
-          "reactedByMe"
+          "userIds"
         ],
         "additionalProperties": false
       },

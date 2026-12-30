@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/shared/api";
 
-import { getDirectMessageQueryError } from "./error-messages";
+import {
+  getDirectMessageQueryError,
+  getMessageSendError,
+} from "./error-messages";
 
 describe("getDirectMessageQueryError", () => {
   it.each([
@@ -47,5 +50,13 @@ describe("getDirectMessageQueryError", () => {
       message: "Нет сети, попробуйте позже",
       canRetry: true,
     });
+  });
+});
+
+describe("getMessageSendError", () => {
+  it("объясняет превышение лимита отправки", () => {
+    expect(
+      getMessageSendError({ status: "retry", reason: "rate_limited" }, false),
+    ).toBe("Слишком частые сообщения, попробуйте позже");
   });
 });

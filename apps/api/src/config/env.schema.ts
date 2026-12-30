@@ -37,6 +37,7 @@ function is32ByteBase64Key(value: string): boolean {
  */
 const envObject = z.object({
   // Values in the environment are strings, so numbers are coerced.
+  METRICS_PORT: z.coerce.number().int().min(1).max(65535).optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   // The frontend address allowed by CORS. The browser sends it in the `Origin`
   // header without a path or trailing slash, so anything else would never match.

@@ -54,6 +54,9 @@ describe("DirectMessageSendError", () => {
     });
 
     expect(discardButton).toBeEnabled();
+    expect(
+      screen.getByText(/При отказе от повтора черновик сохранится/),
+    ).toBeVisible();
 
     await user.click(discardButton);
 

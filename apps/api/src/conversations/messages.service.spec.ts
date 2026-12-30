@@ -61,7 +61,7 @@ describe('MessagesService', () => {
       replyParticipantIds?: string[];
     } = {},
     mentions: { userId: string; name: string }[] = [],
-    reactions: { emoji: string; count: number; reactedByMe: boolean }[] = [],
+    reactions: { emoji: string; userIds: string[] }[] = [],
     thread: { subscribed?: boolean; unreadCount?: number } = {},
   ) => ({
     id: r.id,
@@ -146,7 +146,7 @@ describe('MessagesService', () => {
       expect(writes()).toEqual([]);
     });
 
-    it('carries reactor ids on a retry with reactions for per-recipient message:new', async () => {
+    it('returns reaction userIds on a retry without per-recipient reaction data', async () => {
       const saved = row('2', { clientId });
       const messages = service(
         [[conversation], [saved], [], []],
@@ -164,12 +164,10 @@ describe('MessagesService', () => {
           saved,
           {},
           [],
-          [{ emoji: '👍', count: 2, reactedByMe: true }],
+          [{ emoji: '👍', userIds: [other, me] }],
         ),
       });
-      expect(result.ok && result.reactionUsersByEmoji).toEqual(
-        new Map([['👍', new Set([other, me])]]),
-      );
+      expect(result.ok && 'reactionUsersByEmoji' in result).toBe(false);
       expect(writes()).toEqual([]);
     });
 
@@ -2141,7 +2139,7 @@ describe('MessagesService', () => {
     const errorOf = (promise: Promise<unknown>) =>
       promise.catch((err: unknown) => err);
 
-    it('adds a reaction, bumps changeSeq once and emits with reactor ids', async () => {
+    it('adds a reaction, bumps changeSeq once and emits the shared message', async () => {
       const current = row('2');
       const updated = row('2', { changeSeq: '4' });
       const messages = service(
@@ -2165,12 +2163,7 @@ describe('MessagesService', () => {
       );
 
       expect(message).toEqual(
-        asMessage(
-          updated,
-          {},
-          [],
-          [{ emoji: '👍', count: 1, reactedByMe: true }],
-        ),
+        asMessage(updated, {}, [], [{ emoji: '👍', userIds: [me] }]),
       );
       expect(writes().map((query) => query.kind)).toEqual([
         'insert',
@@ -2187,14 +2180,10 @@ describe('MessagesService', () => {
         lastSeq: sql`${conversations.lastSeq} + 1`,
       });
       expect(writes()[2].args.set).toEqual({ changeSeq: '4' });
-      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
-        message,
-        undefined,
-        new Map([['👍', new Set([me])]]),
-      );
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
     });
 
-    it('groups reactions in palette order and keeps viewer-specific reactedByMe', async () => {
+    it('groups reactions in palette order with userIds in query order', async () => {
       const current = row('2');
       const updated = row('2', { changeSeq: '4' });
       const messages = service(
@@ -2209,8 +2198,8 @@ describe('MessagesService', () => {
         ],
         [
           { messageId: current.id, userId: other, emoji: '❤️' },
-          { messageId: current.id, userId: me, emoji: '👍' },
           { messageId: current.id, userId: other, emoji: '👍' },
+          { messageId: current.id, userId: me, emoji: '👍' },
         ],
       );
 
@@ -2222,17 +2211,10 @@ describe('MessagesService', () => {
       );
 
       expect(message.reactions).toEqual([
-        { emoji: '👍', count: 2, reactedByMe: true },
-        { emoji: '❤️', count: 1, reactedByMe: false },
+        { emoji: '👍', userIds: [other, me] },
+        { emoji: '❤️', userIds: [other] },
       ]);
-      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
-        message,
-        undefined,
-        new Map([
-          ['❤️', new Set([other])],
-          ['👍', new Set([other, me])],
-        ]),
-      );
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
     });
 
     it('repeats an add idempotently without a new changeSeq', async () => {
@@ -2250,22 +2232,13 @@ describe('MessagesService', () => {
       );
 
       expect(message).toEqual(
-        asMessage(
-          current,
-          {},
-          [],
-          [{ emoji: '👍', count: 1, reactedByMe: true }],
-        ),
+        asMessage(current, {}, [], [{ emoji: '👍', userIds: [me] }]),
       );
       expect(writes().map((query) => query.kind)).toEqual(['insert']);
-      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
-        message,
-        undefined,
-        new Map([['👍', new Set([me])]]),
-      );
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
     });
 
-    it('removes only the caller reaction and emits the updated aggregate', async () => {
+    it('removes only the caller reaction and emits the updated reactions', async () => {
       const current = row('2');
       const updated = row('2', { changeSeq: '4' });
       const messages = service(
@@ -2289,23 +2262,14 @@ describe('MessagesService', () => {
       );
 
       expect(message).toEqual(
-        asMessage(
-          updated,
-          {},
-          [],
-          [{ emoji: '👍', count: 1, reactedByMe: false }],
-        ),
+        asMessage(updated, {}, [], [{ emoji: '👍', userIds: [other] }]),
       );
       expect(writes().map((query) => query.kind)).toEqual([
         'delete',
         'update',
         'update',
       ]);
-      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
-        message,
-        undefined,
-        new Map([['👍', new Set([other])]]),
-      );
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
     });
 
     it('repeats a remove idempotently without a new changeSeq', async () => {
@@ -2321,11 +2285,37 @@ describe('MessagesService', () => {
 
       expect(message).toEqual(asMessage(current));
       expect(writes().map((query) => query.kind)).toEqual(['delete']);
-      // No reactions are left: the plain room broadcast is enough.
       expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
     });
 
-    it('removing the last reaction broadcasts without the personalized map', async () => {
+    it('broadcasts a message with reactions without personalization', async () => {
+      const current = row('2');
+      const updated = row('2', { changeSeq: '4' });
+      const messages = service(
+        [
+          [conversation],
+          [current],
+          [{ messageId: current.id }],
+          [{ lastSeq: '4' }],
+          [updated],
+          [],
+          [],
+        ],
+        [{ messageId: current.id, userId: other, emoji: '👍' }],
+      );
+
+      const message = await messages.addReaction(
+        me,
+        conversationId,
+        current.id,
+        '👍',
+      );
+
+      expect(message.reactions).toEqual([{ emoji: '👍', userIds: [other] }]);
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, undefined);
+    });
+
+    it('removing the last reaction broadcasts the message unchanged', async () => {
       const current = row('2');
       const updated = row('2', { changeSeq: '4' });
       const messages = service([
@@ -2422,11 +2412,7 @@ describe('MessagesService', () => {
         '✅',
       );
 
-      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(
-        message,
-        me,
-        new Map([['✅', new Set([me])]]),
-      );
+      expect(rooms.emitUpdatedMessage).toHaveBeenCalledWith(message, me);
     });
   });
 

@@ -1,14 +1,14 @@
 import type {
   Message,
-  MessageError,
   SendMessageAck,
+  SendMessageError,
   SendMessagePayload,
 } from "@app/shared";
+import { sessionQueryKey, type User } from "@/shared/api";
 
 import { getActiveConnection } from "@/shared/realtime";
 import type { QueryClient } from "@tanstack/react-query";
-import { updateMessageHistory } from "../history/message-history-cache";
-import { updateDirectMessagesCache } from "../direct-messages/direct-messages-cache";
+import { applyMessageChanges } from "../history/message-history-router";
 
 const SEND_ACK_TIMEOUT_MS = 10_000;
 
@@ -21,11 +21,15 @@ type SendMessageResult =
   | { status: "cancelled" }
   | {
       status: "retry";
-      reason: "connection_unavailable" | "ack_failed" | "unavailable";
+      reason:
+        | "connection_unavailable"
+        | "ack_failed"
+        | "unavailable"
+        | "rate_limited";
     }
   | {
       status: "failed";
-      reason: Exclude<MessageError, "unavailable">;
+      reason: Exclude<SendMessageError, "unavailable" | "rate_limited">;
     };
 
 /** Отправляет сообщение через активное WebSocket-соединение. */
@@ -59,10 +63,10 @@ async function sendMessage(
   }
 
   if (!ack.ok) {
-    if (ack.error === "unavailable") {
+    if (ack.error === "unavailable" || ack.error === "rate_limited") {
       return {
         status: "retry",
-        reason: "unavailable",
+        reason: ack.error,
       };
     }
 
@@ -73,21 +77,38 @@ async function sendMessage(
   }
 
   const { message } = ack;
-  try {
-    updateDirectMessagesCache(queryClient, message, connection.isCurrent);
-  } catch (error) {
-    console.error("Не удалось обновить список личных переписок", error);
+
+  const currentUser = queryClient.getQueryData<User | null>(sessionQueryKey);
+
+  if (!currentUser) {
+    return { status: "cancelled" };
+  }
+
+  if (
+    message.clientId !== payload.clientId ||
+    message.conversationId !== payload.conversationId ||
+    message.parentId !== (payload.parentId ?? null) ||
+    message.userId !== currentUser.id
+  ) {
+    return {
+      status: "retry",
+      reason: "ack_failed",
+    };
   }
 
   const historyUpdate = Promise.resolve()
-    .then(() =>
-      updateMessageHistory(
+    .then(() => {
+      const { rootUpdate, threadUpdates } = applyMessageChanges(
         queryClient,
         payload.conversationId,
         [message],
         connection.isCurrent,
-      ),
-    )
+      );
+
+      return message.parentId === null
+        ? rootUpdate
+        : (threadUpdates.get(message.parentId) ?? false);
+    })
     .catch((error: unknown) => {
       console.error(
         "Не удалось обновить историю после отправки сообщения",

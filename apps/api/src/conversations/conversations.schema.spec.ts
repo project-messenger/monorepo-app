@@ -225,40 +225,50 @@ describe('MessageReactionRequestSchema', () => {
 });
 
 describe('MessageReactionSchema', () => {
-  it('accepts an aggregate with a positive count', () => {
+  const userId = conversationId.toLowerCase();
+
+  it('accepts a reaction with a non-empty ordered list of user ids', () => {
     expect(
       MessageReactionSchema.parse({
         emoji: MESSAGE_REACTION_EMOJIS[0],
-        count: 1,
-        reactedByMe: true,
+        userIds: [userId],
       }),
     ).toEqual({
       emoji: MESSAGE_REACTION_EMOJIS[0],
-      count: 1,
-      reactedByMe: true,
+      userIds: [userId],
     });
   });
 
   it.each([
-    ['zero count', 0],
-    ['fractional count', 1.5],
-    ['negative count', -1],
-  ])('refuses %s', (_, count) => {
+    ['no users', []],
+    ['a repeated user', [userId, userId]],
+    ['a non-uuid user', ['user-1']],
+  ])('refuses %s in userIds', (_, userIds) => {
     expect(
       MessageReactionSchema.safeParse({
         emoji: MESSAGE_REACTION_EMOJIS[0],
-        count,
-        reactedByMe: false,
+        userIds,
       }).success,
     ).toBe(false);
+  });
+
+  it('normalizes an upper-case user id to lower case', () => {
+    expect(
+      MessageReactionSchema.parse({
+        emoji: MESSAGE_REACTION_EMOJIS[0],
+        userIds: [userId.toUpperCase()],
+      }),
+    ).toEqual({
+      emoji: MESSAGE_REACTION_EMOJIS[0],
+      userIds: [userId],
+    });
   });
 
   it('refuses an emoji outside the fixed palette', () => {
     expect(
       MessageReactionSchema.safeParse({
         emoji: '🔥',
-        count: 1,
-        reactedByMe: false,
+        userIds: [userId],
       }).success,
     ).toBe(false);
   });

@@ -176,15 +176,21 @@ export type MessageReactionEmoji = z.infer<
 >;
 
 /**
- * Reactions of one emoji on a message: how many users chose it and whether
- * the current user is among them. Only emojis with a count above zero are
- * present in `Message.reactions`, in palette order.
+ * Reactions of one emoji on a message: who chose it, in a deterministic
+ * order — by the reaction's creation time, then by user id. Only emojis with
+ * at least one user are present in `Message.reactions`, in palette order.
+ * The client computes the count as `userIds.length` and whether the current
+ * user reacted by looking for their id in `userIds` (KAN-170, ADR-0034).
  */
 export const MessageReactionSchema = z
   .object({
     emoji: MessageReactionEmojiSchema,
-    count: z.number().int().min(1),
-    reactedByMe: z.boolean(),
+    userIds: z
+      .array(IdSchema)
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "Must not repeat a user",
+      }),
   })
   .meta({ id: "MessageReaction" });
 export type MessageReaction = z.infer<typeof MessageReactionSchema>;
@@ -240,11 +246,13 @@ export const MessageSchema = z
      */
     mentions: z.array(MessageMentionSchema),
     /**
-     * Current reactions of a live user message aggregated by emoji, in the
-     * fixed palette order (KAN-151). `count` is the number of users and
-     * `reactedByMe` is true when the current user has this reaction. Empty
-     * for a message without reactions, and always `[]` for `system`,
-     * `integration` and deleted messages.
+     * Current reactions of a live user message grouped by emoji, in the
+     * fixed palette order (KAN-151, KAN-170). Each reaction lists the ids of
+     * users who chose it, ordered by reaction creation time then user id.
+     * The list is identical for every viewer; the client derives the count
+     * and whether the current user reacted. Empty for a message without
+     * reactions, and always `[]` for `system`, `integration` and deleted
+     * messages.
      */
     reactions: z.array(MessageReactionSchema),
     /** The source of a saved copy; `null` for an ordinary message. */
@@ -317,6 +325,20 @@ export const MessageErrorSchema = z.enum([
 export type MessageError = z.infer<typeof MessageErrorSchema>;
 
 /**
+ * Why `message:send` did not save the message. All `MessageError` codes plus
+ * `rate_limited`: the socket exceeded its in-memory token bucket (10 messages
+ * in a burst, then 1 per second). The ack then also carries `retryAfterMs`.
+ */
+export const SendMessageErrorSchema = z.enum([
+  "invalid_payload",
+  "not_found",
+  "read_only",
+  "unavailable",
+  "rate_limited",
+]);
+export type SendMessageError = z.infer<typeof SendMessageErrorSchema>;
+
+/**
  * `message:send`: the client makes `clientId` with `crypto.randomUUID()`.
  * `savedFrom` is allowed only in the user's own self chat ("Избранное").
  * `parentId` makes the message a reply in the thread of that root user or
@@ -332,13 +354,29 @@ export const SendMessagePayloadSchema = z.object({
 });
 export type SendMessagePayload = z.infer<typeof SendMessagePayloadSchema>;
 
+const SendMessageFailureSchema = z
+  .object({
+    ok: z.literal(false),
+    error: SendMessageErrorSchema,
+    /** How long to wait before retrying; present only for `rate_limited`. */
+    retryAfterMs: z.number().int().positive().optional(),
+  })
+  .refine(
+    (value) =>
+      value.error === "rate_limited"
+        ? value.retryAfterMs !== undefined
+        : value.retryAfterMs === undefined,
+    { message: "retryAfterMs is required for rate_limited and forbidden otherwise" },
+  );
+
 /**
  * The answer to `message:send`. On a retry with the same `clientId` it is the
- * message saved the first time.
+ * message saved the first time. A `rate_limited` refusal saves nothing and
+ * includes `retryAfterMs`: repeat with the same `clientId` after that pause.
  */
 export const SendMessageAckSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), message: MessageSchema }),
-  z.object({ ok: z.literal(false), error: MessageErrorSchema }),
+  SendMessageFailureSchema,
 ]);
 export type SendMessageAck = z.infer<typeof SendMessageAckSchema>;
 

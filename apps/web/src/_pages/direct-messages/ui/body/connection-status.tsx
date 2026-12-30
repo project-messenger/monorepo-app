@@ -5,6 +5,7 @@ import { LoaderCircle, RefreshCw, WifiOff } from "lucide-react";
 
 import { useConnectionStore } from "@/shared/realtime";
 import { Typography } from "@/shared/ui/typography";
+import { cn } from "@/shared/lib/utils";
 
 const connectionStatusVariants = cva(
   "flex shrink-0 items-center gap-2 rounded-sm px-3 py-2",
@@ -34,8 +35,15 @@ const STATUS_CONTENT = {
   },
 };
 
+type DirectMessageConnectionStatusProps = {
+  className?: string;
+};
+
 /** Отображает состояние WebSocket-соединения. */
-function DirectMessageConnectionStatus() {
+function DirectMessageConnectionStatus(
+  props: DirectMessageConnectionStatusProps,
+) {
+  const { className } = props;
   const status = useConnectionStore((state) => state.status);
 
   if (status === "connected") {
@@ -45,7 +53,10 @@ function DirectMessageConnectionStatus() {
   const { icon: Icon, text } = STATUS_CONTENT[status];
 
   return (
-    <div role="status" className={connectionStatusVariants({ status })}>
+    <div
+      role="status"
+      className={cn(connectionStatusVariants({ status }), className)}
+    >
       <Icon aria-hidden className="size-4 shrink-0" />
 
       <Typography as="span" variant="body-small">

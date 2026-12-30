@@ -54,7 +54,7 @@ interface MessageBody {
   userId: string | null;
   text: string;
   mentions: { userId: string; name: string }[];
-  reactions: { emoji: string; count: number; reactedByMe: boolean }[];
+  reactions: { emoji: string; userIds: string[] }[];
   savedFrom: { conversationId: string; messageId: string } | null;
   editedAt: string | null;
   deletedAt: string | null;
