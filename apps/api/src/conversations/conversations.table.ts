@@ -459,9 +459,9 @@ export const messageMentions = pgTable(
 );
 
 /**
- * Reactions of users to live user messages (KAN-151, ADR-0028): one row per
- * message, user and emoji. The primary key keeps a user from reacting twice
- * and serves "reactions of a message"; the `(user_id, conversation_id)`
+ * Reactions of users to live user messages (KAN-151, ADR-0028, ADR-0034):
+ * one row per message, user and emoji. The primary key keeps a user from
+ * reacting twice and serves "reactions of a message"; the `(user_id, conversation_id)`
  * index serves user lookups and the user FK cascade. MessagesService adds and
  * removes rows only for accessible live user messages and clears them on soft
  * delete; deleting a message, conversation or user cascades.

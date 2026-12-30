@@ -294,6 +294,19 @@ describe('Thread subscriptions and notifications (e2e, PostgreSQL, Redis)', () =
       .send({ lastReadSeq });
   }
 
+  function addReaction(
+    user: TestUser,
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ) {
+    return http(user)
+      .put(
+        `/api/conversations/${conversationId}/messages/${messageId}/reactions`,
+      )
+      .send({ emoji });
+  }
+
   function edit(
     user: TestUser,
     conversationId: string,
@@ -1101,5 +1114,27 @@ describe('Thread subscriptions and notifications (e2e, PostgreSQL, Redis)', () =
     );
     await settle();
     expect(ownerTab.received('message:new')).toHaveLength(ownerNewBefore);
+
+    const reacted = await addReaction(ann, groupId, root.id, '👍').expect(200);
+    expect(reacted.body).toMatchObject({
+      id: root.id,
+      reactions: [{ emoji: '👍', userIds: [ann.id] }],
+    });
+    for (const tab of [annTab, annOther]) {
+      expect(await tab.waitFor('message:updated', 2)).toMatchObject({
+        id: root.id,
+        reactions: [{ emoji: '👍', userIds: [ann.id] }],
+        threadSubscribed: true,
+        threadUnreadCount: 1,
+      });
+    }
+    for (const tab of [ownerTab, bobTab]) {
+      expect(await tab.waitFor('message:updated', 2)).toMatchObject({
+        id: root.id,
+        reactions: [{ emoji: '👍', userIds: [ann.id] }],
+        threadSubscribed: false,
+        threadUnreadCount: 0,
+      });
+    }
   });
 });
