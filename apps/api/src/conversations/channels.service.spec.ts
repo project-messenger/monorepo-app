@@ -1274,6 +1274,140 @@ describe('ChannelsService', () => {
       }
     });
 
+    it('backfills missing task discussions under the workspace lock, adds members and joins rooms', async () => {
+      const taskId = 'task-1';
+      const discussionId = 'task-discussion-1';
+      const channels = service([
+        [{ workspaceId }],
+        [],
+        [workspace],
+        [{ id: taskId, projectId }],
+        [{ id: discussionId }],
+        [],
+        [
+          { projectId, userId: me },
+          { projectId, userId: other },
+        ],
+        [{ userId: me }, { userId: other }],
+        [{ userId: me }, { userId: other }],
+      ]);
+
+      await channels.backfillTaskDiscussions();
+
+      const lockIndex = queries.findIndex(
+        (query) => query.args.for === 'update',
+      );
+      expect(lockIndex).toBeGreaterThanOrEqual(0);
+      const timeoutIndex = queries.findIndex(
+        (query) => query.kind === 'execute',
+      );
+      expect(timeoutIndex).toBeGreaterThanOrEqual(0);
+      expect(timeoutIndex).toBeLessThan(lockIndex);
+      const inserts = writes();
+      expect(inserts.map((query) => query.kind)).toEqual(['insert', 'insert']);
+      expect(inserts[0].args.values).toEqual({
+        workspaceId,
+        kind: 'task',
+        projectId,
+        taskId,
+      });
+      // Missing members are inserted with INSERT … SELECT, not a list of
+      // parameters whose count grows with the rows.
+      expect(inserts[1].args.select).toBeTypeOf('function');
+      expect(inserts[1].args.values).toBeUndefined();
+      expect(rooms.join).toHaveBeenCalledWith(
+        [me, other],
+        [`chat:${discussionId}`],
+      );
+      expect(rooms.leave).not.toHaveBeenCalled();
+    });
+
+    it('adds missing project members to existing task discussions', async () => {
+      const channels = service([[], [{ workspaceId }], [workspace], [], []]);
+
+      await channels.backfillTaskDiscussions();
+
+      const inserts = writes();
+      expect(inserts).toHaveLength(1);
+      expect(inserts[0].kind).toBe('insert');
+      expect(inserts[0].args.select).toBeTypeOf('function');
+      // No discussion was restored: existing tabs are subscribed already or
+      // receive their membership through the normal hooks.
+      expect(rooms.join).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when task discussions and their members are complete', async () => {
+      const channels = service([[], []]);
+
+      await channels.backfillTaskDiscussions();
+
+      expect(writes()).toEqual([]);
+    });
+
+    it('retries a failed task discussion backfill in the background until it succeeds', async () => {
+      vi.useFakeTimers();
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const taskId = 'task-1';
+      const discussionId = 'task-discussion-1';
+      const fake = fakeDatabase([
+        [{ workspaceId }],
+        [],
+        [{ workspaceId }],
+        [],
+        [workspace],
+        [{ id: taskId, projectId }],
+        [{ id: discussionId }],
+        [],
+        [{ projectId, userId: me }],
+        [{ userId: me }],
+        [{ userId: me }],
+      ]);
+      const originalTransaction = fake.db.transaction.bind(fake.db);
+      let transactions = 0;
+      Object.assign(fake.db, {
+        transaction: (run: (tx: Database) => Promise<unknown>) => {
+          transactions += 1;
+          // 1 — discovery, 2 — the failed workspace transaction.
+          return transactions === 2
+            ? Promise.reject(new Error('deadlock detected'))
+            : originalTransaction(run);
+        },
+      });
+      const channels = new ChannelsService(
+        fake.db,
+        messages as unknown as MessagesService,
+        rooms as unknown as RealtimeRooms,
+      );
+
+      try {
+        await channels.backfillTaskDiscussions();
+        expect(transactions).toBe(2);
+        const inserts = () =>
+          fake.queries.filter((query) => query.kind === 'insert');
+        expect(inserts()).toEqual([]);
+
+        await vi.advanceTimersByTimeAsync(BACKFILL_RETRY_MS);
+
+        // Retry: discovery, the workspace, then two project membership checks
+        // around the room join.
+        expect(transactions).toBe(6);
+        expect(inserts()[0].args.values).toMatchObject({
+          workspaceId,
+          kind: 'task',
+          projectId,
+          taskId,
+        });
+        expect(rooms.join).toHaveBeenCalledWith([me], [`chat:${discussionId}`]);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        channels.onModuleDestroy();
+        error.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
     it('creates the default open channel with all the given members', async () => {
       const channels = service([[{ id: channelId }], []]);
 

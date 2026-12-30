@@ -39,6 +39,7 @@ const diagnostics = [
   'Could not reconcile',
   'Could not backfill',
   'Deferring channel backfill',
+  'Deferring task discussion backfill',
   'Could not put the sockets of a returning member into the conversation rooms',
   'Could not take the sockets of a removed member out of the conversation rooms',
   'Could not refresh read state',

@@ -11,13 +11,16 @@ import type { Server } from 'node:http';
 import request from 'supertest';
 import { AppModule } from './../src/app.module.js';
 import { connectWebSockets, setupApp } from './../src/app.setup.js';
+import { ChannelsService } from './../src/conversations/channels.service.js';
 import {
   conversationMembers,
   conversations,
   messages,
 } from './../src/conversations/conversations.table.js';
 import type { Database } from './../src/database/database.js';
+import { projectMembers } from './../src/projects/projects.table.js';
 import { RealtimeRooms } from './../src/realtime/realtime-rooms.js';
+import { taskStatuses, tasks } from './../src/tasks/tasks.table.js';
 import { users } from './../src/users/users.table.js';
 import {
   workspaceMembers,
@@ -108,6 +111,7 @@ describe('Task discussion threads (e2e, PostgreSQL, Redis)', () => {
   let first: Instance;
   let second: Instance;
   let db: Database;
+  const started: INestApplication<Server>[] = [];
   const openSockets: TestSocket[] = [];
   const userIds: string[] = [];
   const workspaceIds: string[] = [];
@@ -121,14 +125,20 @@ describe('Task discussion threads (e2e, PostgreSQL, Redis)', () => {
   let workspaceId: string;
   let projectId: string;
 
-  async function startInstance(): Promise<Instance> {
+  async function buildInstance(): Promise<INestApplication<Server>> {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
     const app = moduleRef.createNestApplication<INestApplication<Server>>();
+    started.push(app);
+    setupApp(app);
+    await connectWebSockets(app);
+    return app;
+  }
+
+  async function startInstance(): Promise<Instance> {
+    const app = await buildInstance();
     try {
-      setupApp(app);
-      await connectWebSockets(app);
       await app.listen(0, '127.0.0.1');
     } catch (err) {
       await app.close();
@@ -136,6 +146,13 @@ describe('Task discussion threads (e2e, PostgreSQL, Redis)', () => {
     }
     const { port } = app.getHttpServer().address() as AddressInfo;
     return { app, port };
+  }
+
+  /** A backend instance prepared like main.ts before it starts listening. */
+  async function initInstance(): Promise<INestApplication<Server>> {
+    const app = await buildInstance();
+    await app.init();
+    return app;
   }
 
   beforeAll(async () => {
@@ -194,9 +211,7 @@ describe('Task discussion threads (e2e, PostgreSQL, Redis)', () => {
         await db.delete(users).where(inArray(users.id, userIds));
       }
     } finally {
-      await Promise.all(
-        [first, second].filter(Boolean).map((instance) => instance.app.close()),
-      );
+      await Promise.all(started.map((app) => app.close()));
     }
   });
 
@@ -893,6 +908,120 @@ describe('Task discussion threads (e2e, PostgreSQL, Redis)', () => {
       await expect(send(devTab, discussionId, 'After delete')).resolves.toEqual(
         { ok: false, error: 'not_found' },
       );
+    });
+  });
+
+  describe('startup backfill', () => {
+    it('restores discussions and missing members left by the old API without breaking reads', async () => {
+      // The deployment runs the migration before switching the API: a task
+      // created by the old API in that window has no discussion, and a member
+      // it added then has no rows in existing task discussions.
+      const existing = await createTask(owner, { title: 'Existing' });
+      const devTab = await socketOf(dev);
+      const seeded = await sent(
+        devTab,
+        existing.discussionConversationId,
+        'History before the new member',
+      );
+      expect(seeded.seq).not.toBe('0');
+
+      const [status] = await db
+        .select({ id: taskStatuses.id })
+        .from(taskStatuses)
+        .where(eq(taskStatuses.projectId, projectId))
+        .limit(1);
+      const [legacyTask] = await db
+        .insert(tasks)
+        .values({
+          projectId,
+          number: 100,
+          title: 'Legacy task',
+          statusId: status.id,
+          authorId: owner.id,
+          position: '1024',
+        })
+        .returning({ id: tasks.id });
+      await db.insert(projectMembers).values({
+        projectId,
+        workspaceId,
+        userId: outsider.id,
+        role: 'developer',
+      });
+
+      // Before the backfill the legacy task is invisible to reads (the INNER
+      // JOIN with its missing discussion) and the new member has no row in
+      // the existing discussion.
+      const before = await http(owner).get(tasksPath()).expect(200);
+      expect(before.body).toEqual([
+        expect.objectContaining({ id: existing.id }),
+      ]);
+      await http(owner).get(taskPath(legacyTask.id)).expect(404);
+      expect(
+        (await conversationMembersOf(existing.discussionConversationId)).map(
+          (row) => row.userId,
+        ),
+      ).not.toContain(outsider.id);
+
+      // Tabs are already open on the running instance before the backfill.
+      const ownerTab = await socketOf(owner);
+
+      const starting = await initInstance();
+      const channels = starting.get(ChannelsService);
+      await channels.backfillTaskDiscussions();
+      // A second run is idempotent.
+      await channels.backfillTaskDiscussions();
+
+      const restored = await discussionOf(legacyTask.id);
+      expect(restored).toMatchObject({
+        id: expect.any(String),
+        workspaceId,
+        kind: 'task',
+        projectId,
+        taskId: legacyTask.id,
+        name: null,
+        isPrivate: null,
+        ownerId: null,
+        lastSeq: '0',
+      });
+      const discussionId = restored.id;
+      const legacyMembers = await conversationMembersOf(discussionId);
+      expect(legacyMembers.map((row) => row.userId)).toEqual(
+        [owner.id, lead.id, dev.id, outsider.id].sort(),
+      );
+      expect(legacyMembers.every((row) => row.lastReadSeq === '0')).toBe(true);
+      const existingMember = (
+        await conversationMembersOf(existing.discussionConversationId)
+      ).find((row) => row.userId === outsider.id);
+      expect(existingMember).toEqual({
+        userId: outsider.id,
+        lastReadSeq: seeded.seq,
+      });
+
+      const list = await http(owner).get(tasksPath()).expect(200);
+      expect(list.body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: existing.id,
+            discussionConversationId: existing.discussionConversationId,
+          }),
+          expect.objectContaining({
+            id: legacyTask.id,
+            discussionConversationId: discussionId,
+          }),
+        ]),
+      );
+      const fetched = await http(dev).get(taskPath(legacyTask.id)).expect(200);
+      expect(fetched.body).toMatchObject({
+        id: legacyTask.id,
+        title: 'Legacy task',
+        discussionConversationId: discussionId,
+      });
+
+      // Open tabs get subscribed to the new discussion room through Redis.
+      await waitForSocketToJoin(first, ownerTab, `chat:${discussionId}`);
+      await waitForSocketToJoin(first, devTab, `chat:${discussionId}`);
+      const message = await sent(devTab, discussionId, 'Hello, backfill');
+      expect(await ownerTab.waitFor('message:new')).toEqual(message);
     });
   });
 

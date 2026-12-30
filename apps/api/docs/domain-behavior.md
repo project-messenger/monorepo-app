@@ -110,7 +110,12 @@ other project members only `source` with ids, not the closed message or its chan
 sync `conversation_members` and rooms for `task` conversations; `markRead` lazily creates a missing row for `task` as
 for an open channel. Migration `20261230154219_task_discussion_thread` rebuilds `conversation_kind` with `task` (also
 changing `tasks.source_conversation_kind` and recreating its CHECK/FK/default) and backfills a discussion and member
-rows for every existing task.
+rows for every existing task. `ChannelsService.backfillTaskDiscussions()` runs at API startup (after `app.init()`,
+before listening, sharing the startup budget with the default-channel backfill) for tasks created and project members
+added by the old API between the migration and the switch: it locks the workspace, creates missing task discussions,
+inserts missing project members into existing task discussions with `last_read_seq` at the discussion's current
+`last_seq`, retries failed or deferred workspaces in the background, and subscribes open sockets of project members
+to the rooms of restored discussions without making `GET` write.
 
 ## Conversations and channels
 

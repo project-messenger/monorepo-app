@@ -23,6 +23,7 @@ import {
 import { projectMembers, projects } from '../projects/projects.table.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { chatRoom } from '../realtime/rooms.js';
+import { tasks } from '../tasks/tasks.table.js';
 import { users } from '../users/users.table.js';
 import {
   lockMembership,
@@ -105,9 +106,11 @@ interface ChannelWithMemberRow extends ChannelRow {
 export class ChannelsService implements OnModuleDestroy {
   private readonly logger = new Logger(ChannelsService.name);
   private retryTimer?: NodeJS.Timeout;
+  private taskRetryTimer?: NodeJS.Timeout;
   private reconcileTimer?: NodeJS.Timeout;
   private readonly pendingReconciles = new Map<string, Set<string>>();
   private deferredBackfillWorkspaces: string[] = [];
+  private deferredTaskBackfillWorkspaces: string[] = [];
   private destroyed = false;
 
   constructor(
@@ -119,10 +122,12 @@ export class ChannelsService implements OnModuleDestroy {
   onModuleDestroy(): void {
     this.destroyed = true;
     this.clearBackfillRetry();
+    this.clearTaskBackfillRetry();
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
     this.reconcileTimer = undefined;
     this.pendingReconciles.clear();
     this.deferredBackfillWorkspaces = [];
+    this.deferredTaskBackfillWorkspaces = [];
   }
 
   // The project channels API.
@@ -875,6 +880,250 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   /**
+   * Startup backfill (KAN-174): creates task discussions for tasks the old API
+   * created after the migration and before switching to this version, and
+   * adds missing project members to every task discussion (including the
+   * rows the migration created before the window). Called from main.ts after
+   * app.init() and before listening, with the same workspace locks, startup
+   * budget, background retry and room subscriptions as the default-channel
+   * backfill. GET stays read-only; a failed workspace does not stop startup
+   * or the others.
+   */
+  async backfillTaskDiscussions(
+    options: { budgetMs?: number } = {},
+  ): Promise<void> {
+    const budgetMs = options.budgetMs ?? BACKFILL_STARTUP_BUDGET_MS;
+    this.clearTaskBackfillRetry();
+    let failed = false;
+    try {
+      const deadline = Date.now() + budgetMs;
+      const { missingDiscussionWorkspaces, missingMemberWorkspaces } =
+        await this.withTimeoutTransaction(deadline, async (tx) => {
+          const missingDiscussionWorkspaces = await tx
+            .select({ workspaceId: projects.workspaceId })
+            .from(tasks)
+            .innerJoin(projects, eq(projects.id, tasks.projectId))
+            .leftJoin(
+              conversations,
+              and(
+                eq(conversations.taskId, tasks.id),
+                eq(conversations.kind, 'task'),
+              ),
+            )
+            .where(isNull(conversations.id))
+            .groupBy(projects.workspaceId);
+          const missingMemberWorkspaces = await tx
+            .select({ workspaceId: conversations.workspaceId })
+            .from(conversations)
+            .innerJoin(
+              projectMembers,
+              and(
+                eq(projectMembers.projectId, conversations.projectId),
+                eq(projectMembers.workspaceId, conversations.workspaceId),
+              ),
+            )
+            .leftJoin(
+              conversationMembers,
+              and(
+                eq(conversationMembers.conversationId, conversations.id),
+                eq(conversationMembers.userId, projectMembers.userId),
+              ),
+            )
+            .where(
+              and(
+                eq(conversations.kind, 'task'),
+                isNull(conversationMembers.userId),
+              ),
+            )
+            .groupBy(conversations.workspaceId);
+          return { missingDiscussionWorkspaces, missingMemberWorkspaces };
+        });
+      const discoveredIds = [
+        ...new Set([
+          ...missingDiscussionWorkspaces.map((row) => row.workspaceId),
+          ...missingMemberWorkspaces.map((row) => row.workspaceId),
+        ]),
+      ];
+      const discoveredSet = new Set(discoveredIds);
+      const deferredFirst = this.deferredTaskBackfillWorkspaces.filter((id) =>
+        discoveredSet.has(id),
+      );
+      const deferredSet = new Set(deferredFirst);
+      const workspaceIds = [
+        ...deferredFirst,
+        ...discoveredIds.filter((id) => !deferredSet.has(id)),
+      ];
+      const skipped: string[] = [];
+      for (const [index, workspaceId] of workspaceIds.entries()) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          failed = true;
+          skipped.push(...workspaceIds.slice(index));
+          this.logger.warn(
+            `Deferring task discussion backfill of ${workspaceIds.length - index} workspace(s): ` +
+              `the ${budgetMs / 1000} s startup budget is exhausted`,
+          );
+          break;
+        }
+        try {
+          const created = await this.withTimeoutTransaction(
+            deadline,
+            async (
+              tx,
+            ): Promise<
+              { projectId: string; conversationId: string; userIds: string[] }[]
+            > => {
+              const workspace = await lockWorkspace(tx, workspaceId);
+              if (!workspace) return [];
+              const missingTasks = await tx
+                .select({ id: tasks.id, projectId: tasks.projectId })
+                .from(tasks)
+                .innerJoin(projects, eq(projects.id, tasks.projectId))
+                .leftJoin(
+                  conversations,
+                  and(
+                    eq(conversations.taskId, tasks.id),
+                    eq(conversations.kind, 'task'),
+                  ),
+                )
+                .where(
+                  and(
+                    eq(projects.workspaceId, workspaceId),
+                    isNull(conversations.id),
+                  ),
+                );
+              const created: { projectId: string; conversationId: string }[] =
+                [];
+              for (const task of missingTasks) {
+                const [discussion] = await tx
+                  .insert(conversations)
+                  .values({
+                    workspaceId,
+                    kind: 'task',
+                    projectId: task.projectId,
+                    taskId: task.id,
+                  })
+                  .onConflictDoNothing()
+                  .returning({ id: conversations.id });
+                if (discussion) {
+                  created.push({
+                    projectId: task.projectId,
+                    conversationId: discussion.id,
+                  });
+                }
+              }
+              await tx
+                .insert(conversationMembers)
+                .select((qb) =>
+                  qb
+                    .select({
+                      conversationId: conversations.id,
+                      userId: projectMembers.userId,
+                      lastReadSeq: conversations.lastSeq,
+                    })
+                    .from(conversations)
+                    .innerJoin(
+                      projectMembers,
+                      and(
+                        eq(projectMembers.projectId, conversations.projectId),
+                        eq(
+                          projectMembers.workspaceId,
+                          conversations.workspaceId,
+                        ),
+                      ),
+                    )
+                    .leftJoin(
+                      conversationMembers,
+                      and(
+                        eq(
+                          conversationMembers.conversationId,
+                          conversations.id,
+                        ),
+                        eq(conversationMembers.userId, projectMembers.userId),
+                      ),
+                    )
+                    .where(
+                      and(
+                        eq(conversations.workspaceId, workspaceId),
+                        eq(conversations.kind, 'task'),
+                        isNull(conversationMembers.userId),
+                      ),
+                    )
+                    .orderBy(asc(conversations.id))
+                    // Lock the discussion row while taking its last_seq, so
+                    // an in-flight message send commits first and is not
+                    // immediately unread for the new member (KAN-150).
+                    .for('update', { of: conversations }),
+                )
+                .onConflictDoNothing();
+              if (created.length === 0) return [];
+              const members = await tx
+                .select({
+                  projectId: projectMembers.projectId,
+                  userId: projectMembers.userId,
+                })
+                .from(projectMembers)
+                .where(
+                  inArray(
+                    projectMembers.projectId,
+                    created.map((item) => item.projectId),
+                  ),
+                );
+              const membersByProject = new Map<string, string[]>();
+              for (const member of members) {
+                const userIds = membersByProject.get(member.projectId) ?? [];
+                userIds.push(member.userId);
+                membersByProject.set(member.projectId, userIds);
+              }
+              return created.map((item) => ({
+                ...item,
+                userIds: membersByProject.get(item.projectId) ?? [],
+              }));
+            },
+          );
+          for (const item of created) {
+            await this.joinProjectChannelRooms(
+              item.projectId,
+              item.conversationId,
+              item.userIds,
+              deadline,
+            );
+          }
+        } catch (err) {
+          failed = true;
+          this.logger.error(
+            `Could not backfill task discussions of workspace ${workspaceId}: ${describeDatabaseError(err)}`,
+          );
+        }
+      }
+      this.deferredTaskBackfillWorkspaces = skipped;
+    } catch (err) {
+      failed = true;
+      throw err;
+    } finally {
+      if (failed) this.scheduleTaskBackfillRetry();
+    }
+  }
+
+  private scheduleTaskBackfillRetry(): void {
+    if (this.destroyed || this.taskRetryTimer) return;
+    this.taskRetryTimer = setTimeout(() => {
+      this.taskRetryTimer = undefined;
+      void this.backfillTaskDiscussions().catch((err: unknown) => {
+        this.logger.error(
+          `Could not backfill task discussions: ${describeDatabaseError(err)}`,
+        );
+      });
+    }, BACKFILL_RETRY_MS);
+    this.taskRetryTimer.unref();
+  }
+
+  private clearTaskBackfillRetry(): void {
+    if (this.taskRetryTimer) clearTimeout(this.taskRetryTimer);
+    this.taskRetryTimer = undefined;
+  }
+
+  /**
    * Adds a new project member to every open channel of the project and every
    * task discussion of the project inside the caller's transaction; returns
    * those conversation ids so their sockets can join the rooms after the
@@ -1505,7 +1754,7 @@ function toChannel(
 }
 
 function backfillBudgetExhausted() {
-  return new Error('Channel backfill startup budget is exhausted');
+  return new Error('Startup backfill budget is exhausted');
 }
 
 function channelNotFound() {
