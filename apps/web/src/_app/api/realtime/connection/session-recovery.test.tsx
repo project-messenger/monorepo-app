@@ -11,7 +11,11 @@ import {
 } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
-import { clearSession, getSessionVersion } from "@/features/auth";
+import {
+  clearSession,
+  getSessionVersion,
+  storeSessionUser,
+} from "@/features/auth";
 import { CreateWorkspaceForm } from "@/_pages/create-workspace/ui/create-workspace-form";
 
 const { push, replace, toastError, toastSuccess } = vi.hoisted(() => ({
@@ -331,6 +335,41 @@ describe("recoverSession", () => {
 
     expect(await pending).toBe("cancelled");
     expect(queryClient.getQueryData(sessionQueryKey)).toEqual(otherUser);
+    expect(queryClient.getQueryData(chatsQueryKey)).toEqual(newChats);
+  });
+
+  it("сохраняет новую сессию при позднем 401 после повторного входа того же пользователя", async () => {
+    const requestStarted = Promise.withResolvers<void>();
+    const responseReady = Promise.withResolvers<void>();
+
+    server.use(
+      http.get(meUrl, async () => {
+        requestStarted.resolve();
+
+        await responseReady.promise;
+
+        return new HttpResponse(null, { status: 401 });
+      }),
+    );
+
+    const { queryClient, controller } = setup();
+
+    const pending = recoverSession(queryClient, user.id, controller.signal);
+
+    await requestStarted.promise;
+
+    // Повторный вход того же пользователя.
+    await storeSessionUser(queryClient, user);
+
+    const newChats = [{ id: "chat-2" }];
+
+    queryClient.setQueryData(chatsQueryKey, newChats);
+
+    // Приходит ответ от проверки предыдущей сессии.
+    responseReady.resolve();
+
+    expect(await pending).toBe("cancelled");
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(user);
     expect(queryClient.getQueryData(chatsQueryKey)).toEqual(newChats);
   });
 

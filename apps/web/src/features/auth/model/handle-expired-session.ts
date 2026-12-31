@@ -1,7 +1,7 @@
 import type { Query, QueryClient } from "@tanstack/react-query";
 import type { useRouter } from "next/navigation";
 
-import { sessionQueryKey } from "@/shared/api";
+import { sessionQueryKey, type User } from "@/shared/api";
 import { ROUTES } from "@/shared/config";
 
 import { markLogoutRedirect } from "./logout-redirect";
@@ -53,14 +53,21 @@ export function clearSessionStorage(): void {
   }
 }
 
-/** Сбрасывает сессию и приватный кэш, не затрагивая публичные query. */
-export async function clearSession(
+export type SessionTransitionOptions = {
+  isCurrent?: () => boolean;
+  expectedSessionVersion?: number;
+};
+
+type SessionTransition =
+  | { kind: "clear" }
+  | { kind: "logout"; markLoginRedirect: boolean }
+  | { kind: "store"; user: User };
+
+/** Применяет актуальный переход сессии, не затрагивая публичные query. */
+export async function applySessionTransition(
   queryClient: QueryClient,
-  options?: {
-    explicitLogout?: boolean;
-    isCurrent?: () => boolean;
-    expectedSessionVersion?: number;
-  },
+  transition: SessionTransition,
+  options?: SessionTransitionOptions,
 ): Promise<boolean> {
   if (
     options?.expectedSessionVersion !== undefined &&
@@ -68,49 +75,69 @@ export async function clearSession(
   ) {
     return false;
   }
+
   const cachedOwnerAtStart = getCachedSessionOwnerId(queryClient);
-  const operationVersion = beginSessionOperation(
-    queryClient,
-    options?.explicitLogout === true ? "logout" : "clear",
-  );
+  const operationVersion = beginSessionOperation(queryClient, transition.kind);
   if (operationVersion === null) return false;
-  // The server has confirmed logout already. Invalidate old mutation results
-  // immediately, even while cancellation and local cleanup are still pending.
-  if (options?.explicitLogout === true) bumpSessionVersion(queryClient);
+
+  // Подтверждённый вход или явный выход сразу делают старые mutation-ответы
+  // неактуальными, даже пока отмена запросов и очистка кэша не завершились.
+  if (transition.kind !== "clear") bumpSessionVersion(queryClient);
+
   const isCurrent = () =>
     getSessionOperationVersion(queryClient) === operationVersion &&
     getCachedSessionOwnerId(queryClient) === cachedOwnerAtStart &&
     (options?.isCurrent?.() ?? true);
-  // Поздний ответ /api/auth/me не должен перезаписать null и воскресить сессию.
+
+  const user = transition.kind === "store" ? transition.user : null;
+
   try {
     await Promise.all([
       queryClient.cancelQueries({ queryKey: sessionQueryKey }),
       queryClient.cancelQueries({ predicate: isPrivateQuery }),
       ensureDirectMessageDraftStoreHydrated(),
     ]);
-    if (!isCurrent()) {
-      finishSessionOperation(queryClient, operationVersion);
-      return false;
-    }
+
+    if (!isCurrent()) return false;
+
     queryClient.removeQueries({ predicate: isPrivateQuery });
-    setDirectMessageDraftOwner(null);
-    // Черновики форм в sessionStorage не должны переживать выход или истечение сессии.
+    const ownerId = user?.id ?? null;
+    setDirectMessageDraftOwner(ownerId);
     clearSessionStorage();
-    // Ставим признак после очистки: она же удаляет устаревший признак прошлого
-    // выхода перед истечением следующей сессии.
-    if (options?.explicitLogout === true) markLogoutRedirect(queryClient);
-    // A passive session end becomes final only after cache cleanup. Explicit
-    // logout was versioned at start because its server response already won.
-    if (options?.explicitLogout !== true) bumpSessionVersion(queryClient);
-    setSessionOwnerId(queryClient, null);
+
+    if (transition.kind === "logout" && transition.markLoginRedirect) {
+      markLogoutRedirect(queryClient);
+    }
+    // Пассивное завершение увеличивает версию только после применения очистки.
+    if (transition.kind === "clear") {
+      bumpSessionVersion(queryClient, "passive-clear");
+    }
+
+    setSessionOwnerId(queryClient, ownerId);
     setSessionNeedsVerification(queryClient, false);
-    queryClient.setQueryData(sessionQueryKey, null);
-    finishSessionOperation(queryClient, operationVersion);
+    queryClient.setQueryData(sessionQueryKey, user);
+
     return true;
-  } catch (error) {
+  } finally {
     finishSessionOperation(queryClient, operationVersion);
-    throw error;
   }
+}
+
+/** Сбрасывает сессию и приватный кэш, не затрагивая публичные query. */
+export function clearSession(
+  queryClient: QueryClient,
+  options?: SessionTransitionOptions & {
+    explicitLogout?: boolean;
+    markLoginRedirect?: boolean;
+  },
+): Promise<boolean> {
+  return applySessionTransition(
+    queryClient,
+    options?.explicitLogout === true
+      ? { kind: "logout", markLoginRedirect: options.markLoginRedirect ?? true }
+      : { kind: "clear" },
+    options,
+  );
 }
 
 /**

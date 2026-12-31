@@ -10,6 +10,7 @@ import { useDirectMessageDraftStore } from "@/entities/conversation";
 import {
   AuthGuard,
   AuthProvider,
+  clearSession,
   rateLimitedErrorMessage,
   storeSessionUser,
 } from "@/features/auth";
@@ -316,6 +317,76 @@ describe("NewPasswordForm", () => {
     expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
     expect(toastError).not.toHaveBeenCalled();
     expect(routerReplace).not.toHaveBeenCalled();
+  });
+
+  it("does not claim password reset success when both requests fail", async () => {
+    const user = userEvent.setup();
+
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 502 }),
+      ),
+    );
+
+    renderForm(
+      "test-token",
+      new QueryClient(),
+      http.get(meUrl, () => new HttpResponse(null, { status: 500 })),
+    );
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Не удалось подтвердить результат смены пароля",
+    );
+  });
+
+  it("обрабатывает успешный сброс пароля после завершения сессии", async () => {
+    const user = userEvent.setup();
+    const requestStarted = Promise.withResolvers<void>();
+    const responseReady = Promise.withResolvers<void>();
+
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+
+    queryClient.setQueryData(sessionQueryKey, {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    });
+
+    server.use(
+      http.post(resetPasswordUrl, async () => {
+        requestStarted.resolve();
+        await responseReady.promise;
+
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    renderForm("test-token", queryClient);
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+
+    await requestStarted.promise;
+
+    // Имитируем завершение сессии механизмом WebSocket
+    // до получения ответа на запрос сброса пароля.
+    expect(await clearSession(queryClient)).toBe(true);
+
+    responseReady.resolve();
+
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/login"),
+    );
+
+    expect(toastSuccess).toHaveBeenCalled();
   });
 
   it("offers an explicit login action when the session check fails", async () => {
@@ -937,4 +1008,62 @@ describe("NewPasswordForm", () => {
       expect(routerReplace).not.toHaveBeenCalled();
     },
   );
+
+  it("не показывает устаревший результат сброса при новом входе во время /me", async () => {
+    const user = userEvent.setup();
+    const sessionCheck = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const session = {
+      id: "user-1",
+      email: "user@example.com",
+      name: "User",
+    };
+
+    server.use(
+      http.post(
+        resetPasswordUrl,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+
+    queryClient.setQueryData(sessionQueryKey, session);
+
+    renderForm(
+      "test-token",
+      queryClient,
+      http.get(meUrl, async () => {
+        started.resolve();
+        await sessionCheck.promise;
+        return new HttpResponse(null, { status: 401 });
+      }),
+    );
+
+    await user.type(screen.getByLabelText("Новый пароль"), "newpassword1");
+    await user.click(screen.getByRole("button", { name: "Сохранить пароль" }));
+    await started.promise;
+
+    try {
+      await storeSessionUser(queryClient, session);
+      queryClient.setQueryData(["private-projects"], ["new-session-project"]);
+    } finally {
+      sessionCheck.resolve();
+    }
+
+    expect(
+      await screen.findByRole("button", { name: "Сохранить пароль" }),
+    ).toBeEnabled();
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(queryClient.getQueryData(sessionQueryKey)).toEqual(session);
+    expect(queryClient.getQueryData(["private-projects"])).toEqual([
+      "new-session-project",
+    ]);
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+  });
 });

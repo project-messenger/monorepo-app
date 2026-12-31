@@ -10,6 +10,7 @@ import { API_URL, ROUTES } from "@/shared/config";
 import { clearSession } from "./handle-expired-session";
 import { loginRedirectTarget } from "./logout-redirect";
 import { useLogout } from "./use-logout";
+import { supersedePendingSessionClear } from "./session-version";
 
 const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -194,4 +195,59 @@ describe("useLogout", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(401);
   });
+
+  it.each([204, 401])(
+    "не позволяет recovery отменить выход с redirectTo после HTTP %s",
+    async (status) => {
+      server.use(
+        http.post(logoutUrl, () => new HttpResponse(null, { status })),
+      );
+
+      const { queryClient, replace, result } = setup({
+        redirectTo: "/invite/test-token",
+      });
+
+      const cleanup = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const cancelQueries = queryClient.cancelQueries.bind(queryClient);
+
+      const spy = vi
+        .spyOn(queryClient, "cancelQueries")
+        .mockImplementation(async (filters, options) => {
+          if (filters?.predicate) {
+            started.resolve();
+            await cleanup.promise;
+          }
+
+          return cancelQueries(filters, options);
+        });
+
+      try {
+        await act(async () => {
+          const logout = result.current
+            .mutateAsync()
+            .catch((error: unknown) => {
+              if (!(error instanceof ApiError && error.status === 401)) {
+                throw error;
+              }
+            });
+
+          await started.promise;
+          supersedePendingSessionClear(queryClient);
+          cleanup.resolve();
+          await logout;
+        });
+
+        expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+        expect(queryClient.getQueryData(["chats"])).toBeUndefined();
+        expect(replace).toHaveBeenCalledExactlyOnceWith("/invite/test-token");
+        expect(loginRedirectTarget(queryClient, "/overview")).toBe(
+          "/login?returnTo=%2Foverview",
+        );
+      } finally {
+        cleanup.resolve();
+        spy.mockRestore();
+      }
+    },
+  );
 });

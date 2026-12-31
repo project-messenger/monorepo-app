@@ -18,6 +18,7 @@ import { passwordResetCopy } from "../config/password-reset";
 import {
   getSessionVersion,
   setSessionNeedsVerification,
+  hasSessionBeenReplacedSince,
 } from "./session-version";
 import { newPasswordResolver } from "./schemas";
 import type { NewPasswordData, NewPasswordFormValues } from "./schemas";
@@ -108,7 +109,6 @@ export function useNewPasswordForm(token: string) {
         );
         router.replace(ROUTES.LOGIN);
       } catch (caught) {
-        if (getSessionVersion(queryClient) !== sessionVersionAtSubmit) return;
         if (isUncertainResetResult(caught)) {
           const sessionResult = await reconcileSessionAfterReset(
             queryClient,
@@ -116,15 +116,11 @@ export function useNewPasswordForm(token: string) {
           );
           if (requestId !== requestGeneration.current) return;
           if (sessionResult === "superseded") return;
-          setCompletionState(
-            sessionResult === "unknown"
-              ? "session-check-failed"
-              : "request-unknown",
-          );
+          setCompletionState("request-unknown");
           return;
         }
+        if (getSessionVersion(queryClient) !== sessionVersionAtSubmit) return;
         if (requestId !== requestGeneration.current) return;
-
         const errorCode = authErrorCodeOf(caught);
         if (errorCode === "validation_failed") {
           const passwordError = authServerFieldErrors(caught)?.password;
@@ -181,14 +177,34 @@ async function reconcileSessionAfterReset(
   queryClient: ReturnType<typeof useQueryClient>,
   expectedSessionVersion: number,
 ): Promise<"active" | "ended" | "unknown" | "superseded"> {
-  if (getSessionVersion(queryClient) !== expectedSessionVersion) {
+  const getChangedSessionResult = (): "ended" | "superseded" | null => {
+    if (getSessionVersion(queryClient) === expectedSessionVersion) {
+      return null;
+    }
+
+    if (
+      !hasSessionBeenReplacedSince(queryClient, expectedSessionVersion) &&
+      queryClient.getQueryData<User | null>(sessionQueryKey) === null
+    ) {
+      return "ended";
+    }
+
     return "superseded";
+  };
+  const beforeCancel = getChangedSessionResult();
+  if (beforeCancel !== null) {
+    return beforeCancel;
   }
   await queryClient.cancelQueries({ queryKey: sessionQueryKey });
-  if (getSessionVersion(queryClient) !== expectedSessionVersion) {
-    return "superseded";
+  const afterCancel = getChangedSessionResult();
+  if (afterCancel !== null) {
+    return afterCancel;
   }
   await queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+  const afterVerification = getChangedSessionResult();
+  if (afterVerification !== null) {
+    return afterVerification;
+  }
 
   const sessionState = queryClient.getQueryState(sessionQueryKey);
   const sessionUser = queryClient.getQueryData<User | null>(sessionQueryKey);

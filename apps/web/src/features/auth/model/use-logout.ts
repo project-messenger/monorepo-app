@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { ApiError, useAuthControllerLogout } from "@/shared/api";
 
-import { clearSession, handleExpiredSession } from "./handle-expired-session";
+import { clearSession } from "./handle-expired-session";
 
 type UseLogoutOptions = {
   // Куда увести после выхода вместо /login (например, обратно на страницу приглашения).
@@ -27,11 +27,17 @@ export function useLogout(options?: UseLogoutOptions) {
   const router = useRouter();
   const redirectTo = options?.redirectTo;
 
-  const finishLogout = () => {
+  const finishLogout = async () => {
     if (redirectTo === undefined) {
       return clearSession(queryClient, { explicitLogout: true });
     }
-    return handleExpiredSession(queryClient, router, redirectTo);
+
+    const cleared = await clearSession(queryClient, {
+      explicitLogout: true,
+      markLoginRedirect: false,
+    });
+
+    if (cleared) router.replace(redirectTo);
   };
 
   return useAuthControllerLogout({

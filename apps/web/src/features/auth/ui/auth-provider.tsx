@@ -1,13 +1,6 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { sessionQueryKey, useSession } from "@/shared/api";
@@ -46,80 +39,70 @@ function AuthProvider(props: AuthProviderProps) {
   const { children } = props;
   const queryClient = useQueryClient();
   const session = useSession();
-  useSessionCoordinatorRevision(queryClient);
+  const coordinatorRevision = useSessionCoordinatorRevision(queryClient);
   const sessionUser = session.data;
   const sessionError = session.error;
-  const userId =
-    sessionUser === undefined ? undefined : (sessionUser?.id ?? null);
   const ownerId = getSessionOwnerId(queryClient);
   const needsVerification = sessionNeedsVerification(queryClient);
-  const sessionOwnerTransitioning = userId !== undefined && ownerId !== userId;
+  const sessionOwnerTransitioning =
+    sessionUser !== undefined && ownerId !== (sessionUser?.id ?? null);
   const isSessionOperationPending = hasPendingSessionOperation(queryClient);
-  const ownerSyncGeneration = useRef(0);
-  const [ownerSyncRetry, setOwnerSyncRetry] = useState(0);
 
   useEffect(() => {
-    if (userId === undefined) {
+    if (sessionUser === undefined || hasPendingSessionOperation(queryClient)) {
       return;
     }
 
-    const generation = ++ownerSyncGeneration.current;
     const isCurrent = () =>
-      ownerSyncGeneration.current === generation &&
-      (queryClient.getQueryData<typeof sessionUser>(sessionQueryKey)?.id ??
-        null) === userId;
+      queryClient.getQueryData<typeof sessionUser>(sessionQueryKey) ===
+      sessionUser;
+    if (!isCurrent()) return;
+
+    const userId = sessionUser?.id ?? null;
+    const ownerId = getSessionOwnerId(queryClient);
 
     if (ownerId === userId) {
-      if (needsVerification && sessionError == null) {
+      if (sessionNeedsVerification(queryClient) && sessionError == null) {
         setSessionNeedsVerification(queryClient, false);
       }
       return;
     }
 
+    // При первом открытии сохраняем черновики ранее подтверждённого владельца.
     if (ownerId === undefined) {
+      let cancelled = false;
+
       void ensureDirectMessageDraftStoreHydrated().then(() => {
-        if (!isCurrent()) return;
+        if (
+          cancelled ||
+          !isCurrent() ||
+          hasPendingSessionOperation(queryClient) ||
+          getSessionOwnerId(queryClient) !== undefined
+        ) {
+          return;
+        }
+
         setDirectMessageDraftOwner(userId);
         setSessionOwnerId(queryClient, userId);
+
         if (sessionError == null) {
           setSessionNeedsVerification(queryClient, false);
         }
       });
+
       return () => {
-        if (ownerSyncGeneration.current === generation) {
-          ownerSyncGeneration.current += 1;
-        }
+        cancelled = true;
       };
     }
 
-    let transition: Promise<boolean>;
+    // Переход принадлежит общей модели сессии, а не эффекту React.
+    // После завершения или отмены координатор уведомит AuthProvider.
     if (sessionUser === null) {
-      transition = clearSession(queryClient, { isCurrent });
-    } else if (sessionUser === undefined) {
-      transition = Promise.resolve(false);
+      void clearSession(queryClient, { isCurrent });
     } else {
-      transition = storeSessionUser(queryClient, sessionUser, { isCurrent });
+      void storeSessionUser(queryClient, sessionUser, { isCurrent });
     }
-    void transition.then((applied) => {
-      if (!applied && ownerSyncGeneration.current === generation) {
-        setOwnerSyncRetry((retry) => retry + 1);
-      }
-    });
-
-    return () => {
-      if (ownerSyncGeneration.current === generation) {
-        ownerSyncGeneration.current += 1;
-      }
-    };
-  }, [
-    queryClient,
-    userId,
-    sessionUser,
-    sessionError,
-    ownerId,
-    needsVerification,
-    ownerSyncRetry,
-  ]);
+  }, [queryClient, sessionUser, sessionError, coordinatorRevision]);
 
   return (
     <AuthContext.Provider

@@ -5,6 +5,7 @@ import { sessionQueryKey, type User } from "@/shared/api";
 type SessionState = {
   /** Changes only when a login is confirmed or a session clear is committed. */
   version: number;
+  lastSessionReplacementVersion: number;
   /** Invalidates an older asynchronous cache/session transition. */
   operationVersion: number;
   operationKind: "clear" | "logout" | "store" | null;
@@ -22,6 +23,7 @@ function stateFor(queryClient: QueryClient): SessionState {
   if (!state) {
     state = {
       version: 0,
+      lastSessionReplacementVersion: 0,
       operationVersion: 0,
       operationKind: null,
       ownerId: undefined,
@@ -45,11 +47,24 @@ export function getSessionVersion(queryClient: QueryClient): number {
 }
 
 /** Marks a confirmed login/account transition or a committed session clear. */
-export function bumpSessionVersion(queryClient: QueryClient): number {
+export function bumpSessionVersion(
+  queryClient: QueryClient,
+  reason: "replacement" | "passive-clear" = "replacement",
+): number {
   const state = stateFor(queryClient);
   state.version += 1;
+  if (reason === "replacement") {
+    state.lastSessionReplacementVersion = state.version;
+  }
   notify(state);
   return state.version;
+}
+
+export function hasSessionBeenReplacedSince(
+  queryClient: QueryClient,
+  version: number,
+): boolean {
+  return stateFor(queryClient).lastSessionReplacementVersion > version;
 }
 
 /** Starts a cache transition and makes any older transition stale. */

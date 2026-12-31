@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useDirectMessageDraftStore } from "@/entities/conversation";
 import { sessionQueryKey, type User } from "@/shared/api";
@@ -11,6 +11,11 @@ import { API_URL } from "@/shared/config";
 import { clearSession } from "../model/handle-expired-session";
 import { storeSessionUser } from "../model/store-session-user";
 import { AuthProvider } from "./auth-provider";
+import {
+  getSessionOwnerId,
+  getSessionVersion,
+  hasPendingSessionOperation,
+} from "../model/session-version";
 
 const USER: User = {
   id: "6f1c1c3e-0000-4000-8000-000000000001",
@@ -176,4 +181,70 @@ describe("AuthProvider — черновики личных переписок", 
       expectClearedDrafts(OTHER_USER.id);
     });
   });
+
+  it.each([true, false])(
+    "не запускает повторную запись во время перехода и согласует владельца после него (применён: %s)",
+    async (shouldApply) => {
+      const queryClient = renderProvider(USER);
+
+      await waitFor(() => {
+        expect(getSessionOwnerId(queryClient)).toBe(USER.id);
+      });
+
+      queryClient.setQueryData(
+        ["private-projects"],
+        ["previous-owner-project"],
+      );
+      const versionBefore = getSessionVersion(queryClient);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const cancelQueries = queryClient.cancelQueries.bind(queryClient);
+      let deferPrivateCancellation = true;
+      const mock = vi
+        .spyOn(queryClient, "cancelQueries")
+        .mockImplementation(async (filters, options) => {
+          if (deferPrivateCancellation && filters?.predicate) {
+            deferPrivateCancellation = false;
+            await promise;
+          }
+          return cancelQueries(filters, options);
+        });
+
+      let transition!: Promise<boolean>;
+      let applied = false;
+      try {
+        await act(async () => {
+          // /me уже обновил наблюдаемого пользователя, а подтверждённая
+          // операция записи новой сессии ещё ждёт отмены приватных запросов.
+          queryClient.setQueryData(sessionQueryKey, OTHER_USER);
+          transition = storeSessionUser(queryClient, OTHER_USER, {
+            isCurrent: () => shouldApply,
+          });
+        });
+
+        expect(hasPendingSessionOperation(queryClient)).toBe(true);
+        expect(getSessionVersion(queryClient)).toBe(versionBefore + 1);
+        expect(getSessionOwnerId(queryClient)).toBe(USER.id);
+        expect(queryClient.getQueryData(["private-projects"])).toEqual([
+          "previous-owner-project",
+        ]);
+      } finally {
+        resolve();
+        await act(async () => {
+          applied = await transition;
+        });
+        mock.mockRestore();
+      }
+
+      expect(applied).toBe(shouldApply);
+      await waitFor(() => {
+        expect(hasPendingSessionOperation(queryClient)).toBe(false);
+        expect(getSessionVersion(queryClient)).toBe(
+          versionBefore + (shouldApply ? 1 : 2),
+        );
+        expect(getSessionOwnerId(queryClient)).toBe(OTHER_USER.id);
+        expect(queryClient.getQueryData(["private-projects"])).toBeUndefined();
+        expectClearedDrafts(OTHER_USER.id);
+      });
+    },
+  );
 });

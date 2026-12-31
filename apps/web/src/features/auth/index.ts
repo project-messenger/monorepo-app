@@ -14,6 +14,7 @@ export { rateLimitedErrorMessage } from "./model/auth-api-errors";
 export {
   getCachedSessionOwnerId,
   getSessionVersion,
+  hasPendingSessionOperation,
   supersedePendingSessionClear,
 } from "./model/session-version";
 export { storeSessionUser } from "./model/store-session-user";
