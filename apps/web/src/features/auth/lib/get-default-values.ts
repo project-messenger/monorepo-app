@@ -1,5 +1,8 @@
-import type { LoginFormValues, RegisterFormValues } from "../model/schemas";
-import type { AuthFormInitialValues, AuthMode } from "../model/types";
+import type {
+  LoginFormValues,
+  RegisterFormValues,
+} from "../model/forms/schemas";
+import type { AuthFormInitialValues, AuthMode } from "../model/forms/types";
 
 // Значения применяются при монтировании формы: AuthFlow перемонтирует форму,
 // вернувшись с шага подтверждения email, — поля уже заполнены.

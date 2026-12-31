@@ -58,7 +58,7 @@ type RegisterRecovery = {
 };
 
 // Код ошибки из тела ответа бэкенда (`errorCode`), если тело — объект.
-// Тот же разбор, что в features/auth/model/auth-api-errors.ts: внутренности
+// Тот же разбор, что в features/auth/model/errors/auth-api-errors.ts: внутренности
 // фичи не импортируем, хелпер локальный.
 function errorCodeOf(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) return undefined;

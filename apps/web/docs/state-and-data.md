@@ -33,7 +33,7 @@ TanStack Query — это **кэш**. Компонент не «загружае
 
 - `queryKey` — адрес данных в кэше. Сгенерированные хуки задают его сами (`getAuthControllerMeQueryKey()`), по нему
   кэш обновляют из других мест (`queryClient.setQueryData(sessionQueryKey, null)` при выходе — см.
-  `features/auth/model/use-logout.ts`).
+  `features/auth/model/session/use-logout.ts`).
 - Изменения на сервере — через `useMutation`. Для чата и доски используйте **оптимистичные обновления**:
   сразу показываем результат, при ошибке откатываем и показываем тост с «Повторить» (требование ТЗ).
 - Хуки для запросов к бэкенду **генерирует Orval** — `fetch` руками не пишем. Как ими пользоваться — ниже.
@@ -115,7 +115,7 @@ useXControllerCreate({
   как `features/auth/model/use-logout.ts`.
 - Исключение — сессия: у `useSession` свой ключ `sessionQueryKey`, а не `getAuthControllerMeQueryKey()` (почему — в
   комментарии в `src/shared/api/use-session.ts`). После входа пользователя записывает общий хелпер `storeSessionUser`
-  из `@/features/auth` (`features/auth/model/store-session-user.ts`): отменяет запрос сессии и активные приватные
+  из `@/features/auth` (`features/auth/model/session/store-session-user.ts`): отменяет запрос сессии и активные приватные
   запросы, удаляет приватные query и только затем кладёт `user` в `sessionQueryKey` — одинаково для логина,
   подтверждения почты и входа/регистрации по приглашению. Публичные query с `meta.visibility === "public"`
   (например, preview приглашения) сохраняются и не запрашиваются повторно. Выход — только через `useLogout()` из
@@ -151,7 +151,7 @@ if (error instanceof ApiError && typeof error.body === "object") {
 protected guard или эффект обзора один раз уводит на чистый `/login` без `returnTo`. Переход с явным `redirectTo`
 (публичное приглашение) по-прежнему выполняет сам `useLogout`; перед ним завершается очистка сессии.
 
-Состояние сессии для каждого `QueryClient` хранится в `features/auth/model/session-version.ts`. Здесь разделены:
+Состояние сессии для каждого `QueryClient` хранится в `features/auth/model/session/session-version.ts`. Здесь разделены:
 `sessionVersion` — поколение авторизации, которое меняется при подтверждённом входе/смене аккаунта и logout, а при
 пассивном истечении — после завершённой очистки;
 `operationVersion` — поколение асинхронной очистки/записи сессии, чтобы более новая операция могла отменить старую;
@@ -176,13 +176,13 @@ refetch при известном пользователе сама по себ�
 к новой сессии. Состояние живёт в `QueryClient` конкретной вкладки: смена cookie в другой вкладке обнаруживается при
 следующей проверке `/me` (например, при фокусе или recovery), после чего владелец кэша переключается безопасно.
 
-- **`AuthProvider`** (`features/auth/ui/auth-provider.tsx`) монтируется в `root-layout` один раз, внутри
+- **`AuthProvider`** (`features/auth/ui/provider/auth-provider.tsx`) монтируется в `root-layout` один раз, внутри
   `QueryProvider`, и вызывает `useSession()` один раз на загрузке приложения — остальные видят сессию из
   контекста и не делают лишних запросов. Consumers читают её через `useAuth()`: вне провайдера он бросает
   ошибку разработчика, а не возвращает «нет сессии».
-- **`AuthGuard`** (`features/auth/ui/auth-guard.tsx`) ограждает страницы по режиму. `protected` — только для
+- **`AuthGuard`** (`features/auth/ui/guards/auth-guard.tsx`) ограждает страницы по режиму. `protected` — только для
   вошедших: без сессии guard уводит на `/login`; адрес решает `loginRedirectTarget` из
-  `features/auth/model/logout-redirect.ts` — после явного выхода (`useLogout` вызывает
+  `features/auth/model/session/logout-redirect.ts` — после явного выхода (`useLogout` вызывает
   `markLogoutRedirect(queryClient)`) это чистый `/login` без `returnTo`, иначе
   `/login?returnTo=<текущий путь с query-параметрами>`. Признак живёт в текущем `QueryClient`, читается без
   одноразового сброса и удаляется общей очисткой при следующем входе. Возврат на `/login` и `/register`
@@ -193,7 +193,7 @@ refetch при известном пользователе сама по себ�
   показывается кнопка повтора (`refetch`). Флаг выполненного перенаправления сбрасывается при изменении состояния сессии,
   когда guard снова разрешает отображение страницы. Это позволяет повторно
   перенаправлять пользователя при последующих входах и выходах из аккаунта.
-- **`PermissionGuard`** (`features/auth/ui/permission-guard.tsx`) проверяет роль текущего пользователя в
+- **`PermissionGuard`** (`features/auth/ui/guards/permission-guard.tsx`) проверяет роль текущего пользователя в
   активном пространстве перед рендером защищённой страницы. `workspaceId` берёт из `useParams`, роль — из
   `useWorkspacesControllerFindOne(workspaceId)`: общий query key и кэш с другими запросами пространства, отдельного
   запроса роли нет. Роль запрашивается с `staleTime: 0`, поэтому при открытии страницы и смене пространства
@@ -242,8 +242,7 @@ refetch при известном пользователе сама по себ�
   и отправке по-прежнему проверяют `PermissionGuard` и `canCreate`.
 - **Лендинг `/` намеренно публичный**: он не обёрнут в `AuthGuard`.
 - **Куда вести после входа** — решение принимает только `guest`-guard. Сначала он читает безопасный `returnTo`
-  из URL `/login`; иначе использует `getAuthDestination` (`features/auth/model/auth-destination.ts`): первое
-  пространство → `/<id>/members`, пространств нет → `/create-workspace`; если список не загрузился — `/overview`.
+  из URL `/login`; иначе использует `getAuthDestination` (`features/auth/model/guards/auth-destination.ts`): первое пространство → `/<id>/members`, пространств нет → `/create-workspace`; если список не загрузился — `/overview`.
   `finish()` после логина и подтверждения почты лишь вызывает `storeSessionUser` и не делает собственный переход.
 - **Принятие приглашения** в списке на `/overview` и в диалоге на `/create-workspace` сразу уводит в принятое
   пространство (`ROUTES.workspaceMembers(id)`); отклонение оставляет на месте, приглашение скрывается.
@@ -272,7 +271,7 @@ export type RegisterRequestOutput = zod.output<typeof RegisterRequest>;
 - **Типы** берите из `@/shared/api`: `import type { RegisterRequest } from "@/shared/api"`. Barrel реэкспортирует
   модели только как типы (`export type *`), поэтому сама схема и константы видны лишь по прямому пути:
   `import { RegisterRequest } from "@/shared/api/generated/model"`.
-- **Проверки полей не переписывайте — берите их из контракта.** Схему формы (`features/*/model/schemas.ts`)
+- **Проверки полей не переписывайте — берите их из контракта.** Схему формы (`features/*/model/forms/schemas.ts`)
   собирайте через `extend` от сгенерированной модели, а лимиты и форматы подключайте `.pipe(Model.shape.<поле>)`:
   проверка остаётся одна — из `generated/model/*.zod.ts`. В схеме формы только то, чего в контракте нет: `trim`,
   проверка на пустоту, `confirm`.
@@ -331,7 +330,7 @@ export const registerSchema = registerFields
   в `features/*/model/error-messages.ts`, а резолвер собирается там же, где схема: `features/*/model/schemas.ts`.
   В фиче `auth` экспортируются `loginResolver`, `registerResolver` и функция `createAuthResolver(mode)`,
   которая выбирает схему в зависимости от режима входа или регистрации.
-  Хук `useAuthForm` (`features/auth/model/use-auth-form.ts`) подключает резолвер через `createAuthResolver(props.mode)`.
+  Хук `useAuthForm` (`features/auth/model/forms/use-auth-form.ts`) подключает резолвер через `createAuthResolver(props.mode)`.
   Начальные значения формы определяет функция `getDefaultValues(mode)` из `features/auth/lib/get-default-values.ts`.
   Хук подключает их через `defaultValues: getDefaultValues(props.mode)`.
   Компонент `AuthForm` получает состояние и методы формы из `useAuthForm`.

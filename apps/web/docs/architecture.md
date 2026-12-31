@@ -37,8 +37,8 @@
 2. **Слайсы одного слоя друг о друге не знают.** `features/auth` не импортирует `features/theme-toggle`.
    Нужно объединить две фичи — делайте это слоем выше (в виджете или странице).
 3. **Только через публичный API.** Снаружи слайса импортируем из его `index.ts`:
-   `import { LoginForm } from "@/features/auth"`, а не `@/features/auth/ui/login-form`.
-   Внутри слайса — относительные импорты (`./auth-header`, `../model/schemas`).
+   `import { LoginForm } from "@/features/auth"`, а не `@/features/auth/ui/auth-flow/login-form`.
+   Внутри слайса — относительные импорты (`../forms/auth-header`, `../../model/forms/schemas`).
 
 В `shared` слайсов нет: `@/shared/ui/button`, `@/shared/lib/utils` — нормально.
 `shared/api` и `shared/config` импортируются через свои `index.ts`: `@/shared/api`, `@/shared/config`.

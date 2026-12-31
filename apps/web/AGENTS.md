@@ -44,7 +44,8 @@ In addition to the root criteria:
   `@/shared/api/generated/model`, types from `@/shared/api`. Trim text fields that the API trims (e.g. names) before
   piping: `z.string().trim().pipe(Model.shape.name)`; the generated `min`/`max` checks run after trim on the server,
   but count surrounding spaces if checked before trimming. Rules only the UI has (required, password repeat, `terms`)
-  stay in `features/*/model/schemas.ts`; texts for contract errors — in `features/*/model/error-messages.ts`.
+  stay in the `model` segment (`schemas.ts`); texts for contract errors — in `error-messages.ts` in the same segment.
+  In the auth slice, these files are organized into `model/forms/schemas.ts` and `model/errors/error-messages.ts`.
 - Edit `src/shared/api/generated/**` — Orval output, regenerate with `pnpm --filter web generate-api`.
 - Write `src/shared/ui` components from scratch or edit Base UI logic — see "Design system".
 - Use APIs of old versions (Zod 3, MSW 2, `forwardRef`, Pages Router): this is Next.js 16, React 19, Zod 4, MSW 3.
@@ -98,6 +99,6 @@ Structure — per [FSD guide for Next.js](https://feature-sliced.design/docs/gui
   - `entities` — business entities (user, channel, task…), will appear as needed.
   - `shared` — no business logic: `ui` (shadcn), `lib`, `api` (code from Orval — in `shared/api/generated`, don't edit manually).
 - Layer imports **only from layers below**. Slices of same layer don't import each other. This is checked by [steiger](https://github.com/feature-sliced/steiger) in `pnpm lint` (config `steiger.config.mjs`).
-- Outside, slice is imported **only via public API** — slice's `index.ts` (`@/features/auth`, not `@/features/auth/ui/login-form`). Inside slice — relative imports. In `shared` there are no slices, import by segments: `@/shared/ui/button`.
+- Outside, slice is imported **only via public API** — slice's `index.ts` (`@/features/auth`, not `@/features/auth/ui/auth-flow/login-form`). Inside slice — relative imports. In `shared` there are no slices, import by segments: `@/shared/ui/button`.
 - Server-only modules (`server-only`, data access) are exported from separate `index.server.ts`, to avoid client bundle.
 - Segments inside slice: `ui`, `model` (state, schemas, validation), `api`, `lib`, `config`.
