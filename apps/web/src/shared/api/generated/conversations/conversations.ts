@@ -29,12 +29,14 @@ import type {
   EditMessageRequest,
   ErrorResponse,
   MarkConversationReadRequest,
+  MarkThreadReadRequest,
   Message,
   MessagePage,
   MessageReactionRequest,
   OpenDirectMessageRequest,
   PinnedMessage,
   SelfChat,
+  ThreadState,
 } from "../model";
 
 import { apiFetch } from "../../http.ts";
@@ -1945,3 +1947,344 @@ export function useConversationsControllerFindReplies<
 
   return withQueryKey(query, queryOptions.queryKey);
 }
+
+export const getConversationsControllerSubscribeThreadUrl = (
+  id: string,
+  messageId: string,
+) => {
+  return `/api/conversations/${id}/messages/${messageId}/thread/subscription`;
+};
+
+export const conversationsControllerSubscribeThread = async (
+  id: string,
+  messageId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ThreadState> => {
+  return apiFetch<ThreadState>(
+    getConversationsControllerSubscribeThreadUrl(id, messageId),
+    {
+      ...options,
+      method: "PUT",
+    },
+  );
+};
+
+export const getConversationsControllerSubscribeThreadMutationKey = () =>
+  ["conversationsControllerSubscribeThread"] as const;
+
+export const getConversationsControllerSubscribeThreadMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof conversationsControllerSubscribeThread>>,
+    TError,
+    ConversationsControllerSubscribeThreadMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof conversationsControllerSubscribeThread>>,
+  TError,
+  ConversationsControllerSubscribeThreadMutationVariables,
+  TContext
+> => {
+  const mutationKey = getConversationsControllerSubscribeThreadMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof conversationsControllerSubscribeThread>>,
+    ConversationsControllerSubscribeThreadMutationVariables
+  > = (props) => {
+    const { id, messageId } = props ?? {};
+
+    return conversationsControllerSubscribeThread(
+      id,
+      messageId,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ConversationsControllerSubscribeThreadMutationResult = NonNullable<
+  Awaited<ReturnType<typeof conversationsControllerSubscribeThread>>
+>;
+
+export type ConversationsControllerSubscribeThreadMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type ConversationsControllerSubscribeThreadMutationVariables = {
+  id: string;
+  messageId: string;
+};
+
+export const useConversationsControllerSubscribeThread = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof conversationsControllerSubscribeThread>>,
+      TError,
+      ConversationsControllerSubscribeThreadMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof conversationsControllerSubscribeThread>>,
+  TError,
+  ConversationsControllerSubscribeThreadMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getConversationsControllerSubscribeThreadMutationOptions(options),
+    queryClient,
+  );
+};
+export const getConversationsControllerUnsubscribeThreadUrl = (
+  id: string,
+  messageId: string,
+) => {
+  return `/api/conversations/${id}/messages/${messageId}/thread/subscription`;
+};
+
+export const conversationsControllerUnsubscribeThread = async (
+  id: string,
+  messageId: string,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ThreadState> => {
+  return apiFetch<ThreadState>(
+    getConversationsControllerUnsubscribeThreadUrl(id, messageId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export const getConversationsControllerUnsubscribeThreadMutationKey = () =>
+  ["conversationsControllerUnsubscribeThread"] as const;
+
+export const getConversationsControllerUnsubscribeThreadMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof conversationsControllerUnsubscribeThread>>,
+    TError,
+    ConversationsControllerUnsubscribeThreadMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof conversationsControllerUnsubscribeThread>>,
+  TError,
+  ConversationsControllerUnsubscribeThreadMutationVariables,
+  TContext
+> => {
+  const mutationKey = getConversationsControllerUnsubscribeThreadMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof conversationsControllerUnsubscribeThread>>,
+    ConversationsControllerUnsubscribeThreadMutationVariables
+  > = (props) => {
+    const { id, messageId } = props ?? {};
+
+    return conversationsControllerUnsubscribeThread(
+      id,
+      messageId,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ConversationsControllerUnsubscribeThreadMutationResult =
+  NonNullable<
+    Awaited<ReturnType<typeof conversationsControllerUnsubscribeThread>>
+  >;
+
+export type ConversationsControllerUnsubscribeThreadMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type ConversationsControllerUnsubscribeThreadMutationVariables = {
+  id: string;
+  messageId: string;
+};
+
+export const useConversationsControllerUnsubscribeThread = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof conversationsControllerUnsubscribeThread>>,
+      TError,
+      ConversationsControllerUnsubscribeThreadMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof conversationsControllerUnsubscribeThread>>,
+  TError,
+  ConversationsControllerUnsubscribeThreadMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getConversationsControllerUnsubscribeThreadMutationOptions(options),
+    queryClient,
+  );
+};
+export const getConversationsControllerMarkThreadReadUrl = (
+  id: string,
+  messageId: string,
+) => {
+  return `/api/conversations/${id}/messages/${messageId}/thread/read`;
+};
+
+export const conversationsControllerMarkThreadRead = async (
+  id: string,
+  messageId: string,
+  markThreadReadRequest: MarkThreadReadRequest,
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<ThreadState> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return apiFetch<ThreadState>(
+    getConversationsControllerMarkThreadReadUrl(id, messageId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        ...getHeaders(options?.headers),
+      },
+      body: JSON.stringify(markThreadReadRequest),
+    },
+  );
+};
+
+export const getConversationsControllerMarkThreadReadMutationKey = () =>
+  ["conversationsControllerMarkThreadRead"] as const;
+
+export const getConversationsControllerMarkThreadReadMutationOptions = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof conversationsControllerMarkThreadRead>>,
+    TError,
+    ConversationsControllerMarkThreadReadMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof conversationsControllerMarkThreadRead>>,
+  TError,
+  ConversationsControllerMarkThreadReadMutationVariables,
+  TContext
+> => {
+  const mutationKey = getConversationsControllerMarkThreadReadMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof conversationsControllerMarkThreadRead>>,
+    ConversationsControllerMarkThreadReadMutationVariables
+  > = (props) => {
+    const { id, messageId, data } = props ?? {};
+
+    return conversationsControllerMarkThreadRead(
+      id,
+      messageId,
+      data,
+      requestOptions,
+    );
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ConversationsControllerMarkThreadReadMutationResult = NonNullable<
+  Awaited<ReturnType<typeof conversationsControllerMarkThreadRead>>
+>;
+export type ConversationsControllerMarkThreadReadMutationBody =
+  MarkThreadReadRequest;
+export type ConversationsControllerMarkThreadReadMutationError = ErrorType<
+  BadRequestResponse | ErrorResponse
+>;
+export type ConversationsControllerMarkThreadReadMutationVariables = {
+  id: string;
+  messageId: string;
+  data: MarkThreadReadRequest;
+};
+
+export const useConversationsControllerMarkThreadRead = <
+  TError = ErrorType<BadRequestResponse | ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof conversationsControllerMarkThreadRead>>,
+      TError,
+      ConversationsControllerMarkThreadReadMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof conversationsControllerMarkThreadRead>>,
+  TError,
+  ConversationsControllerMarkThreadReadMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getConversationsControllerMarkThreadReadMutationOptions(options),
+    queryClient,
+  );
+};

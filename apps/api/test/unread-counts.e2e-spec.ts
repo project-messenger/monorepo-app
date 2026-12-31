@@ -580,11 +580,13 @@ describe('Unread counters and read marks (e2e, PostgreSQL, Redis)', () => {
     conversationId: string,
     text: string,
   ): Promise<MessageBody> {
-    return (await db.transaction((tx) =>
-      first.app
-        .get(MessagesService)
-        .addIntegrationMessage(tx, conversationId, text),
-    )) as MessageBody;
+    return (
+      await db.transaction((tx) =>
+        first.app
+          .get(MessagesService)
+          .addIntegrationMessage(tx, conversationId, text),
+      )
+    ).message as MessageBody;
   }
 
   describe('direct messages and self chats', () => {

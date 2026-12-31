@@ -23,6 +23,7 @@ import {
 import { projectMembers, projects } from '../projects/projects.table.js';
 import { RealtimeRooms } from '../realtime/realtime-rooms.js';
 import { chatRoom } from '../realtime/rooms.js';
+import { tasks } from '../tasks/tasks.table.js';
 import { users } from '../users/users.table.js';
 import {
   lockMembership,
@@ -105,9 +106,11 @@ interface ChannelWithMemberRow extends ChannelRow {
 export class ChannelsService implements OnModuleDestroy {
   private readonly logger = new Logger(ChannelsService.name);
   private retryTimer?: NodeJS.Timeout;
+  private taskRetryTimer?: NodeJS.Timeout;
   private reconcileTimer?: NodeJS.Timeout;
   private readonly pendingReconciles = new Map<string, Set<string>>();
   private deferredBackfillWorkspaces: string[] = [];
+  private deferredTaskBackfillWorkspaces: string[] = [];
   private destroyed = false;
 
   constructor(
@@ -119,10 +122,12 @@ export class ChannelsService implements OnModuleDestroy {
   onModuleDestroy(): void {
     this.destroyed = true;
     this.clearBackfillRetry();
+    this.clearTaskBackfillRetry();
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
     this.reconcileTimer = undefined;
     this.pendingReconciles.clear();
     this.deferredBackfillWorkspaces = [];
+    this.deferredTaskBackfillWorkspaces = [];
   }
 
   // The project channels API.
@@ -875,9 +880,271 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   /**
-   * Adds a new project member to every open channel of the project inside
-   * the caller's transaction; returns those channel ids so their sockets can
-   * join the rooms after the commit.
+   * Startup backfill (KAN-174): creates task discussions for tasks the old API
+   * created after the migration and before switching to this version, and
+   * adds missing project members to every task discussion (including the
+   * rows the migration created before the window). Called from main.ts after
+   * app.init() and before listening, with the same workspace locks, startup
+   * budget, background retry and room subscriptions as the default-channel
+   * backfill. GET stays read-only; a failed workspace does not stop startup
+   * or the others.
+   */
+  async backfillTaskDiscussions(
+    options: { budgetMs?: number } = {},
+  ): Promise<void> {
+    const budgetMs = options.budgetMs ?? BACKFILL_STARTUP_BUDGET_MS;
+    this.clearTaskBackfillRetry();
+    let failed = false;
+    try {
+      const deadline = Date.now() + budgetMs;
+      const { missingDiscussionWorkspaces, missingMemberWorkspaces } =
+        await this.withTimeoutTransaction(deadline, async (tx) => {
+          const missingDiscussionWorkspaces = await tx
+            .select({ workspaceId: projects.workspaceId })
+            .from(tasks)
+            .innerJoin(projects, eq(projects.id, tasks.projectId))
+            .leftJoin(
+              conversations,
+              and(
+                eq(conversations.taskId, tasks.id),
+                eq(conversations.kind, 'task'),
+              ),
+            )
+            .where(isNull(conversations.id))
+            .groupBy(projects.workspaceId);
+          const missingMemberWorkspaces = await tx
+            .select({ workspaceId: conversations.workspaceId })
+            .from(conversations)
+            .innerJoin(
+              projectMembers,
+              and(
+                eq(projectMembers.projectId, conversations.projectId),
+                eq(projectMembers.workspaceId, conversations.workspaceId),
+              ),
+            )
+            .leftJoin(
+              conversationMembers,
+              and(
+                eq(conversationMembers.conversationId, conversations.id),
+                eq(conversationMembers.userId, projectMembers.userId),
+              ),
+            )
+            .where(
+              and(
+                eq(conversations.kind, 'task'),
+                isNull(conversationMembers.userId),
+              ),
+            )
+            .groupBy(conversations.workspaceId);
+          return { missingDiscussionWorkspaces, missingMemberWorkspaces };
+        });
+      const discoveredIds = [
+        ...new Set([
+          ...missingDiscussionWorkspaces.map((row) => row.workspaceId),
+          ...missingMemberWorkspaces.map((row) => row.workspaceId),
+        ]),
+      ];
+      const discoveredSet = new Set(discoveredIds);
+      const deferredFirst = this.deferredTaskBackfillWorkspaces.filter((id) =>
+        discoveredSet.has(id),
+      );
+      const deferredSet = new Set(deferredFirst);
+      const workspaceIds = [
+        ...deferredFirst,
+        ...discoveredIds.filter((id) => !deferredSet.has(id)),
+      ];
+      const skipped: string[] = [];
+      for (const [index, workspaceId] of workspaceIds.entries()) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          failed = true;
+          skipped.push(...workspaceIds.slice(index));
+          this.logger.warn(
+            `Deferring task discussion backfill of ${workspaceIds.length - index} workspace(s): ` +
+              `the ${budgetMs / 1000} s startup budget is exhausted`,
+          );
+          break;
+        }
+        // Remember the discussions as soon as the transaction callback has
+        // prepared them: if the client deadline rejects while COMMIT still
+        // succeeds on the server, a background retry finds no missing rows,
+        // so their sockets must go through reconciliation instead.
+        let attempted: {
+          projectId: string;
+          conversationId: string;
+          userIds: string[];
+        }[] = [];
+        try {
+          const created = await this.withTimeoutTransaction(
+            deadline,
+            async (
+              tx,
+            ): Promise<
+              { projectId: string; conversationId: string; userIds: string[] }[]
+            > => {
+              const workspace = await lockWorkspace(tx, workspaceId);
+              if (!workspace) return [];
+              const missingTasks = await tx
+                .select({ id: tasks.id, projectId: tasks.projectId })
+                .from(tasks)
+                .innerJoin(projects, eq(projects.id, tasks.projectId))
+                .leftJoin(
+                  conversations,
+                  and(
+                    eq(conversations.taskId, tasks.id),
+                    eq(conversations.kind, 'task'),
+                  ),
+                )
+                .where(
+                  and(
+                    eq(projects.workspaceId, workspaceId),
+                    isNull(conversations.id),
+                  ),
+                );
+              const created: { projectId: string; conversationId: string }[] =
+                [];
+              for (const task of missingTasks) {
+                const [discussion] = await tx
+                  .insert(conversations)
+                  .values({
+                    workspaceId,
+                    kind: 'task',
+                    projectId: task.projectId,
+                    taskId: task.id,
+                  })
+                  .onConflictDoNothing()
+                  .returning({ id: conversations.id });
+                if (discussion) {
+                  created.push({
+                    projectId: task.projectId,
+                    conversationId: discussion.id,
+                  });
+                }
+              }
+              await tx
+                .insert(conversationMembers)
+                .select((qb) =>
+                  qb
+                    .select({
+                      conversationId: conversations.id,
+                      userId: projectMembers.userId,
+                      lastReadSeq: conversations.lastSeq,
+                    })
+                    .from(conversations)
+                    .innerJoin(
+                      projectMembers,
+                      and(
+                        eq(projectMembers.projectId, conversations.projectId),
+                        eq(
+                          projectMembers.workspaceId,
+                          conversations.workspaceId,
+                        ),
+                      ),
+                    )
+                    .leftJoin(
+                      conversationMembers,
+                      and(
+                        eq(
+                          conversationMembers.conversationId,
+                          conversations.id,
+                        ),
+                        eq(conversationMembers.userId, projectMembers.userId),
+                      ),
+                    )
+                    .where(
+                      and(
+                        eq(conversations.workspaceId, workspaceId),
+                        eq(conversations.kind, 'task'),
+                        isNull(conversationMembers.userId),
+                      ),
+                    )
+                    .orderBy(asc(conversations.id))
+                    // Lock the discussion row while taking its last_seq, so
+                    // an in-flight message send commits first and is not
+                    // immediately unread for the new member (KAN-150).
+                    .for('update', { of: conversations }),
+                )
+                .onConflictDoNothing();
+              if (created.length === 0) return [];
+              const members = await tx
+                .select({
+                  projectId: projectMembers.projectId,
+                  userId: projectMembers.userId,
+                })
+                .from(projectMembers)
+                .where(
+                  inArray(
+                    projectMembers.projectId,
+                    created.map((item) => item.projectId),
+                  ),
+                );
+              const membersByProject = new Map<string, string[]>();
+              for (const member of members) {
+                const userIds = membersByProject.get(member.projectId) ?? [];
+                userIds.push(member.userId);
+                membersByProject.set(member.projectId, userIds);
+              }
+              const result = created.map((item) => ({
+                ...item,
+                userIds: membersByProject.get(item.projectId) ?? [],
+              }));
+              attempted = result;
+              return result;
+            },
+          );
+          attempted = [];
+          for (const item of created) {
+            await this.joinProjectChannelRooms(
+              item.projectId,
+              item.conversationId,
+              item.userIds,
+              deadline,
+            );
+          }
+        } catch (err) {
+          failed = true;
+          for (const item of attempted) {
+            for (const userId of item.userIds) {
+              this.queueRoomReconciliation(userId, [item.conversationId]);
+            }
+          }
+          this.logger.error(
+            `Could not backfill task discussions of workspace ${workspaceId}: ${describeDatabaseError(err)}`,
+          );
+        }
+      }
+      this.deferredTaskBackfillWorkspaces = skipped;
+    } catch (err) {
+      failed = true;
+      throw err;
+    } finally {
+      if (failed) this.scheduleTaskBackfillRetry();
+    }
+  }
+
+  private scheduleTaskBackfillRetry(): void {
+    if (this.destroyed || this.taskRetryTimer) return;
+    this.taskRetryTimer = setTimeout(() => {
+      this.taskRetryTimer = undefined;
+      void this.backfillTaskDiscussions().catch((err: unknown) => {
+        this.logger.error(
+          `Could not backfill task discussions: ${describeDatabaseError(err)}`,
+        );
+      });
+    }, BACKFILL_RETRY_MS);
+    this.taskRetryTimer.unref();
+  }
+
+  private clearTaskBackfillRetry(): void {
+    if (this.taskRetryTimer) clearTimeout(this.taskRetryTimer);
+    this.taskRetryTimer = undefined;
+  }
+
+  /**
+   * Adds a new project member to every open channel of the project and every
+   * task discussion of the project inside the caller's transaction; returns
+   * those conversation ids so their sockets can join the rooms after the
+   * commit (KAN-174: task discussions follow project membership too).
    */
   async addToPublicChannels(
     tx: Transaction,
@@ -890,12 +1157,17 @@ export class ChannelsService implements OnModuleDestroy {
       .where(
         and(
           eq(conversations.projectId, projectId),
-          eq(conversations.kind, 'channel'),
-          eq(conversations.isPrivate, false),
+          or(
+            and(
+              eq(conversations.kind, 'channel'),
+              eq(conversations.isPrivate, false),
+            ),
+            eq(conversations.kind, 'task'),
+          ),
         ),
       )
-      // Each insert locks its channel row while reading last_seq; keep the
-      // lock order deterministic (KAN-150).
+      // Each insert locks its conversation row while reading last_seq; keep
+      // the lock order deterministic (KAN-150).
       .orderBy(asc(conversations.id));
     if (channels.length === 0) return [];
     await tx
@@ -912,11 +1184,13 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   /**
-   * Removes the user from every channel of the project inside the caller's
-   * transaction; returns every channel whose room they could be in: all open
-   * channels of the project and the closed ones they are a member of. Open
-   * channels follow project membership, not conversation_members rows: a
-   * member added by the old API after the migration may have no row there.
+   * Removes the user from every channel of the project and every task
+   * discussion of the project inside the caller's transaction; returns every
+   * conversation whose room they could be in: all open channels and task
+   * discussions of the project and the closed channels they are a member of.
+   * Open channels and task discussions follow project membership, not
+   * conversation_members rows: a member added by the old API after the
+   * migration may have no row there.
    */
   async removeFromProjectChannels(
     tx: Transaction,
@@ -936,10 +1210,15 @@ export class ChannelsService implements OnModuleDestroy {
       .where(
         and(
           eq(conversations.projectId, projectId),
-          eq(conversations.kind, 'channel'),
           or(
-            eq(conversations.isPrivate, false),
-            isNotNull(conversationMembers.userId),
+            and(
+              eq(conversations.kind, 'channel'),
+              or(
+                eq(conversations.isPrivate, false),
+                isNotNull(conversationMembers.userId),
+              ),
+            ),
+            eq(conversations.kind, 'task'),
           ),
         ),
       );
@@ -958,11 +1237,13 @@ export class ChannelsService implements OnModuleDestroy {
   }
 
   /**
-   * Removes the user from every channel of the workspace inside the caller's
-   * transaction; returns every channel whose room they could be in: all open
-   * channels of their projects and the closed ones they are a member of. Call
-   * it before deleting the workspace membership: project_members still has
-   * their projects then (it cascades with workspace_members).
+   * Removes the user from every channel of the workspace and every task
+   * discussion of their projects inside the caller's transaction; returns
+   * every conversation whose room they could be in: all open channels and
+   * task discussions of their projects and the closed channels they are a
+   * member of. Call it before deleting the workspace membership:
+   * project_members still has their projects then (it cascades with
+   * workspace_members).
    */
   async removeFromWorkspaceChannels(
     tx: Transaction,
@@ -990,13 +1271,24 @@ export class ChannelsService implements OnModuleDestroy {
       .where(
         and(
           eq(conversations.workspaceId, workspaceId),
-          eq(conversations.kind, 'channel'),
           or(
             and(
-              eq(conversations.isPrivate, false),
-              isNotNull(projectMembers.userId),
+              eq(conversations.kind, 'channel'),
+              or(
+                and(
+                  eq(conversations.isPrivate, false),
+                  isNotNull(projectMembers.userId),
+                ),
+                isNotNull(conversationMembers.userId),
+              ),
             ),
-            isNotNull(conversationMembers.userId),
+            and(
+              eq(conversations.kind, 'task'),
+              or(
+                isNotNull(projectMembers.userId),
+                isNotNull(conversationMembers.userId),
+              ),
+            ),
           ),
         ),
       );
@@ -1095,10 +1387,19 @@ export class ChannelsService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Takes every socket out of a conversation room on every instance. Used
+   * when a task and its discussion are deleted (KAN-174): the conversation
+   * row no longer exists, so no room membership is valid.
+   */
+  clearConversationRoom(conversationId: string): void {
+    this.rooms.clearRoom(chatRoom(conversationId));
+  }
+
   // Internals.
 
   /**
-   * Puts the sockets of these project members into a channel's room only
+   * Puts the sockets of these project members into a conversation's room only
    * after a fresh membership check, then checks again and takes out the ones
    * removed in the meantime (ADR-0020). The compensating leave goes through
    * `leaveChannelRooms()` so a membership restored meanwhile keeps its room.
@@ -1470,7 +1771,7 @@ function toChannel(
 }
 
 function backfillBudgetExhausted() {
-  return new Error('Channel backfill startup budget is exhausted');
+  return new Error('Startup backfill budget is exhausted');
 }
 
 function channelNotFound() {

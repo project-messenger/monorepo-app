@@ -8,13 +8,14 @@ type DirectMessageQueryErrorProps = {
   error: unknown;
   onRetry?: () => void;
   isRetrying?: boolean;
+  scope?: "conversation" | "thread";
 };
 
 /** Отображение ошибки загрузки данных личной переписки. */
 function DirectMessageQueryError(props: DirectMessageQueryErrorProps) {
-  const { title, error, onRetry, isRetrying = false } = props;
+  const { title, error, onRetry, isRetrying = false, scope } = props;
 
-  const { message, canRetry } = getDirectMessageQueryError(error);
+  const { message, canRetry } = getDirectMessageQueryError(error, scope);
 
   return (
     <Alert

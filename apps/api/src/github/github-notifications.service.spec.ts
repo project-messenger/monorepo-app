@@ -55,11 +55,23 @@ function message(overrides: Partial<Message> = {}): Message {
     editedAt: null,
     deletedAt: null,
     parentId: null,
+    replyToMessageId: null,
+    replyTo: null,
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],
+    threadSubscribed: false,
+    threadUnreadCount: 0,
     createdAt: '2026-12-22T10:00:00.000Z',
     ...overrides,
+  };
+}
+
+function integrationResult(overrides: Partial<Message> = {}) {
+  return {
+    message: message(overrides),
+    notificationChanges: [],
+    threadStateChanges: [],
   };
 }
 
@@ -81,7 +93,7 @@ describe('GithubNotificationsService', () => {
     const root = message({ text: 'PR по задаче GIT-1, GIT-2 открыт.' });
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) =>
-        message({ ...root, conversationId, text }),
+        integrationResult({ ...root, conversationId, text }),
     );
     const service = new GithubNotificationsService({
       addIntegrationMessage,
@@ -95,7 +107,7 @@ describe('GithubNotificationsService', () => {
     );
 
     expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({
+    expect(messages[0]?.message).toMatchObject({
       kind: 'integration',
       userId: null,
       text: 'PR по задаче GIT-1, GIT-2 открыт.',
@@ -131,7 +143,7 @@ describe('GithubNotificationsService', () => {
         conversationId: string,
         text: string,
         parentId?: string,
-      ) => message({ conversationId, text, parentId }),
+      ) => integrationResult({ conversationId, text, parentId }),
     );
     const service = new GithubNotificationsService({
       addIntegrationMessage,
@@ -187,7 +199,7 @@ describe('GithubNotificationsService', () => {
     const fake = fakeDatabase([[{ number: 7 }], [{ rootMessageId: 'm-1' }]]);
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) =>
-        message({ conversationId, text, parentId: 'm-1' }),
+        integrationResult({ conversationId, text, parentId: 'm-1' }),
     );
     const service = new GithubNotificationsService({
       addIntegrationMessage,
@@ -233,7 +245,7 @@ describe('GithubNotificationsService', () => {
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) => {
         texts.push(text);
-        return message({ conversationId, text });
+        return integrationResult({ conversationId, text });
       },
     );
     const service = new GithubNotificationsService({
@@ -291,7 +303,7 @@ describe('GithubNotificationsService', () => {
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) => {
         texts.push(text);
-        return message({ conversationId, text });
+        return integrationResult({ conversationId, text });
       },
     );
     const service = new GithubNotificationsService({
@@ -371,7 +383,7 @@ describe('GithubNotificationsService', () => {
     ]);
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) =>
-        message({ conversationId, text }),
+        integrationResult({ conversationId, text }),
     );
     const hugeService = new GithubNotificationsService({
       addIntegrationMessage,
@@ -398,7 +410,7 @@ describe('GithubNotificationsService', () => {
     const fake = fakeDatabase([[{ number: 3 }], [], [], []]);
     const addIntegrationMessage = vi.fn(
       async (_tx: unknown, conversationId: string, text: string) =>
-        message({ id: 'm-merge', conversationId, text }),
+        integrationResult({ id: 'm-merge', conversationId, text }),
     );
     const service = new GithubNotificationsService({
       addIntegrationMessage,

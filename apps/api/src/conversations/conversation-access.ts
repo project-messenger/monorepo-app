@@ -18,13 +18,16 @@ import {
   messages,
 } from './conversations.table.js';
 
-// Who may read and send in a conversation (ADR-0019, ADR-0025). A direct
-// conversation, a group and a self chat need a conversation_members row; a
-// self chat also needs the caller to be its owner (workspace and project
-// roles never give access to somebody else's "Избранное"). A channel needs a
-// project membership and, when it is closed, a channel membership. Every kind
-// also needs a workspace membership: leaving the workspace takes all access.
-// `userId` may be a column for a set of users (mention validation, KAN-154).
+// Who may read and send in a conversation (ADR-0019, ADR-0025, ADR-0036). A
+// direct conversation, a group and a self chat need a conversation_members
+// row; a self chat also needs the caller to be its owner (workspace and
+// project roles never give access to somebody else's "Избранное"). A channel
+// needs a project membership and, when it is closed, a channel membership. A
+// task discussion needs a project membership, like an open channel; the task
+// and its discussion do not require access to the source channel (KAN-174).
+// Every kind also needs a workspace membership: leaving the workspace takes
+// all access. `userId` may be a column for a set of users (mention validation,
+// KAN-154).
 export function accessibilityFilter(userId: string | AnyColumn) {
   return and(
     isNotNull(workspaceMembers.userId),
@@ -47,6 +50,7 @@ export function accessibilityFilter(userId: string | AnyColumn) {
           isNotNull(conversationMembers.userId),
         ),
       ),
+      and(eq(conversations.kind, 'task'), isNotNull(projectMembers.userId)),
     ),
   );
 }

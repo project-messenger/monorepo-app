@@ -1,6 +1,7 @@
 import { MessageKindSchema, MessageReactionEmojiSchema } from '@app/shared';
 import { sql } from 'drizzle-orm';
 import {
+  type PgTableExtraConfigValue,
   bigint,
   boolean,
   check,
@@ -16,20 +17,12 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { projects } from '../projects/projects.table.js';
+import { tasks } from '../tasks/tasks.table.js';
 import { users } from '../users/users.table.js';
 import { workspaces } from '../workspaces/workspaces.table.js';
-import { ConversationKindSchema } from './conversations.schema.js';
+import { conversationKind } from './conversation-kind.js';
 
-/**
- * What a conversation is. One table for every kind (ADR-0019): messages,
- * their counter and later threads and reactions refer to one place. `dm`,
- * project channels (`channel`), groups (`group`) and personal self chats
- * (`self`, "Избранное", KAN-108).
- */
-export const conversationKind = pgEnum(
-  'conversation_kind',
-  ConversationKindSchema.enum,
-);
+export { conversationKind };
 
 /** Who wrote a message: a user, or the server (KAN-106). */
 export const messageKind = pgEnum('message_kind', MessageKindSchema.enum);
@@ -41,10 +34,10 @@ export const messageReactionEmoji = pgEnum(
 );
 
 /**
- * A conversation of a workspace: a direct message, project channel, group or
- * self chat (KAN-96, KAN-106, KAN-107, KAN-108). Who is in it —
- * conversation_members. ConversationsService, ChannelsService, GroupsService
- * and MessagesService change it.
+ * A conversation of a workspace: a direct message, project channel, group,
+ * self chat or task discussion (KAN-96, KAN-106, KAN-107, KAN-108, KAN-174).
+ * Who is in it — conversation_members. ConversationsService, ChannelsService,
+ * GroupsService and MessagesService change it.
  */
 export const conversations = pgTable(
   'conversations',
@@ -52,8 +45,13 @@ export const conversations = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     workspaceId: uuid('workspace_id').notNull(),
     kind: conversationKind('kind').notNull(),
-    // The project of a channel; null for every other kind (ADR-0019).
+    // The project of a channel or task discussion; null for every other kind
+    // (ADR-0019, ADR-0036).
     projectId: uuid('project_id'),
+    // The task of a task discussion; null for every other kind (KAN-174,
+    // ADR-0036). Unique: one discussion per task. Access follows project
+    // membership, like an open channel; deleting the task cascades.
+    taskId: uuid('task_id'),
     // A channel's name (1–100 after trim), unique in its project without
     // regard to case across public and private channels; or a group's optional
     // name (0–100, no uniqueness). Null for other kinds and unnamed groups.
@@ -81,7 +79,7 @@ export const conversations = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [
+  (t): PgTableExtraConfigValue[] => [
     // Deleting a workspace deletes its conversations and, by their cascade,
     // the messages.
     foreignKey({
@@ -96,6 +94,15 @@ export const conversations = pgTable(
       name: 'conversations_project_fk',
       columns: [t.projectId, t.workspaceId],
       foreignColumns: [projects.id, projects.workspaceId],
+    }).onDelete('cascade'),
+    // Deleting a task deletes its discussion (and, by its cascade, the
+    // messages). The pair with `project_id` keeps a task discussion in its
+    // task's project; with a NULL `task_id` (every other kind) PostgreSQL
+    // skips the check.
+    foreignKey({
+      name: 'conversations_task_fk',
+      columns: [t.taskId, t.projectId],
+      foreignColumns: [tasks.id, tasks.projectId],
     }).onDelete('cascade'),
     foreignKey({
       name: 'conversations_dm_user_a_fk',
@@ -123,16 +130,25 @@ export const conversations = pgTable(
           AND ${t.dmUserA} < ${t.dmUserB})
         OR (${t.kind} <> 'dm' AND ${t.dmUserA} IS NULL AND ${t.dmUserB} IS NULL)`,
     ),
-    // A channel belongs to a project and has a name and a visibility; other
-    // kinds have none of these. A group has no project, visibility or DM pair,
-    // but may have a name and has an owner. `kind::text` keeps comparisons
-    // independent of the enum type (the migration rebuilds that type).
+    // A channel belongs to a project and has a name and a visibility; a task
+    // discussion belongs to a project too but has neither a name nor a
+    // visibility; other kinds have no project. A group has no project,
+    // visibility or DM pair, but may have a name and has an owner.
+    // `kind::text` keeps comparisons independent of the enum type (the
+    // migration rebuilds that type).
     check(
       'conversations_channel_fields',
       sql`(${t.kind}::text = 'channel' AND ${t.projectId} IS NOT NULL
           AND ${t.name} IS NOT NULL AND ${t.isPrivate} IS NOT NULL)
-        OR (${t.kind}::text <> 'channel' AND ${t.projectId} IS NULL
+        OR (${t.kind}::text = 'task' AND ${t.projectId} IS NOT NULL
+          AND ${t.name} IS NULL AND ${t.isPrivate} IS NULL)
+        OR (${t.kind}::text NOT IN ('channel', 'task') AND ${t.projectId} IS NULL
           AND ${t.isPrivate} IS NULL)`,
+    ),
+    check(
+      'conversations_task_fields',
+      sql`(${t.kind}::text = 'task' AND ${t.taskId} IS NOT NULL)
+        OR (${t.kind}::text <> 'task' AND ${t.taskId} IS NULL)`,
     ),
     check(
       'conversations_owner_fields',
@@ -171,6 +187,8 @@ export const conversations = pgTable(
     ),
     // "Channels of a project", the list.
     index('conversations_project_id_idx').on(t.projectId),
+    // One task discussion per task; NULLs are distinct for other kinds.
+    unique('conversations_task_id_unique').on(t.taskId),
     // A task's source points at one channel conversation with its kind, so
     // PostgreSQL needs the pair to be unique (KAN-122).
     unique('conversations_id_kind_unique').on(t.id, t.kind),
@@ -278,6 +296,14 @@ export const messages = pgTable(
     // so the root row stays and existing replies keep their parent; new
     // replies to a deleted root are refused by the service.
     parentId: bigint('parent_id', { mode: 'string' }),
+    // The message this one answers as a quote (KAN-168, ADR-0035):
+    // independent of `parent_id`; a composite FK keeps the target in the same
+    // conversation. Soft deletion keeps the target row, so the reply keeps
+    // this id and serializes a tombstone quote; a physical delete clears only
+    // this column (`ON DELETE SET NULL (reply_to_message_id)` — the column
+    // list is added in the generated migration, because otherwise PostgreSQL
+    // would also try to null the NOT NULL `conversation_id`).
+    replyToMessageId: bigint('reply_to_message_id', { mode: 'string' }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -314,12 +340,25 @@ export const messages = pgTable(
       columns: [t.conversationId, t.parentId],
       foreignColumns: [t.conversationId, t.id],
     }),
+    // A quoted message belongs to the same conversation (KAN-168). The
+    // physical delete clears only `reply_to_message_id` (see the migration);
+    // soft delete keeps the row, so the quote stays as a tombstone.
+    foreignKey({
+      name: 'messages_reply_to_fk',
+      columns: [t.conversationId, t.replyToMessageId],
+      foreignColumns: [t.conversationId, t.id],
+    }).onDelete('set null'),
     // Clearing links when a source message is deleted (ON DELETE SET NULL)
     // looks copies up by this pair; partial, because most messages are not
     // saved copies.
     index('messages_saved_from_idx')
       .on(t.savedFromConversationId, t.savedFromMessageId)
       .where(sql`${t.savedFromConversationId} IS NOT NULL`),
+    // Quoted replies of a message (live quote fetch) and the FK action on a
+    // physical delete; partial, because most messages are not quotes.
+    index('messages_reply_to_idx')
+      .on(t.conversationId, t.replyToMessageId)
+      .where(sql`${t.replyToMessageId} IS NOT NULL`),
     // Thread reads by root and main history of roots only (KAN-123).
     index('messages_thread_replies_idx')
       .on(t.conversationId, t.parentId, t.seq)
@@ -330,6 +369,10 @@ export const messages = pgTable(
     check(
       'messages_parent_not_self',
       sql`${t.parentId} IS NULL OR ${t.parentId} <> ${t.id}`,
+    ),
+    check(
+      'messages_reply_to_not_self',
+      sql`${t.replyToMessageId} IS NULL OR ${t.replyToMessageId} <> ${t.id}`,
     ),
     check(
       'messages_saved_from_pair',
@@ -355,6 +398,60 @@ export const messages = pgTable(
     index('messages_conversation_change_seq_idx').on(
       t.conversationId,
       t.changeSeq,
+    ),
+  ],
+);
+
+/**
+ * Manual subscriptions to message threads (KAN-158, ADR-0031): one row per
+ * subscriber and root message. A row exists only while the user is subscribed;
+ * it both enables `thread_reply` notifications and stores the subscriber's
+ * high-water mark `last_read_seq` of read replies in the thread (only live
+ * foreign replies with `seq` above it count as unread). Deleting the root
+ * message, conversation or user cascades.
+ */
+export const threadSubscriptions = pgTable(
+  'thread_subscriptions',
+  {
+    conversationId: uuid('conversation_id').notNull(),
+    rootMessageId: bigint('root_message_id', { mode: 'string' }).notNull(),
+    userId: uuid('user_id').notNull(),
+    // The subscriber's high-water mark of replies read in this thread. Set to
+    // the conversation's current `last_seq` on subscribe, only grows via
+    // mark-read, clamped to the conversation counter. Stored as bigint string.
+    lastReadSeq: bigint('last_read_seq', { mode: 'string' })
+      .notNull()
+      .default('0'),
+    subscribedAt: timestamp('subscribed_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // One subscription per user and root; serves "subscribers of a root".
+    primaryKey({
+      name: 'thread_subscriptions_pk',
+      columns: [t.rootMessageId, t.userId],
+    }),
+    // The root must belong to the same conversation (the pair is unique on
+    // messages). Deleting the message physically removes its subscriptions.
+    foreignKey({
+      name: 'thread_subscriptions_message_fk',
+      columns: [t.conversationId, t.rootMessageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'thread_subscriptions_user_id_fk',
+      columns: [t.userId],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    // "Subscriptions of a user in a conversation" and the user cascade.
+    index('thread_subscriptions_user_conversation_idx').on(
+      t.userId,
+      t.conversationId,
+    ),
+    check(
+      'thread_subscriptions_last_read_seq_non_negative',
+      sql`${t.lastReadSeq} >= 0`,
     ),
   ],
 );
@@ -405,9 +502,9 @@ export const messageMentions = pgTable(
 );
 
 /**
- * Reactions of users to live user messages (KAN-151, ADR-0028): one row per
- * message, user and emoji. The primary key keeps a user from reacting twice
- * and serves "reactions of a message"; the `(user_id, conversation_id)`
+ * Reactions of users to live user messages (KAN-151, ADR-0028, ADR-0034):
+ * one row per message, user and emoji. The primary key keeps a user from
+ * reacting twice and serves "reactions of a message"; the `(user_id, conversation_id)`
  * index serves user lookups and the user FK cascade. MessagesService adds and
  * removes rows only for accessible live user messages and clears them on soft
  * delete; deleting a message, conversation or user cascades.

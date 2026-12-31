@@ -7,7 +7,9 @@
 - **Задачи:** [KAN-139](https://project-group-11.atlassian.net/browse/KAN-139) (бэкенд-основа),
   [KAN-140](https://project-group-11.atlassian.net/browse/KAN-140) (бэкенд-события),
   [KAN-141](https://project-group-11.atlassian.net/browse/KAN-141) (фронтенд),
-  [KAN-145](https://project-group-11.atlassian.net/browse/KAN-145) (защита настроек подключения от гонок)
+  [KAN-145](https://project-group-11.atlassian.net/browse/KAN-145) (защита настроек подключения от гонок),
+  [KAN-156](https://project-group-11.atlassian.net/browse/KAN-156) (отвязка GitHub-аккаунта пользователем и
+  понятные ошибки конфликта привязки)
 
 ## Контекст
 
@@ -99,6 +101,19 @@ AES-256-GCM с ключом `GITHUB_TOKEN_ENCRYPTION_KEY`; в БД лежат в
 `GET /api/auth/github/link/callback` привязывает GitHub-аккаунт к этому же пользователю, не меняя его сессию.
 Существующий вход KAN-56 дополняется получением и сохранением токенов; при отзыве токена приходит webhook
 `github_app_authorization`, после которого сохранённые токены удаляются.
+
+Конфликты привязки (KAN-156) возвращаются отдельными редирект-кодами: `github=account_linked_elsewhere` — этот
+GitHub-аккаунт уже привязан к другому пользователю, `github=another_account_linked` — у пользователя уже привязан
+другой GitHub-аккаунт; остальные ошибки привязки остаются `github=oauth_failed`, а поток входа (`/login?error=...`)
+не меняется. Отвязать GitHub может только сам пользователь для своей текущей сессии:
+`DELETE /api/auth/github/link` (`204`, идемпотентно, без админ-эндпоинта) удаляет строку `user_github_accounts` с
+токенами, не меняя сессию и не затрагивая `github_connections` и вебхуки; токен в GitHub не отзывается.
+Аккаунт без пароля тоже может отвязать GitHub: сессия остаётся, а UI предупреждает, что после выхода пароль
+задаётся через восстановление по email. Замены GitHub в один шаг нет: сначала явно отвязывают, потом подключают
+другой. В `viewer` настроек добавлены `hasPassword` для этого предупреждения и `githubLinked` — признак
+наличия привязки: если токены истекли или отозваны, `githubLogin` равен `null`, но `githubLinked` остаётся `true`,
+и UI всё равно показывает кнопку отвязки (а также повторное подключение GitHub), чтобы пользователь мог снять
+конфликт привязки до подключения другого аккаунта.
 
 ### Подключение репозитория
 
@@ -238,7 +253,7 @@ webhook и после коммита рассылается существующ
 
 | Метод и путь | Назначение |
 | --- | --- |
-| `GET .../github` | Настройки для Project Admin: `configured`, `installUrl`, логин связанного GitHub текущего пользователя и `connection` или `null`. |
+| `GET .../github` | Настройки для Project Admin: `configured`, `installUrl`, `viewer` (`githubLogin` связанного GitHub текущего пользователя при действующих токенах или `null`, `githubLinked` — есть ли привязка даже при недействительных токенах, `hasPassword`) и `connection` или `null`. |
 | `GET .../github/installations` | Установки GitHub App, доступные текущему пользователю через его GitHub-токен; UI выбирает установку без ручного ID. |
 | `GET .../github/installations/{installationId}/repositories` | Репозитории установки, доступные текущему пользователю; `installation_id` проверяется через GitHub-токен пользователя. |
 | `POST .../github/connection` | Подключить репозиторий: `installationId`, `repositoryId`, `channelId`, необязательные авто-переходы. |
@@ -249,6 +264,7 @@ webhook и после коммита рассылается существующ
 | `DELETE .../tasks/{taskId}/pull-requests/{pullRequestId}` | Отвязать PR от задачи. |
 | `GET /api/auth/github/link?returnTo=...` | Начать подключение GitHub-аккаунта к текущей сессии. |
 | `GET /api/auth/github/link/callback` | Завершить подключение GitHub-аккаунта и вернуть на `returnTo`. |
+| `DELETE /api/auth/github/link` | Идемпотентно отвязать GitHub-аккаунт текущего пользователя (`204`); сессия и подключения проекта остаются. |
 
 DTO — Zod-схемы в `apps/api/src/github/github.schema.ts`; имена схем и ошибок попадают в `openapi.json` и
 Orval-клиент. Новые коды ошибок: `github_not_configured`, `github_unavailable`, `github_authorization_required`,

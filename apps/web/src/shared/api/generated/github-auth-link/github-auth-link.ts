@@ -4,15 +4,18 @@
  * Messenger API
  * OpenAPI spec version: 1.0
  */
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
 } from "@tanstack/react-query";
@@ -224,6 +227,90 @@ export function useGithubAuthLinkControllerStart<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getGithubAuthLinkControllerUnlinkUrl = () => {
+  return `/api/auth/github/link`;
+};
+
+export const githubAuthLinkControllerUnlink = async (
+  options?: Parameters<typeof apiFetch>[1],
+): Promise<void> => {
+  return apiFetch<void>(getGithubAuthLinkControllerUnlinkUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getGithubAuthLinkControllerUnlinkMutationKey = () =>
+  ["githubAuthLinkControllerUnlink"] as const;
+
+export const getGithubAuthLinkControllerUnlinkMutationOptions = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof githubAuthLinkControllerUnlink>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof apiFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof githubAuthLinkControllerUnlink>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = getGithubAuthLinkControllerUnlinkMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof githubAuthLinkControllerUnlink>>,
+    void
+  > = () => {
+    return githubAuthLinkControllerUnlink(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GithubAuthLinkControllerUnlinkMutationResult = NonNullable<
+  Awaited<ReturnType<typeof githubAuthLinkControllerUnlink>>
+>;
+
+export type GithubAuthLinkControllerUnlinkMutationError =
+  ErrorType<ErrorResponse>;
+
+export const useGithubAuthLinkControllerUnlink = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof githubAuthLinkControllerUnlink>>,
+      TError,
+      void,
+      TContext
+    >;
+    request?: SecondParameter<typeof apiFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof githubAuthLinkControllerUnlink>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(
+    getGithubAuthLinkControllerUnlinkMutationOptions(options),
+    queryClient,
+  );
+};
 export const getGithubAuthLinkControllerCallbackUrl = (
   params?: GithubAuthLinkControllerCallbackParams,
 ) => {

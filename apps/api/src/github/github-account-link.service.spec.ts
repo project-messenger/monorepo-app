@@ -49,7 +49,10 @@ function setup(
       name: 'Octo Cat',
     })),
   };
-  const accounts = { linkToUser: vi.fn(async () => undefined) };
+  const accounts = {
+    linkToUser: vi.fn(async () => undefined),
+    unlinkFromUser: vi.fn(async () => undefined),
+  };
   const cipher = {
     isConfigured: vi.fn(() => configured),
     encryptTokenSet: vi.fn((): typeof COLUMNS | null => COLUMNS),
@@ -224,7 +227,7 @@ describe('GithubAccountLinkService', () => {
     expect(logged).not.toContain(CODE);
   });
 
-  it('fails when GitHub returns no refresh token or the account is already linked', async () => {
+  it('fails when GitHub returns no refresh token or a generic link error', async () => {
     const noTokens = setup();
     noTokens.cipher.encryptTokenSet.mockReturnValue(null);
     await expect(noTokens.service.callback(callbackInput())).resolves.toBe(
@@ -236,12 +239,45 @@ describe('GithubAccountLinkService', () => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     conflict.accounts.linkToUser.mockRejectedValue(
       new GithubAccountLinkError(
-        'This user already has another GitHub account linked',
+        'GitHub account could not be linked',
+        'link_failed',
       ),
     );
     await expect(conflict.service.callback(callbackInput())).resolves.toBe(
       `${FRONTEND}/settings/github?github=oauth_failed`,
     );
+  });
+
+  it.each([
+    [
+      'another_account_linked',
+      'This user already has another GitHub account linked',
+    ],
+    [
+      'account_linked_elsewhere',
+      'This GitHub account is already linked to another user',
+    ],
+  ] as const)(
+    'returns %s when the link conflicts with an existing GitHub link',
+    async (reason, message) => {
+      const { service, accounts } = setup();
+      vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      accounts.linkToUser.mockRejectedValue(
+        new GithubAccountLinkError(message, reason),
+      );
+
+      await expect(service.callback(callbackInput())).resolves.toBe(
+        `${FRONTEND}/settings/github?github=${reason}`,
+      );
+    },
+  );
+
+  it('unlinks the current user GitHub account', async () => {
+    const { service, accounts } = setup();
+
+    await service.unlink('user-1');
+
+    expect(accounts.unlinkFromUser).toHaveBeenCalledWith('user-1');
   });
 
   it('uses the configured fallback callback and the proxying origin', () => {

@@ -1,0 +1,252 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "7fcf6427-a5fc-465f-b536-d26c03cbb09e",
+  "prevIds": [
+    "d86f64a3-a803-443a-9952-c82957448a67"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "conversation_kind"
+      ],
+      "writes": [
+        "s|enum|public.conversation_kind"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "conversations",
+        "task_id"
+      ],
+      "writes": [
+        "s|col|public.conversations.task_id",
+        "n|col|public.conversations.task_id",
+        "e|col|public.conversations.task_id"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|uq|public.conversations.conversations_task_id_unique",
+        "n|uq|public.conversations.conversations_task_id_unique",
+        "e|uq|public.conversations.conversations_task_id_unique",
+        "n|con|public.conversations.conversations_task_id_unique",
+        "n|rel|public.conversations_task_id_unique"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.task_id"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "tasks"
+      ],
+      "writes": [
+        "s|uq|public.tasks.tasks_id_project_id_unique",
+        "n|uq|public.tasks.tasks_id_project_id_unique",
+        "e|uq|public.tasks.tasks_id_project_id_unique",
+        "n|con|public.tasks.tasks_id_project_id_unique",
+        "n|rel|public.tasks_id_project_id_unique"
+      ],
+      "reads": [
+        "n|tbl|public.tasks",
+        "n|sch|public",
+        "n|col|public.tasks.id",
+        "n|col|public.tasks.project_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|fk|public.conversations.conversations_task_fk",
+        "n|fk|public.conversations.conversations_task_fk",
+        "e|fk|public.conversations.conversations_task_fk",
+        "n|con|public.conversations.conversations_task_fk"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|tbl|public.tasks",
+        "n|sch|public",
+        "n|col|public.conversations.task_id",
+        "n|col|public.conversations.project_id",
+        "n|col|public.tasks.id",
+        "n|col|public.tasks.project_id",
+        "e|uniqueness|public.tasks.id.project_id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|ck|public.conversations.conversations_task_fields",
+        "n|ck|public.conversations.conversations_task_fields",
+        "e|ck|public.conversations.conversations_task_fields",
+        "n|con|public.conversations.conversations_task_fields"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.kind",
+        "n|col|public.conversations.task_id"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "conversations"
+      ],
+      "writes": [
+        "s|ck|public.conversations.conversations_channel_fields"
+      ],
+      "reads": [
+        "n|tbl|public.conversations",
+        "n|sch|public",
+        "n|col|public.conversations.kind",
+        "n|col|public.conversations.project_id",
+        "n|col|public.conversations.name",
+        "n|col|public.conversations.is_private",
+        "e|col|public.conversations.kind",
+        "e|col|public.conversations.project_id",
+        "e|col|public.conversations.name",
+        "e|col|public.conversations.is_private"
+      ],
+      "sqlHash": "21e110a62c27bda2"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "task_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_task_fk",
+        "nameExplicit": true,
+        "columns": [
+          "task_id",
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "tasks",
+        "columnsTo": [
+          "id",
+          "project_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_task_id_unique",
+        "nameExplicit": true,
+        "columns": [
+          "task_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "tasks_id_project_id_unique",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "project_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "conversations",
+        "name": "conversations_task_fields",
+        "value": "(\"kind\"::text = 'task' AND \"task_id\" IS NOT NULL)\n        OR (\"kind\"::text <> 'task' AND \"task_id\" IS NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"conversation_kind\"]",
+      "set": {
+        "values": [
+          "dm",
+          "channel",
+          "group",
+          "self",
+          "task"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"conversations\",\"conversations_channel_fields\"]",
+      "set": {
+        "value": "(\"kind\"::text = 'channel' AND \"project_id\" IS NOT NULL\n          AND \"name\" IS NOT NULL AND \"is_private\" IS NOT NULL)\n        OR (\"kind\"::text = 'task' AND \"project_id\" IS NOT NULL\n          AND \"name\" IS NULL AND \"is_private\" IS NULL)\n        OR (\"kind\"::text NOT IN ('channel', 'task') AND \"project_id\" IS NULL\n          AND \"is_private\" IS NULL)"
+      }
+    }
+  ]
+}

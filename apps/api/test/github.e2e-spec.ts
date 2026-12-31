@@ -499,6 +499,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     ['delete', '/api/workspaces/x/projects/x/tasks/x/pull-requests/x'],
     ['get', '/api/auth/github/link'],
     ['get', '/api/auth/github/link/callback'],
+    ['delete', '/api/auth/github/link'],
   ] as const)('%s %s answers 401 without a session', async (method, path) => {
     await request(app.getHttpServer())[method](path).expect(401);
   });
@@ -537,7 +538,7 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     expect(settings.body).toEqual({
       configured: true,
       installUrl: 'https://github.com/apps/messenger-test/installations/new',
-      viewer: { githubLogin: 'octocat' },
+      viewer: { githubLogin: 'octocat', githubLinked: true, hasPassword: true },
       connection: null,
     });
     const installations = await signedIn()
@@ -552,6 +553,42 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
     ]);
     const me = await signedIn().get('/api/auth/me').expect(200);
     expect(me.body.id).toBe(adminId);
+  });
+
+  it('unlinking a GitHub account keeps the project connection and the session', async () => {
+    const project = await createProject();
+    await linkGithub(adminCookie, defaultHandlerWithRepos());
+    mockGithub(defaultHandlerWithRepos());
+    const created = await signedIn()
+      .post(`${project.github}/connection`)
+      .send({
+        installationId: INSTALLATION_ID,
+        repositoryId: REPOSITORY_ID,
+        channelId: project.channelId,
+      })
+      .expect(201);
+
+    const unlinked = await signedIn()
+      .delete('/api/auth/github/link')
+      .expect(204);
+    expect(unlinked.text).toBe('');
+    const rows = await db
+      .select({ userId: userGithubAccounts.userId })
+      .from(userGithubAccounts)
+      .where(eq(userGithubAccounts.userId, adminId));
+    expect(rows).toEqual([]);
+
+    const me = await signedIn().get('/api/auth/me').expect(200);
+    expect(me.body.id).toBe(adminId);
+    const settings = await signedIn().get(project.github).expect(200);
+    expect(settings.body).toMatchObject({
+      viewer: { githubLogin: null, githubLinked: false, hasPassword: true },
+      connection: { id: created.body.id },
+    });
+    const installations = await signedIn()
+      .get(`${project.github}/installations`)
+      .expect(403);
+    expect(installations.body.errorCode).toBe('github_authorization_required');
   });
 
   it('lists installation repositories, connects one, updates and disconnects it', async () => {
@@ -789,7 +826,11 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       tokenUpdatedAt: null,
     });
     const settings = await signedIn().get(project.github).expect(200);
-    expect(settings.body.viewer).toEqual({ githubLogin: null });
+    expect(settings.body.viewer).toEqual({
+      githubLogin: null,
+      githubLinked: true,
+      hasPassword: true,
+    });
   });
 
   it('refreshes only once when two requests find the same expired access token', async () => {
@@ -2340,7 +2381,22 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       const after = await signedIn(revocationUser.cookie)
         .get(project.github)
         .expect(200);
-      expect(after.body.viewer).toEqual({ githubLogin: null });
+      expect(after.body.viewer).toEqual({
+        githubLogin: null,
+        githubLinked: true,
+        hasPassword: true,
+      });
+      await signedIn(revocationUser.cookie)
+        .delete('/api/auth/github/link')
+        .expect(204);
+      const unlinked = await signedIn(revocationUser.cookie)
+        .get(project.github)
+        .expect(200);
+      expect(unlinked.body.viewer).toEqual({
+        githubLogin: null,
+        githubLinked: false,
+        hasPassword: true,
+      });
     });
 
     it('refuses manual linking of an archived task', async () => {
@@ -2563,6 +2619,99 @@ describe('GitHub integration (e2e, PostgreSQL, GitHub mocked)', () => {
       expect(
         newThread.body.messages.map((m: { text: string }) => m.text),
       ).toEqual([`PR по задаче ${task.key}: переоткрыт.`]);
+    });
+
+    it('notifies thread subscribers about integration replies with a null author', async () => {
+      const project = await createProject();
+      await connectGithub(project);
+      const channelMessages = `/api/conversations/${project.channelId}/messages`;
+      const realtimeRooms = app.get(RealtimeRooms);
+      const emitThreadStateUpdated = vi.spyOn(
+        realtimeRooms,
+        'emitThreadStateUpdated',
+      );
+      const emitNotificationChanged = vi.spyOn(
+        realtimeRooms,
+        'emitNotificationChanged',
+      );
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('opened', {
+          updatedAt: '2026-12-22T11:00:01Z',
+        }),
+      ).expect(200);
+      const page = await signedIn().get(channelMessages).expect(200);
+      const root = page.body.messages[0] as {
+        id: string;
+        changeSeq: string;
+        threadSubscribed: boolean;
+        threadUnreadCount: number;
+      };
+      expect(root).toMatchObject({
+        threadSubscribed: false,
+        threadUnreadCount: 0,
+      });
+
+      const subscribed = await signedIn()
+        .put(`${channelMessages}/${root.id}/thread/subscription`)
+        .expect(200);
+      expect(subscribed.body).toEqual({
+        subscribed: true,
+        lastReadSeq: root.changeSeq,
+        unreadCount: 0,
+      });
+
+      await sendWebhook(
+        'pull_request',
+        pullRequestPayload('review_requested', {
+          updatedAt: '2026-12-22T11:00:02Z',
+        }),
+      ).expect(200);
+
+      const list = (await signedIn().get('/api/notifications').expect(200))
+        .body as Array<{
+        id: string;
+        type: string;
+        data: {
+          conversationId: string;
+          messageId: string;
+          rootMessageId: string;
+          author: unknown;
+        };
+      }>;
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({
+        type: 'thread_reply',
+        data: {
+          conversationId: project.channelId,
+          messageId: expect.any(String),
+          rootMessageId: root.id,
+          author: null,
+        },
+      });
+      expect(emitNotificationChanged).toHaveBeenCalledWith(adminId, {
+        kind: 'created',
+        type: 'thread_reply',
+        notificationId: list[0]!.id,
+        conversationId: project.channelId,
+        messageId: list[0]!.data.messageId,
+        rootMessageId: root.id,
+      });
+      expect(emitThreadStateUpdated).toHaveBeenLastCalledWith(adminId, {
+        conversationId: project.channelId,
+        rootMessageId: root.id,
+        subscribed: true,
+        lastReadSeq: root.changeSeq,
+        unreadCount: 1,
+      });
+
+      const after = await signedIn().get(channelMessages).expect(200);
+      expect(after.body.messages[0]).toMatchObject({
+        id: root.id,
+        threadSubscribed: true,
+        threadUnreadCount: 1,
+      });
     });
 
     it('syncs repository visibility from check payloads before posting CI text', async () => {

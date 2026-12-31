@@ -43,21 +43,25 @@ import {
   MarkConversationReadRequestSchema,
   MessageHistoryQuerySchema,
   MessagePageSchema,
+  MarkThreadReadRequestSchema,
   MessageReactionRequestSchema,
   MessageSchema,
   OpenDirectMessageRequestSchema,
   PinnedMessageSchema,
   SelfChatSchema,
+  ThreadStateSchema,
   type ConversationReadState,
   type DirectMessage,
   type EditMessageRequest,
   type MarkConversationReadRequest,
   type MessageHistoryQuery,
   type MessagePage,
+  type MarkThreadReadRequest,
   type MessageReactionRequest,
   type OpenDirectMessageRequest,
   type PinnedMessage,
   type SelfChat,
+  type ThreadState,
 } from './conversations.schema.js';
 import { ConversationsService } from './conversations.service.js';
 import { MessagesService } from './messages.service.js';
@@ -248,7 +252,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps stored mentions from its source without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated`, and affected recipients get `notification:changed` (`created` or `removed`) after commit. History, replies and `message:sync` return the updated message.',
+      'The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `replyToMessageId`, `replyTo`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps stored mentions from its source without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated` with their own thread fields, and affected recipients get `notification:changed` (`created` or `removed`, with `rootMessageId` for a mention in a thread reply) after commit. Editing does not create `reply` or `thread_reply` notifications and keeps an existing `reply` or `thread_reply` notification while the recipient is not mentioned; if the edit adds a `mention` for a recipient who already has `reply` or `thread_reply` for this message, the lower-priority notification is removed (`notification:changed` `removed`) and replaced by `mention` (priority `mention` > `reply` > `thread_reply`). Removing a `mention` on edit does not restore `reply` or `thread_reply`. The quoted target does not change. History, replies and `message:sync` return the updated message with the live quote.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -286,7 +290,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, no `mentions` (`[]`), the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, mention rows and mention notifications are cleared, and recipients get `notification:changed` (`removed`) after commit; all sockets in the conversation room get `message:updated`.',
+      'The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, no `mentions` (`[]`), the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, mention rows and `mention`, `reply` and `thread_reply` notifications of this message are cleared, and recipients get `notification:changed` (`removed`) after commit; subscribers whose thread unread count dropped get `thread:state_updated`; all sockets in the conversation room get `message:updated` with their own thread fields. Other messages quoting this one stay and now load it as a tombstone (`replyTo` with empty `text` and `deletedAt`).',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -323,7 +327,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The current user’s reaction was added to a live user message (KAN-151). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.',
+      'The current user’s reaction was added to a live user message (KAN-151, KAN-170). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. `reactions` lists each emoji’s `userIds` ordered by reaction creation time then user id and is the same for every recipient; after commit `message:updated` is broadcast to the conversation room (thread fields remain per viewer when the root has subscribers).',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -362,7 +366,7 @@ export class ConversationsController {
   @ApiOkResponse({
     standardSchema: MessageSchema,
     description:
-      'The current user’s own reaction was removed from a live user message (KAN-151). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.',
+      'The current user’s own reaction was removed from a live user message (KAN-151, KAN-170). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. `reactions` lists each emoji’s `userIds` ordered by reaction creation time then user id and is the same for every recipient; after commit `message:updated` is broadcast to the conversation room (thread fields remain per viewer when the root has subscribers).',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,
@@ -496,5 +500,108 @@ export class ConversationsController {
     @Query({ schema: MessageHistoryQuerySchema }) query: MessageHistoryQuery,
   ): Promise<MessagePage> {
     return this.messages.findReplies(user.id, id, messageId, query);
+  }
+
+  @Put('conversations/:id/messages/:messageId/thread/subscription')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: ThreadStateSchema,
+    description:
+      'The current user subscribed to the thread of a root user or integration message (KAN-158). Under the conversation row lock `lastReadSeq` starts at the conversation’s current `lastSeq`, so old replies are read and a concurrent reply is not lost. Repeating an existing subscription is idempotent and keeps `lastReadSeq`. Returns `ThreadState` and sends `thread:state_updated` to the user’s `user:<userId>` room after commit; other participants get nothing.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`messageId\` is not a positive decimal bigint.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation, or the current user may not read it; or `messageId` is not a root user or integration message of that conversation (a missing message, a reply or a system message). One answer for all.',
+  })
+  subscribeThread(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+  ): Promise<ThreadState> {
+    return this.messages.subscribeThread(user.id, id, messageId);
+  }
+
+  @Delete('conversations/:id/messages/:messageId/thread/subscription')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: ThreadStateSchema,
+    description:
+      'The current user unsubscribed from the thread of a root user or integration message (KAN-158). The subscription row is deleted, so later replies create no `thread_reply` notifications for the user; already created notifications stay. Repeating is idempotent. Returns `ThreadState` with `subscribed: false`, `lastReadSeq: null`, `unreadCount: 0` and sends `thread:state_updated` to the user’s `user:<userId>` room after commit.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`messageId\` is not a positive decimal bigint.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation, or the current user may not read it; or `messageId` is not a root user or integration message of that conversation. One answer for all.',
+  })
+  unsubscribeThread(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+  ): Promise<ThreadState> {
+    return this.messages.unsubscribeThread(user.id, id, messageId);
+  }
+
+  @Patch('conversations/:id/messages/:messageId/thread/read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    standardSchema: ThreadStateSchema,
+    description:
+      'Marks a subscribed thread read up to `lastReadSeq` (KAN-158). The value is clamped to the conversation’s current `lastSeq` and never decreases the stored mark; repeating the same or a smaller value is idempotent. Without a subscription nothing is written and `subscribed: false`, `lastReadSeq: null`, `unreadCount: 0` are returned. Returns `ThreadState` and sends `thread:state_updated` to the user’s `user:<userId>` room after commit.',
+  })
+  @ApiBadRequestResponse({
+    standardSchema: BadRequestResponseSchema,
+    description: `${BAD_ID} Also: \`lastReadSeq\` is not a decimal bigint string.`,
+  })
+  @ApiUnauthorizedResponse({
+    standardSchema: ErrorResponseSchema,
+    description: UNAUTHORIZED,
+  })
+  @ApiForbiddenResponse({
+    standardSchema: ErrorResponseSchema,
+    description: CROSS_ORIGIN_REFUSED,
+  })
+  @ApiNotFoundResponse({
+    standardSchema: ErrorResponseSchema,
+    description:
+      'No such conversation, or the current user may not read it; or `messageId` is not a root user or integration message of that conversation. One answer for all.',
+  })
+  markThreadRead(
+    @CurrentUser() user: PublicUser,
+    @Param('id', { schema: ConversationIdSchema }) id: string,
+    @Param('messageId', { schema: MessageIdSchema }) messageId: string,
+    @Body({ schema: MarkThreadReadRequestSchema })
+    body: MarkThreadReadRequest,
+  ): Promise<ThreadState> {
+    return this.messages.markThreadRead(
+      user.id,
+      id,
+      messageId,
+      body.lastReadSeq,
+    );
   }
 }

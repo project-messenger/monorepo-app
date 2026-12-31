@@ -585,6 +585,41 @@ describe('ConversationsService', () => {
       expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
     });
 
+    it('persists the implicit current lastSeq for a task discussion member without a row', async () => {
+      const taskConversation = {
+        ...accessibleDm,
+        kind: 'task',
+        projectId: 'pr-1',
+        name: null,
+        isPrivate: null,
+        dmUserA: null,
+        dmUserB: null,
+        memberLastReadSeq: null,
+      };
+      const stateRow = {
+        conversationId: 'c-1',
+        lastReadSeq: '9',
+        unreadCount: 0,
+        mentionCount: 0,
+        firstUnreadSeq: null,
+      };
+      const conversations = service([
+        [taskConversation],
+        [{ userId: me }],
+        [],
+        [{ userId: me }],
+        [{ lastReadSeq: '9' }],
+        [stateRow],
+        [stateRow],
+      ]);
+
+      const state = await conversations.markRead(me, 'c-1', '3');
+
+      expect(state).toEqual(stateRow);
+      expect(writes().map((query) => query.kind)).toEqual(['insert']);
+      expect(rooms.emitConversationReadUpdated).not.toHaveBeenCalled();
+    });
+
     it('applies the mark to a membership row inserted concurrently', async () => {
       const openChannel = {
         ...accessibleDm,

@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { MonitoringModule } from './monitoring/monitoring.module.js';
 import { setupApp } from './app.setup.js';
 import { RATE_LIMIT_EXPOSED_HEADERS } from './rate-limit/rate-limit.headers.js';
 
@@ -38,6 +39,7 @@ async function createApp(trustProxy: number): Promise<INestApplication> {
     get: (key: string) => values[key],
   };
   const moduleRef = await Test.createTestingModule({
+    imports: [MonitoringModule],
     controllers: [PingController],
     providers: [{ provide: ConfigService, useValue: config }],
   }).compile();
@@ -75,6 +77,23 @@ describe('setupApp', () => {
         .expect(200);
 
       expect(response.body.ip).toBe('203.0.113.9');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('only accepts well-formed request IDs from the configured proxy', async () => {
+    const app = await createApp(1);
+    try {
+      const id = 'a'.repeat(32);
+      await request(app.getHttpServer())
+        .get('/api/ping')
+        .set('X-Request-ID', id)
+        .expect('X-Request-ID', id);
+      await request(app.getHttpServer())
+        .get('/api/ping')
+        .set('X-Request-ID', 'bad')
+        .expect('X-Request-ID', /^[a-f0-9]{32}$/);
     } finally {
       await app.close();
     }
@@ -119,6 +138,7 @@ describe('setupApp', () => {
         .split(',')
         .map((name) => name.trim().toLowerCase());
 
+      expect(exposed).toContain('x-request-id');
       expect(exposed).toEqual(
         expect.arrayContaining(
           RATE_LIMIT_EXPOSED_HEADERS.map((name) => name.toLowerCase()),

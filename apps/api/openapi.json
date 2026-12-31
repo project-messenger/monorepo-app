@@ -7,7 +7,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "The current user’s notifications, newest first: workspace invitations and mentions. A mention notification carries `conversationId`, `messageId` and the author `{ id, name }`, but grants no access: it is listed only while the user may still read that conversation (losing access to a closed channel or workspace hides it).",
+            "description": "The current user’s notifications, newest first: workspace invitations, mentions, replies to the user’s messages and replies in subscribed threads. A `mention` or `reply` carries `conversationId`, `messageId`, `rootMessageId` (the thread root, `null` for a main-feed message) and the author `{ id, name }`; a `thread_reply` carries the same with a non-null `rootMessageId` of the thread, and its `author` is `null` for a GitHub integration reply. Notifications grant no access: they are listed only while the user may still read that conversation (losing access to a closed channel or workspace hides it).",
             "content": {
               "application/json": {
                 "schema": {
@@ -52,7 +52,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Marks an owned invitation or mention notification as read and returns its first read time; all the recipient’s connections get `notification:changed` (`kind: read`) with the notification type and navigation ids.",
+            "description": "Marks an owned invitation, mention, reply or thread_reply notification as read and returns its first read time; all the recipient’s connections get `notification:changed` (`kind: read`) with the notification type and navigation ids (including `rootMessageId`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2554,7 +2554,7 @@
         },
         "responses": {
           "200": {
-            "description": "The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps stored mentions from its source without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated`, and affected recipients get `notification:changed` (`created` or `removed`) after commit. History, replies and `message:sync` return the updated message.",
+            "description": "The message was edited: `text`, `mentions` and `editedAt` are updated, `seq`, `createdAt`, `parentId`, `replyToMessageId`, `replyTo`, `savedFrom` and the thread summary stay. Mentioned users must be participants with access to the conversation (else 400 `validation_failed` with path `text`; a saved copy keeps stored mentions from its source without re-checking access or notifying). `changeSeq` gets the next number of the conversation; all sockets in the conversation room get `message:updated` with their own thread fields, and affected recipients get `notification:changed` (`created` or `removed`, with `rootMessageId` for a mention in a thread reply) after commit. Editing does not create `reply` or `thread_reply` notifications and keeps an existing `reply` or `thread_reply` notification while the recipient is not mentioned; if the edit adds a `mention` for a recipient who already has `reply` or `thread_reply` for this message, the lower-priority notification is removed (`notification:changed` `removed`) and replaced by `mention` (priority `mention` > `reply` > `thread_reply`). Removing a `mention` on edit does not restore `reply` or `thread_reply`. The quoted target does not change. History, replies and `message:sync` return the updated message with the live quote.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2643,7 +2643,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, no `mentions` (`[]`), the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, mention rows and mention notifications are cleared, and recipients get `notification:changed` (`removed`) after commit; all sockets in the conversation room get `message:updated`.",
+            "description": "The message is soft-deleted: the tombstone has `deletedAt` set, empty `text`, no `mentions` (`[]`), the same `seq` and the next `changeSeq`; it is never restored. Repeating the delete by the author returns the same tombstone without a new `changeSeq` and emits `message:updated` again with the same state. Saved copies lose `savedFrom`, task sources lose their message reference, mention rows and `mention`, `reply` and `thread_reply` notifications of this message are cleared, and recipients get `notification:changed` (`removed`) after commit; subscribers whose thread unread count dropped get `thread:state_updated`; all sockets in the conversation room get `message:updated` with their own thread fields. Other messages quoting this one stay and now load it as a tombstone (`replyTo` with empty `text` and `deletedAt`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2744,7 +2744,7 @@
         },
         "responses": {
           "200": {
-            "description": "The current user’s reaction was added to a live user message (KAN-151). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.",
+            "description": "The current user’s reaction was added to a live user message (KAN-151, KAN-170). The message keeps `seq`, `text`, `editedAt` and `createdAt`; a new reaction takes the next `changeSeq` of the conversation. Repeating an existing reaction is idempotent: no new `changeSeq`, the current message is returned and `message:updated` is emitted again. `reactions` lists each emoji’s `userIds` ordered by reaction creation time then user id and is the same for every recipient; after commit `message:updated` is broadcast to the conversation room (thread fields remain per viewer when the root has subscribers).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2843,7 +2843,7 @@
         },
         "responses": {
           "200": {
-            "description": "The current user’s own reaction was removed from a live user message (KAN-151). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. All sockets in the conversation room get `message:updated` with their own `reactedByMe` after commit.",
+            "description": "The current user’s own reaction was removed from a live user message (KAN-151, KAN-170). Only the caller’s row is matched, so another user’s reaction cannot be removed. A removed reaction takes the next `changeSeq` of the conversation and keeps `seq`, `text`, `editedAt` and `createdAt`. If the user has no such reaction, nothing changes: the same message is returned without a new `changeSeq` and `message:updated` is emitted again. `reactions` lists each emoji’s `userIds` ordered by reaction creation time then user id and is the same for every recipient; after commit `message:updated` is broadcast to the conversation room (thread fields remain per viewer when the root has subscribers).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3165,6 +3165,257 @@
           },
           "404": {
             "description": "No such conversation, or the current user is not in it or no longer a member of its workspace; or `messageId` is not a root user or integration message of that conversation (a missing message, a reply or a system message). One answer for all.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conversations"
+        ]
+      }
+    },
+    "/api/conversations/{id}/messages/{messageId}/thread/subscription": {
+      "put": {
+        "operationId": "ConversationsController_subscribeThread",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "messageId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current user subscribed to the thread of a root user or integration message (KAN-158). Under the conversation row lock `lastReadSeq` starts at the conversation’s current `lastSeq`, so old replies are read and a concurrent reply is not lost. Repeating an existing subscription is idempotent and keeps `lastReadSeq`. Returns `ThreadState` and sends `thread:state_updated` to the user’s `user:<userId>` room after commit; other participants get nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: `messageId` is not a positive decimal bigint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such conversation, or the current user may not read it; or `messageId` is not a root user or integration message of that conversation (a missing message, a reply or a system message). One answer for all.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conversations"
+        ]
+      },
+      "delete": {
+        "operationId": "ConversationsController_unsubscribeThread",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "messageId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current user unsubscribed from the thread of a root user or integration message (KAN-158). The subscription row is deleted, so later replies create no `thread_reply` notifications for the user; already created notifications stay. Repeating is idempotent. Returns `ThreadState` with `subscribed: false`, `lastReadSeq: null`, `unreadCount: 0` and sends `thread:state_updated` to the user’s `user:<userId>` room after commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: `messageId` is not a positive decimal bigint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such conversation, or the current user may not read it; or `messageId` is not a root user or integration message of that conversation. One answer for all.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conversations"
+        ]
+      }
+    },
+    "/api/conversations/{id}/messages/{messageId}/thread/read": {
+      "patch": {
+        "operationId": "ConversationsController_markThreadRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "messageId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkThreadReadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Marks a subscribed thread read up to `lastReadSeq` (KAN-158). The value is clamped to the conversation’s current `lastSeq` and never decreases the stored mark; repeating the same or a smaller value is idempotent. Without a subscription nothing is written and `subscribed: false`, `lastReadSeq: null`, `unreadCount: 0` are returned. Returns `ThreadState` and sends `thread:state_updated` to the user’s `user:<userId>` room after commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An id in the path is not a UUID: `ValidationErrorResponse` with `errorCode: validation_failed`. Also: `lastReadSeq` is not a decimal bigint string.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such conversation, or the current user may not read it; or `messageId` is not a root user or integration message of that conversation. One answer for all.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6985,7 +7236,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Project GitHub settings for a Project Admin. `configured` is false when the server lacks the GitHub App settings (`installUrl` is then `null`). `viewer.githubLogin` is the current user’s linked GitHub login or `null`. `connection` is `null` until a repository is connected.",
+            "description": "Project GitHub settings for a Project Admin. `configured` is false when the server lacks the GitHub App settings (`installUrl` is then `null`). `viewer.githubLogin` is the current user’s linked GitHub login when stored tokens are usable, otherwise `null`; `viewer.githubLinked` stays `true` while the link exists even if tokens are invalid or cleared. `connection` is `null` until a repository is connected.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7929,6 +8180,38 @@
         "tags": [
           "GithubAuthLink"
         ]
+      },
+      "delete": {
+        "operationId": "GithubAuthLinkController_unlink",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "The current user’s GitHub account link and stored GitHub tokens are deleted. Also 204 when no GitHub account is linked. The session stays signed in; project repository connections, webhooks and notifications keep working because they use the GitHub App installation."
+          },
+          "401": {
+            "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request came from an untrusted origin (not CORS_ORIGIN). Not a user error: the frontend address is misconfigured, or it is a CSRF attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GithubAuthLink"
+        ]
       }
     },
     "/api/auth/github/link/callback": {
@@ -7965,7 +8248,7 @@
         ],
         "responses": {
           "302": {
-            "description": "Browser redirect. Success: `{CORS_ORIGIN}{returnTo}` with `github=connected`; the current session stays signed in as the same user. Failure: `{CORS_ORIGIN}{returnTo}` with `github=access_denied` (the person refused) or `github=oauth_failed` (GitHub is not configured, the OAuth state is missing/mismatched/already used, Redis is unavailable, GitHub failed, or this GitHub account is already linked to another user / this user has another GitHub account linked). No session is changed on failure. The state cookie is cleared on every callback answer."
+            "description": "Browser redirect. Success: `{CORS_ORIGIN}{returnTo}` with `github=connected`; the current session stays signed in as the same user. Failure: `{CORS_ORIGIN}{returnTo}` with `github=access_denied` (the person refused), `github=account_linked_elsewhere` (this GitHub account is already linked to another user), `github=another_account_linked` (this user already has another GitHub account linked), or `github=oauth_failed` (GitHub is not configured, the OAuth state is missing/mismatched/already used, Redis is unavailable, GitHub failed, or the link could not be stored). No session is changed on failure. The state cookie is cleared on every callback answer."
           },
           "401": {
             "description": "No live session: `errorCode: missing_credentials`. The same answer when there is no cookie and when the cookie is unknown, expired or ended by sign-out.",
@@ -8187,6 +8470,11 @@
                     "type": "string",
                     "pattern": "^[1-9][0-9]{0,18}$"
                   },
+                  "rootMessageId": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
                   "author": {
                     "type": "object",
                     "properties": {
@@ -8209,6 +8497,166 @@
                 "required": [
                   "conversationId",
                   "messageId",
+                  "rootMessageId",
+                  "author"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "createdAt",
+              "readAt",
+              "type",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "readAt": {
+                "nullable": true,
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reply"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "conversationId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "messageId": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "rootMessageId": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "author": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "conversationId",
+                  "messageId",
+                  "rootMessageId",
+                  "author"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "createdAt",
+              "readAt",
+              "type",
+              "data"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "readAt": {
+                "nullable": true,
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "thread_reply"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "properties": {
+                  "conversationId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "messageId": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "rootMessageId": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "author": {
+                    "nullable": true,
+                    "description": "The reply author; `null` for a GitHub integration reply with no user author.",
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "conversationId",
+                  "messageId",
+                  "rootMessageId",
                   "author"
                 ],
                 "additionalProperties": false
@@ -9090,6 +9538,24 @@
             "type": "string",
             "pattern": "^[1-9][0-9]{0,18}$"
           },
+          "replyToMessageId": {
+            "nullable": true,
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "replyTo": {
+            "nullable": true,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplyTo"
+              },
+              {
+                "enum": [
+                  null
+                ]
+              }
+            ]
+          },
           "replyCount": {
             "type": "integer",
             "minimum": 0,
@@ -9108,6 +9574,14 @@
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             }
+          },
+          "threadSubscribed": {
+            "type": "boolean"
+          },
+          "threadUnreadCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "createdAt": {
             "type": "string",
@@ -9130,9 +9604,13 @@
           "editedAt",
           "deletedAt",
           "parentId",
+          "replyToMessageId",
+          "replyTo",
           "replyCount",
           "lastReplyAt",
           "replyParticipantIds",
+          "threadSubscribed",
+          "threadUnreadCount",
           "createdAt"
         ],
         "additionalProperties": false
@@ -9161,19 +9639,19 @@
           "emoji": {
             "$ref": "#/components/schemas/MessageReactionEmoji"
           },
-          "count": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 9007199254740991
-          },
-          "reactedByMe": {
-            "type": "boolean"
+          "userIds": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
           }
         },
         "required": [
           "emoji",
-          "count",
-          "reactedByMe"
+          "userIds"
         ],
         "additionalProperties": false
       },
@@ -9204,6 +9682,45 @@
         "required": [
           "conversationId",
           "messageId"
+        ],
+        "additionalProperties": false
+      },
+      "ReplyTo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "userId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "integration"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "deletedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "kind",
+          "text",
+          "deletedAt"
         ],
         "additionalProperties": false
       },
@@ -9253,6 +9770,42 @@
         },
         "required": [
           "emoji"
+        ]
+      },
+      "ThreadState": {
+        "type": "object",
+        "properties": {
+          "subscribed": {
+            "type": "boolean"
+          },
+          "lastReadSeq": {
+            "nullable": true,
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "unreadCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "subscribed",
+          "lastReadSeq",
+          "unreadCount"
+        ],
+        "additionalProperties": false
+      },
+      "MarkThreadReadRequest": {
+        "type": "object",
+        "properties": {
+          "lastReadSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          }
+        },
+        "required": [
+          "lastReadSeq"
         ]
       },
       "Channel": {
@@ -9728,6 +10281,11 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
+          "discussionConversationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
           "title": {
             "type": "string"
           },
@@ -9801,6 +10359,7 @@
           "key",
           "number",
           "projectId",
+          "discussionConversationId",
           "title",
           "status",
           "priority",
@@ -9972,6 +10531,11 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
+          "discussionConversationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
           "title": {
             "type": "string"
           },
@@ -10054,6 +10618,7 @@
           "key",
           "number",
           "projectId",
+          "discussionConversationId",
           "title",
           "status",
           "priority",
@@ -10459,12 +11024,22 @@
         "properties": {
           "githubLogin": {
             "nullable": true,
-            "description": "GitHub login linked to the current user, or `null` when none is linked.",
+            "description": "GitHub login linked to the current user when stored GitHub tokens are usable, or `null` when no account is linked or the authorization expired or was revoked.",
             "type": "string"
+          },
+          "githubLinked": {
+            "type": "boolean",
+            "description": "Whether the current user has a GitHub account link, even when stored tokens are invalid or cleared. The UI still offers unlinking such an account."
+          },
+          "hasPassword": {
+            "type": "boolean",
+            "description": "Whether the current user has a password. A GitHub-only account without a password can still unlink GitHub; the UI warns that after signing out the password can be set through email recovery."
           }
         },
         "required": [
-          "githubLogin"
+          "githubLogin",
+          "githubLinked",
+          "hasPassword"
         ],
         "additionalProperties": false
       },

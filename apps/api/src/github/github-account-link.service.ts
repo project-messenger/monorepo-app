@@ -43,7 +43,12 @@ export interface GithubLinkCallbackInput {
   callbackUrl: string;
 }
 
-type LinkResult = 'connected' | 'access_denied' | 'oauth_failed';
+type LinkResult =
+  | 'connected'
+  | 'access_denied'
+  | 'oauth_failed'
+  | 'account_linked_elsewhere'
+  | 'another_account_linked';
 
 /**
  * Connects a GitHub account to an already signed-in user (KAN-139,
@@ -163,8 +168,19 @@ export class GithubAccountLinkService {
       this.logger.warn(
         `GitHub account link failed: ${this.describeFailure(error)}`,
       );
+      if (
+        error instanceof GithubAccountLinkError &&
+        error.reason !== 'link_failed'
+      ) {
+        return this.resultUrl(stored.returnTo, error.reason);
+      }
       return this.resultUrl(stored.returnTo, 'oauth_failed');
     }
+  }
+
+  /** Removes the current user's GitHub link; project connections stay. */
+  async unlink(userId: string): Promise<void> {
+    await this.accounts.unlinkFromUser(userId);
   }
 
   private get frontendOrigin(): string {

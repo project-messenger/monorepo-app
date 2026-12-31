@@ -76,7 +76,7 @@ export class GithubController {
   @ApiOkResponse({
     standardSchema: GithubSettingsSchema,
     description:
-      'Project GitHub settings for a Project Admin. `configured` is false when the server lacks the GitHub App settings (`installUrl` is then `null`). `viewer.githubLogin` is the current user’s linked GitHub login or `null`. `connection` is `null` until a repository is connected.',
+      'Project GitHub settings for a Project Admin. `configured` is false when the server lacks the GitHub App settings (`installUrl` is then `null`). `viewer.githubLogin` is the current user’s linked GitHub login when stored tokens are usable, otherwise `null`; `viewer.githubLinked` stays `true` while the link exists even if tokens are invalid or cleared. `connection` is `null` until a repository is connected.',
   })
   @ApiBadRequestResponse({
     standardSchema: BadRequestResponseSchema,

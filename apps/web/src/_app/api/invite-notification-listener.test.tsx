@@ -268,6 +268,7 @@ describe("InviteNotificationListener", () => {
       notificationId: "mention-notification",
       conversationId: "conversation",
       messageId: "42",
+      rootMessageId: null,
     };
     onChange(mention);
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));

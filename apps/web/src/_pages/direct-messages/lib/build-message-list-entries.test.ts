@@ -40,9 +40,13 @@ function createMessage(seq: string, userId: string, date: Date): Message {
     editedAt: null,
     deletedAt: null,
     parentId: null,
+    replyToMessageId: null,
+    replyTo: null,
     replyCount: 0,
     lastReplyAt: null,
     replyParticipantIds: [],
+    threadSubscribed: false,
+    threadUnreadCount: 0,
     createdAt: date.toISOString(),
   };
 }
@@ -132,6 +136,8 @@ describe("buildMessageListEntries", () => {
     const replyMessage: Message = {
       ...createMessage("2", currentUser.id, new Date(2026, 11, 17, 12)),
       parentId: rootMessage.id,
+      replyToMessageId: null,
+      replyTo: null,
     };
 
     const pages: MessagePage[] = [
@@ -162,4 +168,91 @@ describe("buildMessageListEntries", () => {
 
     expect(pages[0].messages).toHaveLength(3);
   });
+
+  it("формирует историю конкретной ветки без действий открытия вложенных веток", () => {
+    const rootMessage = createMessage("1", otherUser.id, today);
+
+    const replyMessage: Message = {
+      ...createMessage("2", currentUser.id, today),
+      parentId: rootMessage.id,
+    };
+
+    const otherThreadReply: Message = {
+      ...createMessage("3", otherUser.id, today),
+      parentId: "another-root",
+    };
+
+    const pages: MessagePage[] = [
+      {
+        messages: [rootMessage, replyMessage, otherThreadReply],
+        hasMore: false,
+        lastChangeSeq: "3",
+      },
+    ];
+
+    const entries = buildMessageListEntries(
+      pages,
+      currentUser,
+      otherUser,
+      today,
+      {
+        parentId: rootMessage.id,
+      },
+    );
+
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "date-2026-12-18",
+      "message-2",
+    ]);
+
+    expect(entries[1]).toMatchObject({
+      type: "message",
+      item: {
+        variant: "message",
+        authorName: currentUser.name,
+        replyCount: 0,
+        isThreadSelected: false,
+        onOpenThread: undefined,
+      },
+    });
+  });
+
+  it.each([
+    { replyCount: 0, canOpenThread: false },
+    { replyCount: 1, canOpenThread: true },
+  ])(
+    "обрабатывает ветку удалённого сообщения с $replyCount ответами",
+    ({ replyCount, canOpenThread }) => {
+      const root: Message = {
+        ...createMessage("1", otherUser.id, today),
+        text: "",
+        deletedAt: today.toISOString(),
+        changeSeq: "2",
+        replyCount,
+      };
+
+      const entries = buildMessageListEntries(
+        [
+          {
+            messages: [root],
+            hasMore: false,
+            lastChangeSeq: "2",
+          },
+        ],
+        currentUser,
+        otherUser,
+        today,
+        {
+          onOpenThread: () => undefined,
+        },
+      );
+
+      expect(entries.find((entry) => entry.id === root.id)).toMatchObject({
+        type: "message",
+        item: {
+          onOpenThread: canOpenThread ? expect.any(Function) : undefined,
+        },
+      });
+    },
+  );
 });

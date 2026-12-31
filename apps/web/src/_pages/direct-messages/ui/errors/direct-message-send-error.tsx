@@ -28,7 +28,11 @@ function DirectMessageSendError(props: DirectMessageSendErrorProps) {
           >
             Сообщение: <span>{pendingText}</span>
           </Typography>
-
+          <Typography variant="body-small">
+            При отказе от повтора черновик сохранится. Если сообщение уже
+            сохранено на сервере, новая отправка того же текста может создать
+            дубликат.
+          </Typography>
           <div className="flex flex-wrap justify-end gap-2">
             <Button
               type="button"

@@ -176,15 +176,21 @@ export type MessageReactionEmoji = z.infer<
 >;
 
 /**
- * Reactions of one emoji on a message: how many users chose it and whether
- * the current user is among them. Only emojis with a count above zero are
- * present in `Message.reactions`, in palette order.
+ * Reactions of one emoji on a message: who chose it, in a deterministic
+ * order — by the reaction's creation time, then by user id. Only emojis with
+ * at least one user are present in `Message.reactions`, in palette order.
+ * The client computes the count as `userIds.length` and whether the current
+ * user reacted by looking for their id in `userIds` (KAN-170, ADR-0034).
  */
 export const MessageReactionSchema = z
   .object({
     emoji: MessageReactionEmojiSchema,
-    count: z.number().int().min(1),
-    reactedByMe: z.boolean(),
+    userIds: z
+      .array(IdSchema)
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "Must not repeat a user",
+      }),
   })
   .meta({ id: "MessageReaction" });
 export type MessageReaction = z.infer<typeof MessageReactionSchema>;
@@ -201,6 +207,27 @@ export const SavedFromSchema = z
   })
   .meta({ id: "SavedFrom" });
 export type SavedFrom = z.infer<typeof SavedFromSchema>;
+
+/** A quote can target only a user or an integration message (KAN-168). */
+export const ReplyToKindSchema = z.enum(["user", "integration"]);
+export type ReplyToKind = z.infer<typeof ReplyToKindSchema>;
+
+/**
+ * The quoted message embedded in `Message.replyTo` (KAN-168, ADR-0035). It is
+ * the current state of the target: `text` reflects edits, and a soft-deleted
+ * target is a tombstone with empty `text` and non-null `deletedAt` (the client
+ * shows «сообщение удалено»). `userId` is `null` for an integration message.
+ */
+export const ReplyToSchema = z
+  .object({
+    id: MessageIdSchema,
+    userId: z.uuid().nullable(),
+    kind: ReplyToKindSchema,
+    text: z.string(),
+    deletedAt: z.iso.datetime().nullable(),
+  })
+  .meta({ id: "ReplyTo" });
+export type ReplyTo = z.infer<typeof ReplyToSchema>;
 
 /**
  * A message as both sides see it. `id` names it in generated schemas
@@ -240,11 +267,13 @@ export const MessageSchema = z
      */
     mentions: z.array(MessageMentionSchema),
     /**
-     * Current reactions of a live user message aggregated by emoji, in the
-     * fixed palette order (KAN-151). `count` is the number of users and
-     * `reactedByMe` is true when the current user has this reaction. Empty
-     * for a message without reactions, and always `[]` for `system`,
-     * `integration` and deleted messages.
+     * Current reactions of a live user message grouped by emoji, in the
+     * fixed palette order (KAN-151, KAN-170). Each reaction lists the ids of
+     * users who chose it, ordered by reaction creation time then user id.
+     * The list is identical for every viewer; the client derives the count
+     * and whether the current user reacted. Empty for a message without
+     * reactions, and always `[]` for `system`, `integration` and deleted
+     * messages.
      */
     reactions: z.array(MessageReactionSchema),
     /** The source of a saved copy; `null` for an ordinary message. */
@@ -259,6 +288,22 @@ export const MessageSchema = z
     deletedAt: z.iso.datetime().nullable(),
     /** `id` of the root message this replies to; `null` for a root message. */
     parentId: MessageIdSchema.nullable(),
+    /**
+     * `id` of the message this message quotes (`reply`); `null` when it is
+     * not a reply to a specific message. Independent of `parentId` (KAN-168):
+     * a message may be both a thread reply and a quote, and a quote in the
+     * main feed never creates a thread.
+     */
+    replyToMessageId: MessageIdSchema.nullable(),
+    /**
+     * The quoted message as it is now: current `text`, or a tombstone with
+     * empty `text` and non-null `deletedAt` when the target was soft-deleted.
+     * `null` when `replyToMessageId` is `null` (or the target no longer
+     * exists). The quote is live on every load/sync; editing or deleting the
+     * target sends its own `message:updated` and does not change the reply's
+     * `changeSeq` (ADR-0035).
+     */
+    replyTo: ReplyToSchema.nullable(),
     /** Number of replies in the thread; `0` for a reply. */
     replyCount: z.number().int().min(0),
     /**
@@ -271,6 +316,20 @@ export const MessageSchema = z
      * first; empty for a reply or a root without replies.
      */
     replyParticipantIds: z.array(z.uuid()),
+    /**
+     * Whether the current user is subscribed to this message's thread
+     * (KAN-158). Subscription is manual per root; always `false` for a reply
+     * or a system message.
+     */
+    threadSubscribed: z.boolean(),
+    /**
+     * Number of live replies in this root's thread written by another user
+     * with `seq` above the subscriber's read mark (KAN-158). `0` when the
+     * current user is not subscribed or the message is not a root (a reply or
+     * a system message); thread replies never count in the conversation's
+     * `unreadCount`.
+     */
+    threadUnreadCount: z.number().int().min(0),
     createdAt: z.iso.datetime(),
   })
   .meta({ id: "Message" });
@@ -284,8 +343,10 @@ export type Message = z.infer<typeof MessageSchema>;
  *   to a conversation other than the user's own self chat, `parentId` is
  *   not a root user or integration message of the same conversation (a reply
  *   to a reply, a system or deleted message, or a message of another
- *   conversation), or a `<@userId>` mention names a nonexistent user or a
- *   user without access to this conversation. A bug in the client; don't retry.
+ *   conversation), `replyToMessageId` is not a live user or integration
+ *   message of the same conversation (a deleted, system or foreign message),
+ *   or a `<@userId>` mention names a nonexistent user or a user without
+ *   access to this conversation. A bug in the client; don't retry.
  * - `not_found`: no such conversation, or the user is not in it or no longer
  *   in its workspace; or `savedFrom` points to a source conversation or
  *   message the user cannot read. One answer for all.
@@ -303,10 +364,26 @@ export const MessageErrorSchema = z.enum([
 export type MessageError = z.infer<typeof MessageErrorSchema>;
 
 /**
+ * Why `message:send` did not save the message. All `MessageError` codes plus
+ * `rate_limited`: the socket exceeded its in-memory token bucket (10 messages
+ * in a burst, then 1 per second). The ack then also carries `retryAfterMs`.
+ */
+export const SendMessageErrorSchema = z.enum([
+  "invalid_payload",
+  "not_found",
+  "read_only",
+  "unavailable",
+  "rate_limited",
+]);
+export type SendMessageError = z.infer<typeof SendMessageErrorSchema>;
+
+/**
  * `message:send`: the client makes `clientId` with `crypto.randomUUID()`.
  * `savedFrom` is allowed only in the user's own self chat ("Избранное").
  * `parentId` makes the message a reply in the thread of that root user or
- * integration message; without it the message is a root. `text` is the raw
+ * integration message; without it the message is a root. `replyToMessageId`
+ * quotes a live user or integration message of the same conversation
+ * (independent of `parentId`; it never creates a thread). `text` is the raw
  * Markdown subset from `docs/message-formatting.md`.
  */
 export const SendMessagePayloadSchema = z.object({
@@ -315,16 +392,33 @@ export const SendMessagePayloadSchema = z.object({
   text: MessageTextSchema,
   savedFrom: SavedFromSchema.optional(),
   parentId: MessageIdSchema.optional(),
+  replyToMessageId: MessageIdSchema.optional(),
 });
 export type SendMessagePayload = z.infer<typeof SendMessagePayloadSchema>;
 
+const SendMessageFailureSchema = z
+  .object({
+    ok: z.literal(false),
+    error: SendMessageErrorSchema,
+    /** How long to wait before retrying; present only for `rate_limited`. */
+    retryAfterMs: z.number().int().positive().optional(),
+  })
+  .refine(
+    (value) =>
+      value.error === "rate_limited"
+        ? value.retryAfterMs !== undefined
+        : value.retryAfterMs === undefined,
+    { message: "retryAfterMs is required for rate_limited and forbidden otherwise" },
+  );
+
 /**
  * The answer to `message:send`. On a retry with the same `clientId` it is the
- * message saved the first time.
+ * message saved the first time. A `rate_limited` refusal saves nothing and
+ * includes `retryAfterMs`: repeat with the same `clientId` after that pause.
  */
 export const SendMessageAckSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), message: MessageSchema }),
-  z.object({ ok: z.literal(false), error: MessageErrorSchema }),
+  SendMessageFailureSchema,
 ]);
 export type SendMessageAck = z.infer<typeof SendMessageAckSchema>;
 

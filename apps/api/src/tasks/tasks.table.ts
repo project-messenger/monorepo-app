@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type PgTableExtraConfigValue,
   bigint,
   boolean,
   check,
@@ -16,8 +17,8 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { conversationKind } from '../conversations/conversation-kind.js';
 import {
-  conversationKind,
   conversations,
   messages,
 } from '../conversations/conversations.table.js';
@@ -125,7 +126,7 @@ export const tasks = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [
+  (t): PgTableExtraConfigValue[] => [
     foreignKey({
       name: 'tasks_project_id_fk',
       columns: [t.projectId],
@@ -167,6 +168,9 @@ export const tasks = pgTable(
       foreignColumns: [messages.conversationId, messages.id],
     }).onDelete('set null'),
     unique('tasks_project_number_unique').on(t.projectId, t.number),
+    // The target of the task discussion's composite foreign key (KAN-174,
+    // ADR-0036): a discussion points at a task of its own project.
+    unique('tasks_id_project_id_unique').on(t.id, t.projectId),
     index('tasks_project_status_position_idx').on(
       t.projectId,
       t.statusId,

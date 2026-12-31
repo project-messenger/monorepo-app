@@ -2,7 +2,6 @@ import type { Message, SocketException } from "@app/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   updateMessageHistory,
-  updateDirectMessagesCache,
   refreshDirectMessagesLists,
 } from "@/entities/conversation";
 
@@ -16,7 +15,7 @@ import {
 } from "@/shared/realtime";
 
 import { recoverSession } from "./session-recovery";
-import { createMessageSyncManager } from "../sync/message-sync-manager";
+import { createMessageSyncManager } from "../sync/manager/message-sync-manager";
 import { hasPendingSessionOperation } from "@/features/auth";
 
 const RETRY_DELAY_MS = 3_000;
@@ -261,7 +260,7 @@ function setupRealtimeConnection(
     }
   }
 
-  function applyMessage(message: Message, preserveLastMessageAt: boolean) {
+  function handleMessageChange(message: Message) {
     if (isRecovering || !isCurrentSession()) {
       return;
     }
@@ -277,27 +276,17 @@ function setupRealtimeConnection(
       message.conversationId,
       [message],
       connection.isCurrent,
-    );
-
-    updateDirectMessagesCache(queryClient, message, connection.isCurrent, {
-      preserveLastMessageAt,
+    ).catch((error: unknown) => {
+      console.error("Не удалось обработать входящее сообщение", error);
     });
-  }
-
-  function handleNewMessage(message: Message) {
-    applyMessage(message, false);
-  }
-
-  function handleUpdatedMessage(message: Message) {
-    applyMessage(message, true);
   }
 
   socket.on("connect", handleConnect);
   socket.on("disconnect", handleDisconnect);
   socket.on("connect_error", handleConnectError);
   socket.on("exception", handleException);
-  socket.on("message:new", handleNewMessage);
-  socket.on("message:updated", handleUpdatedMessage);
+  socket.on("message:new", handleMessageChange);
+  socket.on("message:updated", handleMessageChange);
 
   setStatus("connecting");
   socket.connect();
@@ -314,8 +303,8 @@ function setupRealtimeConnection(
     socket.off("disconnect", handleDisconnect);
     socket.off("connect_error", handleConnectError);
     socket.off("exception", handleException);
-    socket.off("message:new", handleNewMessage);
-    socket.off("message:updated", handleUpdatedMessage);
+    socket.off("message:new", handleMessageChange);
+    socket.off("message:updated", handleMessageChange);
 
     disposeSocket();
     setStatus("offline");

@@ -10,10 +10,14 @@ import {
   type MessageReaction,
   type MessageReactionEmoji,
   type NotificationChanged,
+  type ReplyTo,
+  type ReplyToKind,
   type SendMessageAck,
   type SendMessagePayload,
   type SyncMessagesAck,
   type SyncMessagesPayload,
+  type ThreadState,
+  type ThreadStateUpdatedPayload,
 } from '@app/shared';
 import {
   BadRequestException,
@@ -54,6 +58,7 @@ import {
   messagePins,
   messageReactions,
   messages,
+  threadSubscriptions,
 } from './conversations.table.js';
 
 /** Most messages in one `message:sync` answer. */
@@ -63,18 +68,16 @@ export const SYNC_PAGE_SIZE = 100;
  * The result of saving a message for the gateway: the usual ack plus the kind
  * of the target conversation read while saving. The gateway uses the kind to
  * choose delivery rooms without another read after the commit (KAN-108).
- * A retry of a message that already has reactions also carries the reactor
- * ids per emoji, so `message:new` can be personalized per socket (KAN-151).
+ * A retry of a root message whose thread has subscribers also carries their
+ * states, so `threadSubscribed`/`threadUnreadCount` can be personalized per
+ * socket (KAN-158).
  */
 export type SendMessageResult =
   | {
       ok: true;
       message: Message;
       conversationKind: ConversationKind | null;
-      reactionUsersByEmoji?: ReadonlyMap<
-        MessageReactionEmoji,
-        ReadonlySet<string>
-      >;
+      threadStatesByUser?: ReadonlyMap<string, ThreadState>;
     }
   | { ok: false; error: MessageError };
 
@@ -92,6 +95,7 @@ const messageColumns = {
   savedFromConversationId: messages.savedFromConversationId,
   savedFromMessageId: messages.savedFromMessageId,
   parentId: messages.parentId,
+  replyToMessageId: messages.replyToMessageId,
   createdAt: messages.createdAt,
 };
 
@@ -109,7 +113,17 @@ type MessageRow = {
   savedFromConversationId: string | null;
   savedFromMessageId: string | null;
   parentId: string | null;
+  replyToMessageId: string | null;
   createdAt: Date;
+};
+
+/** The quoted target of a reply (KAN-168), before serializing `replyTo`. */
+type ReplyTargetRow = {
+  id: string;
+  userId: string | null;
+  kind: ReplyToKind;
+  text: string;
+  deletedAt: Date | null;
 };
 
 /** The summary of a root message's thread, not stored in the database. */
@@ -120,9 +134,26 @@ interface ThreadSummary {
 }
 
 /** A `notification:changed` event to send after the transaction commits. */
-interface MentionNotificationChange {
+export interface NotificationChange {
   userId: string;
   change: NotificationChanged;
+}
+
+/** A `thread:state_updated` event to send after the transaction commits. */
+export interface ThreadStateChange {
+  userId: string;
+  payload: ThreadStateUpdatedPayload;
+}
+
+/**
+ * A stored integration message together with the notification and thread
+ * state events its creation produced. The caller broadcasts the message and
+ * emits the changes after the transaction commits.
+ */
+export interface IntegrationMessageResult {
+  message: Message;
+  notificationChanges: NotificationChange[];
+  threadStateChanges: ThreadStateChange[];
 }
 
 /** A mentioned user with their current display name. */
@@ -131,7 +162,7 @@ interface ResolvedMention {
   name: string;
 }
 
-/** One stored reaction row, before grouping by emoji for a viewer. */
+/** One stored reaction row, before grouping by emoji into shared userIds. */
 interface ReactionRow {
   messageId: string;
   userId: string;
@@ -189,20 +220,24 @@ export class MessagesService {
     userId: string,
     payload: SendMessagePayload,
   ): Promise<SendMessageResult> {
-    let notificationChanges: MentionNotificationChange[] = [];
+    let notificationChanges: NotificationChange[] = [];
+    let threadStateChanges: ThreadStateChange[] = [];
     try {
       const result = await withDeadlockRetry(() =>
         this.db.transaction(async (tx) => {
           notificationChanges = [];
+          threadStateChanges = [];
           return this.sendInTransaction(
             tx,
             userId,
             payload,
             notificationChanges,
+            threadStateChanges,
           );
         }),
       );
       this.emitNotificationChanges(notificationChanges);
+      this.emitThreadStateChanges(threadStateChanges);
       return result;
     } catch (err) {
       // The source of a saved copy was deleted between the check and the
@@ -210,6 +245,12 @@ export class MessagesService {
       // is saved only when the source existed at send time.
       if (isForeignKeyViolation(err, 'messages_saved_from_fk')) {
         return { ok: false, error: 'not_found' };
+      }
+      // The quoted target was physically deleted after the check (unlikely
+      // under the conversation lock; e.g. a cascade): the quote cannot be
+      // saved.
+      if (isForeignKeyViolation(err, 'messages_reply_to_fk')) {
+        return { ok: false, error: 'invalid_payload' };
       }
       // The same `clientId` in another conversation at the same moment: the
       // conversation locks don't make them wait for each other, the unique
@@ -289,8 +330,9 @@ export class MessagesService {
    * authorship, kind and state are checked after the conversation row lock,
    * so concurrent edits and deletes are serialized in commit order. Takes the
    * next conversation number for `changeSeq`, keeps `seq`, `createdAt`,
-   * `parentId` and `savedFrom`, and emits `message:updated` after the commit.
-   * A read-only DM still allows the author to edit their own message.
+   * `parentId`, `replyToMessageId` and `savedFrom`, and emits
+   * `message:updated` after the commit. A read-only DM still allows the author
+   * to edit their own message.
    *
    * Mentions are recalculated from the new text against stored rows in the
    * same transaction: mentioned users must be participants with access to the
@@ -298,7 +340,12 @@ export class MessagesService {
    * without re-checking access and never notifies). Removed mentions
    * delete their notifications, new mentions create notifications, and both
    * emit `notification:changed` after commit (removed only to recipients who
-   * still have access).
+   * still have access). A `reply` or `thread_reply` notification is kept
+   * while the recipient is not mentioned; if the edit adds a mention for a
+   * recipient who already has one, it is deleted with `removed` and `mention`
+   * replaces it (`mention` > `reply` > `thread_reply`, one notification per
+   * recipient and message). Removing a mention does not restore `reply` or
+   * `thread_reply`: they are created only when the message is sent.
    */
   async edit(
     userId: string,
@@ -306,7 +353,7 @@ export class MessagesService {
     messageId: string,
     text: string,
   ): Promise<Message> {
-    let notificationChanges: MentionNotificationChange[] = [];
+    let notificationChanges: NotificationChange[] = [];
     const result = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         notificationChanges = [];
@@ -453,6 +500,7 @@ export class MessagesService {
                     notificationId: notification.id,
                     conversationId,
                     messageId,
+                    rootMessageId: current.parentId,
                   },
                 });
               }
@@ -460,6 +508,53 @@ export class MessagesService {
           }
           const addedRecipients = addedMentionIds.filter((id) => id !== userId);
           if (addedRecipients.length > 0) {
+            // One notification per recipient and message (KAN-168): an added
+            // mention supersedes an earlier reply or thread_reply for this
+            // message. Removing the mention later does not restore them.
+            const supersededNotifications = await tx
+              .delete(notifications)
+              .where(
+                and(
+                  eq(notifications.messageId, messageId),
+                  inArray(notifications.recipientId, addedRecipients),
+                  inArray(notifications.type, ['reply', 'thread_reply']),
+                ),
+              )
+              .returning({
+                id: notifications.id,
+                recipientId: notifications.recipientId,
+                type: notifications.type,
+              });
+            for (const notification of supersededNotifications) {
+              if (notification.type === 'reply') {
+                notificationChanges.push({
+                  userId: notification.recipientId,
+                  change: {
+                    kind: 'removed',
+                    type: 'reply',
+                    notificationId: notification.id,
+                    conversationId,
+                    messageId,
+                    rootMessageId: current.parentId,
+                  },
+                });
+              } else if (
+                notification.type === 'thread_reply' &&
+                current.parentId !== null
+              ) {
+                notificationChanges.push({
+                  userId: notification.recipientId,
+                  change: {
+                    kind: 'removed',
+                    type: 'thread_reply',
+                    notificationId: notification.id,
+                    conversationId,
+                    messageId,
+                    rootMessageId: current.parentId,
+                  },
+                });
+              }
+            }
             const createdNotifications = await tx
               .insert(notifications)
               .values(
@@ -485,6 +580,7 @@ export class MessagesService {
                   notificationId: notification.id,
                   conversationId,
                   messageId,
+                  rootMessageId: current.parentId,
                 },
               });
             }
@@ -499,12 +595,15 @@ export class MessagesService {
           userId,
           new Map([[row.id, mentionList]]),
         );
+        const threadStatesByUser = isThreadRootMessage(row)
+          ? await this.loadRootThreadStatesByUser(tx, conversationId, row.id)
+          : undefined;
         return {
           message:
             details.messages[0] ??
             toMessage(row, EMPTY_THREAD_SUMMARY, mentionList),
-          reactionRows: details.reactionRowsByMessage.get(row.id) ?? [],
           conversationKind: conversation.kind,
+          threadStatesByUser,
         };
       }),
     );
@@ -512,7 +611,7 @@ export class MessagesService {
       userId,
       result.conversationKind,
       result.message,
-      result.reactionRows,
+      result.threadStatesByUser,
     );
     this.emitNotificationChanges(notificationChanges);
     return result.message;
@@ -529,20 +628,24 @@ export class MessagesService {
    * `savedFrom` links (the existing trigger gives each copy a new `changeSeq`
    * and its conversation a new counter number) and task sources in the same
    * transaction, as are reactions (KAN-151), mentions and their notification
-   * rows (KAN-154), pins (KAN-152, emitting `message:unpinned` after
-   * `message:updated`), emitting `notification:changed` with `removed` after
-   * commit; unread counters and other message-linked data added later must be
-   * cleared here too.
+   * rows (KAN-154), reply-quote notifications (KAN-168), pins (KAN-152,
+   * emitting `message:unpinned` after `message:updated`), emitting
+   * `notification:changed` with `removed` after commit; unread counters and
+   * other message-linked data added later must be cleared here too. Soft
+   * deletion does not clear quotes of other messages: they stay live and load
+   * this row as a tombstone.
    */
   async remove(
     userId: string,
     conversationId: string,
     messageId: string,
   ): Promise<Message> {
-    let notificationChanges: MentionNotificationChange[] = [];
+    let notificationChanges: NotificationChange[] = [];
+    let threadStateChanges: ThreadStateChange[] = [];
     const result = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         notificationChanges = [];
+        threadStateChanges = [];
         const conversation = await findAccessibleConversation(
           tx,
           userId,
@@ -561,12 +664,17 @@ export class MessagesService {
         if (current.deletedAt !== null) {
           return {
             message: await this.withThreadSummary(tx, current, userId, []),
-            reactionRows: [] as ReactionRow[],
             conversationKind: conversation.kind,
             unpinned: false,
+            threadStatesByUser: isThreadRootMessage(current)
+              ? await this.loadRootThreadStatesByUser(
+                  tx,
+                  conversationId,
+                  current.id,
+                )
+              : undefined,
           };
         }
-        const hadMentions = extractMentionUserIds(current.text).length > 0;
 
         const [{ lastSeq }] = await tx
           .update(conversations)
@@ -619,42 +727,108 @@ export class MessagesService {
             ),
           )
           .returning({ messageId: messagePins.messageId });
-        if (hadMentions) {
-          await tx
-            .delete(messageMentions)
-            .where(eq(messageMentions.messageId, messageId));
-          const removedNotifications = await tx
-            .delete(notifications)
-            .where(
-              and(
-                eq(notifications.type, 'mention'),
-                eq(notifications.messageId, messageId),
-              ),
-            )
-            .returning({
-              id: notifications.id,
-              recipientId: notifications.recipientId,
-            });
-          if (removedNotifications.length > 0) {
-            // Recipients who lost access to the conversation get no removed
-            // event: the notification is already hidden from them.
-            const accessibleRecipients = await this.accessibleRecipients(
-              tx,
-              conversationId,
-              removedNotifications.map(
-                (notification) => notification.recipientId,
-              ),
-            );
-            for (const notification of removedNotifications) {
-              if (!accessibleRecipients.has(notification.recipientId)) continue;
+        // Delete message-linked rows by message_id for every message: mention
+        // and reply notifications point at the message itself (a reply-quote
+        // notification is for the author of the quoted message), thread_reply
+        // at a reply in a subscribed thread. Do not gate this on the current
+        // text or columns: a physical delete of a quoted target clears
+        // `reply_to_message_id` through the FK while its `reply` notification
+        // still belongs to this message.
+        await tx
+          .delete(messageMentions)
+          .where(eq(messageMentions.messageId, messageId));
+        const removedNotifications = await tx
+          .delete(notifications)
+          .where(
+            and(
+              eq(notifications.messageId, messageId),
+              inArray(notifications.type, ['mention', 'reply', 'thread_reply']),
+            ),
+          )
+          .returning({
+            id: notifications.id,
+            recipientId: notifications.recipientId,
+            type: notifications.type,
+          });
+        if (removedNotifications.length > 0) {
+          // Recipients who lost access to the conversation get no removed
+          // event: the notification is already hidden from them.
+          const accessibleRecipients = await this.accessibleRecipients(
+            tx,
+            conversationId,
+            removedNotifications.map(
+              (notification) => notification.recipientId,
+            ),
+          );
+          for (const notification of removedNotifications) {
+            if (!accessibleRecipients.has(notification.recipientId)) continue;
+            if (
+              notification.type === 'mention' ||
+              notification.type === 'reply'
+            ) {
               notificationChanges.push({
                 userId: notification.recipientId,
                 change: {
                   kind: 'removed',
-                  type: 'mention',
+                  type: notification.type,
                   notificationId: notification.id,
                   conversationId,
                   messageId,
+                  rootMessageId: current.parentId,
+                },
+              });
+            } else if (
+              notification.type === 'thread_reply' &&
+              current.parentId !== null
+            ) {
+              notificationChanges.push({
+                userId: notification.recipientId,
+                change: {
+                  kind: 'removed',
+                  type: 'thread_reply',
+                  notificationId: notification.id,
+                  conversationId,
+                  messageId,
+                  rootMessageId: current.parentId,
+                },
+              });
+            }
+          }
+        }
+
+        // Deleting a reply may lower subscribers' thread unread counters:
+        // notify every subscriber with access for whom this reply was unread.
+        if (current.parentId !== null) {
+          const rootId = current.parentId;
+          const states = await this.loadRootThreadStatesByUser(
+            tx,
+            conversationId,
+            rootId,
+          );
+          const unreadSubscriberIds = [...states]
+            .filter(
+              ([subscriberId, state]) =>
+                subscriberId !== current.userId &&
+                state.lastReadSeq !== null &&
+                BigInt(current.seq) > BigInt(state.lastReadSeq),
+            )
+            .map(([subscriberId]) => subscriberId);
+          if (unreadSubscriberIds.length > 0) {
+            const accessible = await this.accessibleRecipients(
+              tx,
+              conversationId,
+              unreadSubscriberIds,
+            );
+            for (const subscriberId of unreadSubscriberIds) {
+              if (!accessible.has(subscriberId)) continue;
+              const state = states.get(subscriberId);
+              if (state === undefined) continue;
+              threadStateChanges.push({
+                userId: subscriberId,
+                payload: {
+                  conversationId,
+                  rootMessageId: rootId,
+                  ...state,
                 },
               });
             }
@@ -663,9 +837,11 @@ export class MessagesService {
 
         return {
           message: await this.withThreadSummary(tx, row, userId, []),
-          reactionRows: [] as ReactionRow[],
           conversationKind: conversation.kind,
           unpinned: removedPins.length > 0,
+          threadStatesByUser: isThreadRootMessage(row)
+            ? await this.loadRootThreadStatesByUser(tx, conversationId, row.id)
+            : undefined,
         };
       }),
     );
@@ -673,12 +849,13 @@ export class MessagesService {
       userId,
       result.conversationKind,
       result.message,
-      result.reactionRows,
+      result.threadStatesByUser,
     );
     if (result.unpinned) {
       this.rooms.emitMessageUnpinned({ conversationId, messageId });
     }
     this.emitNotificationChanges(notificationChanges);
+    this.emitThreadStateChanges(threadStateChanges);
     return result.message;
   }
 
@@ -933,10 +1110,10 @@ export class MessagesService {
 
   /**
    * Adds the current user's reaction to a live user message (KAN-151,
-   * ADR-0028). Idempotent: repeating an existing reaction changes nothing,
-   * keeps `changeSeq` and re-emits the current message. Access, message kind
-   * and deletion state are checked under the conversation row lock so that
-   * a concurrent edit, delete or reaction gets consecutive `changeSeq`
+   * ADR-0028, ADR-0034). Idempotent: repeating an existing reaction changes
+   * nothing, keeps `changeSeq` and re-emits the current message. Access,
+   * message kind and deletion state are checked under the conversation row
+   * lock so that a concurrent edit, delete or reaction gets consecutive `changeSeq`
    * numbers. `seq`, `text` and `editedAt` stay; only `reactions` and
    * `changeSeq` move.
    */
@@ -951,10 +1128,10 @@ export class MessagesService {
 
   /**
    * Removes the current user's own reaction from a live user message
-   * (KAN-151, ADR-0028). Idempotent: if the user has no such reaction (even
-   * when other users have the same emoji), nothing changes, `changeSeq`
-   * stays and the current message is re-emitted. Another user's reaction can
-   * never be deleted because the row is matched by `userId`.
+   * (KAN-151, ADR-0028, ADR-0034). Idempotent: if the user has no such
+   * reaction (even when other users have the same emoji), nothing changes,
+   * `changeSeq` stays and the current message is re-emitted. Another user's
+   * reaction can never be deleted because the row is matched by `userId`.
    */
   async removeReaction(
     userId: string,
@@ -1046,10 +1223,13 @@ export class MessagesService {
           [row],
           userId,
         );
+        const threadStatesByUser = isThreadRootMessage(row)
+          ? await this.loadRootThreadStatesByUser(tx, conversationId, row.id)
+          : undefined;
         return {
           message: details.messages[0] ?? toMessage(row),
-          reactionRows: details.reactionRowsByMessage.get(messageId) ?? [],
           conversationKind: conversation.kind,
+          threadStatesByUser,
         };
       }),
     );
@@ -1057,21 +1237,24 @@ export class MessagesService {
       userId,
       result.conversationKind,
       result.message,
-      result.reactionRows,
+      result.threadStatesByUser,
     );
     return result.message;
   }
 
   /**
-   * Whether the user may announce typing in the conversation (KAN-142): the
-   * same rules as sending a message — the user is in the conversation and
-   * still in its workspace, and a DM is not read-only because the other
-   * person left the workspace. Read-only: no lock and no writes. Throws only
-   * when the database fails.
+   * Whether the user may announce typing in the conversation (KAN-142,
+   * KAN-157): the same rules as sending a message — the user is in the
+   * conversation and still in its workspace, and a DM is not read-only
+   * because the other person left the workspace. When `parentId` is set, it
+   * must be a live root user or integration message of the same conversation
+   * (the same rule as a reply in `message:send`). Read-only: no lock and no
+   * writes. Throws only when the database fails.
    */
   async checkTypingAccess(
     userId: string,
     conversationId: string,
+    parentId: string | null = null,
   ): Promise<boolean> {
     const conversation = await findAccessibleConversation(
       this.db,
@@ -1079,7 +1262,24 @@ export class MessagesService {
       conversationId,
     );
     if (!conversation) return false;
-    return this.canWriteConversation(this.db, conversation, userId);
+    if (!(await this.canWriteConversation(this.db, conversation, userId))) {
+      return false;
+    }
+    if (parentId === null) return true;
+    const [root] = await this.db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, parentId),
+          eq(messages.conversationId, conversationId),
+          isNull(messages.parentId),
+          isNull(messages.deletedAt),
+          inArray(messages.kind, ['user', 'integration']),
+        ),
+      )
+      .limit(1);
+    return root !== undefined;
   }
 
   /**
@@ -1117,8 +1317,10 @@ export class MessagesService {
         seq: lastSeq,
         changeSeq: lastSeq,
         text,
-        // System messages are never replies (KAN-123).
+        // System messages are never thread replies or quotes (KAN-123,
+        // KAN-168).
         parentId: null,
+        replyToMessageId: null,
         createdAt: lastMessageAt ?? undefined,
       })
       .returning(messageColumns);
@@ -1128,14 +1330,16 @@ export class MessagesService {
   /**
    * Writes a GitHub integration message inside the caller's transaction
    * (KAN-140, ADR-0027): no author, optional thread root. Returns the saved
-   * message; the caller broadcasts it as `message:new` after commit.
+   * message and the reply side effects (KAN-158: `thread_reply` notifications
+   * for subscribers, `thread:state_updated` events); the caller broadcasts
+   * the message and emits the changes after commit.
    */
   async addIntegrationMessage(
     tx: Transaction,
     conversationId: string,
     text: string,
     parentId?: string,
-  ): Promise<Message> {
+  ): Promise<IntegrationMessageResult> {
     if (parentId !== undefined) {
       const [parent] = await tx
         .select({ id: messages.id })
@@ -1175,10 +1379,31 @@ export class MessagesService {
         changeSeq: updated.lastSeq,
         text,
         parentId: parentId ?? null,
+        replyToMessageId: null,
         createdAt: updated.lastMessageAt ?? undefined,
       })
       .returning(messageColumns);
-    return toMessage(row);
+    const notificationChanges: NotificationChange[] = [];
+    const threadStateChanges: ThreadStateChange[] = [];
+    if (parentId !== undefined) {
+      await this.notifyReplySubscribers(
+        tx,
+        {
+          conversationId,
+          messageId: row.id,
+          parentId,
+          authorUserId: null,
+          notifiedRecipientIds: new Set(),
+        },
+        notificationChanges,
+        threadStateChanges,
+      );
+    }
+    return {
+      message: toMessage(row),
+      notificationChanges,
+      threadStateChanges,
+    };
   }
 
   /** A page of history, oldest first. 404 without access. */
@@ -1280,11 +1505,445 @@ export class MessagesService {
     }, SNAPSHOT);
   }
 
+  /**
+   * Subscribes the current user to a root user or integration message's
+   * thread (KAN-158, ADR-0031). The subscription starts with the
+   * conversation's current `last_seq`, read under the conversation row lock,
+   * so old replies are read and a concurrent reply is not lost. Repeating an
+   * existing subscription keeps `lastReadSeq`. Emits `thread:state_updated`
+   * to the user's room after commit.
+   */
+  async subscribeThread(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<ThreadState> {
+    const state = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+          { lock: true },
+        );
+        if (!conversation) throw conversationNotFound();
+        await this.requireThreadRoot(tx, conversationId, messageId);
+        const [existing] = await tx
+          .select({ lastReadSeq: threadSubscriptions.lastReadSeq })
+          .from(threadSubscriptions)
+          .where(
+            and(
+              eq(threadSubscriptions.rootMessageId, messageId),
+              eq(threadSubscriptions.userId, userId),
+            ),
+          );
+        if (existing) {
+          const unreadCount = await this.countThreadUnread(
+            tx,
+            conversationId,
+            messageId,
+            userId,
+            existing.lastReadSeq,
+          );
+          return {
+            subscribed: true,
+            lastReadSeq: existing.lastReadSeq,
+            unreadCount,
+          };
+        }
+        await tx
+          .insert(threadSubscriptions)
+          .values({
+            conversationId,
+            rootMessageId: messageId,
+            userId,
+            lastReadSeq: conversation.lastSeq,
+          })
+          .onConflictDoNothing();
+        return {
+          subscribed: true,
+          lastReadSeq: conversation.lastSeq,
+          unreadCount: 0,
+        };
+      }),
+    );
+    this.rooms.emitThreadStateUpdated(userId, {
+      conversationId,
+      rootMessageId: messageId,
+      ...state,
+    });
+    return state;
+  }
+
+  /**
+   * Removes the current user's thread subscription (KAN-158, ADR-0031).
+   * Later replies create no `thread_reply` notifications for the user;
+   * existing notifications stay. Repeating is idempotent. Emits
+   * `thread:state_updated` after commit.
+   */
+  async unsubscribeThread(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<ThreadState> {
+    await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+          { lock: true },
+        );
+        if (!conversation) throw conversationNotFound();
+        await this.requireThreadRoot(tx, conversationId, messageId);
+        await tx
+          .delete(threadSubscriptions)
+          .where(
+            and(
+              eq(threadSubscriptions.rootMessageId, messageId),
+              eq(threadSubscriptions.userId, userId),
+            ),
+          );
+      }),
+    );
+    const state: ThreadState = {
+      subscribed: false,
+      lastReadSeq: null,
+      unreadCount: 0,
+    };
+    this.rooms.emitThreadStateUpdated(userId, {
+      conversationId,
+      rootMessageId: messageId,
+      ...state,
+    });
+    return state;
+  }
+
+  /**
+   * Marks a subscribed thread read up to `lastReadSeq` (KAN-158, ADR-0031).
+   * The value is clamped to the conversation's current `last_seq` and never
+   * lowers the stored mark; without a subscription nothing is written and the
+   * state has `subscribed: false`. Emits `thread:state_updated` after commit.
+   */
+  async markThreadRead(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    lastReadSeq: string,
+  ): Promise<ThreadState> {
+    const state = await withDeadlockRetry(() =>
+      this.db.transaction(async (tx) => {
+        const conversation = await findAccessibleConversation(
+          tx,
+          userId,
+          conversationId,
+          { lock: true },
+        );
+        if (!conversation) throw conversationNotFound();
+        await this.requireThreadRoot(tx, conversationId, messageId);
+        const [subscription] = await tx
+          .select({ lastReadSeq: threadSubscriptions.lastReadSeq })
+          .from(threadSubscriptions)
+          .where(
+            and(
+              eq(threadSubscriptions.rootMessageId, messageId),
+              eq(threadSubscriptions.userId, userId),
+            ),
+          );
+        if (!subscription) {
+          return {
+            subscribed: false,
+            lastReadSeq: null,
+            unreadCount: 0,
+          };
+        }
+        const requested = BigInt(lastReadSeq);
+        const clamped =
+          requested > BigInt(conversation.lastSeq)
+            ? BigInt(conversation.lastSeq)
+            : requested;
+        const next =
+          clamped > BigInt(subscription.lastReadSeq)
+            ? clamped.toString()
+            : subscription.lastReadSeq;
+        if (next !== subscription.lastReadSeq) {
+          await tx
+            .update(threadSubscriptions)
+            .set({ lastReadSeq: next })
+            .where(
+              and(
+                eq(threadSubscriptions.rootMessageId, messageId),
+                eq(threadSubscriptions.userId, userId),
+              ),
+            );
+        }
+        const unreadCount = await this.countThreadUnread(
+          tx,
+          conversationId,
+          messageId,
+          userId,
+          next,
+        );
+        return { subscribed: true, lastReadSeq: next, unreadCount };
+      }),
+    );
+    this.rooms.emitThreadStateUpdated(userId, {
+      conversationId,
+      rootMessageId: messageId,
+      ...state,
+    });
+    return state;
+  }
+
+  private async requireThreadRoot(
+    db: Database | Transaction,
+    conversationId: string,
+    messageId: string,
+  ): Promise<void> {
+    const [root] = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, messageId),
+          eq(messages.conversationId, conversationId),
+          inArray(messages.kind, ['user', 'integration']),
+          isNull(messages.parentId),
+        ),
+      )
+      .limit(1);
+    if (!root) throw messageNotFound();
+  }
+
+  private async countThreadUnread(
+    db: Database | Transaction,
+    conversationId: string,
+    rootId: string,
+    userId: string,
+    lastReadSeq: string,
+  ): Promise<number> {
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          eq(messages.parentId, rootId),
+          isNull(messages.deletedAt),
+          inArray(messages.kind, ['user', 'integration']),
+          sql`${messages.seq} > ${lastReadSeq}`,
+          sql`${messages.userId} is distinct from ${userId}::uuid`,
+        ),
+      );
+    return Number(row?.count ?? 0);
+  }
+
+  /**
+   * Thread states of all subscribers of one root, keyed by user id, with
+   * unread counts computed in one batched query. Used for per-socket
+   * personalization of `message:new`/`message:updated` and for
+   * `thread:state_updated` after a reply changes.
+   */
+  private async loadRootThreadStatesByUser(
+    db: Database | Transaction,
+    conversationId: string,
+    rootId: string,
+  ): Promise<Map<string, ThreadState>> {
+    const rows = await db
+      .select({
+        userId: threadSubscriptions.userId,
+        lastReadSeq: threadSubscriptions.lastReadSeq,
+        unreadCount: sql<number>`count(${messages.id})::int`,
+      })
+      .from(threadSubscriptions)
+      .leftJoin(
+        messages,
+        and(
+          eq(messages.conversationId, threadSubscriptions.conversationId),
+          eq(messages.parentId, threadSubscriptions.rootMessageId),
+          isNull(messages.deletedAt),
+          inArray(messages.kind, ['user', 'integration']),
+          sql`${messages.seq} > ${threadSubscriptions.lastReadSeq}`,
+          sql`${messages.userId} is distinct from ${threadSubscriptions.userId}`,
+        ),
+      )
+      .where(
+        and(
+          eq(threadSubscriptions.conversationId, conversationId),
+          eq(threadSubscriptions.rootMessageId, rootId),
+        ),
+      )
+      .groupBy(threadSubscriptions.userId, threadSubscriptions.lastReadSeq);
+    return new Map(
+      rows.map((row) => [
+        row.userId,
+        {
+          subscribed: true,
+          lastReadSeq: row.lastReadSeq,
+          unreadCount: Number(row.unreadCount),
+        },
+      ]),
+    );
+  }
+
+  /**
+   * Reply side effects for thread subscribers with access (KAN-158): a
+   * `thread_reply` notification for each subscriber except the author (a user
+   * reply; `authorUserId` is `null` for an integration reply) and anyone
+   * already notified about this message (`notifiedRecipientIds`: mentioned
+   * users and the quoted author who got `reply`, KAN-168), plus
+   * `thread:state_updated` for every accessible subscriber whose unread count
+   * grew. The caller emits the collected changes after commit.
+   */
+  private async notifyReplySubscribers(
+    tx: Transaction,
+    {
+      conversationId,
+      messageId,
+      parentId,
+      authorUserId,
+      notifiedRecipientIds,
+    }: {
+      conversationId: string;
+      messageId: string;
+      parentId: string;
+      authorUserId: string | null;
+      notifiedRecipientIds: ReadonlySet<string>;
+    },
+    notificationChanges: NotificationChange[],
+    threadStateChanges: ThreadStateChange[],
+  ): Promise<void> {
+    const states = await this.loadRootThreadStatesByUser(
+      tx,
+      conversationId,
+      parentId,
+    );
+    if (states.size === 0) return;
+    const subscriberIds = [...states.keys()];
+    const accessible = await this.accessibleRecipients(
+      tx,
+      conversationId,
+      subscriberIds,
+    );
+    const replyRecipients = subscriberIds.filter(
+      (subscriberId) =>
+        subscriberId !== authorUserId &&
+        accessible.has(subscriberId) &&
+        !notifiedRecipientIds.has(subscriberId),
+    );
+    if (replyRecipients.length > 0) {
+      const createdNotifications = await tx
+        .insert(notifications)
+        .values(
+          replyRecipients.map((recipientId) => ({
+            recipientId,
+            type: 'thread_reply' as const,
+            conversationId,
+            messageId,
+            actorId: authorUserId,
+          })),
+        )
+        .onConflictDoNothing()
+        .returning({
+          id: notifications.id,
+          recipientId: notifications.recipientId,
+        });
+      for (const notification of createdNotifications) {
+        notificationChanges.push({
+          userId: notification.recipientId,
+          change: {
+            kind: 'created',
+            type: 'thread_reply',
+            notificationId: notification.id,
+            conversationId,
+            messageId,
+            rootMessageId: parentId,
+          },
+        });
+      }
+    }
+    for (const subscriberId of subscriberIds) {
+      if (subscriberId === authorUserId || !accessible.has(subscriberId))
+        continue;
+      const state = states.get(subscriberId);
+      if (state === undefined) continue;
+      threadStateChanges.push({
+        userId: subscriberId,
+        payload: {
+          conversationId,
+          rootMessageId: parentId,
+          ...state,
+        },
+      });
+    }
+  }
+
+  /**
+   * Thread states of one viewer for a page of roots, keyed by root message
+   * id: one batched query; roots without a subscription are absent and use
+   * `false`/`0`.
+   */
+  private async loadThreadStatesForViewer(
+    db: Database | Transaction,
+    conversationId: string,
+    viewerId: string,
+    rootIds: readonly string[],
+  ): Promise<Map<string, ThreadState>> {
+    if (rootIds.length === 0) return new Map();
+    const rows = await db
+      .select({
+        rootMessageId: threadSubscriptions.rootMessageId,
+        lastReadSeq: threadSubscriptions.lastReadSeq,
+        unreadCount: sql<number>`count(${messages.id})::int`,
+      })
+      .from(threadSubscriptions)
+      .leftJoin(
+        messages,
+        and(
+          eq(messages.conversationId, threadSubscriptions.conversationId),
+          eq(messages.parentId, threadSubscriptions.rootMessageId),
+          isNull(messages.deletedAt),
+          inArray(messages.kind, ['user', 'integration']),
+          sql`${messages.seq} > ${threadSubscriptions.lastReadSeq}`,
+          sql`${messages.userId} is distinct from ${threadSubscriptions.userId}`,
+        ),
+      )
+      .where(
+        and(
+          eq(threadSubscriptions.conversationId, conversationId),
+          eq(threadSubscriptions.userId, viewerId),
+          inArray(threadSubscriptions.rootMessageId, rootIds),
+        ),
+      )
+      .groupBy(
+        threadSubscriptions.rootMessageId,
+        threadSubscriptions.lastReadSeq,
+      );
+    return new Map(
+      rows.map((row) => [
+        row.rootMessageId,
+        {
+          subscribed: true,
+          lastReadSeq: row.lastReadSeq,
+          unreadCount: Number(row.unreadCount),
+        },
+      ]),
+    );
+  }
+
   private async sendInTransaction(
     tx: Transaction,
     userId: string,
-    { conversationId, clientId, text, savedFrom, parentId }: SendMessagePayload,
-    notificationChanges: MentionNotificationChange[],
+    {
+      conversationId,
+      clientId,
+      text,
+      savedFrom,
+      parentId,
+      replyToMessageId,
+    }: SendMessagePayload,
+    notificationChanges: NotificationChange[],
+    threadStateChanges: ThreadStateChange[],
   ): Promise<SendMessageResult> {
     // Saving a copy is allowed only in the personal self chat (KAN-108). The
     // source message is checked and locked FOR SHARE (blocking physical and
@@ -1349,8 +2008,8 @@ export class MessagesService {
     if (!conversation) return { ok: false, error: 'not_found' };
 
     // A retry: the first try is committed, the lock above waited for it.
-    // It returns the saved message with its own parentId, even if the retry
-    // passes another parentId.
+    // It returns the saved message with its own parentId and quote, even if
+    // the retry passes other values.
     const existing = await this.findByClientId(tx, userId, clientId);
     if (existing) {
       return this.retryAnswer(
@@ -1379,6 +2038,39 @@ export class MessagesService {
           ),
         );
       if (!parent) return { ok: false, error: 'invalid_payload' };
+    }
+
+    // A reply-quote (KAN-168, ADR-0035): the target is a live user or
+    // integration message of this conversation (a root or a thread reply).
+    // Independent of parentId and checked before taking the next seq; unlike
+    // parentId, a quoted message may be a thread reply.
+    let replyTarget: ReplyTargetRow | undefined;
+    if (replyToMessageId !== undefined) {
+      const [target] = await tx
+        .select({
+          id: messages.id,
+          userId: messages.userId,
+          kind: messages.kind,
+          text: messages.text,
+          deletedAt: messages.deletedAt,
+        })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, replyToMessageId),
+            eq(messages.conversationId, conversationId),
+            isNull(messages.deletedAt),
+            inArray(messages.kind, ['user', 'integration']),
+          ),
+        )
+        .limit(1);
+      if (
+        !target ||
+        (target.kind !== 'user' && target.kind !== 'integration')
+      ) {
+        return { ok: false, error: 'invalid_payload' };
+      }
+      replyTarget = { ...target, kind: target.kind };
     }
 
     // A direct conversation is read-only once the other person has left the
@@ -1427,6 +2119,7 @@ export class MessagesService {
         savedFromConversationId: savedFrom?.conversationId ?? null,
         savedFromMessageId: savedFrom?.messageId ?? null,
         parentId: parentId ?? null,
+        replyToMessageId: replyToMessageId ?? null,
         // Set just above, so never null here.
         createdAt: lastMessageAt ?? undefined,
       })
@@ -1444,40 +2137,108 @@ export class MessagesService {
         )
         .onConflictDoNothing();
     }
-    if (savedFrom === undefined && resolvedMentions.length > 0) {
-      const recipients = resolvedMentions
-        .map(({ id }) => id)
-        .filter((id) => id !== userId);
-      if (recipients.length > 0) {
-        const createdNotifications = await tx
-          .insert(notifications)
-          .values(
-            recipients.map((recipientId) => ({
-              recipientId,
-              type: 'mention' as const,
-              conversationId,
-              messageId: row.id,
-              actorId: userId,
-            })),
+    const mentionRecipientIds =
+      savedFrom === undefined
+        ? new Set(
+            resolvedMentions.map(({ id }) => id).filter((id) => id !== userId),
           )
+        : new Set<string>();
+    if (mentionRecipientIds.size > 0) {
+      const recipients = [...mentionRecipientIds];
+      const createdNotifications = await tx
+        .insert(notifications)
+        .values(
+          recipients.map((recipientId) => ({
+            recipientId,
+            type: 'mention' as const,
+            conversationId,
+            messageId: row.id,
+            actorId: userId,
+          })),
+        )
+        .onConflictDoNothing()
+        .returning({
+          id: notifications.id,
+          recipientId: notifications.recipientId,
+        });
+      for (const notification of createdNotifications) {
+        notificationChanges.push({
+          userId: notification.recipientId,
+          change: {
+            kind: 'created',
+            type: 'mention',
+            notificationId: notification.id,
+            conversationId,
+            messageId: row.id,
+            rootMessageId: row.parentId,
+          },
+        });
+      }
+    }
+
+    // Reply notification (KAN-168, ADR-0035): the author of the quoted
+    // message gets `reply` unless they are the sender or already get
+    // `mention` for this message (mention > reply > thread_reply). A target
+    // without an author (integration) or one who lost access gets nothing.
+    const replyRecipientIds = new Set<string>();
+    if (
+      replyTarget !== undefined &&
+      replyTarget.userId !== null &&
+      replyTarget.userId !== userId &&
+      !mentionRecipientIds.has(replyTarget.userId)
+    ) {
+      const recipientId = replyTarget.userId;
+      const accessible = await this.accessibleRecipients(tx, conversationId, [
+        recipientId,
+      ]);
+      if (accessible.has(recipientId)) {
+        const [notification] = await tx
+          .insert(notifications)
+          .values({
+            recipientId,
+            type: 'reply' as const,
+            conversationId,
+            messageId: row.id,
+            actorId: userId,
+          })
           .onConflictDoNothing()
           .returning({
             id: notifications.id,
             recipientId: notifications.recipientId,
           });
-        for (const notification of createdNotifications) {
+        if (notification) {
+          replyRecipientIds.add(notification.recipientId);
           notificationChanges.push({
             userId: notification.recipientId,
             change: {
               kind: 'created',
-              type: 'mention',
+              type: 'reply',
               notificationId: notification.id,
               conversationId,
               messageId: row.id,
+              rootMessageId: row.parentId,
             },
           });
         }
       }
+    }
+
+    if (parentId !== undefined) {
+      await this.notifyReplySubscribers(
+        tx,
+        {
+          conversationId,
+          messageId: row.id,
+          parentId,
+          authorUserId: userId,
+          notifiedRecipientIds: new Set([
+            ...mentionRecipientIds,
+            ...replyRecipientIds,
+          ]),
+        },
+        notificationChanges,
+        threadStateChanges,
+      );
     }
 
     return {
@@ -1486,6 +2247,9 @@ export class MessagesService {
         row,
         EMPTY_THREAD_SUMMARY,
         toMentionList(resolvedMentions),
+        [],
+        undefined,
+        replyTarget !== undefined ? toReplyTo(replyTarget) : null,
       ),
       conversationKind: conversation.kind,
     };
@@ -1611,46 +2375,59 @@ export class MessagesService {
       userId,
     );
     const message = details.messages[0] ?? toMessage(existing);
-    const reactionRows = details.reactionRowsByMessage.get(existing.id) ?? [];
+    const threadStatesByUser = isThreadRootMessage(existing)
+      ? await this.loadRootThreadStatesByUser(
+          db,
+          existing.conversationId,
+          existing.id,
+        )
+      : undefined;
     return {
       ok: true,
       message,
       conversationKind,
-      ...(message.reactions.length > 0 && reactionRows.length > 0
-        ? { reactionUsersByEmoji: reactionUsersByEmoji(reactionRows) }
+      ...(threadStatesByUser !== undefined && threadStatesByUser.size > 0
+        ? { threadStatesByUser }
         : {}),
     };
   }
 
   /**
-   * Sends `message:updated` after an edit, delete or reaction change. When
-   * the message has reactions, their `reactedByMe` differs per recipient, so
-   * RealtimeRooms gets the reactor ids per emoji and personalizes every
-   * socket in the room; otherwise the plain broadcast is enough.
+   * Sends `message:updated` after an edit, delete or reaction change. The
+   * message (including reactions with their user ids) is the same for every
+   * recipient; only viewer-dependent thread fields need per-socket delivery
+   * when a root has subscribers (KAN-158). Otherwise the plain broadcast is
+   * enough.
    */
   private emitUpdatedMessage(
     userId: string,
     conversationKind: ConversationKind,
     message: Message,
-    reactionRows: readonly ReactionRow[],
+    threadStatesByUser?: ReadonlyMap<string, ThreadState>,
   ): void {
     const selfUserId = conversationKind === 'self' ? userId : undefined;
-    if (message.reactions.length > 0 && reactionRows.length > 0) {
-      this.rooms.emitUpdatedMessage(
-        message,
-        selfUserId,
-        reactionUsersByEmoji(reactionRows),
-      );
+    const threadStates =
+      threadStatesByUser !== undefined && threadStatesByUser.size > 0
+        ? threadStatesByUser
+        : undefined;
+    if (threadStates === undefined) {
+      this.rooms.emitUpdatedMessage(message, selfUserId);
       return;
     }
-    this.rooms.emitUpdatedMessage(message, selfUserId);
+    this.rooms.emitUpdatedMessage(message, selfUserId, threadStates);
   }
 
   private emitNotificationChanges(
-    changes: readonly MentionNotificationChange[],
+    changes: readonly NotificationChange[],
   ): void {
     for (const { userId, change } of changes) {
       this.rooms.emitNotificationChanged(userId, change);
+    }
+  }
+
+  private emitThreadStateChanges(changes: readonly ThreadStateChange[]): void {
+    for (const { userId, payload } of changes) {
+      this.rooms.emitThreadStateUpdated(userId, payload);
     }
   }
 
@@ -1799,9 +2576,10 @@ export class MessagesService {
 
   /**
    * Current reactions of a page of live user messages, keyed by message id:
-   * one batched query to `message_reactions` in the caller's snapshot.
-   * System, integration and deleted messages are skipped: they never have
-   * reactions in the contract.
+   * one batched query to `message_reactions` in the caller's snapshot, ordered
+   * by reaction creation time then user id so each `userIds` list is
+   * deterministic (KAN-170). System, integration and deleted messages are
+   * skipped: they never have reactions in the contract.
    */
   private async loadReactionRows(
     db: Database | Transaction,
@@ -1823,11 +2601,57 @@ export class MessagesService {
         inArray(messageReactions.messageId, [
           ...new Set(candidates.map((row) => row.id)),
         ]),
-      );
+      )
+      .orderBy(asc(messageReactions.createdAt), asc(messageReactions.userId));
     for (const row of reactionRows) {
       const list = result.get(row.messageId) ?? [];
       list.push(row);
       result.set(row.messageId, list);
+    }
+    return result;
+  }
+
+  /**
+   * Live quotes of a page of messages, keyed by quoted target id: one batched
+   * query to `messages` for the whole page in the caller's snapshot (KAN-168).
+   * A soft-deleted target stays in the map as a tombstone (`text: ''`, non-null
+   * `deletedAt`); an edited target carries its current text. Rows without
+   * `replyToMessageId` are skipped without a query. A physical delete clears
+   * `replyToMessageId` through the FK, so a missing target is simply absent.
+   */
+  private async loadReplyTargets(
+    db: Database | Transaction,
+    conversationId: string,
+    rows: readonly MessageRow[],
+  ): Promise<Map<string, ReplyTo>> {
+    const result = new Map<string, ReplyTo>();
+    const targetIds = [
+      ...new Set(
+        rows
+          .map((row) => row.replyToMessageId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    if (targetIds.length === 0) return result;
+    const targets = await db
+      .select({
+        id: messages.id,
+        userId: messages.userId,
+        kind: messages.kind,
+        text: messages.text,
+        deletedAt: messages.deletedAt,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          inArray(messages.id, targetIds),
+          inArray(messages.kind, ['user', 'integration']),
+        ),
+      );
+    for (const target of targets) {
+      if (target.kind !== 'user' && target.kind !== 'integration') continue;
+      result.set(target.id, toReplyTo({ ...target, kind: target.kind }));
     }
     return result;
   }
@@ -1853,10 +2677,10 @@ export class MessagesService {
   }
 
   /**
-   * Adds the thread summary (KAN-123, KAN-140), mentions (KAN-154) and
-   * reactions (KAN-151) to messages: batched queries for the whole page, in
-   * the caller's snapshot. A reply has the empty summary; a system root
-   * cannot have replies.
+   * Adds the thread summary (KAN-123, KAN-140), mentions (KAN-154),
+   * reactions (KAN-151) and live quotes (KAN-168) to messages: batched
+   * queries for the whole page, in the caller's snapshot. A reply has the
+   * empty summary; a system root cannot have replies.
    */
   private async withThreadSummaries(
     db: Database | Transaction,
@@ -1881,29 +2705,20 @@ export class MessagesService {
     rows: MessageRow[],
     viewerId: string,
     providedMentions?: Map<string, MessageMention[]>,
-  ): Promise<{
-    messages: Message[];
-    reactionRowsByMessage: Map<string, ReactionRow[]>;
-  }> {
+  ): Promise<{ messages: Message[] }> {
     const mentions = providedMentions ?? (await this.loadMentions(db, rows));
     const reactionRowsByMessage = await this.loadReactionRows(db, rows);
     const reactionsOf = (row: MessageRow): MessageReaction[] =>
       row.kind === 'user' && row.deletedAt === null
-        ? toReactionAggregates(
-            reactionRowsByMessage.get(row.id) ?? [],
-            viewerId,
-          )
+        ? toReactions(reactionRowsByMessage.get(row.id) ?? [])
         : [];
+    const replyTargets = await this.loadReplyTargets(db, conversationId, rows);
+    const replyToOf = (row: MessageRow): ReplyTo | null =>
+      row.replyToMessageId === null
+        ? null
+        : (replyTargets.get(row.replyToMessageId) ?? null);
     const rootIds = [
-      ...new Set(
-        rows
-          .filter(
-            (row) =>
-              (row.kind === 'user' || row.kind === 'integration') &&
-              row.parentId === null,
-          )
-          .map((row) => row.id),
-      ),
+      ...new Set(rows.filter(isThreadRootMessage).map((row) => row.id)),
     ];
     if (rootIds.length === 0) {
       return {
@@ -1913,12 +2728,21 @@ export class MessagesService {
             EMPTY_THREAD_SUMMARY,
             mentions.get(row.id) ?? [],
             reactionsOf(row),
+            undefined,
+            replyToOf(row),
           ),
         ),
-        reactionRowsByMessage,
       };
     }
 
+    const threadStates = await this.loadThreadStatesForViewer(
+      db,
+      conversationId,
+      viewerId,
+      rootIds,
+    );
+    const threadStateOf = (row: MessageRow) =>
+      isThreadRootMessage(row) ? threadStates.get(row.id) : undefined;
     const counts = await db
       .select({
         parentId: messages.parentId,
@@ -1999,22 +2823,24 @@ export class MessagesService {
 
     return {
       messages: rows.map((row) =>
-        (row.kind === 'user' || row.kind === 'integration') &&
-        row.parentId === null
+        isThreadRootMessage(row)
           ? toMessage(
               row,
               summaries.get(row.id) ?? EMPTY_THREAD_SUMMARY,
               mentions.get(row.id) ?? [],
               reactionsOf(row),
+              threadStateOf(row),
+              replyToOf(row),
             )
           : toMessage(
               row,
               EMPTY_THREAD_SUMMARY,
               mentions.get(row.id) ?? [],
               reactionsOf(row),
+              undefined,
+              replyToOf(row),
             ),
       ),
-      reactionRowsByMessage,
     };
   }
 }
@@ -2113,43 +2939,24 @@ function isPinnableMessage(row: MessageRow): boolean {
   );
 }
 
-/** Groups reaction rows by emoji in palette order for one viewer. */
-function toReactionAggregates(
-  rows: readonly ReactionRow[],
-  viewerId: string,
-): MessageReaction[] {
-  const byEmoji = new Map<
-    MessageReactionEmoji,
-    { count: number; reactedByMe: boolean }
-  >();
+/**
+ * Groups reaction rows by emoji in palette order. Rows arrive ordered by
+ * `created_at`, then `user_id` (see `loadReactionRows`), so each `userIds`
+ * list has a stable order independent of the viewer (KAN-170).
+ */
+function toReactions(rows: readonly ReactionRow[]): MessageReaction[] {
+  const byEmoji = new Map<MessageReactionEmoji, string[]>();
   for (const row of rows) {
-    const entry = byEmoji.get(row.emoji) ?? {
-      count: 0,
-      reactedByMe: false,
-    };
-    entry.count += 1;
-    if (row.userId === viewerId) entry.reactedByMe = true;
-    byEmoji.set(row.emoji, entry);
+    const users = byEmoji.get(row.emoji) ?? [];
+    users.push(row.userId);
+    byEmoji.set(row.emoji, users);
   }
   const reactions: MessageReaction[] = [];
   for (const emoji of MESSAGE_REACTION_EMOJIS) {
-    const entry = byEmoji.get(emoji);
-    if (entry !== undefined) reactions.push({ emoji, ...entry });
+    const userIds = byEmoji.get(emoji);
+    if (userIds !== undefined) reactions.push({ emoji, userIds });
   }
   return reactions;
-}
-
-/** User ids per emoji, for per-socket `reactedByMe` in `message:updated`. */
-function reactionUsersByEmoji(
-  rows: readonly ReactionRow[],
-): Map<MessageReactionEmoji, Set<string>> {
-  const byEmoji = new Map<MessageReactionEmoji, Set<string>>();
-  for (const row of rows) {
-    const users = byEmoji.get(row.emoji) ?? new Set<string>();
-    users.add(row.userId);
-    byEmoji.set(row.emoji, users);
-  }
-  return byEmoji;
 }
 
 function invalidMentionsError() {
@@ -2199,11 +3006,37 @@ function orderedMentionIds(
 // columns become one nullable `savedFrom` object (never leak the raw columns).
 // `summary` is computed for roots by withThreadSummaries(); replies and system
 // messages keep the empty summary.
+function isThreadRootMessage(row: {
+  kind: MessageKind;
+  parentId: string | null;
+}): boolean {
+  return (
+    (row.kind === 'user' || row.kind === 'integration') && row.parentId === null
+  );
+}
+
+/**
+ * A quoted message as the client sees it (KAN-168, ADR-0035): the current
+ * text, or a tombstone with empty text and `deletedAt` set when the target is
+ * soft-deleted.
+ */
+function toReplyTo(row: ReplyTargetRow): ReplyTo {
+  return {
+    id: row.id,
+    userId: row.userId,
+    kind: row.kind,
+    text: row.deletedAt === null ? row.text : '',
+    deletedAt: row.deletedAt?.toISOString() ?? null,
+  };
+}
+
 function toMessage(
   row: MessageRow,
   summary: ThreadSummary = EMPTY_THREAD_SUMMARY,
   mentions: MessageMention[] = [],
   reactions: MessageReaction[] = [],
+  threadState?: ThreadState,
+  replyTo: ReplyTo | null = null,
 ): Message {
   return {
     id: row.id,
@@ -2226,9 +3059,13 @@ function toMessage(
     editedAt: row.editedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     parentId: row.parentId,
+    replyToMessageId: row.replyToMessageId,
+    replyTo,
     replyCount: summary.replyCount,
     lastReplyAt: summary.lastReplyAt?.toISOString() ?? null,
     replyParticipantIds: summary.replyParticipantIds,
+    threadSubscribed: threadState?.subscribed ?? false,
+    threadUnreadCount: threadState?.unreadCount ?? 0,
     createdAt: row.createdAt.toISOString(),
   };
 }

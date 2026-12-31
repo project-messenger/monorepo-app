@@ -4,7 +4,7 @@ import { SessionService } from '@nestjs/authentication';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import type { Server } from 'node:http';
 import { AppModule } from './../src/app.module.js';
@@ -13,6 +13,7 @@ import {
   conversations,
   messages,
 } from './../src/conversations/conversations.table.js';
+import { MessagesService } from './../src/conversations/messages.service.js';
 import type { Database } from './../src/database/database.js';
 import { RealtimeRooms } from './../src/realtime/realtime-rooms.js';
 import { users } from './../src/users/users.table.js';
@@ -29,6 +30,8 @@ import { connectSocket, type TestSocket } from './socket-client.js';
 
 /** An id no conversation has. */
 const MISSING_ID = '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c';
+/** A valid message id no message has. */
+const MISSING_MESSAGE_ID = '999999999999999999';
 
 interface Instance {
   app: INestApplication<Server>;
@@ -52,6 +55,7 @@ interface TypingChanged {
   conversationId: string;
   userId: string;
   isTyping: boolean;
+  parentId: string | null;
 }
 
 describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
@@ -177,8 +181,42 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
     socket: TestSocket,
     conversationId: string,
     isTyping: boolean,
+    parentId?: string | null,
   ) {
-    socket.emit('typing:set', { conversationId, isTyping });
+    socket.emit(
+      'typing:set',
+      parentId === undefined
+        ? { conversationId, isTyping }
+        : { conversationId, isTyping, parentId },
+    );
+  }
+
+  function send(
+    socket: TestSocket,
+    conversationId: string,
+    text: string,
+    parentId?: string,
+  ) {
+    return socket.emitWithAck('message:send', {
+      conversationId,
+      clientId: randomUUID(),
+      text,
+      ...(parentId === undefined ? {} : { parentId }),
+    });
+  }
+
+  async function sent(
+    socket: TestSocket,
+    conversationId: string,
+    text: string,
+    parentId?: string,
+  ): Promise<{ id: string; seq: string; parentId: string | null }> {
+    const ack = (await send(socket, conversationId, text, parentId)) as {
+      ok: boolean;
+      message: { id: string; seq: string; parentId: string | null };
+    };
+    if (!ack.ok) throw new Error(`Expected ok, got ${JSON.stringify(ack)}`);
+    return ack.message;
   }
 
   function receivedTyping(socket: TestSocket): TypingChanged[] {
@@ -249,6 +287,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       conversationId: dm.id,
       userId: ann.id,
       isTyping: true,
+      parentId: null,
     };
     expect(
       await waitForTyping(bobTab, (event) => event.conversationId === dm.id),
@@ -315,6 +354,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       { conversationId: dm.id, isTyping: 'yes' },
       { conversationId: dm.id },
       { conversationId: 'not-a-uuid', isTyping: true },
+      { conversationId: dm.id, isTyping: true, parentId: 'not-a-message-id' },
       'not an object',
     ]) {
       annTab.emit('typing:set', payload);
@@ -326,6 +366,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       conversationId: dm.id,
       userId: ann.id,
       isTyping: false,
+      parentId: null,
     };
 
     expect(
@@ -352,6 +393,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       conversationId: control.id,
       userId: owner.id,
       isTyping: true,
+      parentId: null,
     };
     expect(
       await waitForTyping(
@@ -367,6 +409,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       conversationId: dm.id,
       userId: ann.id,
       isTyping: false,
+      parentId: null,
     };
     expect(
       await waitForTyping(bobTab, (event) => event.conversationId === dm.id),
@@ -410,6 +453,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       conversationId: bobControl.id,
       userId: bob.id,
       isTyping: true,
+      parentId: null,
     };
     expect(
       await waitForTyping(
@@ -425,6 +469,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       conversationId: control.id,
       userId: ann.id,
       isTyping: true,
+      parentId: null,
     };
     expect(
       await waitForTyping(
@@ -461,6 +506,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       conversationId: group.id,
       userId: ann.id,
       isTyping: true,
+      parentId: null,
     };
     expect(
       await waitForTyping(bobTab, (event) => event.conversationId === group.id),
@@ -485,6 +531,7 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
       conversationId: control.id,
       userId: bob.id,
       isTyping: false,
+      parentId: null,
     };
     expect(
       await waitForTyping(
@@ -516,5 +563,256 @@ describe('Typing indicator (e2e, PostgreSQL, Redis)', () => {
     expect(receivedTyping(bobTab)).toEqual([started]);
     expect(annTab.received('exception')).toEqual([]);
     expect(bobTab.received('exception')).toEqual([]);
+  });
+
+  it('broadcasts typing in a thread with the root id and for an integration message', async () => {
+    const dm = await openDm(ann, bob);
+    // A group with a system message (bob joined after creation).
+    const group = await createGroup(owner, [ann.id]);
+    await http(owner)
+      .post(`/api/workspaces/${workspaceId}/groups/${group.id}/members`)
+      .send({ userId: bob.id })
+      .expect(201);
+    const messagesService = first.app.get(MessagesService);
+    const { message: integrationRoot } = await db.transaction((tx) =>
+      messagesService.addIntegrationMessage(tx, group.id, 'PR открыт.'),
+    );
+    const annTab = await socketOf(ann, first);
+    const annOtherTab = await socketOf(ann, second);
+    const bobTab = await socketOf(bob, second);
+    const ownerTab = await socketOf(owner, first);
+
+    const root = await sent(annTab, dm.id, 'Root');
+    const [dmBefore] = await db
+      .select({ lastSeq: conversations.lastSeq })
+      .from(conversations)
+      .where(eq(conversations.id, dm.id));
+    const dmRowsBefore = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.conversationId, dm.id));
+
+    // Typing in a thread carries the root id, not null like the main feed.
+    emitTyping(annTab, dm.id, true, root.id);
+    const threadStarted: TypingChanged = {
+      conversationId: dm.id,
+      userId: ann.id,
+      isTyping: true,
+      parentId: root.id,
+    };
+    for (const tab of [bobTab, annOtherTab]) {
+      expect(
+        await waitForTyping(
+          tab,
+          (event) => event.parentId === root.id && event.isTyping,
+        ),
+      ).toEqual(threadStarted);
+    }
+
+    emitTyping(annTab, dm.id, true);
+    const feedStarted: TypingChanged = {
+      conversationId: dm.id,
+      userId: ann.id,
+      isTyping: true,
+      parentId: null,
+    };
+    for (const tab of [bobTab, annOtherTab]) {
+      expect(
+        await waitForTyping(
+          tab,
+          (event) => event.parentId === null && event.isTyping,
+        ),
+      ).toEqual(feedStarted);
+    }
+
+    // A live integration message is a valid root.
+    emitTyping(ownerTab, group.id, true, integrationRoot.id);
+    const integrationStarted: TypingChanged = {
+      conversationId: group.id,
+      userId: owner.id,
+      isTyping: true,
+      parentId: integrationRoot.id,
+    };
+    for (const tab of [annTab, annOtherTab, bobTab]) {
+      expect(
+        await waitForTyping(tab, (event) => event.conversationId === group.id),
+      ).toEqual(integrationStarted);
+    }
+
+    await settle();
+    expect(receivedTyping(bobTab)).toEqual([
+      threadStarted,
+      feedStarted,
+      integrationStarted,
+    ]);
+    expect(receivedTyping(annOtherTab)).toEqual([
+      threadStarted,
+      feedStarted,
+      integrationStarted,
+    ]);
+    expect(receivedTyping(annTab)).toEqual([integrationStarted]);
+    expect(receivedTyping(ownerTab)).toEqual([]);
+    expect(annTab.received('exception')).toEqual([]);
+    expect(ownerTab.received('exception')).toEqual([]);
+
+    // Ephemeral: no rows or counters changed by typing events, in the DM
+    // with thread typing or in the group.
+    const [dmAfter] = await db
+      .select({ lastSeq: conversations.lastSeq })
+      .from(conversations)
+      .where(eq(conversations.id, dm.id));
+    expect(dmAfter?.lastSeq).toBe(dmBefore?.lastSeq);
+    const dmRowsAfter = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.conversationId, dm.id));
+    expect(dmRowsAfter).toHaveLength(dmRowsBefore.length);
+    const [conversation] = await db
+      .select({ lastSeq: conversations.lastSeq })
+      .from(conversations)
+      .where(eq(conversations.id, group.id));
+    // The group has system and integrationRoot messages.
+    expect(conversation?.lastSeq).toBe('2');
+    const rows = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.conversationId, group.id));
+    expect(rows).toHaveLength(2);
+    const sync = (await bobTab.emitWithAck('message:sync', {
+      conversationId: group.id,
+      afterChangeSeq: null,
+    })) as {
+      ok: boolean;
+      messages: unknown[];
+      hasMore: boolean;
+      lastChangeSeq: string;
+    };
+    expect(sync).toMatchObject({
+      ok: true,
+      hasMore: false,
+      lastChangeSeq: '2',
+    });
+    expect(sync.messages).toHaveLength(2);
+  });
+
+  it('ignores invalid thread roots silently', async () => {
+    const dm = await openDm(ann, bob);
+    // A group with a system message (bob joined after creation).
+    const group = await createGroup(owner, [ann.id]);
+    await http(owner)
+      .post(`/api/workspaces/${workspaceId}/groups/${group.id}/members`)
+      .send({ userId: bob.id })
+      .expect(201);
+    const annSender = await socketOf(ann, first);
+    const root = await sent(annSender, dm.id, 'Root');
+    const reply = await sent(annSender, dm.id, 'Reply', root.id);
+    const deletedRoot = await sent(annSender, dm.id, 'Deleted root');
+    await http(ann)
+      .delete(`/api/conversations/${dm.id}/messages/${deletedRoot.id}`)
+      .expect(200);
+    const foreignRoot = await sent(annSender, group.id, 'Foreign root');
+    const [system] = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(eq(messages.conversationId, group.id), eq(messages.kind, 'system')),
+      );
+    if (!system) throw new Error('Expected a system message in the group');
+    const annOtherTab = await socketOf(ann, second);
+    const bobTab = await socketOf(bob, second);
+
+    // A reply, a deleted root, a foreign message and a missing id are not
+    // thread roots in the DM. Each probe sends an invalid event and then a
+    // valid stop on the same socket; events of one kind on one socket are
+    // handled in order (IO_ADAPTER_OPTIONS), so the stop proves the invalid
+    // event was handled and a wrongly broadcast invalid event would arrive
+    // before it. A fresh probe gives each pair a full burst of two events.
+    const feedStopped: TypingChanged = {
+      conversationId: dm.id,
+      userId: ann.id,
+      isTyping: false,
+      parentId: null,
+    };
+    const invalidDmParents = [
+      reply.id,
+      deletedRoot.id,
+      foreignRoot.id,
+      MISSING_MESSAGE_ID,
+    ];
+    let delivered = 0;
+    for (const parentId of invalidDmParents) {
+      const probe = await socketOf(ann, first);
+      emitTyping(probe, dm.id, true, parentId);
+      emitTyping(probe, dm.id, false);
+      delivered += 1;
+      for (const tab of [bobTab, annOtherTab]) {
+        expect(await tab.waitFor('typing:changed', delivered)).toEqual(
+          feedStopped,
+        );
+      }
+    }
+
+    // A system message of the group is not a thread root either.
+    const systemStopped: TypingChanged = {
+      conversationId: group.id,
+      userId: owner.id,
+      isTyping: false,
+      parentId: null,
+    };
+    const ownerProbe = await socketOf(owner, first);
+    emitTyping(ownerProbe, group.id, true, system.id);
+    emitTyping(ownerProbe, group.id, false);
+    delivered += 1;
+    for (const tab of [bobTab, annOtherTab]) {
+      expect(await tab.waitFor('typing:changed', delivered)).toEqual(
+        systemStopped,
+      );
+    }
+
+    await settle();
+    expect(receivedTyping(bobTab)).toEqual([
+      ...Array.from({ length: invalidDmParents.length }, () => feedStopped),
+      systemStopped,
+    ]);
+    expect(receivedTyping(annOtherTab)).toEqual([
+      ...Array.from({ length: invalidDmParents.length }, () => feedStopped),
+      systemStopped,
+    ]);
+    expect(bobTab.received('exception')).toEqual([]);
+    expect(annOtherTab.received('exception')).toEqual([]);
+  });
+
+  it('drops typing:set beyond a burst of 2 per socket and conversation and refills after 2 seconds', async () => {
+    const dm = await openDm(ann, bob);
+    const annTab = await socketOf(ann, first);
+    const bobTab = await socketOf(bob, second);
+    const started: TypingChanged = {
+      conversationId: dm.id,
+      userId: ann.id,
+      isTyping: true,
+      parentId: null,
+    };
+    const stopped: TypingChanged = { ...started, isTyping: false };
+
+    emitTyping(annTab, dm.id, true);
+    emitTyping(annTab, dm.id, false);
+    expect(
+      await waitForTyping(
+        bobTab,
+        (event) => event.conversationId === dm.id && !event.isTyping,
+      ),
+    ).toEqual(stopped);
+
+    // The third event of the burst is dropped silently.
+    emitTyping(annTab, dm.id, true);
+    await settle();
+    expect(receivedTyping(bobTab)).toEqual([started, stopped]);
+
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    emitTyping(annTab, dm.id, true);
+    expect(await bobTab.waitFor('typing:changed', 3)).toEqual(started);
+    await settle();
+    expect(receivedTyping(bobTab)).toEqual([started, stopped, started]);
+    expect(annTab.received('exception')).toEqual([]);
   });
 });

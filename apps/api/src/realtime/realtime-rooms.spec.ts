@@ -127,64 +127,35 @@ describe('RealtimeRooms', () => {
     return { id, data: { userId }, emit: vi.fn() };
   }
 
-  it('personalizes a retried message:new per socket once, excluding the sending socket', async () => {
-    const localSocket = fakeSocket('s-2', 'u-1');
-    const remoteSocket = fakeSocket('s-3', 'u-2');
-    const local = {
-      except: vi.fn(),
-      fetchSockets: vi.fn(() => Promise.resolve([localSocket])),
-    };
-    local.except.mockImplementation(() => local);
-    const all = {
-      socketsJoin: vi.fn(),
-      socketsLeave: vi.fn(),
-      emit: vi.fn(),
-      except: vi.fn(),
-      fetchSockets: vi.fn(() => Promise.resolve([localSocket, remoteSocket])),
-    };
-    all.except.mockImplementation(() => all);
-    const server = {
-      in: vi.fn(() => all),
-      local: { in: vi.fn(() => local) },
-      to: vi.fn(() => all),
-    };
+  it('broadcasts a retried message:new with reaction userIds identically, excluding the sending socket', () => {
+    const { server, all } = fakeServer();
     const rooms = new RealtimeRooms();
     rooms.attach(server as unknown as AppServer);
     const message = {
       id: 'm-1',
       conversationId: 'c-1',
-      reactions: [{ emoji: '👍', count: 1, reactedByMe: true }],
+      reactions: [{ emoji: '👍', userIds: ['u-1', 'u-2'] }],
     };
 
     rooms.emitNewMessage('c-1', message as never, {
       selfUserId: 'u-1',
       excludeSocketId: 's-1',
-      reactionUsersByEmoji: new Map([['👍', new Set(['u-1'])]]),
     });
 
-    await vi.waitFor(() => expect(all.fetchSockets).toHaveBeenCalled());
-    expect(server.local.in).toHaveBeenCalledWith(['chat:c-1', 'user:u-1']);
-    expect(server.in).toHaveBeenCalledWith(['chat:c-1', 'user:u-1']);
-    expect(local.except).toHaveBeenCalledWith('s-1');
+    expect(server.to).toHaveBeenCalledWith(['chat:c-1', 'user:u-1']);
     expect(all.except).toHaveBeenCalledWith('s-1');
-    expect(all.emit).not.toHaveBeenCalled();
-    expect(localSocket.emit).toHaveBeenCalledTimes(1);
-    expect(localSocket.emit).toHaveBeenCalledWith('message:new', {
-      ...message,
-      reactions: [{ emoji: '👍', count: 1, reactedByMe: true }],
-    });
-    expect(remoteSocket.emit).toHaveBeenCalledTimes(1);
-    expect(remoteSocket.emit).toHaveBeenCalledWith('message:new', {
-      ...message,
-      reactions: [{ emoji: '👍', count: 1, reactedByMe: false }],
-    });
+    expect(all.emit).toHaveBeenCalledWith('message:new', message);
   });
 
   it('broadcasts message:updated to the room and the self-chat owner room', () => {
     const { server, all } = fakeServer();
     const rooms = new RealtimeRooms();
     rooms.attach(server as unknown as AppServer);
-    const message = { id: 'm-1', conversationId: 'c-1', reactions: [] };
+    const message = {
+      id: 'm-1',
+      conversationId: 'c-1',
+      reactions: [{ emoji: '👍', userIds: ['u-1'] }],
+    };
 
     rooms.emitUpdatedMessage(message as never, 'u-1');
 
@@ -193,11 +164,79 @@ describe('RealtimeRooms', () => {
     expect(all.emit).toHaveBeenCalledWith('message:updated', message);
   });
 
-  it('personalizes reactedByMe per socket when reactions are present', async () => {
+  it('delivers personalized thread fields to local sockets when the inter-server lookup fails', async () => {
+    const localSocket = fakeSocket('s-local', 'u-1');
+    const local = {
+      except: vi.fn(),
+      fetchSockets: vi.fn(() => Promise.resolve([localSocket])),
+    };
+    local.except.mockImplementation(() => local);
+    const all = {
+      except: vi.fn(),
+      fetchSockets: vi.fn(() => Promise.reject(new Error('redis down'))),
+    };
+    all.except.mockImplementation(() => all);
+    const server = {
+      in: vi.fn(() => all),
+      local: { in: vi.fn(() => local) },
+      to: vi.fn(),
+    };
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+    const message = {
+      id: 'm-1',
+      conversationId: 'c-1',
+      reactions: [{ emoji: '👍', userIds: ['u-1'] }],
+      threadSubscribed: false,
+      threadUnreadCount: 0,
+    };
+    const threadStatesByUser = new Map([
+      ['u-1', { subscribed: true, lastReadSeq: '4', unreadCount: 2 }],
+    ]);
+
+    rooms.emitUpdatedMessage(message as never, undefined, threadStatesByUser);
+    rooms.emitNewMessage('c-1', message as never, {
+      excludeSocketId: 's-sender',
+      threadStatesByUser,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(all.fetchSockets).toHaveBeenCalledTimes(2);
+    expect(localSocket.emit).toHaveBeenCalledWith('message:updated', {
+      ...message,
+      threadSubscribed: true,
+      threadUnreadCount: 2,
+    });
+    expect(localSocket.emit).toHaveBeenCalledWith('message:new', {
+      ...message,
+      threadSubscribed: true,
+      threadUnreadCount: 2,
+    });
+  });
+
+  it('sends thread:state_updated only to the subscriber user room', () => {
+    const { server, all } = fakeServer();
+    const rooms = new RealtimeRooms();
+    rooms.attach(server as unknown as AppServer);
+    const payload = {
+      conversationId: 'c-1',
+      rootMessageId: 'm-1',
+      subscribed: true,
+      lastReadSeq: '4',
+      unreadCount: 2,
+    };
+
+    rooms.emitThreadStateUpdated('u-1', payload);
+
+    expect(server.to).toHaveBeenCalledWith('user:u-1');
+    expect(all.emit).toHaveBeenCalledWith('thread:state_updated', payload);
+  });
+
+  it('personalizes thread fields per socket when a root has subscribers', async () => {
     const sockets = [
       fakeSocket('s-1', 'u-1'),
       fakeSocket('s-2', 'u-2'),
-      fakeSocket('s-3', 'u-1'),
+      fakeSocket('s-3', 'u-3'),
     ];
     const local = {
       except: vi.fn(),
@@ -222,57 +261,52 @@ describe('RealtimeRooms', () => {
     const message = {
       id: 'm-1',
       conversationId: 'c-1',
-      reactions: [
-        { emoji: '👍', count: 1, reactedByMe: false },
-        { emoji: '❤️', count: 2, reactedByMe: true },
-      ],
+      reactions: [],
+      threadSubscribed: false,
+      threadUnreadCount: 0,
     };
+    const threadStatesByUser = new Map([
+      ['u-1', { subscribed: true, lastReadSeq: '4', unreadCount: 2 }],
+      ['u-3', { subscribed: true, lastReadSeq: '4', unreadCount: 0 }],
+    ]);
 
-    rooms.emitUpdatedMessage(
-      message as never,
-      undefined,
-      new Map([
-        ['👍', new Set(['u-1'])],
-        ['❤️', new Set(['u-2'])],
-      ]),
-    );
+    rooms.emitUpdatedMessage(message as never, undefined, threadStatesByUser);
 
     await vi.waitFor(() => expect(all.fetchSockets).toHaveBeenCalled());
     expect(server.local.in).toHaveBeenCalledWith(['chat:c-1']);
     expect(server.in).toHaveBeenCalledWith(['chat:c-1']);
     expect(all.emit).not.toHaveBeenCalled();
-    expect(sockets[0].emit).toHaveBeenCalledTimes(1);
-    expect(sockets[0].emit).toHaveBeenCalledWith('message:updated', {
+    expect(sockets[0].emit).toHaveBeenCalledExactlyOnceWith('message:updated', {
       ...message,
-      reactions: [
-        { emoji: '👍', count: 1, reactedByMe: true },
-        { emoji: '❤️', count: 2, reactedByMe: false },
-      ],
+      threadSubscribed: true,
+      threadUnreadCount: 2,
     });
-    expect(sockets[1].emit).toHaveBeenCalledTimes(1);
-    expect(sockets[1].emit).toHaveBeenCalledWith('message:updated', {
+    expect(sockets[1].emit).toHaveBeenCalledExactlyOnceWith('message:updated', {
       ...message,
-      reactions: [
-        { emoji: '👍', count: 1, reactedByMe: false },
-        { emoji: '❤️', count: 2, reactedByMe: true },
-      ],
+      threadSubscribed: false,
+      threadUnreadCount: 0,
     });
-    expect(sockets[2].emit).toHaveBeenCalledWith(
-      'message:updated',
-      sockets[0].emit.mock.calls[0][1],
-    );
+    expect(sockets[2].emit).toHaveBeenCalledExactlyOnceWith('message:updated', {
+      ...message,
+      threadSubscribed: true,
+      threadUnreadCount: 0,
+    });
   });
 
-  it('delivers personalized events to local sockets when the inter-server lookup fails', async () => {
-    const localSocket = fakeSocket('s-local', 'u-1');
+  it('personalizes thread fields on message:new without the sending socket', async () => {
+    const localSocket = fakeSocket('s-2', 'u-2');
+    const remoteSocket = fakeSocket('s-3', 'u-1');
     const local = {
       except: vi.fn(),
       fetchSockets: vi.fn(() => Promise.resolve([localSocket])),
     };
     local.except.mockImplementation(() => local);
     const all = {
+      socketsJoin: vi.fn(),
+      socketsLeave: vi.fn(),
+      emit: vi.fn(),
       except: vi.fn(),
-      fetchSockets: vi.fn(() => Promise.reject(new Error('redis down'))),
+      fetchSockets: vi.fn(() => Promise.resolve([localSocket, remoteSocket])),
     };
     all.except.mockImplementation(() => all);
     const server = {
@@ -285,25 +319,32 @@ describe('RealtimeRooms', () => {
     const message = {
       id: 'm-1',
       conversationId: 'c-1',
-      reactions: [{ emoji: '👍', count: 1, reactedByMe: false }],
+      reactions: [],
+      threadSubscribed: false,
+      threadUnreadCount: 0,
     };
-    const reactionUsersByEmoji = new Map([['👍', new Set(['u-1'])]]);
+    const threadStatesByUser = new Map([
+      ['u-1', { subscribed: true, lastReadSeq: '4', unreadCount: 1 }],
+    ]);
 
-    rooms.emitUpdatedMessage(message as never, undefined, reactionUsersByEmoji);
     rooms.emitNewMessage('c-1', message as never, {
       excludeSocketId: 's-sender',
-      reactionUsersByEmoji,
+      threadStatesByUser,
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(all.fetchSockets).toHaveBeenCalledTimes(2);
-    expect(localSocket.emit).toHaveBeenCalledWith('message:updated', {
+    await vi.waitFor(() => expect(all.fetchSockets).toHaveBeenCalled());
+    expect(local.except).toHaveBeenCalledWith('s-sender');
+    expect(all.except).toHaveBeenCalledWith('s-sender');
+    expect(all.emit).not.toHaveBeenCalled();
+    expect(localSocket.emit).toHaveBeenCalledExactlyOnceWith('message:new', {
       ...message,
-      reactions: [{ emoji: '👍', count: 1, reactedByMe: true }],
+      threadSubscribed: false,
+      threadUnreadCount: 0,
     });
-    expect(localSocket.emit).toHaveBeenCalledWith('message:new', {
+    expect(remoteSocket.emit).toHaveBeenCalledExactlyOnceWith('message:new', {
       ...message,
-      reactions: [{ emoji: '👍', count: 1, reactedByMe: true }],
+      threadSubscribed: true,
+      threadUnreadCount: 1,
     });
   });
 

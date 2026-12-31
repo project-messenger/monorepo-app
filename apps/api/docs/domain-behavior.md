@@ -95,21 +95,45 @@ deterministic keys for existing projects and inserts the four default statuses f
 `20261221140531_familiar_mikhail_rasputin` adds `tasks.blocked_reason` (with its length CHECK), the `blocked`
 task history field and the board column position index.
 
+A task has its own discussion conversation (KAN-174, [ADR-0036](../../../docs/adr/0036-task-discussion-thread.md)):
+`conversations.kind = 'task'` with nullable `task_id`, unique per task, and composite FK
+`(task_id, project_id) → tasks(id, project_id) ON DELETE CASCADE` (target `tasks_id_project_id_unique`); there is no
+reverse FK, `discussionConversationId` is joined in `task-rows.ts` and carried by `TaskCard`/`Task` and every `task:*`
+event (`task:deleted` stays `{ taskId }`). `CHECK conversations_channel_fields` allows a project with no name or
+visibility for `task`, `conversations_task_fields` requires `task_id` only for `task`. Creating a task inserts the
+discussion (no system message) and `conversation_members` rows for all current project members in the same
+transaction, then joins their sockets to `chat:<discussionId>` after commit. Deleting a task cascades the conversation,
+its messages, pins and notifications and clears its room (`ChannelsService.clearConversationRoom()`); archiving and
+restoring do not change access or writing to the discussion. Task discussions follow project membership like an open
+channel (`accessibilityFilter`) and do not depend on access to the source channel: a task from a closed channel shows
+other project members only `source` with ids, not the closed message or its channel. Project/workspace membership hooks
+sync `conversation_members` and rooms for `task` conversations; `markRead` lazily creates a missing row for `task` as
+for an open channel. Migration `20261230154219_task_discussion_thread` rebuilds `conversation_kind` with `task` (also
+changing `tasks.source_conversation_kind` and recreating its CHECK/FK/default) and backfills a discussion and member
+rows for every existing task. `ChannelsService.backfillTaskDiscussions()` runs at API startup (after `app.init()`,
+before listening, sharing the startup budget with the default-channel backfill) for tasks created and project members
+added by the old API between the migration and the switch: it locks the workspace, creates missing task discussions,
+inserts missing project members into existing task discussions with `last_read_seq` at the discussion's current
+`last_seq`, retries failed or deferred workspaces in the background, and subscribes open sockets of project members
+to the rooms of restored discussions without making `GET` write.
+
 ## Conversations and channels
 
-Conversations (KAN-96, KAN-106, KAN-107, KAN-108, `src/conversations/`, [ADR-0019](../../../docs/adr/0019-direct-messages.md),
-[ADR-0025](../../../docs/adr/0025-project-channels-and-conversation-kinds.md)): one `conversations` table with `kind`
-(`dm`, `channel`, `group`, `self`), `conversation_members`, `messages` (`kind` user/system/integration, nullable
+Conversations (KAN-96, KAN-106, KAN-107, KAN-108, KAN-174, `src/conversations/`,
+[ADR-0019](../../../docs/adr/0019-direct-messages.md),
+[ADR-0025](../../../docs/adr/0025-project-channels-and-conversation-kinds.md),
+[ADR-0036](../../../docs/adr/0036-task-discussion-thread.md)): one `conversations` table with `kind`
+(`dm`, `channel`, `group`, `self`, `task`), `conversation_members`, `messages` (`kind` user/system/integration, nullable
 author for system and integration messages; nullable `saved_from_conversation_id` and `saved_from_message_id` for a
 saved copy, `edited_at` and `deleted_at` for edits and soft deletes). Read or write a
 conversation only after `findAccessibleConversation()` (`conversation-access.ts`): the
 user is still in its workspace and either in `conversation_members` for a dm or group, in the project of an open
-channel, both in the project and in `conversation_members` for a closed channel, or its owner (and in
-`conversation_members`) for a self chat; otherwise answer
+channel or task discussion, both in the project and in `conversation_members` for a closed channel, or its owner (and
+in `conversation_members`) for a self chat; otherwise answer
 `conversationNotFound()` (404 / `not_found`). Direct-message membership rows stay
-after a user leaves; group membership is removed when a user leaves or is removed from their workspace; channel
-membership follows project and workspace membership (`ChannelsService`/`GroupsService` hooks called in the same
-transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
+after a user leaves; group membership is removed when a user leaves or is removed from their workspace; channel and
+task discussion membership follows project and workspace membership (`ChannelsService`/`GroupsService` hooks called in
+the same transaction). Project channels (`ChannelsService`/`ChannelsController`): the default public channel
 «Обсуждения» is created with a project; `ChannelsService.backfillDefaultChannels()` runs at API startup (after
 `app.init()` attaches the WebSocket server, before listening) for projects and members the previous API created after
 the migration, so `GET` stays read-only, and subscribes open sockets of a restored channel's project members. The
@@ -233,7 +257,131 @@ roots; `GET /api/conversations/:id/messages/:messageId/replies` pages one root's
 a message that is not a root user or integration message of the conversation); `message:sync` returns changed
 roots and replies. A `MessagePage.lastChangeSeq` cursor only catches changes after its snapshot — it is not
 confirmation that existing replies were loaded, so read a root's thread via `/replies`. System messages are never
-replies.
+replies. Thread subscriptions, reply notifications and per-thread unread state (KAN-158) are described in the next
+section; replies-quotes (`replyToMessageId`) are independent of `parentId` and described in
+[Message replies and quotes (KAN-168)](#message-replies-and-quotes-kan-168).
+
+## Thread subscriptions and reply notifications (KAN-158)
+
+Manual subscriptions (`MessagesService.subscribeThread` / `unsubscribeThread` / `markThreadRead`,
+[ADR-0031](../../../docs/adr/0031-thread-subscriptions.md)) are stored in `thread_subscriptions`: composite primary key
+`(root_message_id, user_id)`, `conversation_id` kept equal to the root's conversation by the composite FK
+`(conversation_id, root_message_id) → messages(conversation_id, id) ON DELETE CASCADE`, `user_id → users(id) ON DELETE
+CASCADE`, `last_read_seq` bigint non-negative default 0, `subscribed_at` default `now()`, index `(user_id,
+conversation_id)`. A row exists only for a subscriber and is both the subscription and the high-water mark of read
+replies; there is no auto-subscription (the root author, repliers, reacting or mentioned users are not subscribed
+implicitly).
+
+- `PUT /api/conversations/:id/messages/:messageId/thread/subscription` locks the conversation row (`FOR UPDATE`,
+  `withDeadlockRetry()`) and checks the root like `/replies`: a `user` or `integration` root of the same conversation
+  (`parent_id IS NULL`; a deleted root is still allowed, as in `/replies`, and a reply, system or foreign message is
+  404). A new row starts with `last_read_seq = conversations.last_seq`, so old replies are read and a concurrent reply
+  cannot be lost; repeating an existing subscription keeps `last_read_seq` and reports the current unread count.
+  Returns `ThreadState` `{ subscribed, lastReadSeq, unreadCount }`.
+- `DELETE .../thread/subscription` removes the row (repeat is idempotent): later replies create no `thread_reply`
+  notifications, already created notifications remain, and the answer is `{ subscribed: false, lastReadSeq: null,
+  unreadCount: 0 }`.
+- `PATCH .../thread/read` with `{ lastReadSeq }` (`MarkThreadReadRequestSchema`, a `SeqSchema` string) clamps the mark
+  to the conversation's current `last_seq` and never lowers `last_read_seq`; without a subscription nothing is written
+  and the answer is `{ subscribed: false, lastReadSeq: null, unreadCount: 0 }`.
+- All three mutations emit `thread:state_updated` (`{ conversationId, rootMessageId, subscribed, lastReadSeq,
+  unreadCount }`) to the user's `user:<userId>` room only, after commit and on every instance through the Redis adapter;
+  there is no thread room. Reply creation and deletion also emit it to accessible subscribers whose `unreadCount`
+  changed (not to the reply author).
+- `Message.threadSubscribed` and `Message.threadUnreadCount` are viewer-dependent and filled in every `Message`
+  response (history, replies, `message:sync`, send/retry, edit, delete, reactions, pins, etc.). For a root with the
+  viewer's subscription, `threadUnreadCount` counts live `user`/`integration` replies of that root by another user
+  with `seq > last_read_seq`; for replies, system messages and unsubscribed roots it is `false`/`0`. Thread replies
+  never affect the conversation's `unreadCount`, `mentionCount` or `firstUnreadSeq`.
+
+Notifications for replies use the `thread_reply` type: the enum `notification_type` includes `workspace_invitation`,
+`mention`, `reply` and `thread_reply`, the CHECK covers `thread_reply` with `conversation_id`, `message_id` (the
+reply), `actor_id` (its author), and there is a partial unique index `notifications_thread_reply_unique (recipient_id,
+message_id) WHERE type = 'thread_reply'`. When a reply is sent (not on edit or a `clientId` retry), in the same
+transaction every accessible subscriber of the root gets a `thread_reply` notification except the author and anyone
+already getting a `mention` or `reply` for this reply (priority `mention` > `reply` > `thread_reply`, KAN-168). A
+GitHub integration reply has no author (`actor_id = NULL`), so it notifies every accessible subscriber; its
+notifications have `data.author: null`. Integration replies create the same `thread_reply` notifications and
+`thread:state_updated` events as user replies (the webhook transaction carries them out to `RealtimeRooms` after
+commit). `mention` notifications and `notification:changed` carry `rootMessageId` (the reply's `parent_id`, or `null`
+for a root message); a mention in a reply never subscribes anyone and never creates a duplicate `thread_reply`.
+Editing a reply recalculates `mention` notifications; if an edit adds a `mention` for a recipient who already has
+`reply` or `thread_reply` for this message, that lower-priority notification is deleted with `notification:changed`
+(`removed`) and replaced by `mention` (one notification per recipient and message). Removing a `mention` does not
+restore `reply`/`thread_reply`. Soft-deleting a reply always deletes its `mention`, `reply` and `thread_reply`
+notifications by `message_id` and emits `notification:changed` (`removed`) with `rootMessageId`.
+`NotificationChanged` is a discriminated union of `workspace_invitation`, `mention`, `reply` and `thread_reply`;
+`Notification` likewise has `reply` and `thread_reply` variants with `conversationId`, `messageId`, `rootMessageId`
+and `author` (`null` only for `thread_reply` of an integration reply; `reply` always has an author).
+`GET /api/notifications` applies the same `accessibilityFilter` to `mention`, `reply` and `thread_reply`.
+`PATCH /api/notifications/:id/read` checks only that the notification belongs to the caller (a saved id can still be
+marked read after losing access) and returns only `{ id, readAt }`; the root id of the notification's message (for
+`mention`, `reply` and `thread_reply`) is carried by the typed `read` `notification:changed` event, emitted only on
+the first read.
+
+When `message:new` or `message:updated` carries a root with thread subscribers, `RealtimeRooms` personalizes
+`threadSubscribed`/`threadUnreadCount` per socket using the subscribers' states loaded in the transaction; a retried
+`message:send` also passes those states. Without subscribers the plain room broadcast stays. Reactions carry the same
+`userIds` for every recipient and never trigger per-socket delivery.
+
+## Message replies and quotes (KAN-168)
+
+Replies-quotes ([ADR-0035](../../../docs/adr/0035-message-replies.md)) are separate from threads: `messages.reply_to_message_id`
+is a nullable bigint pointing at any live (`deleted_at IS NULL`) `user` or `integration` message of the same
+conversation — a root or a thread reply. A message may be both a thread reply (`parentId`) and a quote
+(`replyToMessageId`), and a quote in the main feed never creates a thread. The composite FK `(conversation_id,
+reply_to_message_id) → messages(conversation_id, id) ON DELETE SET NULL (reply_to_message_id)` (PostgreSQL 15+
+column list keeps `NOT NULL` `conversation_id` intact), CHECK `messages_reply_to_not_self`
+(`reply_to_message_id IS NULL OR reply_to_message_id <> id`) and partial index `messages_reply_to_idx
+(conversation_id, reply_to_message_id) WHERE reply_to_message_id IS NOT NULL` keep it consistent; physical deletion
+clears the link through the FK, soft deletion keeps the row.
+
+`message:send` accepts optional `replyToMessageId` in `SendMessagePayload`. Inside the send transaction, after
+`parentId` validation and before the `read_only` check (like the structural `parentId` check), the target must be a
+live `user` or `integration` message of the same conversation; a deleted, system, missing or foreign target returns
+`invalid_payload` without taking a `seq` or bumping the counter. A retry with the same `clientId` returns the stored
+message with its own `replyToMessageId` and current quote, even if the retry passes different fields. A message in a
+read-only DM with a valid target still answers `read_only`.
+
+`Message` gains `replyToMessageId` and `replyTo` (`ReplyTo`: `{ id, userId, kind, text, deletedAt } | null`,
+`userId` null for integration). The quote is live in every serialization place (history, `/replies`, `message:sync`,
+`message:send` ack and retry, edit/delete/reaction/pin responses, `message:new`, `message:updated`): `text` is the
+target's current text (edits included), and a soft-deleted target is a tombstone with `text: ""` and non-null
+`deletedAt`. `withMessageDetails()` loads target rows for a page in one batched query (`loadReplyTargets`), no query
+when the page has no quotes; a physically deleted target has already been cleared by the FK, so `replyTo` is `null`.
+There is no separate event or fan-out when a target is edited/deleted: the target's usual `message:updated` arrives
+with its new `text`/`deletedAt`, clients may refresh cached quotes with `replyTo.id === message.id`, and fresh loads,
+`/replies`, `message:sync` and retries contain the current quote; the reply's `changeSeq` does not change.
+
+A `reply` notification is created in the send transaction (not on edit or retry) for the target's author when it has
+`userId` (not an integration), is not the sender, still has access to the conversation, and does not already receive a
+`mention` for this message; priority is `mention` > `reply` > `thread_reply`. Its fields are `recipient_id` (target
+author), `conversation_id`, `message_id` (the new reply), `actor_id` (reply author, non-null), CHECK
+`notifications_type_fields` covers the type, and partial unique index `notifications_reply_unique (recipient_id,
+message_id) WHERE type = 'reply'`. `Notification` in `GET /api/notifications` carries `conversationId`, `messageId`
+(the new reply), `rootMessageId` (the reply's thread root or `null` for the main feed) and `author { id, name }` (the
+reply author, never `null` for `reply`). `notification:changed` carries only `conversationId`, `messageId` and
+`rootMessageId` (no `author`): clients take the author from the refreshed `GET /api/notifications` list. Editing a
+message keeps its `reply` notification while the recipient is not mentioned; if the edit
+adds a `mention` for that recipient, `reply`/`thread_reply` is removed (`notification:changed` `removed`) and only
+`mention` remains (one notification per recipient and message, priority `mention` > `reply` > `thread_reply`);
+removing a `mention` does not restore `reply`/`thread_reply`. Soft-deleting the reply always deletes its `mention`,
+`reply` and `thread_reply` notifications and emits `notification:changed` (`removed`) with the same `rootMessageId`.
+
+## Typing indicator in threads (KAN-142, KAN-157)
+
+The typing indicator is ephemeral: `typing:set` is fire-and-forget (no ack) and writes nothing to the database, does
+not move `seq`/`changeSeq` and never appears in `message:sync`. Access is checked in
+`MessagesService.checkTypingAccess` with the same rules as `message:send` (membership and workspace, and a DM with a
+member who left the workspace is read-only). `parentId` is optional: `null` or omitted means the main feed, a root
+message id means that thread; when set, it must be a live root `user`/`integration` message of the same conversation
+(`parent_id IS NULL`, `deleted_at IS NULL`). A reply, system, deleted, foreign or missing message makes the event
+silently ignored, like no access. `typing:changed` is broadcast to `chat:<conversationId>` with the same `parentId` —
+`null` for the main feed or the root id for a thread — and there is no separate thread room (ADR-0011, ADR-0030);
+clients filter by `parentId`. The sender's own socket does not receive it, the sender's other tabs do with the
+sender's `userId`. The server throttles `typing:set` per socket and conversation (2 in a burst, then 1 per 2 s,
+excess events silently dropped before the global guard and access check — see [WebSocket event throttling](#websocket-event-throttling-kan-172));
+the local indicator timeout still lives on the frontend.
 
 ## Message edits and soft deletes
 
@@ -243,7 +391,8 @@ Message mutations (`MessagesService.edit` / `remove`, KAN-148, KAN-153,
 WebSocket. Access is checked first (a missing conversation, an outsider or a non-member gets 404; a read-only DM and
 a closed channel still allow the author to change their own messages). The conversation row is locked `FOR UPDATE`
 and the mutation runs inside `withDeadlockRetry()`, so concurrent edits and deletes get consecutive `changeSeq`
-numbers without gaps; `seq`, `createdAt`, `userId`, `parentId`, `savedFrom` and the thread summary stay, while
+numbers without gaps; `seq`, `createdAt`, `userId`, `parentId`, `replyToMessageId`, `savedFrom` and the thread
+summary stay (editing changes only text and keeps the quoted target), while
 `lastMessageAt` is not changed. Only the author of a live `user` message may edit or delete: another member gets
 `403 message_not_author`; system and integration messages cannot be edited (`409 message_not_editable`) or deleted
 (`409 message_not_deletable`); a deleted message cannot be edited (`409 message_not_editable`). `text` obeys the
@@ -253,27 +402,34 @@ same `MessageTextSchema` rules as sending (trimmed 1–4000 characters including
 and `message:sync` and never expose the old text. Deleting also clears `savedFrom` on saved copies in the same
 transaction (the existing trigger bumps their `changeSeq` and counter) and clears `tasks.sourceConversationId` /
 `sourceMessageId`; deleted messages are excluded from saved-copy sources, task sources, new replies, reactions and
-pins (reaction and pin rows are cleared in the delete transaction); mention rows and mention notifications are
-handled as described below, and unread counters and other later features must exclude and clear deleted messages as
-well (extension points are noted in `MessagesService.edit`/`remove`).
+pins (reaction and pin rows are cleared in the delete transaction); mention rows and
+`mention`/`reply`/`thread_reply` notifications are handled as described below, quotes of a soft-deleted target
+become tombstones in fresh loads, and unread counters and other later features must exclude and clear deleted
+messages as well (extension points are noted in `MessagesService.edit`/`remove`).
 Repeating a delete by the author returns the same tombstone without a counter
 bump and re-emits `message:updated` with the same state (like a repeated send, so a retry can recover a missed
 broadcast; clients ignore an equal `changeSeq`). After commit, `RealtimeRooms.emitUpdatedMessage()` broadcasts
 `message:updated` with the whole current `Message` to `chat:<conversationId>` (and `user:<ownerId>` for self chats),
 so other instances and the author's other tabs receive it; it is not emitted for a refused mutation.
 
-## Message reactions (KAN-151)
+## Message reactions (KAN-151, KAN-170)
 
-Reactions (`MessagesService.addReaction`/`removeReaction`, [ADR-0028](../../../docs/adr/0028-message-reactions.md)) use
-a fixed palette from `@app/shared`: `MESSAGE_REACTION_EMOJIS` (`👍`, `❤️`, `😂`, `🎉`, `👀`, `✅`), mirrored by the
-PostgreSQL enum `message_reaction_emoji`. `message_reactions` stores one row per `(message_id, user_id, emoji)` as
+Reactions (`MessagesService.addReaction`/`removeReaction`,
+[ADR-0028](../../../docs/adr/0028-message-reactions.md), [ADR-0034](../../../docs/adr/0034-message-reaction-user-ids.md))
+use a fixed palette from `@app/shared`: `MESSAGE_REACTION_EMOJIS` (`👍`, `❤️`, `😂`, `🎉`, `👀`, `✅`), mirrored by
+the PostgreSQL enum `message_reaction_emoji`. `message_reactions` stores one row per `(message_id, user_id, emoji)` as
 its primary key, with `conversation_id` kept equal to the message's conversation by the composite FK
 `(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, `user_id → users(id) ON DELETE
-CASCADE`, index `(user_id, conversation_id)`, and `created_at`. `Message.reactions` is a required array of `{ emoji, count, reactedByMe }` without
-repeated emojis, in palette order and only with `count > 0`; `count` is the number of users, `reactedByMe` says
-whether the viewer has this reaction. It is loaded in one batched query per page (`loadReactionRows()`), together
-with history, replies, `message:sync`, send/retry, edit and reaction responses; it is `[]` for `system`,
-`integration` and deleted messages.
+CASCADE`, index `(user_id, conversation_id)`, and `created_at`. `Message.reactions` is a required array of
+`{ emoji, userIds }` without repeated emojis, in palette order and only for emojis with at least one user. Each
+`userIds` list contains unique user ids in deterministic order: by reaction creation time (`created_at`), then by
+`user_id`; it is identical for every viewer, and the client derives the count (`userIds.length`) and whether the
+current user reacted by looking for their id. It is loaded in one batched query per page (`loadReactionRows()`,
+ordered by `created_at` then `user_id`), together with history, replies, `message:sync`, send/retry, edit and
+reaction responses; it is `[]` for `system`, `integration` and deleted messages.
+Leaving a workspace or soft-deleting an account keeps the user row and reaction rows, so the id stays in `userIds`;
+the frontend resolves the name from users it knows or shows a placeholder for an unknown id. Hard deletion of a user
+row cascades and removes their reactions. The palette is fixed in code and `@app/shared`.
 
 The HTTP API adds and removes a reaction with `PUT /api/conversations/:id/messages/:messageId/reactions` and
 `DELETE /api/conversations/:id/messages/:messageId/reactions`, both taking `{ emoji }` and returning the updated
@@ -292,14 +448,13 @@ returned and `message:updated` is emitted again. Editing a message preserves its
 reaction rows in the delete transaction (the tombstone has `reactions: []`).
 
 After commit, `RealtimeRooms.emitUpdatedMessage()` sends `message:updated` to `chat:<conversationId>` (and
-`user:<ownerId>` for self chats). Because `reactedByMe` differs per recipient, when the message has reactions the
-service passes the reactor ids per emoji to `RealtimeRooms`, which first delivers to local sockets through the local
-adapter and then uses `fetchSockets()` through the Redis adapter to find sockets of all instances, skipping already
-delivered local socket ids and emitting to each socket its own `Message` with `reactedByMe` matching
-`socket.data.userId` (cached per user); without reactions it keeps the plain room broadcast. A repeated `message:send`
-with the same `clientId` returns the saved message through `retryAnswer()`, so its `message:new` on retry is
-personalized the same way when the message already has reactions (the sending socket is excluded and gets only the
-ack). `message:sync` and HTTP responses compute `reactedByMe` for the calling user.
+`user:<ownerId>` for self chats). The message, including `reactions` with `userIds`, is the same for every recipient,
+so reactions never trigger per-socket delivery: it is a plain room broadcast like an edit without subscribers (a
+root with thread subscribers still personalizes only `threadSubscribed`/`threadUnreadCount` per socket via
+`fetchSockets()`, KAN-158). A repeated `message:send` with the same `clientId` returns the saved message through
+`retryAnswer()`, and its `message:new` on retry is broadcast with the same reaction `userIds` for everyone (the
+sending socket is excluded and gets only the ack). `message:sync` and HTTP responses return the same `userIds`
+regardless of the caller.
 
 ## Pinned messages (KAN-152)
 
@@ -367,28 +522,39 @@ same UUID is allowed and stays literal text too. A newly added inaccessible toke
 mentions of the previous text — still rejects the edit. Legacy messages with tokens but no stored rows get rows created
 on edit when the user is accessible, by diffing against `message_mentions` rather than the old text.
 
-`notifications` (KAN-79, KAN-154) now has enum `notification_type` values `workspace_invitation` and `mention` (the
-migration rebuilds the enum because Drizzle applies all migrations in one transaction); `invitation_id` is nullable
-and mention rows use `conversation_id`, `message_id`, `actor_id` (message author) with a CHECK
-`notifications_type_fields` enforcing exactly the fields of each type, a composite FK
-`(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, a partial unique index
-`notifications_mention_unique (recipient_id, message_id) WHERE type = 'mention'` for idempotency, and
-`notifications_message_id_idx` for cleanup. Mention notifications are inserted in the same transaction as the new
-message or the edited mention set, only for recipients other than the author; `edit` diffs the old and new mention
-ids (against stored `message_mentions` rows, the source of truth; legacy rows missing for old tokens are inserted on
-edit), deletes mention rows/notifications for gone users and inserts ones for added users; `remove` deletes all
-message mentions and mention notifications; no duplicate notification is created. After commit, recipients get
-`notification:changed` (`kind: created|removed`, `type: mention`, `notificationId`, `conversationId`, `messageId`)
-via `RealtimeRooms.emitNotificationChanged()`; a `removed` event is skipped for a recipient who no longer has access to
-the conversation (their notification is already hidden from `GET`).
+`notifications` (KAN-79, KAN-154, KAN-158, KAN-168) has enum `notification_type` values `workspace_invitation`,
+`mention`, `reply` and `thread_reply` (the migration rebuilds the enum because Drizzle applies all migrations in one
+transaction); `invitation_id` is nullable and `mention`/`reply`/`thread_reply` rows use `conversation_id`,
+`message_id`, `actor_id` (message author) with a CHECK `notifications_type_fields` enforcing exactly the fields of
+each type, a composite FK `(conversation_id, message_id) → messages(conversation_id, id) ON DELETE CASCADE`, partial
+unique indexes `notifications_mention_unique`, `notifications_reply_unique` and
+`notifications_thread_reply_unique` on `(recipient_id, message_id)` per type for idempotency, and
+`notifications_message_id_idx` for cleanup. `mention` and `reply` require `actor_id`; `thread_reply` allows
+`actor_id = NULL` for an integration reply. `reply` creation and priority are described in
+[Message replies and quotes (KAN-168)](#message-replies-and-quotes-kan-168); `thread_reply` creation and cleanup are
+described in the thread subscriptions section above. Mention notifications are inserted in the same transaction as the
+new message or the edited mention set, only for recipients other than the author; `edit` diffs the old and new
+mention ids (against stored `message_mentions` rows, the source of truth; legacy rows missing for old tokens are
+inserted on edit), deletes mention rows/notifications for gone users and inserts ones for added users; `remove`
+deletes all message mentions and `mention`, `reply` and `thread_reply` notifications of the message always by `message_id` (even if the current text
+and `parent_id`/`reply_to_message_id` are empty, e.g. after a physical deletion cleared the quote link); an edit that
+adds `mention` for a recipient with an existing `reply`/`thread_reply` removes the lower-priority notification and
+replaces it with `mention`, while removing a `mention` does not restore them. No duplicate notification is created.
+After commit, recipients get `notification:changed` (`kind: created|removed`, `type:
+mention|reply|thread_reply`, `notificationId`, `conversationId`, `messageId`, and `rootMessageId`: the reply's root or
+`null` for a root message) via `RealtimeRooms.emitNotificationChanged()`; a `removed` event is skipped for a recipient
+who no longer has access to the conversation (their notification is already hidden from `GET`).
 
 `NotificationSchema` is a discriminated union by `type`: `workspace_invitation` carries `data.invitationId` and
-`data.workspace`, `mention` carries `data.conversationId`, `data.messageId` and `data.author { id, name }`;
-`NotificationReadSchema` stays `{ id, readAt }`. `GET /api/notifications` lists invitation notifications for the
-recipient and mention notifications only while `accessibilityFilter(recipientId)` still allows reading that
-conversation (losing access to a closed channel or workspace hides it; the notification itself never grants access).
-`PATCH /api/notifications/:id/read` checks ownership, returns the first read time and emits the type-specific `read`
-event only on the first read (a repeated PATCH returns the original `readAt` without another event); invitation
+`data.workspace`, `mention` carries `data.conversationId`, `data.messageId`, `data.rootMessageId` (nullable) and
+`data.author { id, name }`, `reply` carries the same with a nullable `data.rootMessageId`, `thread_reply` carries the
+same with non-null `data.rootMessageId`; `NotificationReadSchema` stays `{ id, readAt }`. `GET /api/notifications`
+lists invitation notifications for the recipient and `mention`/`reply`/`thread_reply` notifications only while
+`accessibilityFilter(recipientId)` still allows reading that conversation (losing access to a closed channel or
+workspace hides it; the notification itself never grants access). `PATCH /api/notifications/:id/read` checks
+ownership, returns the first read time and emits the type-specific `read` event only on the first read (a repeated
+PATCH returns the original `readAt` without another event); `mention`, `reply` and `thread_reply` read events include
+`rootMessageId` from the message; invitation
 create/cancel/decline/accept/revoke events also carry `type: workspace_invitation` and the notification id. Accept and
 decline always emit `removed` for the user's other tabs; cancel emits it to the verified account with the invitation's
 email, including when the invitation was created before verification and has no notification row. `notificationId` is
@@ -485,3 +651,35 @@ holds the counters for every API instance.
   rate-limit headers (`RATE_LIMIT_EXPOSED_HEADERS`). The general e2e config sets `RATE_LIMIT_ENABLED=false`;
   `test/rate-limit.e2e-spec.ts` turns limiting on by overriding `RATE_LIMIT_SETTINGS` with a unique Redis namespace
   per run/test (never `FLUSHDB`).
+
+## WebSocket event throttling (KAN-172)
+
+`RealtimeGateway` throttles two client events with an in-memory token bucket per socket on each API instance
+([ADR-0033](../../../docs/adr/0033-socket-rate-limit.md); the bucket is `src/realtime/socket-rate-limit.ts`, lazy
+refill in whole milliseconds by monotonic `performance.now()`, no timers or Redis; system clock changes do not
+affect the limits). The state is not shared between instances and is cleared on
+`socket.disconnect` (a reconnect or another tab starts with a full bucket; separate sockets of one user count
+separately). The limit is checked in per-socket Socket.IO middleware installed in `handleConnection` before Nest
+binds the event handlers, so an over-limit event is refused before the global `AuthenticationGuard` reads the
+session and user and before any conversation query. Allowed events still go through that guard and handler as
+before; an invalid payload spends no tokens and goes to the handler, which answers `invalid_payload` or ignores it as
+before. Both handlers check `socket.connected` and whether the gateway is shutting down after waiting for chat
+readiness, so a socket that disconnected while its rooms were being joined returns `unavailable` (`message:send`) or
+stops (`typing:set`) without creating buckets; the middleware also refuses events while the gateway is shutting
+down and for a disconnected socket (Socket.IO still runs it for an EVENT packet after DISCONNECT), so a removed
+bucket is not recreated. Events refused by the middleware are still counted in `websocket_events_total`
+(`rejected`, or `error` for `unavailable`).
+
+- **`message:send`:** per socket, shared by all conversations: capacity 10, then 1 token per 1000 ms. Checked before
+  the global guard, `MessagesService.sendWithKind` and any database read; over the limit the gateway answers
+  `{ ok: false, error: 'rate_limited', retryAfterMs }`
+  without saving or broadcasting. `retryAfterMs` is a positive whole number of milliseconds until the next token.
+  `SendMessageAck` gains `SendMessageError` (`MessageError` codes + `rate_limited`) and the optional `retryAfterMs`
+  field (required by the schema only for `rate_limited`); `message:sync` keeps `MessageError`. Repeating the same
+  `clientId` after `retryAfterMs` goes through the usual idempotency and returns the saved message or saves once.
+- **`typing:set`:** per socket and conversation (main feed and threads share one bucket), capacity 2, then 1 token
+  per 2000 ms. Checked before the global guard and `MessagesService.checkTypingAccess`; over the limit the event is
+  dropped silently (no ack, no `typing:changed`, no database query). A socket keeps at most
+  `MAX_TYPING_BUCKETS_PER_SOCKET` (100)
+  conversation buckets: at the cap, buckets whose credit has fully refilled are evicted first; if all buckets are
+  still active, events for a new conversation are dropped silently, while existing buckets keep their limits.

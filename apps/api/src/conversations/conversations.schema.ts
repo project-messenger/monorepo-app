@@ -4,14 +4,15 @@ import {
   MessageSchema as SocketMessageSchema,
   MessageTextSchema,
   SeqSchema,
+  ThreadStateSchema as SocketThreadStateSchema,
 } from '@app/shared';
 import { z } from 'zod';
 import { idSchema } from '../common/id.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
 
-/** Kinds of conversation (ADR-0019, ADR-0025): direct messages, project channels, groups and self chats. */
+/** Kinds of conversation (ADR-0019, ADR-0025, ADR-0036): direct messages, project channels, groups, self chats and task discussions. */
 export const ConversationKindSchema = z
-  .enum(['dm', 'channel', 'group', 'self'])
+  .enum(['dm', 'channel', 'group', 'self', 'task'])
   .meta({ id: 'ConversationKind' });
 export type ConversationKind = z.infer<typeof ConversationKindSchema>;
 
@@ -322,6 +323,26 @@ export const MessagePageSchema = z
   })
   .meta({ id: 'MessagePage' });
 export type MessagePage = z.infer<typeof MessagePageSchema>;
+
+/**
+ * Marks a subscribed thread read up to `lastReadSeq` (KAN-158). The value is
+ * clamped to the conversation's current `lastSeq` and never decreases the
+ * stored mark; repeating a value is idempotent.
+ */
+export const MarkThreadReadRequestSchema = z
+  .object({
+    lastReadSeq: SeqSchema,
+  })
+  .meta({ id: 'MarkThreadReadRequest' });
+export type MarkThreadReadRequest = z.infer<typeof MarkThreadReadRequestSchema>;
+
+/**
+ * The current user's state of a thread after a subscription mutation
+ * (KAN-158). The same schema as the `thread:state_updated` WebSocket event
+ * payload in `@app/shared` (without the ids).
+ */
+export const ThreadStateSchema = SocketThreadStateSchema;
+export type ThreadState = z.infer<typeof ThreadStateSchema>;
 
 // Path parameter `/conversations/{id}`.
 export const ConversationIdSchema = idSchema;

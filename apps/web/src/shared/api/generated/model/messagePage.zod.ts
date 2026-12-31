@@ -24,7 +24,9 @@ export const messagePageMessagesItemUserIdRegExp = new RegExp(
 export const messagePageMessagesItemMentionsItemUserIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
-export const messagePageMessagesItemReactionsItemCountMax = 9007199254740991;
+export const messagePageMessagesItemReactionsItemUserIdsItemRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
 
 export const messagePageMessagesItemSavedFromOneConversationIdRegExp =
   new RegExp(
@@ -42,6 +44,18 @@ export const messagePageMessagesItemDeletedAtRegExp = new RegExp(
 export const messagePageMessagesItemParentIdRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
 );
+export const messagePageMessagesItemReplyToMessageIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const messagePageMessagesItemReplyToOneIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const messagePageMessagesItemReplyToOneUserIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
+export const messagePageMessagesItemReplyToOneDeletedAtRegExp = new RegExp(
+  "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+);
 export const messagePageMessagesItemReplyCountMin = 0;
 export const messagePageMessagesItemReplyCountMax = 9007199254740991;
 
@@ -51,6 +65,9 @@ export const messagePageMessagesItemLastReplyAtRegExp = new RegExp(
 export const messagePageMessagesItemReplyParticipantIdsItemRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
+export const messagePageMessagesItemThreadUnreadCountMin = 0;
+export const messagePageMessagesItemThreadUnreadCountMax = 9007199254740991;
+
 export const messagePageMessagesItemCreatedAtRegExp = new RegExp(
   "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
 );
@@ -82,11 +99,13 @@ export const MessagePage = zod.object({
       reactions: zod.array(
         zod.object({
           emoji: zod.enum(["👍", "❤️", "😂", "🎉", "👀", "✅"]),
-          count: zod
-            .int()
-            .min(1)
-            .max(messagePageMessagesItemReactionsItemCountMax),
-          reactedByMe: zod.boolean(),
+          userIds: zod
+            .array(
+              zod
+                .uuid()
+                .regex(messagePageMessagesItemReactionsItemUserIdsItemRegExp),
+            )
+            .min(1),
         }),
       ),
       savedFrom: zod.union([
@@ -112,6 +131,26 @@ export const MessagePage = zod.object({
         .string()
         .regex(messagePageMessagesItemParentIdRegExp)
         .nullable(),
+      replyToMessageId: zod
+        .string()
+        .regex(messagePageMessagesItemReplyToMessageIdRegExp)
+        .nullable(),
+      replyTo: zod.union([
+        zod.object({
+          id: zod.string().regex(messagePageMessagesItemReplyToOneIdRegExp),
+          userId: zod
+            .uuid()
+            .regex(messagePageMessagesItemReplyToOneUserIdRegExp)
+            .nullable(),
+          kind: zod.enum(["user", "integration"]),
+          text: zod.string(),
+          deletedAt: zod.iso
+            .datetime({ offset: true })
+            .regex(messagePageMessagesItemReplyToOneDeletedAtRegExp)
+            .nullable(),
+        }),
+        zod.literal(null),
+      ]),
       replyCount: zod
         .int()
         .min(messagePageMessagesItemReplyCountMin)
@@ -123,6 +162,11 @@ export const MessagePage = zod.object({
       replyParticipantIds: zod.array(
         zod.uuid().regex(messagePageMessagesItemReplyParticipantIdsItemRegExp),
       ),
+      threadSubscribed: zod.boolean(),
+      threadUnreadCount: zod
+        .int()
+        .min(messagePageMessagesItemThreadUnreadCountMin)
+        .max(messagePageMessagesItemThreadUnreadCountMax),
       createdAt: zod.iso
         .datetime({ offset: true })
         .regex(messagePageMessagesItemCreatedAtRegExp),

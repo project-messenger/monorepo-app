@@ -1,0 +1,8 @@
+[Unit]
+Description=Collect Messenger Docker state and host traffic for Node Exporter
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/lib/messenger-dev/collect-host.sh
+TimeoutStartSec=25s
