@@ -58,7 +58,7 @@ type RegisterRecovery = {
 };
 
 // Код ошибки из тела ответа бэкенда (`errorCode`), если тело — объект.
-// Тот же разбор, что в features/auth/model/auth-api-errors.ts: внутренности
+// Тот же разбор, что в features/auth/model/errors/auth-api-errors.ts: внутренности
 // фичи не импортируем, хелпер локальный.
 function errorCodeOf(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) return undefined;
@@ -247,7 +247,8 @@ export function useInvitePage(token: string) {
   }
 
   async function onLoginAuthenticated(user: User) {
-    await storeSessionUser(queryClient, user);
+    const stored = await storeSessionUser(queryClient, user);
+    if (!stored) return;
     if (recovery === null) return;
     // В recovery-форме входа email можно изменить и войти другим аккаунтом:
     // сбрасываем recovery. invitedEmail переживает сброс, поэтому экран
@@ -282,7 +283,8 @@ export function useInvitePage(token: string) {
       { token, data },
       {
         onSuccess: async (user) => {
-          await storeSessionUser(queryClient, user);
+          const stored = await storeSessionUser(queryClient, user);
+          if (!stored) return;
           await invalidateFindMine(queryClient);
           const workspaceId = previewQuery.data?.workspaceId;
           if (workspaceId) replace(ROUTES.workspaceMembers(workspaceId));

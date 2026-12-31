@@ -16,6 +16,7 @@ import {
 
 import { recoverSession } from "./session-recovery";
 import { createMessageSyncManager } from "../sync/manager/message-sync-manager";
+import { hasPendingSessionOperation } from "@/features/auth";
 
 const RETRY_DELAY_MS = 3_000;
 const DISCONNECT_TIMEOUT_MS = 3_000;
@@ -101,6 +102,24 @@ function setupRealtimeConnection(
     }
   }
 
+  function scheduleSessionCheck() {
+    if (!isCurrentSession() || retryTimer !== undefined) return;
+
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+
+      if (!isCurrentSession()) return;
+
+      // Не проверяем старый кэш, пока подтверждённый переход сессии не завершён.
+      if (hasPendingSessionOperation(queryClient)) {
+        scheduleSessionCheck();
+        return;
+      }
+
+      void checkSession();
+    }, RETRY_DELAY_MS);
+  }
+
   async function checkSession() {
     const result = await recoverSession(queryClient, userId, signal);
 
@@ -123,15 +142,22 @@ function setupRealtimeConnection(
         break;
 
       case "unavailable":
-        retryTimer = setTimeout(() => {
-          retryTimer = undefined;
-          void checkSession();
-        }, RETRY_DELAY_MS);
+        scheduleSessionCheck();
+        break;
+
+      case "cancelled":
+        socket.disconnect();
+
+        // Отмена старой проверки не означает завершение текущей сессии.
+        if (isCurrentSession()) {
+          scheduleSessionCheck();
+        } else {
+          setStatus("offline");
+        }
         break;
 
       case "expired":
       case "changed":
-      case "cancelled":
         socket.disconnect();
         setStatus("offline");
         break;

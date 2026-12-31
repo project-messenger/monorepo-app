@@ -3,9 +3,9 @@ import { Geist_Mono, Inter } from "next/font/google";
 import { Suspense } from "react";
 import "../styles/globals.css";
 import { cn } from "@/shared/lib/utils";
-import { ThemeProvider } from "next-themes";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
+import { ThemeProvider } from "@/_app/api/theme-provider";
 import { Toaster } from "@/shared/ui/sonner";
 import { AuthProvider } from "@/features/auth";
 import { InviteNotificationListener } from "../api/invite-notification-listener";

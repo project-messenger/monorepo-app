@@ -6,6 +6,8 @@ export const ROUTES = {
   HOME: "/home",
   LOGIN: "/login",
   REGISTER: "/register",
+  FORGOT_PASSWORD: "/forgot-password",
+  RESET_PASSWORD: "/reset-password",
   /** Отдельная страница 403 без привязки к пространству: `/403`. */
   ACCESS_DENIED: "/403",
   /** Экран создания пространства (KAN-61): `/create-workspace`. */

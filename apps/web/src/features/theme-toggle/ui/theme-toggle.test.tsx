@@ -60,4 +60,25 @@ describe("ThemeToggle", () => {
     expect(document.documentElement).not.toHaveClass("dark");
     expect(localStorage.getItem("theme")).toBe("light");
   });
+
+  it("восстанавливает сохранённую тему после повторного монтирования", async () => {
+    localStorage.setItem("theme", "dark");
+    mockSystemTheme(false);
+
+    const firstRender = render(
+      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+        <ThemeToggle />
+      </ThemeProvider>,
+    );
+    await vi.waitFor(() =>
+      expect(document.documentElement).toHaveClass("dark"),
+    );
+    firstRender.unmount();
+    document.documentElement.className = "";
+
+    renderToggle();
+    await vi.waitFor(() =>
+      expect(document.documentElement).toHaveClass("dark"),
+    );
+  });
 });

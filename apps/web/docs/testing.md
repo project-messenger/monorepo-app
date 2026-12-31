@@ -14,8 +14,8 @@
 
 Примеры в проекте, с которых удобно начинать:
 
-- `src/features/auth/model/schemas.test.ts` — тест zod-схемы.
-- `src/features/auth/ui/register-form.test.tsx` — тест формы через RTL.
+- `src/features/auth/model/forms/schemas.test.ts` — тест zod-схемы.
+- `src/features/auth/ui/auth-flow/register-form.test.tsx` — тест формы через RTL.
 - `src/shared/api/use-session.test.tsx` — тест хука запроса с MSW.
 - `src/shared/ui/button.stories.tsx` — story компонента.
 - `e2e/smoke.spec.ts` — e2e-тест.
@@ -58,7 +58,7 @@ vi.mock("next/navigation", () => ({
 }));
 ```
 
-Пример — `src/features/auth/ui/oauth-buttons.test.tsx`.
+Пример — `src/features/auth/ui/oauth/oauth-buttons.test.tsx`.
 
 ## MSW — подмена бэкенда
 
@@ -83,7 +83,7 @@ it("показывает имя пользователя", async () => {
 
 - `server.use(...)` действует до конца теста — после каждого теста обработчики сбрасываются.
 - Обработчики, нужные многим тестам, кладите в `src/shared/api/mocks/handlers.ts`.
-- `@/shared/api/mocks/node` импортируют тесты любого слоя — пример в `src/features/auth/model/use-logout.test.tsx`.
+- `@/shared/api/mocks/node` импортируют тесты любого слоя — пример в `src/features/auth/model/session/use-logout.test.tsx`.
   Это обход публичного API, поэтому в `steiger.config.mjs` правило `fsd/no-public-api-sidestep` выключено только
   для файлов `*.test.*`: в коде приложения такой импорт steiger по-прежнему не пропустит.
 - В проекте MSW версии 3: опция строгого режима называется `onUnhandledFrame` (в старых статьях — `onUnhandledRequest`).

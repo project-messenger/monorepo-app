@@ -1,4 +1,4 @@
-import type { AuthMode } from "../model/types";
+import type { AuthMode } from "../model/forms/types";
 
 /**
  * OAuth-провайдеры, которые поддерживает бэкенд. Чтобы добавить провайдера,

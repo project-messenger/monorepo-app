@@ -10,13 +10,17 @@ import {
   type MessagePage,
   type User,
 } from "@/shared/api";
-import { disposeSocket, useConnectionStore } from "@/shared/realtime";
+import {
+  disposeSocket,
+  getActiveConnection,
+  useConnectionStore,
+} from "@/shared/realtime";
 
 import { RealtimeConnection } from "./realtime-connection";
 
 import type { Message } from "@app/shared";
 import type { InfiniteData } from "@tanstack/react-query";
-import { AuthProvider } from "@/features/auth";
+import { AuthProvider, clearSession, storeSessionUser } from "@/features/auth";
 
 import { getMessageHistoryQueryKey } from "@/entities/conversation";
 
@@ -431,6 +435,44 @@ describe("RealtimeConnection", () => {
     expect(socket.connect).toHaveBeenCalledOnce();
   });
 
+  it("восстанавливает соединение после повторного входа того же пользователя", async () => {
+    vi.useFakeTimers();
+
+    const recovery = Promise.withResolvers<"cancelled">();
+
+    recoverSessionMock.mockReturnValueOnce(recovery.promise);
+    recoverSessionMock.mockResolvedValue("valid");
+
+    const { queryClient } = renderConnection(user);
+
+    emitSocketEvent("connect");
+    emitSocketEvent("disconnect", "io server disconnect");
+
+    expect(recoverSessionMock).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      await storeSessionUser(queryClient, user);
+      recovery.resolve("cancelled");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(useConnectionStore.getState().status).toBe("reconnecting");
+    expect(getActiveConnection()).toBeUndefined();
+    expect(socket.connect).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+
+    expect(recoverSessionMock).toHaveBeenCalledTimes(2);
+    expect(socket.connect).toHaveBeenCalledTimes(2);
+
+    emitSocketEvent("connect");
+
+    expect(useConnectionStore.getState().status).toBe("connected");
+    expect(getActiveConnection()?.isCurrent()).toBe(true);
+  });
+
   it("отменяет проверку сессии при размонтировании", async () => {
     vi.useFakeTimers();
 
@@ -667,5 +709,96 @@ describe("RealtimeConnection", () => {
     emitSocketEvent("message:new", incomingMessage);
 
     expect(queryClient.getQueryData(historyQueryKey)).toEqual(history);
+  });
+
+  it.each(["входе", "выходе"] as const)(
+    "не перепроверяет отменённую сессию при незавершённом %s",
+    async (operation) => {
+      vi.useFakeTimers();
+
+      const recovery = Promise.withResolvers<"cancelled">();
+      const cleanup = Promise.withResolvers<void>();
+
+      recoverSessionMock.mockReturnValueOnce(recovery.promise);
+      recoverSessionMock.mockResolvedValue("valid");
+
+      const { queryClient } = renderConnection(user);
+
+      emitSocketEvent("connect");
+      emitSocketEvent("disconnect", "io server disconnect");
+
+      const cancelQueries = queryClient.cancelQueries.bind(queryClient);
+      const spy = vi
+        .spyOn(queryClient, "cancelQueries")
+        .mockImplementation(async (filters, options) => {
+          if (filters?.predicate) await cleanup.promise;
+          return cancelQueries(filters, options);
+        });
+
+      try {
+        let transition: Promise<boolean> | undefined;
+
+        await act(async () => {
+          transition =
+            operation === "входе"
+              ? storeSessionUser(queryClient, user)
+              : clearSession(queryClient, { explicitLogout: true });
+
+          recovery.resolve("cancelled");
+          await vi.advanceTimersByTimeAsync(3_000);
+        });
+
+        expect(recoverSessionMock).toHaveBeenCalledOnce();
+        expect(socket.connect).toHaveBeenCalledOnce();
+        expect(getActiveConnection()).toBeUndefined();
+        expect(useConnectionStore.getState().status).toBe("reconnecting");
+
+        await act(async () => {
+          cleanup.resolve();
+          await transition;
+        });
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3_000);
+        });
+
+        if (operation === "входе") {
+          expect(recoverSessionMock).toHaveBeenCalledTimes(2);
+          expect(socket.connect).toHaveBeenCalledTimes(2);
+        } else {
+          expect(queryClient.getQueryData(sessionQueryKey)).toBeNull();
+          expect(recoverSessionMock).toHaveBeenCalledOnce();
+          expect(socket.connect).toHaveBeenCalledOnce();
+          expect(useConnectionStore.getState().status).toBe("offline");
+        }
+      } finally {
+        cleanup.resolve();
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it("отменяет повторную проверку после cancelled при размонтировании", async () => {
+    vi.useFakeTimers();
+
+    recoverSessionMock.mockResolvedValueOnce("cancelled");
+
+    const { unmount } = renderConnection(user);
+
+    emitSocketEvent("connect_error", new Error("unauthorized"));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    unmount();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+
+    expect(recoverSessionMock).toHaveBeenCalledOnce();
+    expect(socket.connect).toHaveBeenCalledOnce();
+    expect(useConnectionStore.getState().status).toBe("offline");
   });
 });

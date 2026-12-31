@@ -94,7 +94,7 @@ function VerificationStateContent(props: { resendDelaySeconds?: number }) {
 const meta = {
   title: "Auth/Email verification",
   component: EmailVerificationPreview,
-  parameters: { layout: "fullscreen" },
+  parameters: { layout: "fullscreen", nextjs: { appDirectory: true } },
 } satisfies Meta<typeof EmailVerificationPreview>;
 
 export default meta;

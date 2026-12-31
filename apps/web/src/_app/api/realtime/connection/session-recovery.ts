@@ -6,7 +6,13 @@ import {
   sessionQueryKey,
   type User,
 } from "@/shared/api";
-import { isPrivateQuery } from "@/features/auth";
+import {
+  clearSession,
+  getCachedSessionOwnerId,
+  getSessionVersion,
+  storeSessionUser,
+  supersedePendingSessionClear,
+} from "@/features/auth";
 
 type SessionRecoveryResult =
   "valid" | "expired" | "changed" | "unavailable" | "cancelled";
@@ -17,9 +23,11 @@ async function recoverSession(
   userId: string,
   signal: AbortSignal,
 ): Promise<SessionRecoveryResult> {
+  const startingSessionVersion = getSessionVersion(queryClient);
   function isCurrentSession() {
     return (
       !signal.aborted &&
+      getSessionVersion(queryClient) === startingSessionVersion &&
       queryClient.getQueryData<User | null>(sessionQueryKey)?.id === userId
     );
   }
@@ -49,25 +57,27 @@ async function recoverSession(
   }
 
   if (user?.id === userId) {
+    // Same-user recovery cancels a stale clear/store without invalidating
+    // mutations that belong to this still-current authenticated session.
+    supersedePendingSessionClear(queryClient);
     return "valid";
   }
-
-  await queryClient.cancelQueries({
-    predicate: (query) =>
-      query.queryKey[0] === sessionQueryKey[0] || isPrivateQuery(query),
-  });
-
-  if (!isCurrentSession()) {
-    return "cancelled";
+  if (user) {
+    return (await storeSessionUser(queryClient, user, {
+      expectedSessionVersion: startingSessionVersion,
+      isCurrent: () =>
+        !signal.aborted && getCachedSessionOwnerId(queryClient) === userId,
+    }))
+      ? "changed"
+      : "cancelled";
   }
-
-  queryClient.removeQueries({
-    predicate: isPrivateQuery,
-  });
-
-  queryClient.setQueryData(sessionQueryKey, user);
-
-  return user ? "changed" : "expired";
+  return (await clearSession(queryClient, {
+    expectedSessionVersion: startingSessionVersion,
+    isCurrent: () =>
+      !signal.aborted && getCachedSessionOwnerId(queryClient) === userId,
+  }))
+    ? "expired"
+    : "cancelled";
 }
 
 export { recoverSession };

@@ -82,10 +82,18 @@ function useCreateWorkspaceForm() {
         )
           return;
 
+        // A recovery or a new login can win while cache cleanup is pending.
+        // Only report the 401 if this request still owns the expired session.
+        const cleared = await clearSession(queryClient, {
+          expectedSessionVersion: sessionVersionAtSubmit,
+          isCurrent: () =>
+            queryClient.getQueryData<User | null>(sessionQueryKey)?.id ===
+            userIdAtSubmit,
+        });
+        if (!cleared) return;
+
         toast.error("Войдите в аккаунт, чтобы создать пространство.");
-        // Protected AuthGuard владеет переходом и сохраняет текущие pathname и
-        // query в returnTo; mutation hook только сбрасывает истёкшую сессию.
-        await clearSession(queryClient);
+        // Protected AuthGuard owns navigation and preserves the current returnTo.
         return;
       }
 
