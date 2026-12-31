@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { conversations } from '../conversations/conversations.table.js';
 import type { Database, Transaction } from '../database/database.js';
 import { projects } from '../projects/projects.table.js';
 import { users } from '../users/users.table.js';
@@ -15,6 +16,7 @@ export const taskCardColumns = {
   projectId: tasks.projectId,
   projectKey: projects.key,
   number: tasks.number,
+  discussionConversationId: conversations.id,
   title: tasks.title,
   statusId: tasks.statusId,
   statusName: taskStatuses.name,
@@ -44,6 +46,7 @@ export type TaskCardRow = {
   projectId: string;
   projectKey: string;
   number: number;
+  discussionConversationId: string;
   title: string;
   statusId: string;
   statusName: string;
@@ -84,6 +87,10 @@ export function taskQuery(db: Database | Transaction) {
       )
       .innerJoin(taskAuthor, eq(taskAuthor.id, tasks.authorId))
       .leftJoin(taskAssignee, eq(taskAssignee.id, tasks.assigneeId))
+      .innerJoin(
+        conversations,
+        and(eq(conversations.taskId, tasks.id), eq(conversations.kind, 'task')),
+      )
   );
 }
 
@@ -93,7 +100,8 @@ export function taskCardQuery(db: Database | Transaction) {
     db
       .select(taskCardColumns)
       .from(tasks)
-      // Same joins as taskQuery(): the project key and names come with the cards.
+      // Same joins as taskQuery(): the project key, names and discussion id
+      // come with the cards.
       .innerJoin(projects, eq(projects.id, tasks.projectId))
       .innerJoin(
         taskStatuses,
@@ -104,6 +112,10 @@ export function taskCardQuery(db: Database | Transaction) {
       )
       .innerJoin(taskAuthor, eq(taskAuthor.id, tasks.authorId))
       .leftJoin(taskAssignee, eq(taskAssignee.id, tasks.assigneeId))
+      .innerJoin(
+        conversations,
+        and(eq(conversations.taskId, tasks.id), eq(conversations.kind, 'task')),
+      )
   );
 }
 
@@ -135,6 +147,7 @@ export function toTaskCard(row: TaskCardRow): TaskCard {
     key: `${row.projectKey}-${row.number}`,
     number: row.number,
     projectId: row.projectId,
+    discussionConversationId: row.discussionConversationId,
     title: row.title,
     status: { id: row.statusId, name: row.statusName },
     priority: row.priority,
@@ -166,6 +179,7 @@ export function asTaskCard(task: Task): TaskCard {
     key: task.key,
     number: task.number,
     projectId: task.projectId,
+    discussionConversationId: task.discussionConversationId,
     title: task.title,
     status: task.status,
     priority: task.priority,

@@ -18,6 +18,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
+import { ChannelsService } from '../conversations/channels.service.js';
 import {
   conversationMembers,
   conversations,
@@ -206,6 +207,7 @@ export class TasksService {
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly projectRooms: ProjectRoomsService,
+    private readonly channels: ChannelsService,
   ) {}
 
   async findAll(
@@ -288,7 +290,7 @@ export class TasksService {
     projectId: string,
     body: CreateTaskRequest,
   ): Promise<Task> {
-    const task = await withDeadlockRetry(() =>
+    const { task, memberIds } = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         await findProjectMemberAccess(tx, userId, workspaceId, projectId);
@@ -343,6 +345,34 @@ export class TasksService {
           .returning({ id: tasks.id });
         if (!inserted) throw taskNotFound();
 
+        // Every task has its own discussion conversation (KAN-174, ADR-0036):
+        // one per task, visible to every project member like an open channel.
+        // Its conversation_members rows start with the current project
+        // members; later membership changes are synced by the project and
+        // workspace hooks.
+        const [discussion] = await tx
+          .insert(conversations)
+          .values({
+            workspaceId,
+            kind: 'task',
+            projectId,
+            taskId: inserted.id,
+          })
+          .returning({ id: conversations.id });
+        if (!discussion) throw taskNotFound();
+        const members = await tx
+          .select({ userId: projectMembers.userId })
+          .from(projectMembers)
+          .where(eq(projectMembers.projectId, projectId));
+        if (members.length > 0) {
+          await tx.insert(conversationMembers).values(
+            members.map((member) => ({
+              conversationId: discussion.id,
+              userId: member.userId,
+            })),
+          );
+        }
+
         const checklist = body.checklist ?? [];
         if (checklist.length > 0) {
           await tx.insert(taskChecklistItems).values(
@@ -354,8 +384,16 @@ export class TasksService {
             })),
           );
         }
-        return loadFullTask(tx, projectId, inserted.id);
+        return {
+          task: await loadFullTask(tx, projectId, inserted.id),
+          memberIds: members.map((member) => member.userId),
+        };
       }),
+    );
+    await this.channels.joinProjectChannelRooms(
+      projectId,
+      task.discussionConversationId,
+      memberIds,
     );
     this.projectRooms.emitTaskCreated(projectId, asTaskCard(task));
     return task;
@@ -641,7 +679,7 @@ export class TasksService {
     projectId: string,
     taskId: string,
   ): Promise<void> {
-    await withDeadlockRetry(() =>
+    const discussionConversationId = await withDeadlockRetry(() =>
       this.db.transaction(async (tx) => {
         await lockMembership(tx, userId, workspaceId);
         const { projectRole } = await findProjectMemberAccess(
@@ -659,8 +697,12 @@ export class TasksService {
         await tx
           .delete(tasks)
           .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)));
+        return current.discussionConversationId;
       }),
     );
+    // The task's discussion is deleted by the FK cascade; take its sockets out
+    // of the room before announcing the deletion.
+    this.channels.clearConversationRoom(discussionConversationId);
     this.projectRooms.emitTaskDeleted(projectId, { taskId });
   }
 

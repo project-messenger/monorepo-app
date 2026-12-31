@@ -39,6 +39,10 @@ describe('ApplicationLogger', () => {
       'Deferring channel backfill',
     ],
     [
+      'Deferring task discussion backfill of 2 workspace(s): the 5 s startup budget is exhausted',
+      'Deferring task discussion backfill',
+    ],
+    [
       'Project private-id has no open default channel: the name is taken by a closed channel',
       'Project has no open default channel: the name is taken by a closed channel',
     ],

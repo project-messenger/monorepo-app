@@ -71,6 +71,8 @@ export const TaskCardSchema = z
     key: z.string(),
     number: z.number().int(),
     projectId: z.uuid(),
+    /** The task's discussion conversation (KAN-174); read and write it like any other conversation. */
+    discussionConversationId: z.uuid(),
     title: z.string(),
     status: TaskStatusSchema,
     priority: TaskPrioritySchema,

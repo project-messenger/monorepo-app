@@ -15,6 +15,9 @@ export const taskNumberMax = 9007199254740991;
 export const taskProjectIdRegExp = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
+export const taskDiscussionConversationIdRegExp = new RegExp(
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+);
 export const taskStatusIdRegExpOne = new RegExp(
   "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 );
@@ -57,6 +60,9 @@ export const Task = zod.object({
   key: zod.string(),
   number: zod.int().min(taskNumberMin).max(taskNumberMax),
   projectId: zod.uuid().regex(taskProjectIdRegExp),
+  discussionConversationId: zod
+    .uuid()
+    .regex(taskDiscussionConversationIdRegExp),
   title: zod.string(),
   status: zod.object({
     id: zod.uuid().regex(taskStatusIdRegExpOne),

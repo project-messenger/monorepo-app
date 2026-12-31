@@ -39,13 +39,14 @@ export function emptyReadState(): ConversationReadStateFields {
  * query for the whole list (no N+1). The query itself contains
  * accessibilityFilter(), so counters are returned only while the user still
  * has access to the conversation in the same snapshot (KAN-150, ADR-0019).
- * A member of an open channel without a conversation_members row (the old
- * API added them after the migration; the startup backfill fills the row in)
- * is treated like a new member: everything up to the conversation's current
- * last_seq is read, so old history is not unread and markRead() later
- * persists that mark. Conversations without access (a closed channel card
- * seen by its Project Admin, or after leaving the workspace) are absent from
- * the answer (see emptyReadState()).
+ * A member of an open channel or a task discussion without a
+ * conversation_members row (the old API added them after the migration; the
+ * startup backfill fills channel rows in) is treated like a new member:
+ * everything up to the conversation's current last_seq is read, so old
+ * history is not unread and markRead() later persists that mark.
+ * Conversations without access (a closed channel card seen by its Project
+ * Admin, or after leaving the workspace) are absent from the answer (see
+ * emptyReadState()).
  *
  * The aggregates count only live root user/integration messages newer than
  * the member's mark; a mention row joins at most once per message because

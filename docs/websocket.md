@@ -369,6 +369,7 @@
 | `key` | `string` | да | — | Ключ задачи `<project.key>-<number>`. |
 | `number` | `number` | да | — | Номер задачи в проекте. |
 | `projectId` | `uuid` | да | — | Id проекта. |
+| `discussionConversationId` | `uuid` | да | — | Id переписки обсуждения задачи (KAN-174); читать и писать в неё можно по обычным эндпоинтам и комнате `chat:<conversationId>`. |
 | `title` | `string` | да | — | Заголовок. |
 | `status` | `TaskStatus` | да | — | Статус (колонка) задачи `{ id, name }` на момент события. |
 | `priority` | `TaskPriority` | да | — | Приоритет: `low`, `medium`, `high` или `urgent`. |
@@ -398,6 +399,7 @@
 | `key` | `string` | да | — | Ключ задачи `<project.key>-<number>`. |
 | `number` | `number` | да | — | Номер задачи в проекте. |
 | `projectId` | `uuid` | да | — | Id проекта. |
+| `discussionConversationId` | `uuid` | да | — | Id переписки обсуждения задачи (KAN-174); читать и писать в неё можно по обычным эндпоинтам и комнате `chat:<conversationId>`. |
 | `title` | `string` | да | — | Заголовок. |
 | `status` | `TaskStatus` | да | — | Статус (колонка) задачи `{ id, name }`. |
 | `priority` | `TaskPriority` | да | — | Приоритет: `low`, `medium`, `high` или `urgent`. |
@@ -426,6 +428,7 @@
 | `key` | `string` | да | — | Ключ задачи `<project.key>-<number>`. |
 | `number` | `number` | да | — | Номер задачи в проекте. |
 | `projectId` | `uuid` | да | — | Id проекта. |
+| `discussionConversationId` | `uuid` | да | — | Id переписки обсуждения задачи (KAN-174); читать и писать в неё можно по обычным эндпоинтам и комнате `chat:<conversationId>`. |
 | `title` | `string` | да | — | Заголовок. |
 | `status` | `TaskStatus` | да | — | Статус (колонка) задачи `{ id, name }`. |
 | `priority` | `TaskPriority` | да | — | Приоритет: `low`, `medium`, `high` или `urgent`. |
@@ -454,6 +457,7 @@
 | `key` | `string` | да | — | Ключ задачи `<project.key>-<number>`. |
 | `number` | `number` | да | — | Номер задачи в проекте. |
 | `projectId` | `uuid` | да | — | Id проекта. |
+| `discussionConversationId` | `uuid` | да | — | Id переписки обсуждения задачи (KAN-174); читать и писать в неё можно по обычным эндпоинтам и комнате `chat:<conversationId>`. |
 | `title` | `string` | да | — | Заголовок. |
 | `status` | `TaskStatus` | да | — | Статус (колонка) задачи `{ id, name }`. |
 | `priority` | `TaskPriority` | да | — | Приоритет: `low`, `medium`, `high` или `urgent`. |

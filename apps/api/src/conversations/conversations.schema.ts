@@ -10,9 +10,9 @@ import { z } from 'zod';
 import { idSchema } from '../common/id.schema.js';
 import { userTextSchema } from '../common/user-text.schema.js';
 
-/** Kinds of conversation (ADR-0019, ADR-0025): direct messages, project channels, groups and self chats. */
+/** Kinds of conversation (ADR-0019, ADR-0025, ADR-0036): direct messages, project channels, groups, self chats and task discussions. */
 export const ConversationKindSchema = z
-  .enum(['dm', 'channel', 'group', 'self'])
+  .enum(['dm', 'channel', 'group', 'self', 'task'])
   .meta({ id: 'ConversationKind' });
 export type ConversationKind = z.infer<typeof ConversationKindSchema>;
 
