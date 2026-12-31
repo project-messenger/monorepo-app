@@ -28,14 +28,23 @@
 не увеличены. Это настройка нагрузки тестового раннера, а не изменение поведения компонентов;
 точная внутренняя причина задержек не установлена.
 
-Тест описывает то, **что видит и делает пользователь**, а не внутреннее устройство компонента:
+Тест описывает то, **что видит и делает пользователь**, а не внутреннее устройство компонента.
+При тестировании форм проверяем согласованное поведение согласно
+[регламенту разработки и поведения форм](./forms.md#15-требования-к-тестированию).
+
+Пример проверки целевого поведения формы входа (с использованием `setup` из `login-form.test.tsx`):
 
 ```tsx
-it("показывает ошибку пустого email", async () => {
+it("показывает ошибку пустого email после потери фокуса", async () => {
   const user = userEvent.setup();
-  render(<LoginForm />);
 
-  await user.click(screen.getByRole("button", { name: "Войти" }));
+  setup(<LoginForm onAuthenticated={vi.fn()} onEmailNotVerified={vi.fn()} />);
+
+  expect(screen.getByRole("button", { name: "Войти" })).toBeDisabled();
+  expect(screen.queryByText("Введите email")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("textbox", { name: /Рабочая почта/ }));
+  await user.tab();
 
   expect(await screen.findByText("Введите email")).toBeInTheDocument();
 });
