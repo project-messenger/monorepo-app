@@ -3,13 +3,17 @@ import type { DirectMessageUser, Message, User } from "@/shared/api";
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
 import { getMessageAuthorName } from "../../lib/get-message-author-name";
 import { useDirectMessageComposer } from "../../model/composer/direct-message-composer/use-direct-message-composer";
-import { isConversationAccessError } from "@/entities/conversation";
+import {
+  isConversationAccessError,
+  useTypingUsers,
+} from "@/entities/conversation";
 import { useThreadHistory } from "../../model/queries/use-thread-history";
 import { MessageComposerSection } from "../message-composer/message-composer-section";
 import { MessageItem } from "../messages/message-item/message-item";
 import { MessageHistory } from "../messages/message-list/message-history";
 import { ThreadPanel } from "./thread-panel";
 import { ThreadRepliesSeparator } from "./thread-replies-separator";
+import { TypingIndicator } from "../body/typing-indicator";
 
 type ThreadConversationProps = {
   workspaceId: string;
@@ -60,6 +64,14 @@ function ThreadConversation(props: ThreadConversationProps) {
     threadRoot.id,
   );
 
+  const typingUsers = useTypingUsers({
+    conversationId,
+    parentId: threadRoot.id,
+    enabled: canWrite,
+  });
+
+  const isOtherUserTyping = typingUsers?.includes(otherUser.id) ?? false;
+
   const rootAuthorName =
     threadRoot.kind === "integration"
       ? "Интеграция"
@@ -84,16 +96,20 @@ function ThreadConversation(props: ThreadConversationProps) {
       }
       composer={
         !hasAccessError && (
-          <MessageComposerSection
-            variant="thread"
-            composer={composer}
-            canWrite={canWrite}
-            readOnlyMessage={
-              threadRoot.deletedAt !== null
-                ? "На удалённое сообщение нельзя ответить."
-                : undefined
-            }
-          />
+          <>
+            {isOtherUserTyping && <TypingIndicator name={otherUser.name} />}
+
+            <MessageComposerSection
+              variant="thread"
+              composer={composer}
+              canWrite={canWrite}
+              readOnlyMessage={
+                threadRoot.deletedAt !== null
+                  ? "На удалённое сообщение нельзя ответить."
+                  : undefined
+              }
+            />
+          </>
         )
       }
     />

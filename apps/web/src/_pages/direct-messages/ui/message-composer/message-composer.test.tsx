@@ -188,4 +188,21 @@ describe("MessageComposer", () => {
 
     expect(onSend).not.toHaveBeenCalled();
   });
+
+  it("вызывает обработчик при потере фокуса поля ввода", async () => {
+    const user = userEvent.setup();
+    const onBlur = vi.fn();
+
+    render(<MessageComposer placeholder={PLACEHOLDER} onBlur={onBlur} />);
+
+    await user.click(
+      screen.getByRole("textbox", {
+        name: PLACEHOLDER,
+      }),
+    );
+
+    await user.tab();
+
+    expect(onBlur).toHaveBeenCalledOnce();
+  });
 });

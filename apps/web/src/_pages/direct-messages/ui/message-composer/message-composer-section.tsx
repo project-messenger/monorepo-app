@@ -55,6 +55,7 @@ function MessageComposerSection(props: MessageComposerSectionProps) {
         placeholder={variant === "thread" ? "Ответить в ветке…" : "Сообщение…"}
         value={composer.draft}
         onValueChange={composer.handleDraftChange}
+        onBlur={composer.stopTyping}
         onSend={() => void composer.handleSend()}
         canSend={composer.canSend}
         disabled={!composer.isReady || composer.isSending || !canWrite}

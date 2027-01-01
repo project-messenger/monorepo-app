@@ -8,9 +8,30 @@ import {
   useDirectMessageDraftStore,
 } from "@/entities/conversation";
 import { sessionQueryKey, type User, type MessagePage } from "@/shared/api";
-import { useConnectionStore } from "@/shared/realtime";
+import {
+  disposeSocket,
+  getSocket,
+  registerActiveConnection,
+  useConnectionStore,
+} from "@/shared/realtime";
 
 import { useDirectMessageComposer } from "./use-direct-message-composer";
+
+const socketMock = vi.hoisted(() => ({
+  connected: false,
+  disconnect: vi.fn(),
+  emit: vi.fn(),
+}));
+
+vi.mock("socket.io-client", () => ({
+  io: () => socketMock,
+}));
+
+function activateConnection() {
+  socketMock.connected = true;
+
+  registerActiveConnection(getSocket(), () => true);
+}
 
 vi.mock("@/entities/conversation", async (importOriginal) => {
   const actual =
@@ -126,12 +147,15 @@ describe("useDirectMessageComposer — отправка сообщений", () 
     useConnectionStore.getState().setStatus("connected");
 
     sendMessageMock.mockReset();
+    socketMock.emit.mockClear();
 
     vi.spyOn(crypto, "randomUUID").mockReturnValue(CLIENT_ID);
   });
 
   afterEach(() => {
     cleanup();
+    disposeSocket();
+    socketMock.connected = false;
     queryClient.clear();
     resetStore();
     useConnectionStore.getState().setStatus("offline");
@@ -372,5 +396,120 @@ describe("useDirectMessageComposer — отправка сообщений", () 
     expect(reopened.result.current.draft).toBe("");
     expect(reopened.result.current.pendingMessage).toBeUndefined();
     expect(reopened.result.current.isSending).toBe(false);
+  });
+
+  it("не запускает индикатор при восстановлении черновика", () => {
+    activateConnection();
+
+    const { result } = renderComposer();
+
+    expect(result.current.draft).toBe(draft);
+    expect(socketMock.emit).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.handleDraftChange("Изменённый текст");
+    });
+
+    expect(socketMock.emit).toHaveBeenLastCalledWith("typing:set", {
+      conversationId: CONVERSATION_ID,
+      parentId: null,
+      isTyping: true,
+    });
+
+    expect(result.current.draft).toBe("Изменённый текст");
+  });
+
+  it("завершает набор до получения ack отправленного сообщения", async () => {
+    activateConnection();
+
+    const response = Promise.withResolvers<SendMessageResult>();
+
+    sendMessageMock.mockReturnValueOnce(response.promise);
+
+    const { result } = renderComposer();
+
+    act(() => {
+      result.current.handleDraftChange("Новое сообщение");
+    });
+
+    let sending = Promise.resolve();
+
+    act(() => {
+      sending = result.current.handleSend();
+    });
+
+    expect(result.current.isSending).toBe(true);
+
+    expect(socketMock.emit).toHaveBeenLastCalledWith("typing:set", {
+      conversationId: CONVERSATION_ID,
+      parentId: null,
+      isTyping: false,
+    });
+
+    await act(async () => {
+      response.resolve(sentResult);
+      await sending;
+    });
+  });
+
+  it("передаёт parentId при наборе текста в ветке", () => {
+    activateConnection();
+
+    const { result } = renderComposer(true, "123");
+
+    act(() => {
+      result.current.handleDraftChange("Ответ в ветке");
+    });
+
+    expect(socketMock.emit).toHaveBeenLastCalledWith("typing:set", {
+      conversationId: CONVERSATION_ID,
+      parentId: "123",
+      isTyping: true,
+    });
+  });
+
+  it("не отправляет события набора в read-only переписке", () => {
+    activateConnection();
+
+    const { result } = renderComposer(false);
+
+    act(() => {
+      result.current.handleDraftChange("Сообщение");
+    });
+
+    expect(socketMock.emit).not.toHaveBeenCalled();
+  });
+
+  it("завершает набор при повторной отправке сообщения", async () => {
+    activateConnection();
+
+    const state = useDirectMessageDraftStore.getState();
+
+    state.startSend(USER_ID, payload);
+
+    useDirectMessageDraftStore.getState().finishSend(USER_ID, payload, {
+      status: "retry",
+      reason: "ack_failed",
+    });
+
+    sendMessageMock.mockResolvedValueOnce(sentResult);
+
+    const { result } = renderComposer();
+
+    act(() => {
+      result.current.handleDraftChange("Другой текст");
+    });
+
+    expect(result.current.canRetry).toBe(true);
+
+    await act(async () => {
+      await result.current.handleRetry();
+    });
+
+    expect(socketMock.emit).toHaveBeenLastCalledWith("typing:set", {
+      conversationId: CONVERSATION_ID,
+      parentId: null,
+      isTyping: false,
+    });
   });
 });

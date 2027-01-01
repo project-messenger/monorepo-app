@@ -23,8 +23,6 @@ type SidebarFooterProps = {
   workspaceId?: string;
   /** Имя пользователя для карточки внизу сайдбара. */
   userName?: string;
-  /** Название второго пространства для строки «Ещё пространство». */
-  otherWorkspaceName?: string;
 };
 
 const FOOTER_MUTED_CLASS_NAME = "text-sidebar-muted-foreground";
@@ -95,18 +93,6 @@ function FooterMutedText(props: {
   );
 }
 
-function OtherWorkspaceHint(props: { workspaceName: string }) {
-  return (
-    <Typography
-      as="p"
-      variant="body-small"
-      className={`px-2 ${FOOTER_MUTED_CLASS_NAME}`}
-    >
-      Ещё пространство: {props.workspaceName}
-    </Typography>
-  );
-}
-
 function UserMenuTrigger(props: { userName?: string }) {
   return (
     <DropdownMenuTrigger
@@ -128,11 +114,10 @@ function UserMenuTrigger(props: { userName?: string }) {
 }
 
 /**
- * Футер сайдбара: переходы по пространству, подсказка о втором пространстве
- * и карточка пользователя с выходом.
+ * Футер сайдбара: переходы по пространству и карточка пользователя с выходом.
  */
 function SidebarFooter(props: SidebarFooterProps) {
-  const { workspaceId, userName, otherWorkspaceName } = props;
+  const { workspaceId, userName } = props;
   const { membersHref, isMembersCurrent, handleLogout } =
     useSidebarFooter(workspaceId);
 
@@ -160,9 +145,6 @@ function SidebarFooter(props: SidebarFooterProps) {
         >
           Личные настройки
         </Button>
-      )}
-      {otherWorkspaceName && (
-        <OtherWorkspaceHint workspaceName={otherWorkspaceName} />
       )}
       <DropdownMenu>
         <UserMenuTrigger userName={userName} />

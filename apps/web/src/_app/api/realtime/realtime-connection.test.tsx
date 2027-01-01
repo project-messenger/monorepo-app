@@ -18,11 +18,13 @@ import {
 
 import { RealtimeConnection } from "./realtime-connection";
 
-import type { Message } from "@app/shared";
+import type { Message, TypingChangedPayload } from "@app/shared";
 import type { InfiniteData } from "@tanstack/react-query";
 import { AuthProvider, clearSession, storeSessionUser } from "@/features/auth";
-
-import { getMessageHistoryQueryKey } from "@/entities/conversation";
+import {
+  getMessageHistoryQueryKey,
+  useTypingStore,
+} from "@/entities/conversation";
 
 const socket = vi.hoisted(() => ({
   active: false,
@@ -116,7 +118,8 @@ function emitSocketEvent(
     | "connect_error"
     | "exception"
     | "message:new"
-    | "message:updated",
+    | "message:updated"
+    | "typing:changed",
   ...args: unknown[]
 ) {
   const handler = socket.on.mock.calls.find(
@@ -800,5 +803,49 @@ describe("RealtimeConnection", () => {
     expect(recoverSessionMock).toHaveBeenCalledOnce();
     expect(socket.connect).toHaveBeenCalledOnce();
     expect(useConnectionStore.getState().status).toBe("offline");
+  });
+
+  it("сбрасывает индикатор автора нового сообщения только в соответствующей области", () => {
+    renderConnection(user);
+
+    emitSocketEvent("connect");
+
+    const unregisterMain = useTypingStore
+      .getState()
+      .registerScope(conversationId);
+
+    const unregisterThread = useTypingStore
+      .getState()
+      .registerScope(conversationId, "101");
+
+    const typingPayload: TypingChangedPayload = {
+      conversationId,
+      parentId: null,
+      userId: "6f1c1c3e-0000-4000-8000-000000000002",
+      isTyping: true,
+    };
+
+    try {
+      emitSocketEvent("typing:changed", typingPayload);
+
+      emitSocketEvent("typing:changed", {
+        ...typingPayload,
+        parentId: "101",
+      });
+
+      expect(useTypingStore.getState().typingUsersByScope).toEqual({
+        [conversationId]: [typingPayload.userId],
+        [`${conversationId}:101`]: [typingPayload.userId],
+      });
+
+      emitSocketEvent("message:new", incomingMessage);
+
+      expect(useTypingStore.getState().typingUsersByScope).toEqual({
+        [`${conversationId}:101`]: [typingPayload.userId],
+      });
+    } finally {
+      unregisterMain();
+      unregisterThread();
+    }
   });
 });

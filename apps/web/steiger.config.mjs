@@ -25,7 +25,7 @@ export default defineConfig([
     // Открытие личной переписки — самостоятельное пользовательское действие.
     files: ["./src/features/open-direct-message/**"],
     rules: {
-      "fsd/insignificant-slice": "off",
+      "fsd/insignificant-slice": "warn",
     },
   },
   {

@@ -5,11 +5,15 @@ import { Typography } from "@/shared/ui/typography";
 
 import { buildMessageListEntries } from "../../lib/build-message-list-entries";
 import { useDirectMessageComposer } from "../../model/composer/direct-message-composer/use-direct-message-composer";
-import { isConversationAccessError } from "@/entities/conversation";
 import type { useMessageHistory } from "../../model/queries/use-message-history";
 import { DirectMessageQueryError } from "../errors/direct-message-query-error";
 import { MessageComposerSection } from "../message-composer/message-composer-section";
 import { MessageHistory } from "../messages/message-list/message-history";
+import {
+  isConversationAccessError,
+  useTypingUsers,
+} from "@/entities/conversation";
+import { TypingIndicator } from "./typing-indicator";
 
 type DirectMessagePanelProps = {
   conversationId: string;
@@ -32,13 +36,22 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
   } = props;
 
   const currentUser = sessionQuery.data;
+  const hasAccessError = isConversationAccessError(historyQuery.error);
+  const canWrite = otherUser.isMember && !hasAccessError;
 
   const composer = useDirectMessageComposer(
     currentUser?.id,
     conversationId,
-    otherUser.isMember,
+    canWrite,
     historyQuery.data?.pages,
   );
+
+  const typingUsers = useTypingUsers({
+    conversationId,
+    enabled: !!currentUser && canWrite,
+  });
+
+  const isOtherUserTyping = typingUsers?.includes(otherUser.id) ?? false;
 
   const entries =
     currentUser && historyQuery.data
@@ -53,8 +66,6 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
           },
         )
       : [];
-
-  const hasAccessError = isConversationAccessError(historyQuery.error);
 
   let sessionStatus: ReactNode = null;
 
@@ -91,11 +102,9 @@ function DirectMessagePanel(props: DirectMessagePanelProps) {
         <MessageHistory entries={entries} historyQuery={historyQuery} />
       )}
 
+      {isOtherUserTyping && <TypingIndicator name={otherUser.name} />}
       {currentUser && !hasAccessError && (
-        <MessageComposerSection
-          composer={composer}
-          canWrite={otherUser.isMember}
-        />
+        <MessageComposerSection composer={composer} canWrite={canWrite} />
       )}
     </div>
   );

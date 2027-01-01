@@ -20,6 +20,7 @@ type DirectMessageBodyPreviewProps = {
   initialThreadOpen?: boolean;
   theme?: "light" | "dark";
   readOnly?: boolean;
+  typingIn?: "none" | "direct" | "thread" | "both";
 };
 
 function DirectMessageBodyPreview(props: DirectMessageBodyPreviewProps) {
@@ -27,7 +28,14 @@ function DirectMessageBodyPreview(props: DirectMessageBodyPreviewProps) {
     initialThreadOpen = false,
     theme = "light",
     readOnly = false,
+    typingIn = "none",
   } = props;
+
+  const showDirectTyping =
+    !readOnly && (typingIn === "direct" || typingIn === "both");
+
+  const showThreadTyping =
+    !readOnly && (typingIn === "thread" || typingIn === "both");
 
   const [openThreadId, setOpenThreadId] = useState<string | null>(
     initialThreadOpen ? "message-3" : null,
@@ -104,7 +112,12 @@ function DirectMessageBodyPreview(props: DirectMessageBodyPreviewProps) {
                   }
                 />
               }
-              composer={renderComposer("thread")}
+              composer={
+                <>
+                  {showThreadTyping && <TypingIndicator name="Максим Волков" />}
+                  {renderComposer("thread")}
+                </>
+              }
               onClose={() => setOpenThreadId(null)}
             />
           ) : undefined
@@ -113,7 +126,7 @@ function DirectMessageBodyPreview(props: DirectMessageBodyPreviewProps) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 rounded-sm bg-surface p-6 text-surface-foreground">
           <MessageList entries={entries} startAtBottom />
 
-          {!readOnly && <TypingIndicator name="Максим Волков" />}
+          {showDirectTyping && <TypingIndicator name="Максим Волков" />}
 
           {renderComposer("direct")}
         </div>
@@ -131,6 +144,10 @@ const meta = {
   argTypes: {
     initialThreadOpen: {
       control: false,
+    },
+    typingIn: {
+      control: "radio",
+      options: ["none", "direct", "thread", "both"],
     },
     theme: {
       control: "radio",
@@ -155,5 +172,25 @@ export const ReadOnly: Story = {
   args: {
     initialThreadOpen: true,
     readOnly: true,
+  },
+};
+
+export const TypingInDirectMessage: Story = {
+  args: {
+    typingIn: "direct",
+  },
+};
+
+export const TypingInThread: Story = {
+  args: {
+    initialThreadOpen: true,
+    typingIn: "thread",
+  },
+};
+
+export const TypingInBoth: Story = {
+  args: {
+    initialThreadOpen: true,
+    typingIn: "both",
   },
 };

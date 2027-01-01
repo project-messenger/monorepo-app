@@ -32,6 +32,7 @@ type MessageComposerProps = {
   disabled?: boolean;
   isSending?: boolean;
   validationError?: string;
+  onBlur?: () => void;
 };
 
 /** Поле ввода и отправки сообщения. */
@@ -46,6 +47,7 @@ function MessageComposer(props: MessageComposerProps) {
     disabled = false,
     isSending = false,
     validationError,
+    onBlur,
   } = props;
 
   const errorId = useId();
@@ -85,6 +87,7 @@ function MessageComposer(props: MessageComposerProps) {
           aria-label={placeholder}
           value={value}
           onChange={(event) => onValueChange?.(event.target.value)}
+          onBlur={onBlur}
           onKeyDown={handleKeyDown}
           disabled={disabled}
           aria-invalid={!!validationError}

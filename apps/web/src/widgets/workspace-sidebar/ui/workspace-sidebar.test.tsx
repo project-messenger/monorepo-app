@@ -343,23 +343,6 @@ describe("WorkspaceSidebar", () => {
     expect(logoLink).toHaveAttribute("href", ROUTES.LANDING);
   });
 
-  it("показывает название пространства и переключается на другое", async () => {
-    const user = userEvent.setup();
-    mockApi();
-    renderSidebar();
-
-    const trigger = await screen.findByRole("button", { name: /Orbital/ });
-    await user.click(trigger);
-
-    expect(
-      await screen.findByRole("menuitem", { name: /Studio/ }),
-    ).toBeVisible();
-
-    await user.click(screen.getByRole("menuitem", { name: /Studio/ }));
-
-    expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(studioId));
-  });
-
   it("ведёт на создание пространства из меню", async () => {
     const user = userEvent.setup();
     mockApi();
@@ -1379,5 +1362,25 @@ describe("WorkspaceSidebar", () => {
     expect(push).toHaveBeenCalledWith(
       ROUTES.workspaceDirectMessage(orbitalId, directMessages[0].id),
     );
+  });
+
+  it("показывает название пространства и переключается на другое", async () => {
+    const user = userEvent.setup();
+    mockApi();
+    renderSidebar();
+
+    const trigger = await screen.findByRole("button", { name: /Orbital/ });
+
+    expect(screen.queryByText(/Ещё пространство:/)).not.toBeInTheDocument();
+
+    await user.click(trigger);
+
+    expect(
+      await screen.findByRole("menuitem", { name: /Studio/ }),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("menuitem", { name: /Studio/ }));
+
+    expect(push).toHaveBeenCalledWith(ROUTES.workspaceMembers(studioId));
   });
 });
