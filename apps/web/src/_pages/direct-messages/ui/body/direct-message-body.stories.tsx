@@ -143,6 +143,9 @@ const meta = {
   },
   argTypes: {
     initialThreadOpen: {
+      control: false,
+    },
+    typingIn: {
       control: "radio",
       options: ["none", "direct", "thread", "both"],
     },

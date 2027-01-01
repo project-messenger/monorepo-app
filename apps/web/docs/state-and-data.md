@@ -514,7 +514,7 @@ export const useThreadStore = create<ThreadStore>()((set) => ({
 - Zustand содержит только клиентское состояние. История сообщений
   и списки переписок по-прежнему хранятся в TanStack Query.
 
-  ### Индикаторы набора текста
+### Индикаторы набора текста
 
 Состояние индикаторов хранится в отдельном временном Zustand-store
 (`src/entities/conversation/model/typing/typing-store.ts`).
