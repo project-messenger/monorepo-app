@@ -1,16 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { useDirectMessageDraftStore } from "@/entities/conversation";
 import type { DirectMessage, MessagePage } from "@/shared/api";
 import { server } from "@/shared/api/mocks/node";
 import { API_URL } from "@/shared/config";
 
 import { DirectMessageContent } from "./direct-message-content";
+import type { TypingChangedPayload } from "@app/shared";
+import {
+  useDirectMessageDraftStore,
+  useTypingStore,
+} from "@/entities/conversation";
 
 const workspaceId = "6f1c1c3e-0000-4000-8000-000000000001";
 const conversationId = "6f1c1c3e-0000-4000-8000-000000000002";
@@ -130,8 +141,22 @@ function renderContent(id = conversationId) {
   );
 }
 
+function changeTyping(overrides: Partial<TypingChangedPayload> = {}) {
+  act(() => {
+    useTypingStore.getState().applyTypingEvent({
+      conversationId,
+      parentId: null,
+      userId: conversation.otherUser.id,
+      isTyping: true,
+      ...overrides,
+    });
+  });
+}
+
 describe("DirectMessageContent", () => {
   afterEach(() => {
+    cleanup();
+    useTypingStore.getState().clearAll();
     useDirectMessageDraftStore.setState({
       userId: null,
       drafts: {},
@@ -629,5 +654,153 @@ describe("DirectMessageContent", () => {
     ).toBeDisabled();
 
     expect(screen.getByRole("textbox", { name: "Сообщение…" })).toBeEnabled();
+  });
+
+  it("отображает и скрывает индикатор набора в основной переписке", async () => {
+    mockApi();
+
+    renderContent();
+
+    await screen.findByRole("textbox", {
+      name: "Сообщение…",
+    });
+
+    expect(screen.queryByText("Елена печатает…")).not.toBeInTheDocument();
+
+    changeTyping();
+
+    expect(screen.getByText("Елена печатает…")).toBeVisible();
+
+    changeTyping({ isTyping: false });
+
+    expect(screen.queryByText("Елена печатает…")).not.toBeInTheDocument();
+  });
+
+  it("не отображает индикаторы других переписок и закрытых веток", async () => {
+    mockApi();
+
+    renderContent();
+
+    await screen.findByRole("textbox", {
+      name: "Сообщение…",
+    });
+
+    changeTyping({
+      conversationId: secondConversationId,
+    });
+
+    changeTyping({
+      parentId: "101",
+    });
+
+    expect(screen.queryByText("Елена печатает…")).not.toBeInTheDocument();
+  });
+
+  it("не отображает индикатор в read-only переписке", async () => {
+    mockApi([
+      {
+        ...conversation,
+        otherUser: {
+          ...conversation.otherUser,
+          isMember: false,
+        },
+      },
+    ]);
+
+    renderContent();
+
+    await screen.findByRole("textbox", {
+      name: "Сообщение…",
+    });
+
+    changeTyping();
+
+    expect(screen.queryByText("Елена печатает…")).not.toBeInTheDocument();
+  });
+
+  it("отображает независимые индикаторы основной переписки и ветки", async () => {
+    mockApi();
+
+    const root = {
+      ...createPage(conversationId, "Исходное сообщение").messages[0],
+      id: "101",
+      replyCount: 1,
+    };
+
+    server.use(
+      http.get(`${API_URL}/api/conversations/${conversationId}/messages`, () =>
+        HttpResponse.json({
+          messages: [root],
+          hasMore: false,
+          lastChangeSeq: "1",
+        }),
+      ),
+      http.get(
+        `${API_URL}/api/conversations/${conversationId}/messages/101/replies`,
+        () => HttpResponse.json(emptyPage),
+      ),
+    );
+
+    const user = userEvent.setup();
+
+    renderContent();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Открыть ветку",
+      }),
+    );
+
+    const thread = screen.getByRole("region", {
+      name: "Ветка обсуждения",
+    });
+
+    await within(thread).findByRole("textbox", {
+      name: "Ответить в ветке…",
+    });
+
+    changeTyping();
+
+    expect(screen.getByText("Елена печатает…")).toBeVisible();
+
+    expect(
+      within(thread).queryByText("Елена печатает…"),
+    ).not.toBeInTheDocument();
+
+    changeTyping({
+      parentId: root.id,
+    });
+
+    expect(within(thread).getByText("Елена печатает…")).toBeVisible();
+
+    expect(screen.getAllByText("Елена печатает…")).toHaveLength(2);
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Закрыть ветку обсуждения",
+      }),
+    );
+
+    expect(screen.getAllByText("Елена печатает…")).toHaveLength(1);
+
+    expect(
+      useTypingStore.getState().typingUsersByScope[
+        `${conversationId}:${root.id}`
+      ],
+    ).toBeUndefined();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Открыть ветку",
+      }),
+    );
+
+    const reopenedThread = screen.getByRole("region", {
+      name: "Ветка обсуждения",
+    });
+
+    expect(
+      within(reopenedThread).queryByText("Елена печатает…"),
+    ).not.toBeInTheDocument();
   });
 });

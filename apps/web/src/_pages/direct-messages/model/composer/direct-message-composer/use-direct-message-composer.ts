@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import {
   refreshDirectMessagesLists,
   sendMessage,
+  useTyping,
   type SendMessageResult,
   useDirectMessageDraftStore,
 } from "@/entities/conversation";
@@ -36,12 +37,19 @@ function useDirectMessageComposer(
     pendingMessage,
     sendState,
     validationError,
-    handleDraftChange,
+    handleDraftChange: updateDraft,
   } = useMessageDraft({
     userId,
     conversationId,
     canWrite,
     parentId,
+  });
+
+  const { handleTypingInput, stopTyping } = useTyping({
+    userId,
+    conversationId,
+    parentId,
+    enabled: isReady && canWrite && !isSending,
   });
 
   const hasLoadedHistory = (historyPages?.length ?? 0) > 0;
@@ -72,6 +80,11 @@ function useDirectMessageComposer(
       historyPages.flatMap((page) => page.messages),
     );
   }, [historyPages, pendingMessage, queryClient, userId]);
+
+  function handleDraftChange(text: string) {
+    updateDraft(text);
+    handleTypingInput(text);
+  }
 
   function isConnectionAvailable(ownerId: string) {
     return (
@@ -142,6 +155,7 @@ function useDirectMessageComposer(
     if (!state.startSend(userId, payload)) {
       return;
     }
+    stopTyping();
     await sendPayload(userId, payload);
   }
 
@@ -157,7 +171,7 @@ function useDirectMessageComposer(
     if (!payload) {
       return;
     }
-
+    stopTyping();
     await sendPayload(userId, payload);
   }
 
@@ -186,6 +200,7 @@ function useDirectMessageComposer(
     pendingMessage,
     validationError,
     handleDraftChange,
+    stopTyping,
     handleSend,
     handleRetry,
     handleDiscard,

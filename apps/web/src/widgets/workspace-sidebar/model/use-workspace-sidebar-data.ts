@@ -10,7 +10,6 @@ type UseWorkspaceSidebarDataResult = {
   isError: boolean;
   errorMessage?: string;
   currentWorkspace?: Workspace;
-  otherWorkspaceName?: string;
   refetch: () => Promise<void>;
 };
 
@@ -34,9 +33,6 @@ function useWorkspaceSidebarData(
   const currentWorkspace = workspaces.find(
     (workspace) => workspace.id === workspaceId,
   );
-  const otherWorkspace = workspaces.find(
-    (workspace) => workspace.id !== workspaceId,
-  );
 
   return {
     hasSession: !!session.data,
@@ -47,7 +43,6 @@ function useWorkspaceSidebarData(
     isError: session.isError || workspacesQuery.isError,
     errorMessage: session.isError ? "Не удалось проверить сессию." : undefined,
     currentWorkspace,
-    otherWorkspaceName: otherWorkspace?.name,
     refetch: async () => {
       if (session.isError) {
         await session.refetch();

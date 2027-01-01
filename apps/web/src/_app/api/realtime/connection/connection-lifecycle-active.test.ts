@@ -6,6 +6,8 @@ import { getActiveConnection } from "@/shared/realtime";
 
 import { setupRealtimeConnection } from "./connection-lifecycle";
 import { recoverSession } from "./session-recovery";
+import { useTypingStore } from "@/entities/conversation";
+import { TypingChangedPayload } from "@app/shared";
 
 const socketMock = vi.hoisted(() => ({
   active: false,
@@ -39,7 +41,7 @@ const otherUser: User = {
 };
 
 function emitSocketEvent(
-  event: "connect" | "disconnect" | "exception",
+  event: "connect" | "disconnect" | "exception" | "typing:changed",
   ...args: unknown[]
 ) {
   const handler = socketMock.on.mock.calls.find(
@@ -187,5 +189,111 @@ describe("Жизненный цикл активного WebSocket-соедин�
 
     expect(getActiveConnection()).toBeUndefined();
     expect(connection?.isCurrent()).toBe(false);
+  });
+
+  describe("Индикатор набора", () => {
+    const conversationId = "6f1c1c3e-0000-4000-8000-000000000003";
+
+    const typingPayload: TypingChangedPayload = {
+      conversationId,
+      parentId: null,
+      userId: otherUser.id,
+      isTyping: true,
+    };
+
+    let unregisterScope: () => void;
+
+    beforeEach(() => {
+      unregisterScope = useTypingStore.getState().registerScope(conversationId);
+    });
+
+    afterEach(() => {
+      unregisterScope();
+    });
+
+    function getTypingUsers() {
+      return useTypingStore.getState().typingUsersByScope;
+    }
+
+    it("обрабатывает событие набора другого пользователя", () => {
+      connectSocket();
+
+      emitSocketEvent("typing:changed", typingPayload);
+
+      expect(getTypingUsers()).toEqual({
+        [conversationId]: [otherUser.id],
+      });
+    });
+
+    it("игнорирует события собственного пользователя", () => {
+      connectSocket();
+
+      emitSocketEvent("typing:changed", {
+        ...typingPayload,
+        userId: user.id,
+      });
+
+      expect(getTypingUsers()).toEqual({});
+    });
+
+    it("игнорирует события без активного соединения", () => {
+      emitSocketEvent("typing:changed", typingPayload);
+
+      expect(getTypingUsers()).toEqual({});
+    });
+
+    it("сбрасывает индикатор при отключении соединения", () => {
+      connectSocket();
+
+      emitSocketEvent("typing:changed", typingPayload);
+
+      expect(getTypingUsers()[conversationId]).toEqual([otherUser.id]);
+
+      disconnectSocket();
+
+      expect(getTypingUsers()).toEqual({});
+    });
+
+    it("не восстанавливает устаревший индикатор при переподключении", () => {
+      connectSocket();
+
+      emitSocketEvent("typing:changed", typingPayload);
+
+      disconnectSocket();
+      connectSocket();
+
+      expect(getTypingUsers()).toEqual({});
+
+      emitSocketEvent("typing:changed", typingPayload);
+
+      expect(getTypingUsers()[conversationId]).toEqual([otherUser.id]);
+    });
+
+    it("игнорирует события неактуальной сессии", () => {
+      connectSocket();
+
+      queryClient.setQueryData<User | null>(sessionQueryKey, otherUser);
+
+      emitSocketEvent("typing:changed", typingPayload);
+
+      expect(getTypingUsers()).toEqual({});
+    });
+
+    it("очищает индикаторы и удаляет подписку при завершении соединения", () => {
+      connectSocket();
+
+      emitSocketEvent("typing:changed", typingPayload);
+
+      const handler = socketMock.on.mock.calls.find(
+        ([eventName]) => eventName === "typing:changed",
+      )?.[1];
+
+      expect(handler).toBeDefined();
+
+      stopConnection();
+
+      expect(getTypingUsers()).toEqual({});
+      expect(socketMock.off).toHaveBeenCalledWith("typing:changed", handler);
+    });
   });
 });

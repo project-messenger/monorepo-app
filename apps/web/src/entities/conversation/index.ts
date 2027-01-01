@@ -21,3 +21,7 @@ export {
   isConversationAccessError,
   recheckConversationAccess,
 } from "./api/errors/conversation-access-error";
+export { setTyping } from "./api/typing/set-typing";
+export { useTypingStore } from "./model/typing/typing-store";
+export { useTyping } from "./model/typing/use-typing";
+export { useTypingUsers } from "./model/typing/use-typing-users";

@@ -1,8 +1,13 @@
-import type { Message, SocketException } from "@app/shared";
+import type {
+  Message,
+  SocketException,
+  TypingChangedPayload,
+} from "@app/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   updateMessageHistory,
   refreshDirectMessagesLists,
+  useTypingStore,
 } from "@/entities/conversation";
 
 import { sessionQueryKey, type User } from "@/shared/api";
@@ -69,6 +74,7 @@ function setupRealtimeConnection(
   function clearActiveConnection() {
     unregisterActiveConnection?.();
     unregisterActiveConnection = undefined;
+    useTypingStore.getState().clearAll();
   }
 
   function scheduleReconnect() {
@@ -190,6 +196,7 @@ function setupRealtimeConnection(
     }
 
     clearRetryTimer();
+    useTypingStore.getState().clearAll();
     unregisterActiveConnection = registerActiveConnection(
       socket,
       () => !isRecovering && isCurrentSession(),
@@ -260,6 +267,20 @@ function setupRealtimeConnection(
     }
   }
 
+  function handleTypingChange(payload: TypingChangedPayload) {
+    if (isRecovering || !isCurrentSession() || payload.userId === userId) {
+      return;
+    }
+
+    const connection = getActiveConnection();
+
+    if (!connection || connection.socket !== socket) {
+      return;
+    }
+
+    useTypingStore.getState().applyTypingEvent(payload);
+  }
+
   function handleMessageChange(message: Message) {
     if (isRecovering || !isCurrentSession()) {
       return;
@@ -281,12 +302,26 @@ function setupRealtimeConnection(
     });
   }
 
+  function handleNewMessage(message: Message) {
+    if (message.kind === "user" && message.userId) {
+      handleTypingChange({
+        conversationId: message.conversationId,
+        parentId: message.parentId,
+        userId: message.userId,
+        isTyping: false,
+      });
+    }
+
+    handleMessageChange(message);
+  }
+
   socket.on("connect", handleConnect);
   socket.on("disconnect", handleDisconnect);
   socket.on("connect_error", handleConnectError);
   socket.on("exception", handleException);
-  socket.on("message:new", handleMessageChange);
+  socket.on("message:new", handleNewMessage);
   socket.on("message:updated", handleMessageChange);
+  socket.on("typing:changed", handleTypingChange);
 
   setStatus("connecting");
   socket.connect();
@@ -303,8 +338,9 @@ function setupRealtimeConnection(
     socket.off("disconnect", handleDisconnect);
     socket.off("connect_error", handleConnectError);
     socket.off("exception", handleException);
-    socket.off("message:new", handleMessageChange);
+    socket.off("message:new", handleNewMessage);
     socket.off("message:updated", handleMessageChange);
+    socket.off("typing:changed", handleTypingChange);
 
     disposeSocket();
     setStatus("offline");

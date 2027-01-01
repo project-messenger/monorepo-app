@@ -49,7 +49,6 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
     isError,
     errorMessage,
     currentWorkspace,
-    otherWorkspaceName,
     refetch,
   } = useWorkspaceSidebarData(workspaceId, overview);
   const canCreate = canCreateProject(currentWorkspace?.role);
@@ -97,11 +96,7 @@ function WorkspaceSidebarContent(props: WorkspaceSidebarContentProps) {
         )}
       </div>
 
-      <SidebarFooter
-        workspaceId={workspaceId}
-        userName={userName}
-        otherWorkspaceName={overview ? undefined : otherWorkspaceName}
-      />
+      <SidebarFooter workspaceId={workspaceId} userName={userName} />
     </div>
   );
 }
